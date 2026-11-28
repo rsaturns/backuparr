@@ -142,6 +142,19 @@ def test_a_mistake_in_the_switched_off_card_does_not_stop_other_settings(authed_
     assert broken.status_code == 400
 
 
+def test_an_endpoints_scheme_is_used_in_lowercase(authed_client):
+    cfg = {**CONFIG, "provider": "minio", "endpoint": "Http://minio:9000"}
+    assert s3_storage._options(cfg)["endpoint"] == "http://minio:9000"  # config.json edited by hand
+    assert s3_storage.remote_root(cfg) == s3_storage.remote_root({**cfg, "endpoint": "http://minio:9000"})
+    assert authed_client.post("/api/config", json={"destinations": {"s3": cfg}}).status_code == 200
+    saved = config_store.load_config()["destinations"]["s3"]
+    assert saved["endpoint"] == "http://minio:9000"
+    # The same endpoint, so the saved secret stays.
+    again = authed_client.post("/api/config", json={"destinations": {"s3": {"endpoint": "HTTP://minio:9000"}}})
+    assert again.status_code == 200
+    assert config_store.load_config()["destinations"]["s3"] == saved
+
+
 def test_old_config_loads_with_cloud_storage_disabled(authed_client):
     Path(config_store.CONFIG_PATH).write_text(json.dumps({"destinations": {"local": {"enabled": True}}}))
     cfg = authed_client.get("/api/config").get_json()["destinations"]

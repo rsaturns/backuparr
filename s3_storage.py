@@ -45,8 +45,17 @@ def _relative_prefix(prefix):
     return trimmed.strip(" /") if trimmed.startswith("/") or trimmed.endswith("/") else prefix
 
 
+def _lower_scheme(endpoint):
+    """rclone only knows a lowercase http:// or https://, and puts https://
+    in front of any other (Http:// from a phone's keyboard)."""
+    scheme, sep, rest = endpoint.partition("://")
+    return f"{scheme.lower()}{sep}{rest}" if sep else endpoint
+
+
 def merge_settings(saved, edits):
     """Normalize pasted names and require a fresh secret when the connection changes."""
+    if isinstance(edits.get("endpoint"), str):
+        edits = {**edits, "endpoint": _lower_scheme(edits["endpoint"])}
     merged = {**saved, **edits}
     if "secret_access_key" not in edits and (
         any(key in edits and edits[key] != saved.get(key) for key in CONNECTION_FIELDS)
@@ -74,7 +83,7 @@ def _valid_endpoint(value, allow_http):
 
 def _endpoint(cfg):
     provider = PROVIDERS.get(cfg.get("provider"), {})
-    endpoint = cfg.get("endpoint", "") if "endpoint" in provider else ""
+    endpoint = _lower_scheme(cfg.get("endpoint", "")) if "endpoint" in provider else ""
     if not endpoint and "regional_host" in provider:
         region = cfg.get("region") or provider["default_region"]
         if region == provider["default_region"]:
