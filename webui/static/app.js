@@ -1782,6 +1782,15 @@ function destCard(destId) {
 
 const S3_META = DESTINATION_META.find((dest) => dest.id === "s3");
 let S3_SAVED_CONNECTION = null;
+// Goes up with each change to the card, so a Test that was already running
+// doesn't show its result beside settings it didn't test.
+let S3_CARD_CHANGES = 0;
+
+function clearS3Test(card) {
+  S3_CARD_CHANGES += 1;
+  card.querySelector(".test-result").textContent = "";
+  card.querySelector(".status-dot").dataset.state = "idle";
+}
 
 function updateS3Provider(card) {
   const provider = S3_META.providers[card.querySelector('[data-field="provider"]').value];
@@ -1851,8 +1860,7 @@ function initS3Events() {
       updateS3LocationPlaceholders(card, provider);
     }
     if (["endpoint", "region", "access_key_id"].includes(field)) updateS3Secret(card);
-    card.querySelector(".test-result").textContent = "";
-    card.querySelector(".status-dot").dataset.state = "idle";
+    clearS3Test(card);
   });
 }
 
@@ -1873,6 +1881,7 @@ function fillDestCard(destId, cfg) {
     S3_SAVED_CONNECTION = cfg.has_secret_access_key ? cfg : null;
     updateS3Provider(card);
     updateS3Secret(card);
+    clearS3Test(card);
   }
 }
 
@@ -2447,18 +2456,22 @@ async function saveSettings() {
 // Shared by testApp/testDestination/testNotifyUrl: disable the button, show
 // a pending message, run `request()`, render ok/fail into resultEl (+ a
 // status dot's state where the card has one), then re-enable the button.
-async function runTest({ btn, resultEl, dot, pendingText, request }) {
+// outdated: whether what's being tested has changed since, so the result
+// isn't shown.
+async function runTest({ btn, resultEl, dot, pendingText, request, outdated = () => false }) {
   btn.disabled = true;
   resultEl.textContent = pendingText;
   resultEl.className = "test-result";
   if (dot) dot.dataset.state = "idle";
   try {
     const res = await request();
+    if (outdated()) return undefined;
     resultEl.textContent = sentence(res.message);
     resultEl.className = `test-result ${res.ok ? "ok" : "fail"}`;
     if (dot) dot.dataset.state = res.ok ? "ok" : "fail";
     return res;
   } catch (e) {
+    if (outdated()) return undefined;
     resultEl.textContent = sentence(e.message);
     resultEl.className = "test-result fail";
     if (dot) dot.dataset.state = "fail";
@@ -2619,7 +2632,9 @@ async function testDestination(destId) {
   // Pasted but not yet connected: lets the server say "click Connect first".
   const pasteBox = document.getElementById(`${destId}-token-input`);
   if (pasteBox && pasteBox.value.trim()) payload.token_pasted = true;
+  const changes = S3_CARD_CHANGES;
   await runTest({
+    outdated: () => destId === "s3" && changes !== S3_CARD_CHANGES,
     btn: card.querySelector(".test-dest-btn"),
     resultEl: card.querySelector(".test-result"),
     dot: card.querySelector(".status-dot"),
