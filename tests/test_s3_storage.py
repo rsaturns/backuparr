@@ -109,6 +109,23 @@ def test_rejects_invalid_settings(authed_client, edits, message):
     assert message in result.get_json()["error"]
 
 
+@pytest.mark.parametrize("provider, endpoint, region, valid", [
+    ("other", "https://s3.example.test", "RegionOne", True),
+    ("minio", "http://minio:9000", "my_region", True),
+    ("aws", "https://garage.example.test", "Garage.1", True),
+    # Part of the hostname these are sent to, so nothing that could change it.
+    ("aws", "", "RegionOne", False),
+    ("aws", "", "evil.example.test", False),
+    ("backblaze", "", "evil.example.test", False),
+    ("wasabi", "https://s3.wasabisys.com", "Us_East", False),
+    ("other", "https://s3.example.test", "foo/bar", False),
+    ("other", "https://s3.example.test", "foo bar", False),
+])
+def test_a_signing_region_can_be_any_name_but_a_hostname_region_cannot(provider, endpoint, region, valid):
+    dest = {**CONFIG, "provider": provider, "endpoint": endpoint, "region": region}
+    assert s3_storage.validation_error(dest) == (None if valid else "Cloud Storage: enter a valid region")
+
+
 def test_old_config_loads_with_cloud_storage_disabled(authed_client):
     Path(config_store.CONFIG_PATH).write_text(json.dumps({"destinations": {"local": {"enabled": True}}}))
     cfg = authed_client.get("/api/config").get_json()["destinations"]

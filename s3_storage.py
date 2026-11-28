@@ -28,6 +28,9 @@ DEFAULT_PREFIX = "Backuparr"
 _REMOTE = re.compile(re.escape(rclone_util.S3_REMOTE_PREFIX) + r"[0-9a-f]{24}")
 _BUCKET = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
 _REGION = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
+# A region that's only signed with, not part of a hostname: each server names
+# its own, and the case counts (RegionOne, my_region).
+_SIGNING_REGION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
 _AWS_HOST_LABEL = re.compile(r"[a-z0-9-]+")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -117,7 +120,10 @@ def validation_error(cfg, required=True):
             return "Cloud Storage: the endpoint URL is required for this provider"
     region = cfg.get("region")
     if "region" in provider:
-        if region and not _REGION.fullmatch(region):
+        # AWS's, Backblaze's and Wasabi's regions make the hostname when
+        # there's no endpoint.
+        in_hostname = "regional_host" in provider or not endpoint
+        if region and not (_REGION if in_hostname else _SIGNING_REGION).fullmatch(region):
             return "Cloud Storage: enter a valid region"
     bucket = _bucket_name(cfg)
     if (bucket or required) and not (bucket and _BUCKET.fullmatch(bucket) and ".." not in bucket):
