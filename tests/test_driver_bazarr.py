@@ -106,9 +106,10 @@ def run_backup(tmp_path, downloads, timeout_s=180):
 
 
 def test_a_download_with_a_bad_crc_is_fetched_again(tmp_path):
+    good = zip_bytes()  # built once: a zip holds the time it was made
     with patch("apps.base.time.sleep"):
-        path, fake = run_backup(tmp_path, [zip_bytes(corrupt=True), zip_bytes()])
-    assert open(path, "rb").read() == zip_bytes() and fake.downloads == []
+        path, fake = run_backup(tmp_path, [zip_bytes(corrupt=True), good])
+    assert open(path, "rb").read() == good and fake.downloads == []
     assert fake.deleted == ["bazarr_backup_v1.zip"]
 
 
