@@ -222,6 +222,13 @@ def test_a_missing_bucket_is_an_error_not_an_empty_destination(monkeypatch):
     assert rclone_util.lsf("/config/backuparr/backups/radarr") == []
 
 
+def test_a_key_id_inside_the_secret_leaves_none_of_it_showing(monkeypatch):
+    monkeypatch.setattr(rclone_util.subprocess, "run", Mock(return_value=CompletedProcess([], 1, "", "no: minio123")))
+    with pytest.raises(rclone_util.RcloneError) as error:
+        rclone_util.config_set("backuparr-s3-test", "s3", {"access_key_id": "minio", "secret_access_key": "minio123"}, force=True)
+    assert "123" not in str(error.value) and error.value.detail == "no: ***"
+
+
 def test_listings_make_no_request_per_backup(monkeypatch):
     run = Mock(return_value=CompletedProcess([], 0, "[]", ""))
     monkeypatch.setattr(rclone_util.subprocess, "run", run)

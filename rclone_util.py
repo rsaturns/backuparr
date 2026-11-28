@@ -86,9 +86,10 @@ TIMEOUT = 300
 
 def _run(args, redact=(), timeout=TIMEOUT, env_overrides=None):
     def redacted(text):
-        for secret in redact:
-            if secret:
-                text = text.replace(secret, "***")
+        # Longest first: one inside another (minio, minio123) would leave
+        # the rest of the longer one showing.
+        for secret in sorted(filter(None, redact), key=len, reverse=True):
+            text = text.replace(secret, "***")
         return text
 
     env = _env(args)
