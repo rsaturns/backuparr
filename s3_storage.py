@@ -1,5 +1,6 @@
 """Cloud Storage's shared rclone S3 driver."""
 import hashlib
+import ipaddress
 import json
 import re
 from urllib.parse import urlsplit
@@ -33,6 +34,8 @@ _REGION = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 _SIGNING_REGION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
 _AWS_HOST_LABEL = re.compile(r"[a-z0-9-]+")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+# One part of a hostname. Docker names can have underscores.
+_HOST_LABEL = re.compile(r"[a-z0-9_-]{1,63}")
 
 
 class S3StorageError(RuntimeError):
@@ -69,13 +72,25 @@ def merge_settings(saved, edits):
     return merged
 
 
+def _valid_host(host):
+    """A hostname, or an IPv4 or IPv6 address. host is urlsplit's: lowercase,
+    without an IPv6 address's brackets."""
+    if ":" in host:
+        try:
+            return "%" not in host and bool(ipaddress.IPv6Address(host))
+        except ValueError:
+            return False
+    return all(_HOST_LABEL.fullmatch(label) for label in host.removesuffix(".").split("."))
+
+
 def _valid_endpoint(value, allow_http):
     if not value.isascii() or any(c.isspace() for c in value) or any(c in value for c in "\\?#"):
         return False
     try:
         url = urlsplit(value)
         return (url.scheme in (("http", "https") if allow_http else ("https",))
-                and url.hostname and url.username is None and url.path in ("", "/")
+                and url.hostname and _valid_host(url.hostname)
+                and url.username is None and url.path in ("", "/")
                 and (url.port is None or url.port > 0))
     except ValueError:
         return False

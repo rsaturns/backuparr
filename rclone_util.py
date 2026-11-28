@@ -29,7 +29,7 @@ SENSITIVE_FIELDS = {"client_secret", "token", "password", "pass", "access_key_id
 # full, unbroken API request URL - unreadable once shown as a single failed
 # app's status line. "2026/09/14 03:02:00 ERROR : " / "... NOTICE: " prefix.
 _LOG_PREFIX_RE = re.compile(r"^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}\s+(?:[A-Z]+\s*:\s*)?")
-_URL_RE = re.compile(r'"https?://[^"]*"')
+_URL_RE = re.compile(r'"https?://[^"]*"|`https?://[^`]*`', re.I)
 
 
 def _clean_stderr(stderr):

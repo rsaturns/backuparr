@@ -155,6 +155,23 @@ def test_an_endpoints_scheme_is_used_in_lowercase(authed_client):
     assert config_store.load_config()["destinations"]["s3"] == saved
 
 
+@pytest.mark.parametrize("endpoint, valid", [
+    ("http://minio:9000", True), ("http://my_minio:9000", True), ("http://192.0.2.10:9000", True),
+    ("http://[2001:db8::10]:9000", True), ("https://s3.example.test.", True), ("https://s3.example.test/", True),
+    ("https://foo%zz", False), ("https://s3..example.test", False), ("https://s3.exa$mple.test", False),
+    ("http://[fe80::1%25eth0]:9000", False), ("https://.", False),
+])
+def test_an_endpoint_needs_a_valid_hostname_or_address(endpoint, valid):
+    error = s3_storage.validation_error({**CONFIG, "provider": "minio", "endpoint": endpoint})
+    assert (error is None) == valid, error
+
+
+def test_a_url_in_backticks_is_left_out_of_errors():
+    cleaned = rclone_util._clean_stderr(
+        "2026/11/28 23:00:00 NOTICE: Failed to lsf: endpoint rule error, Custom endpoint `https://foo%zz` was not a valid URI")
+    assert cleaned == 'Failed to lsf: endpoint rule error, Custom endpoint "<url>" was not a valid URI'
+
+
 def test_old_config_loads_with_cloud_storage_disabled(authed_client):
     Path(config_store.CONFIG_PATH).write_text(json.dumps({"destinations": {"local": {"enabled": True}}}))
     cfg = authed_client.get("/api/config").get_json()["destinations"]
