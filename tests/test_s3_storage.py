@@ -185,11 +185,26 @@ def test_bucket_test_does_not_put_secrets_in_argv_or_errors(monkeypatch):
 
     args = run.call_args.args[0]
     env = run.call_args.kwargs["env"]
-    assert args == ["rclone", "lsf", "--max-depth", "1", "backuparr_s3_test:backups-test/Backuparr"]
+    assert args == ["rclone", "lsf", "--max-depth", "1", "--retries", "1", "--low-level-retries", "1",
+                    "--contimeout", "15s", "backuparr_s3_test:backups-test/Backuparr"]
+    assert run.call_args.kwargs["timeout"] == 120
     assert env["RCLONE_CONFIG_BACKUPARR_S3_TEST_TYPE"] == "s3"
     assert env["RCLONE_CONFIG_BACKUPARR_S3_TEST_SECRET_ACCESS_KEY"] == secret
     assert key not in str(error.value) and secret not in str(error.value)
     assert error.value.detail == "rejected ***/***"
+
+
+def test_an_unreachable_endpoint_is_reported_without_its_url(monkeypatch):
+    stderr = ('2026/11/28 23:00:42 NOTICE: Failed to lsf with 2 errors: last error was: error in ListJSON: operation '
+              'error S3: ListObjects, request send failed, Get "http://minio.example.test:9999/backups-test?'
+              'delimiter=%2F&max-keys=1000&prefix=": dial tcp 192.0.2.10:9999: connect: connection refused')
+    monkeypatch.setattr(rclone_util.subprocess, "run", Mock(return_value=CompletedProcess([], 1, "", stderr)))
+
+    with pytest.raises(rclone_util.RcloneError) as error:
+        s3_storage.test_connection({**CONFIG, "provider": "minio", "endpoint": "http://minio.example.test:9999"})
+
+    assert error.value.detail.endswith("connection refused")
+    assert "http://" not in error.value.detail and "http://" not in str(error.value)
 
 
 def test_cloud_storage_space_is_unknown_without_calling_about(authed_client, monkeypatch):

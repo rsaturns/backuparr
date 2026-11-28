@@ -209,10 +209,17 @@ def check_remote(remote_dir):
     _run(["lsd", "--max-depth", "1", remote_root])
 
 
+# How long Cloud Storage's Test may take. Its endpoint is typed in, so a
+# mistake in it has to show soon: rclone's retries of an address nothing
+# answers at would take all of TIMEOUT.
+TEST_TIMEOUT = 120
+_TEST_FLAGS = ("--retries", "1", "--low-level-retries", "1", "--contimeout", "15s")
+
+
 def check_bucket(root, fields):
     """Lists a bucket prefix with temporary credentials and no config writes."""
     name = root.split(":", 1)[0].upper()
     env = {f"RCLONE_CONFIG_{name}_{key.upper()}": value
            for key, value in {"type": "s3", **fields}.items()}
-    _run(["lsf", "--max-depth", "1", root], env_overrides=env,
+    _run(["lsf", "--max-depth", "1", *_TEST_FLAGS, root], timeout=TEST_TIMEOUT, env_overrides=env,
          redact=[v for k, v in fields.items() if k in SENSITIVE_FIELDS])
