@@ -245,11 +245,14 @@ def ends_sessions(state):
 
 def test_restore_imports_waits_for_the_restart_and_checks_the_password_again(ph, app, tmp_path):
     ph.after_import = ends_sessions
-    result = app.restore_from_file(make_archive(tmp_path))
+    archive = make_archive(tmp_path)
+    with open(archive, "rb") as f:
+        archived = f.read()  # not built again: a zip holds the time it was made
+    result = app.restore_from_file(archive)
     assert result == {"back": True, "password_ok": True, "sudo_ok": True}
     upload = ph.imported
     assert b'name="file"; filename="backuparr-teleporter.zip"' in upload.body
-    assert teleporter_zip() in upload.body
+    assert archived in upload.body
     assert calls(ph).count(("POST", "/api/auth")) == 2 and logged_out(ph)
     assert restore_actions.restore_message("pihole", result) == "pihole restore complete, Pi-hole restarted to apply it"
 
