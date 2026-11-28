@@ -5,7 +5,7 @@ PROVIDER = {
     "backend": "Minio",
     "icon": "minio.svg",
     "icon_dark": "minio-dark.svg",
-    "endpoint": "https://minio.example.com:9000",
+    "endpoint": "http://minio:9000",
     "region": True,
     "default_region": "us-east-1",
     "allow_http": True,

@@ -1806,9 +1806,7 @@ function updateS3LocationPlaceholders(card, provider) {
   const region = card.querySelector('[data-field="region"]');
   const signingRegion = region.value.trim();
   endpoint.placeholder = provider?.endpoint || "";
-  if (provider?.endpoint && !provider.endpoint_optional) {
-    endpoint.placeholder = `Example: ${provider.endpoint}`;
-  } else if (provider?.regional_host && signingRegion && signingRegion !== provider.default_region) {
+  if (provider?.regional_host && signingRegion && signingRegion !== provider.default_region) {
     endpoint.placeholder = `https://s3.${signingRegion}.${provider.regional_host}`;
   }
   region.placeholder = provider?.region ? provider.default_region : "";

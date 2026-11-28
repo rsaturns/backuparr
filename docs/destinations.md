@@ -93,12 +93,12 @@ Backups go to a `Backuparr` folder.
 
 | Provider | Endpoint URL | Region |
 |---|---|---|
-| AWS S3 | Optional S3 API URL. Leave blank for the AWS regional endpoint. | Bucket or signing region (defaults to `us-east-1`) |
+| AWS S3 | Leave blank for the AWS regional endpoint, for example `https://s3.us-east-1.amazonaws.com` in `us-east-1`. | Bucket or signing region (defaults to `us-east-1`) |
 | Backblaze B2 | Uses the regional endpoint, defaulting to `https://s3.us-west-004.backblazeb2.com` | Uses the region in the endpoint if available, otherwise `us-west-004` |
-| Cloudflare R2 | Account's S3 endpoint, for example `https://<account-id>.r2.cloudflarestorage.com` | Automatically uses `auto` |
+| Cloudflare R2 | Copy the S3 API endpoint from the Cloudflare dashboard. Use the matching endpoint for a bucket with a jurisdiction, for example `https://account-id.eu.r2.cloudflarestorage.com`. | Automatically uses `auto`, including for jurisdiction-specific endpoints |
 | Wasabi | Uses the regional endpoint, defaulting to `https://s3.wasabisys.com` | Uses the region in the endpoint if available, otherwise `us-east-1` |
-| MinIO | S3 API address, for example `https://minio.example.com:9000` | Server region (defaults to `us-east-1`) |
-| Other S3-compatible | S3 API address | Signing region (defaults to `us-east-1`) |
+| MinIO | S3 API address, for example `http://minio:9000` on a shared Docker network | Server region (defaults to `us-east-1`) |
+| Other S3-compatible | Your provider's S3 API address, for example `https://nyc3.digitaloceanspaces.com` for DigitalOcean Spaces | Signing region (defaults to `us-east-1`) |
 
 **AWS S3** uses AWS settings for its own endpoints and rclone's generic S3
 mode for custom endpoints on other hosts. Enter the S3 API address, including
