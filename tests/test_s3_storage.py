@@ -126,6 +126,22 @@ def test_a_signing_region_can_be_any_name_but_a_hostname_region_cannot(provider,
     assert s3_storage.validation_error(dest) == (None if valid else "Cloud Storage: enter a valid region")
 
 
+@pytest.mark.parametrize("edits", [
+    {"bucket": "My_Bucket"}, {"endpoint": "minio:9000"}, {"region": "foo/bar"}, {"prefix": "a//b"},
+    {"access_key_id": "has spaces"}, {"provider": "", "bucket": "Any Thing"},
+])
+def test_a_mistake_in_the_switched_off_card_does_not_stop_other_settings(authed_client, edits):
+    s3 = {**CONFIG, "enabled": False, **edits}
+    saved = authed_client.post("/api/config", json={"retention_days": 9, "destinations": {"s3": s3}})
+    assert saved.status_code == 200
+    assert config_store.load_config()["retention_days"] == 9
+    # It's caught when it's switched on, and by Test.
+    assert authed_client.post("/api/config", json={"destinations": {"s3": {"enabled": True}}}).status_code == 400
+    assert authed_client.post("/api/test-destination/s3", json=s3).status_code == 400
+    broken = authed_client.post("/api/config", json={"destinations": {"s3": {"enabled": False, "bucket": "two\nlines"}}})
+    assert broken.status_code == 400
+
+
 def test_old_config_loads_with_cloud_storage_disabled(authed_client):
     Path(config_store.CONFIG_PATH).write_text(json.dumps({"destinations": {"local": {"enabled": True}}}))
     cfg = authed_client.get("/api/config").get_json()["destinations"]

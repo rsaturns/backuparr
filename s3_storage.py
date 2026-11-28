@@ -103,20 +103,24 @@ def _bucket_name(cfg):
 
 
 def validation_error(cfg, required=True):
+    """Why these settings can't be used. Switched off (not required), they
+    only have to be text: the card hides its fields, so anything else wrong
+    in them would stop every Settings save with no way to see it. Switching
+    it on checks them all."""
     for key in SETTING_FIELDS:
         value = cfg.get(key, "")
         if not isinstance(value, str) or _CONTROL.search(value):
             return f"Cloud Storage: {key} must be single-line text"
+    if not required:
+        return None
     provider = PROVIDERS.get(cfg.get("provider"))
     if not provider:
-        if required or cfg.get("provider"):
-            return "Cloud Storage: choose a supported storage provider"
-        return None
+        return "Cloud Storage: choose a supported storage provider"
     endpoint = cfg.get("endpoint")
     if "endpoint" in provider:
         if endpoint and not _valid_endpoint(endpoint, provider.get("allow_http")):
             return "Cloud Storage: enter the S3 API endpoint URL without credentials, a path, or a query"
-        if required and not endpoint and not provider.get("endpoint_optional"):
+        if not endpoint and not provider.get("endpoint_optional"):
             return "Cloud Storage: the endpoint URL is required for this provider"
     region = cfg.get("region")
     if "region" in provider:
@@ -126,14 +130,14 @@ def validation_error(cfg, required=True):
         if region and not (_REGION if in_hostname else _SIGNING_REGION).fullmatch(region):
             return "Cloud Storage: enter a valid region"
     bucket = _bucket_name(cfg)
-    if (bucket or required) and not (bucket and _BUCKET.fullmatch(bucket) and ".." not in bucket):
+    if not _BUCKET.fullmatch(bucket) or ".." in bucket:
         return "Cloud Storage: enter an S3 bucket name (3-63 lowercase letters, digits, dots or hyphens)"
     prefix = _relative_prefix(cfg.get("prefix", ""))
     if prefix and (any(part in ("", ".", "..") for part in prefix.split("/")) or any(c in prefix for c in "\\:")):
         return "Cloud Storage: enter a relative path prefix with non-empty folder names"
     for key, label in (("access_key_id", "access key ID"), ("secret_access_key", "secret access key")):
         value = cfg.get(key, "")
-        if (required and not value) or any(c.isspace() for c in value):
+        if not value or any(c.isspace() for c in value):
             return f"Cloud Storage: enter a valid {label}"
     return None
 
