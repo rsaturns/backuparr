@@ -17,6 +17,10 @@ class RcloneError(RuntimeError):
 # rclone's exit code for "directory not found".
 _DIR_NOT_FOUND = 3
 
+# The start of the name of every remote Cloud Storage keeps (s3_storage.py).
+S3_REMOTE_PREFIX = "backuparr-s3-"
+_NO_BUCKET = "the bucket wasn't found - check its name, endpoint and region"
+
 
 SENSITIVE_FIELDS = {"client_secret", "token", "password", "pass", "access_key_id", "secret_access_key"}
 
@@ -155,15 +159,30 @@ def delete_file(remote_path):
 
 
 def _list(args):
-    """A listing's output, or "" when the directory doesn't exist yet. Any
-    other failure - an expired token, say - raises, so it can't pass for an
-    empty destination."""
+    """A listing's output, or "" when the directory (args' last) doesn't
+    exist yet. Any other failure - an expired token, say - raises, so it
+    can't pass for an empty destination."""
+    if args[-1].startswith(S3_REMOTE_PREFIX):
+        return _list_s3(args)
     try:
         return _run(args)
     except RcloneError as exc:
         if exc.returncode == _DIR_NOT_FOUND:
             return ""
         raise
+
+
+def _list_s3(args, **kwargs):
+    """A listing's output on S3, where a prefix with nothing in it lists as
+    empty. There "directory not found" is a 404 for the bucket itself, or
+    from a proxy in front of a server that's down, so it raises too: taken
+    for an empty destination, retention would drop its backups' records."""
+    try:
+        return _run(args, **kwargs)
+    except RcloneError as exc:
+        if exc.returncode != _DIR_NOT_FOUND:
+            raise
+        raise RcloneError(f"rclone {args[0]} failed: {_NO_BUCKET}", _NO_BUCKET, exc.returncode) from None
 
 
 def lsf(remote_dir):

@@ -25,7 +25,7 @@ SETTING_FIELDS = ("provider", "endpoint", "region", "bucket", "prefix", "access_
 CONNECTION_FIELDS = ("provider", "endpoint", "access_key_id")
 RCLONE_TYPE = "s3"
 DEFAULT_PREFIX = "Backuparr"
-_REMOTE = re.compile(r"backuparr-s3-[0-9a-f]{24}")
+_REMOTE = re.compile(re.escape(rclone_util.S3_REMOTE_PREFIX) + r"[0-9a-f]{24}")
 _BUCKET = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
 _REGION = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 _AWS_HOST_LABEL = re.compile(r"[a-z0-9-]+")
@@ -172,7 +172,7 @@ def _remote_name(cfg, options):
     # holding the previous root to the new storage. Keys can rotate in place.
     target = [cfg["provider"], options["endpoint"], options["region"], _bucket_name(cfg)]
     digest = hashlib.sha256(json.dumps(target).encode()).hexdigest()[:24]
-    return f"backuparr-s3-{digest}"
+    return f"{rclone_util.S3_REMOTE_PREFIX}{digest}"
 
 
 def managed_remote(name):

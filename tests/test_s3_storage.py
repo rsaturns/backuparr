@@ -207,6 +207,31 @@ def test_an_unreachable_endpoint_is_reported_without_its_url(monkeypatch):
     assert "http://" not in error.value.detail and "http://" not in str(error.value)
 
 
+NOT_FOUND = CompletedProcess([], 3, "", "2026/11/28 23:00:00 NOTICE: Failed to lsjson: error in ListJSON: directory not found")
+
+
+def test_a_missing_bucket_is_an_error_not_an_empty_destination(monkeypatch):
+    monkeypatch.setattr(rclone_util.subprocess, "run", Mock(return_value=NOT_FOUND))
+    root = s3_storage.remote_root(CONFIG)
+    for listing in (lambda: rclone_util.lsjson(root, recursive=True), lambda: rclone_util.lsf(f"{root}/radarr")):
+        with pytest.raises(rclone_util.RcloneError) as error:
+            listing()
+        assert error.value.detail.startswith("the bucket wasn't found")
+    # Elsewhere the folder just isn't there yet.
+    assert rclone_util.lsjson("dropbox:Backuparr", recursive=True) == []
+    assert rclone_util.lsf("/config/backuparr/backups/radarr") == []
+
+
+def test_retention_keeps_the_records_when_the_bucket_is_missing(monkeypatch):
+    monkeypatch.setattr(rclone_util.subprocess, "run", Mock(return_value=NOT_FOUND))
+    reconcile, delete = Mock(), Mock()
+    monkeypatch.setattr(backup.manifest, "reconcile", reconcile)
+    monkeypatch.setattr(rclone_util, "delete_file", delete)
+    backup.apply_retention(s3_storage.remote_root(CONFIG), 7, dest_id="s3")
+    reconcile.assert_not_called()
+    delete.assert_not_called()
+
+
 def test_cloud_storage_space_is_unknown_without_calling_about(authed_client, monkeypatch):
     assert authed_client.post("/api/config", json={"destinations": {"s3": CONFIG}}).status_code == 200
     about = Mock()
