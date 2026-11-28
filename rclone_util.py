@@ -190,10 +190,19 @@ def lsf(remote_dir):
     return [line.strip() for line in out.splitlines() if line.strip()]
 
 
+# On S3, rclone asks for each object's own modification time and MIME type
+# with one more request per object, one at a time. These use the upload time
+# the listing already has, and leave out the MIME type, which isn't used.
+# One without the other still makes those requests.
+_S3_LIST_FLAGS = ("--use-server-modtime", "--no-mimetype")
+
+
 def lsjson(remote_dir, recursive=False, include=()):
     """include: rclone --include patterns; a recursive listing with them
     never opens a folder they can't match."""
     args = ["lsjson", *(["--recursive"] if recursive else [])]
+    if remote_dir.startswith(S3_REMOTE_PREFIX):
+        args += _S3_LIST_FLAGS
     for pattern in include:
         args += ["--include", pattern]
     out = _list([*args, remote_dir])

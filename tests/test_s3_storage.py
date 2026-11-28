@@ -222,6 +222,17 @@ def test_a_missing_bucket_is_an_error_not_an_empty_destination(monkeypatch):
     assert rclone_util.lsf("/config/backuparr/backups/radarr") == []
 
 
+def test_listings_make_no_request_per_backup(monkeypatch):
+    run = Mock(return_value=CompletedProcess([], 0, "[]", ""))
+    monkeypatch.setattr(rclone_util.subprocess, "run", run)
+    root = s3_storage.remote_root(CONFIG)
+    rclone_util.lsjson(root, recursive=True, include=["/radarr/*"])
+    assert run.call_args.args[0] == ["rclone", "lsjson", "--recursive", "--use-server-modtime", "--no-mimetype",
+                                     "--include", "/radarr/*", root]
+    rclone_util.lsjson("gdrive:", recursive=True)
+    assert run.call_args.args[0] == ["rclone", "lsjson", "--recursive", "gdrive:"]
+
+
 def test_retention_keeps_the_records_when_the_bucket_is_missing(monkeypatch):
     monkeypatch.setattr(rclone_util.subprocess, "run", Mock(return_value=NOT_FOUND))
     reconcile, delete = Mock(), Mock()
