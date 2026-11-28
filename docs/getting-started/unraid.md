@@ -22,6 +22,9 @@ What each field on Unraid's install page does, in the order Unraid shows
 them. A required field can't be left empty. A default is what the template
 fills in; a field without one starts empty.
 
+An optional field only needs to be populated if you are using that feature 
+of Backuparr.
+
 ### Container
 
 | Field | Required | What it does |
