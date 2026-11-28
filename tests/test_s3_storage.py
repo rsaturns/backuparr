@@ -368,7 +368,8 @@ def test_cloud_storage_space_is_unknown_without_calling_about(authed_client, mon
 @pytest.mark.parametrize("pasted, saved, target", [
     (" /offsite/backups/ ", "offsite/backups", "offsite/backups"),
     ("/", "", "Backuparr"),
-    (" existing folder ", " existing folder ", " existing folder "),
+    (" existing folder ", "existing folder", "existing folder"),
+    ("server 1/my backups", "server 1/my backups", "server 1/my backups"),
 ])
 def test_pasted_prefix_is_saved_and_resolved_consistently(authed_client, pasted, saved, target):
     settings = {**CONFIG, "prefix": pasted}

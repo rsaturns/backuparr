@@ -86,7 +86,7 @@ Backups go to a `Backuparr` folder.
    lowercase for S3 requests.
 3. Enter the access key ID and secret access key. Set a relative path prefix
    such as `server1/backups`, or leave it blank to use `Backuparr`. You can also
-   paste `/server1/backups/`. Backuparr removes the surrounding slashes.
+   paste `/server1/backups/`. Backuparr removes the slashes and spaces around it.
 4. Click **Test** to check that Backuparr can list the bucket prefix, then click
    **Save settings**. The secret access key field shows dots when a key is saved.
    Leave it blank to keep the saved key or enter a replacement.

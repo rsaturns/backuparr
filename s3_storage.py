@@ -44,9 +44,8 @@ class S3StorageError(RuntimeError):
 
 
 def _relative_prefix(prefix):
-    # Strip pasted delimiters while preserving spaces in existing relative keys.
-    trimmed = prefix.strip(" ")
-    return trimmed.strip(" /") if trimmed.startswith("/") or trimmed.endswith("/") else prefix
+    # Without pasted slashes, or the spaces the web UI leaves out too.
+    return prefix.strip(" /")
 
 
 def _lower_scheme(endpoint):
