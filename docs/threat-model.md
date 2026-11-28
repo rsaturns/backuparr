@@ -109,7 +109,8 @@ everything; that's outside what Backuparr can defend.
   *Left:* by default the key sits on the same volume, so a copy of the whole
   volume opens them; set `BACKUPARR_SECRETS_KEY` to keep it apart.
 - **Watching the container's processes.** When a cloud destination is
-  connected or changed, its token is briefly in rclone's command line.
+  connected or changed, its token or access keys are briefly in rclone's
+  command line.
   *Left:* accepted; see SECURITY.md.
 - **`BACKUPARR_DISABLE_AUTH`** turns the login off for a reverse proxy that
   signs you in. *Left:* Backuparr then trusts anything that reaches it, so

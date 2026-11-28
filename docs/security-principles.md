@@ -42,15 +42,16 @@ attacker's side.
 
 ## Your credentials
 
-Backuparr needs each app's API key or login, and a token for each cloud
-destination. They're kept like this:
+Backuparr needs each app's API key or login, a token for each connected
+cloud account and, for Cloud Storage, an access key pair. They're kept like
+this:
 
 - **Encrypted in `config.json`** with your install's encryption key
   (`secrets.key`, made on first start). Set `BACKUPARR_SECRETS_KEY` to keep
   the key off the volume, so a copy of the volume alone can't read them. See
   [Encryption at rest](security.md#encryption-at-rest).
-- **rclone's settings** (`rclone.conf`, the cloud tokens) are encrypted with
-  rclone's own config encryption.
+- **rclone's settings** (`rclone.conf`, the cloud tokens and Cloud Storage's
+  keys) are encrypted with rclone's own config encryption.
 - **Files are private.** Backuparr drops from root to your `PUID` before it
   starts, and its files are readable by that user only.
 - **The key is shown once.** After setup Backuparr shows your encryption key

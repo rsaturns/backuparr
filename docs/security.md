@@ -104,6 +104,7 @@ These are encrypted in `config.json`:
 - service authentication header values
 - Google Drive's client secret, API key and refresh token, and OneDrive's and
   Dropbox's tokens
+- Cloud Storage's access key ID and secret access key
 - the Notify URL
 
 The key is `secrets.key`, generated on first run; set `BACKUPARR_SECRETS_KEY`
