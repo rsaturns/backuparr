@@ -5,7 +5,7 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [3.0.02] - 2026-11-28
+## [3.0.2] - 2026-11-28
 
 - New contributors: @avaldivieso-meraki made their first contribution in #273.
 
