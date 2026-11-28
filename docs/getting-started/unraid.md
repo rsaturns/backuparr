@@ -30,7 +30,7 @@ of Backuparr.
 | Field | Required | What it does |
 |---|---|---|
 | **Name** | Yes | The container's name.<br>**Default:** `backuparr` |
-| **Repository** | Yes | The image. `latest` follows full releases; a version tag such as `rsaturns/backuparr:3.0.2` stays put (see [Updating](updating.md)).<br>**Default:** `rsaturns/backuparr:latest` |
+| **Repository** | Yes | The image. `latest` follows full releases; a version tag such as `rsaturns/backuparr:3.5.0` stays put (see [Updating](updating.md)).<br>**Default:** `rsaturns/backuparr:latest` |
 | **Network Type** | Yes | With Bridge, the web UI is reached at your server's IP on the two ports below.<br>**Default:** Bridge |
 | **Use Tailscale** | No | Unraid's own option to put the container on your Tailscale network. Backuparr doesn't need it.<br>**Default:** Off |
 | **Console shell command** | No | The shell the container's **Console** opens.<br>**Default:** Bash |
