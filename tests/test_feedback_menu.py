@@ -18,7 +18,7 @@ def test_menu_offers_the_docs_then_the_websites_report_forms(index_html):
         ("https://docs.backuparr.com/", "Documentation"),  # #199
         ("https://backuparr.com/report/bug/", "Report a bug"),
         ("https://backuparr.com/report/feature/", "Request a feature"),
-        ("https://backuparr.com/report/security/", "Report a security problem"),
+        ("https://backuparr.com/report/security/", "Report security issue"),
     ]
 
 
