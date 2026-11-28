@@ -265,5 +265,5 @@ def check_bucket(root, fields):
     name = root.split(":", 1)[0].upper()
     env = {f"RCLONE_CONFIG_{name}_{key.upper()}": value
            for key, value in {"type": "s3", **fields}.items()}
-    _run(["lsf", "--max-depth", "1", *_TEST_FLAGS, root], timeout=TEST_TIMEOUT, env_overrides=env,
-         redact=[v for k, v in fields.items() if k in SENSITIVE_FIELDS])
+    _list_s3(["lsf", "--max-depth", "1", *_TEST_FLAGS, root], timeout=TEST_TIMEOUT, env_overrides=env,
+             redact=[v for k, v in fields.items() if k in SENSITIVE_FIELDS])

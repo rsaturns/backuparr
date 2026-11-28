@@ -320,6 +320,13 @@ def test_listings_make_no_request_per_backup(monkeypatch):
     assert run.call_args.args[0] == ["rclone", "lsjson", "--recursive", "gdrive:"]
 
 
+def test_test_says_the_bucket_was_not_found(monkeypatch):
+    monkeypatch.setattr(rclone_util.subprocess, "run", Mock(return_value=NOT_FOUND))
+    with pytest.raises(rclone_util.RcloneError) as error:
+        s3_storage.test_connection(CONFIG)
+    assert error.value.detail == "the bucket wasn't found - check its name, endpoint and region"
+
+
 def test_retention_keeps_the_records_when_the_bucket_is_missing(monkeypatch):
     monkeypatch.setattr(rclone_util.subprocess, "run", Mock(return_value=NOT_FOUND))
     reconcile, delete = Mock(), Mock()
