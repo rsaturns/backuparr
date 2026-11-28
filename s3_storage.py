@@ -185,7 +185,12 @@ def backup_target(cfg):
 
 
 def remote_root(cfg):
-    return f"{_remote_name(cfg, _options(cfg))}:{backup_target(cfg)}"
+    options = _options(cfg)
+    name = _remote_name(cfg, options)
+    # Every command on this destination gets its path here, so none can
+    # start before its errors leave these out.
+    rclone_util.hide_in_errors(name, (options["access_key_id"], options["secret_access_key"]))
+    return f"{name}:{backup_target(cfg)}"
 
 
 def sync_rclone_remote(cfg, remotes):

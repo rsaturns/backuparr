@@ -76,6 +76,17 @@ def _env(args):
     return None
 
 
+# Values to hide in the errors of any command on a remote, by its name.
+# Cloud Storage's keys: a server can name the key ID it refused (Garage does).
+_remote_secrets = {}
+
+
+def hide_in_errors(name, secrets):
+    """Adds to a remote's hidden values. Earlier ones stay: a command started
+    before a key changed can still fail with the old one."""
+    _remote_secrets.setdefault(name, set()).update(secrets)
+
+
 # How long a listing, a delete or a change to rclone.conf may take (#229).
 # rclone's own --contimeout and --timeout end most stalls, but with its
 # retries a listing can still take many minutes, and a web request (History,
@@ -85,10 +96,14 @@ TIMEOUT = 300
 
 
 def _run(args, redact=(), timeout=TIMEOUT, env_overrides=None):
+    hidden = {*redact}
+    for arg in args:
+        hidden |= _remote_secrets.get(arg.partition(":")[0], set())
+
     def redacted(text):
         # Longest first: one inside another (minio, minio123) would leave
         # the rest of the longer one showing.
-        for secret in sorted(filter(None, redact), key=len, reverse=True):
+        for secret in sorted(filter(None, hidden), key=len, reverse=True):
             text = text.replace(secret, "***")
         return text
 

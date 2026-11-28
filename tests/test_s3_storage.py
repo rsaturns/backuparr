@@ -229,6 +229,23 @@ def test_a_key_id_inside_the_secret_leaves_none_of_it_showing(monkeypatch):
     assert "123" not in str(error.value) and error.value.detail == "no: ***"
 
 
+@pytest.mark.parametrize("command", [
+    lambda root: rclone_util.lsjson(root, recursive=True),
+    lambda root: rclone_util.lsf(f"{root}/radarr"),
+    lambda root: rclone_util.copyto("/tmp/backup.zip", f"{root}/radarr/backup.zip"),
+    lambda root: rclone_util.copyto(f"{root}/radarr/backup.zip", "/tmp/backup.zip"),
+    lambda root: rclone_util.delete_file(f"{root}/radarr/backup.zip"),
+])
+def test_no_command_shows_a_key_the_server_names(monkeypatch, command):
+    root = s3_storage.remote_root({**CONFIG, "access_key_id": "GK31c2f218a2e44f485b94239e"})
+    stderr = "2026/11/28 23:00:00 ERROR : api error AccessDenied: Forbidden: No such key: GK31c2f218a2e44f485b94239e"
+    monkeypatch.setattr(rclone_util.subprocess, "run", Mock(return_value=CompletedProcess([], 1, "", stderr)))
+    with pytest.raises(rclone_util.RcloneError) as error:
+        command(root)
+    assert error.value.detail.endswith("No such key: ***")
+    assert "GK31c2" not in str(error.value)
+
+
 def test_listings_make_no_request_per_backup(monkeypatch):
     run = Mock(return_value=CompletedProcess([], 0, "[]", ""))
     monkeypatch.setattr(rclone_util.subprocess, "run", run)
