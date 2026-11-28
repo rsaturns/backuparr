@@ -1810,7 +1810,7 @@ function updateS3LocationPlaceholders(card, provider) {
     endpoint.placeholder = `https://s3.${signingRegion}.${provider.regional_host}`;
   }
   region.placeholder = provider?.region ? provider.default_region : "";
-  if (provider?.regional_host && endpoint.value.trim()) {
+  if ((provider?.regional_host || provider === S3_META.providers.aws) && endpoint.value.trim()) {
     region.placeholder = `From endpoint or ${provider.default_region}`;
   }
 }

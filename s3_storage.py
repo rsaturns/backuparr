@@ -33,6 +33,7 @@ _REGION = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 # its own, and the case counts (RegionOne, my_region).
 _SIGNING_REGION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
 _AWS_HOST_LABEL = re.compile(r"[a-z0-9-]+")
+_AWS_REGION = re.compile(r"[a-z]{2}(?:-[a-z]+)+-[0-9]+")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 # One part of a hostname. Docker names can have underscores.
 _HOST_LABEL = re.compile(r"[a-z0-9_-]{1,63}")
@@ -111,6 +112,10 @@ def _region(cfg, endpoint):
     provider = PROVIDERS[cfg["provider"]]
     if "region" in provider and cfg.get("region"):
         return cfg["region"]
+    if endpoint and cfg["provider"] == "aws":
+        region = _aws_region(urlsplit(endpoint).hostname)
+        if region:
+            return region
     if endpoint and "regional_host" in provider:
         host = urlsplit(endpoint).hostname
         match = re.fullmatch(rf"s3\.({_REGION.pattern})\.{re.escape(provider['regional_host'])}", host)
@@ -178,6 +183,21 @@ def _is_aws_s3_endpoint(host):
         if label == "s3" or (label.startswith("s3-") and len(label) > 3):
             return True
     return False
+
+
+def _aws_region(host):
+    """The region in an AWS S3 hostname (s3.<region>, s3.dualstack.<region>,
+    the older s3-<region>), or None. It's after the service's name or part of
+    it, so a bucket in front of that isn't taken for one."""
+    if not _is_aws_s3_endpoint(host):
+        return None
+    for label in reversed(host.removesuffix(".cn").removesuffix(".amazonaws.com").split(".")):
+        region = label.removeprefix("s3-")
+        if _AWS_REGION.fullmatch(region):
+            return region
+        if label == "s3" or label.startswith("s3-"):
+            return None
+    return None
 
 
 def _options(cfg):

@@ -172,6 +172,25 @@ def test_a_url_in_backticks_is_left_out_of_errors():
     assert cleaned == 'Failed to lsf: endpoint rule error, Custom endpoint "<url>" was not a valid URI'
 
 
+@pytest.mark.parametrize("endpoint, region, expected", [
+    ("https://s3.eu-west-1.amazonaws.com", "", "eu-west-1"),
+    ("https://s3.dualstack.ap-southeast-2.amazonaws.com", "", "ap-southeast-2"),
+    ("https://s3-us-west-2.amazonaws.com", "", "us-west-2"),
+    ("https://s3-fips.us-gov-west-1.amazonaws.com", "", "us-gov-west-1"),
+    ("https://s3.cn-north-1.amazonaws.com.cn", "", "cn-north-1"),
+    ("https://bucket.vpce-1a2b3c4d-5e6f.s3.us-east-2.vpce.amazonaws.com", "", "us-east-2"),
+    ("https://s3.eu-west-1.amazonaws.com", "eu-west-2", "eu-west-2"),  # what's entered counts
+    # None in these: the default, not a bucket that looks like a region.
+    ("https://s3.amazonaws.com", "", "us-east-1"),
+    ("https://s3-external-1.amazonaws.com", "", "us-east-1"),
+    ("https://my-bucket-1.s3.amazonaws.com", "", "us-east-1"),
+    ("https://my-bucket-1.s3-accelerate.dualstack.amazonaws.com", "", "us-east-1"),
+    ("https://s3.eu-west-1.amazonaws.com.example.test", "", "us-east-1"),
+])
+def test_an_aws_endpoints_region_is_used_unless_one_is_entered(endpoint, region, expected):
+    assert s3_storage._options({**CONFIG, "endpoint": endpoint, "region": region})["region"] == expected
+
+
 def test_old_config_loads_with_cloud_storage_disabled(authed_client):
     Path(config_store.CONFIG_PATH).write_text(json.dumps({"destinations": {"local": {"enabled": True}}}))
     cfg = authed_client.get("/api/config").get_json()["destinations"]

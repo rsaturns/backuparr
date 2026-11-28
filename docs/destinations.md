@@ -93,7 +93,7 @@ Backups go to a `Backuparr` folder.
 
 | Provider | Endpoint URL | Region |
 |---|---|---|
-| AWS S3 | Leave blank for the AWS regional endpoint, for example `https://s3.us-east-1.amazonaws.com` in `us-east-1`. | Bucket or signing region (defaults to `us-east-1`) |
+| AWS S3 | Leave blank for the AWS regional endpoint, for example `https://s3.us-east-1.amazonaws.com` in `us-east-1`. | Bucket or signing region. Left blank, uses the region in an AWS endpoint if there is one, otherwise `us-east-1` |
 | Backblaze B2 | Uses the regional endpoint, defaulting to `https://s3.us-west-004.backblazeb2.com` | Uses the region in the endpoint if available, otherwise `us-west-004` |
 | Cloudflare R2 | Copy the S3 API endpoint from the Cloudflare dashboard. Use the matching endpoint for a bucket with a jurisdiction, for example `https://account-id.eu.r2.cloudflarestorage.com`. | Automatically uses `auto`, including for jurisdiction-specific endpoints |
 | Wasabi | Uses the regional endpoint, defaulting to `https://s3.wasabisys.com` | Uses the region in the endpoint if available, otherwise `us-east-1` |
