@@ -2,6 +2,7 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+import re
 from subprocess import CompletedProcess
 from unittest.mock import Mock
 
@@ -189,6 +190,13 @@ def test_a_url_in_backticks_is_left_out_of_errors():
 ])
 def test_an_aws_endpoints_region_is_used_unless_one_is_entered(endpoint, region, expected):
     assert s3_storage._options({**CONFIG, "endpoint": endpoint, "region": region})["region"] == expected
+
+
+def test_phone_keyboards_leave_the_text_fields_as_typed(authed_client):
+    page = authed_client.get("/").get_data(as_text=True)
+    for field in ("endpoint", "region", "bucket", "prefix", "access_key_id"):
+        tag = re.search(rf'<input type="text" class="d-field" data-field="{field}"[^>]*>', page)[0]
+        assert 'autocapitalize="none"' in tag and 'spellcheck="false"' in tag, tag
 
 
 def test_old_config_loads_with_cloud_storage_disabled(authed_client):
