@@ -117,3 +117,11 @@ Retention removes current objects. Versioned buckets can keep and charge for
 older versions after those objects disappear from History. For Backblaze B2,
 review its [lifecycle rules](https://www.backblaze.com/docs/cloud-storage-lifecycle-rules).
 For example, **Keep only the last version of the file** expires hidden versions.
+
+Files over 16 MB upload in parts. If an upload is cut short, unfinished parts
+can stay in the bucket and take up space. To remove them, add a rule to the
+bucket on [AWS S3](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpu-abort-incomplete-mpu-lifecycle-config.html)
+or [Backblaze B2](https://www.backblaze.com/docs/cloud-storage-lifecycle-rules)
+(unfinished large files). Cloudflare R2
+[removes them after seven days](https://developers.cloudflare.com/r2/buckets/object-lifecycles/)
+by default. For other providers, check their documentation.

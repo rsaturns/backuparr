@@ -173,17 +173,24 @@ def connected_remote(name, connected, remotes=None):
 # request 20 times, waiting longer after each one, and up to a minute every
 # time when nothing answers. One upload then takes over 11 minutes to fail, or
 # far longer, and the run goes on to the next app's. With these it's 6 times,
-# and 15 seconds, as in Test. More retries did no better on a bad connection.
+# and 15 seconds, as in Test.
 _S3_FLAGS = ("--low-level-retries", "3", "--contimeout", "15s")
+# That alone is too few for a copy. Each time the connection drops, a file
+# sent in one request starts again, and a download uses up one of its
+# retries, so both go in small pieces with retries of their own. The wait
+# after each of rclone's 3 tries at the whole copy covers a server that's
+# restarting: with 20s, 6 of 20 copies failed when it was down for a minute.
+_S3_COPY_FLAGS = (*_S3_FLAGS, "--retries-sleep", "30s", "--s3-upload-cutoff", "16Mi",
+                  "--multi-thread-cutoff", "16Mi", "--multi-thread-chunk-size", "8Mi")
 
 
-def _s3_flags(*paths):
-    return _S3_FLAGS if any(path.startswith(S3_REMOTE_PREFIX) for path in paths) else ()
+def _s3_flags(*paths, flags=_S3_FLAGS):
+    return flags if any(path.startswith(S3_REMOTE_PREFIX) for path in paths) else ()
 
 
 def copyto(source, target):
     """Copies one file, to a destination or from it."""
-    _run(["copyto", *_s3_flags(source, target), source, target], timeout=None)
+    _run(["copyto", *_s3_flags(source, target, flags=_S3_COPY_FLAGS), source, target], timeout=None)
 
 
 def delete_file(remote_path):

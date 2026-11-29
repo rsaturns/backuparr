@@ -405,10 +405,15 @@ def test_a_server_that_is_down_does_not_hold_up_a_command_for_long(monkeypatch, 
     command(s3_storage.remote_root(CONFIG))
     args = run.call_args.args[0]
     assert args[2:6] == ["--low-level-retries", "3", "--contimeout", "15s"]
+    # A copy waits for a server that's restarting, and goes in pieces, so a
+    # connection that drops doesn't start it again. Nothing else waits: a web
+    # request does it.
+    assert args[6:14] == ["--retries-sleep", "30s", "--s3-upload-cutoff", "16Mi", "--multi-thread-cutoff", "16Mi",
+                          "--multi-thread-chunk-size", "8Mi"] if args[1] == "copyto" else "--retries-sleep" not in args
     # Every other destination keeps rclone's own.
     for root in ("gdrive:", "dropbox:Backuparr", "/config/backuparr/backups"):
         command(root)
-        assert "--low-level-retries" not in run.call_args.args[0] and "--contimeout" not in run.call_args.args[0]
+        assert not {"--low-level-retries", "--contimeout", "--retries-sleep", "--multi-thread-cutoff"} & {*run.call_args.args[0]}
 
 
 def test_listings_make_no_request_per_backup(monkeypatch):
