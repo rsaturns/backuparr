@@ -311,7 +311,7 @@ def test_bucket_test_does_not_put_secrets_in_argv_or_errors(monkeypatch):
     args = run.call_args.args[0]
     env = run.call_args.kwargs["env"]
     assert args == ["rclone", "lsf", "--max-depth", "1", "--retries", "1", "--low-level-retries", "1",
-                    "--contimeout", "15s", "backuparr_s3_test:backups-test/Backuparr"]
+                    "--contimeout", "15s", "backuparr_s3_test:backups-test/Backuparr/"]
     assert run.call_args.kwargs["timeout"] == 120
     assert env["RCLONE_CONFIG_BACKUPARR_S3_TEST_TYPE"] == "s3"
     assert env["RCLONE_CONFIG_BACKUPARR_S3_TEST_SECRET_ACCESS_KEY"] == secret
@@ -417,9 +417,20 @@ def test_listings_make_no_request_per_backup(monkeypatch):
     root = s3_storage.remote_root(CONFIG)
     rclone_util.lsjson(root, recursive=True, include=["/radarr/*"])
     assert run.call_args.args[0] == ["rclone", "lsjson", "--low-level-retries", "3", "--contimeout", "15s", "--recursive",
-                                     "--use-server-modtime", "--no-mimetype", "--include", "/radarr/*", root]
+                                     "--use-server-modtime", "--no-mimetype", "--include", "/radarr/*", f"{root}/"]
     rclone_util.lsjson("gdrive:", recursive=True)
     assert run.call_args.args[0] == ["rclone", "lsjson", "--recursive", "gdrive:"]
+
+
+def test_a_listing_says_its_path_is_a_folder(monkeypatch):
+    run = Mock(return_value=CompletedProcess([], 0, "", ""))
+    monkeypatch.setattr(rclone_util.subprocess, "run", run)
+    root = s3_storage.remote_root(CONFIG)
+    for folder in (f"{root}/radarr", f"{root}/radarr/"):
+        rclone_util.lsf(folder)
+        assert run.call_args.args[0][-1] == f"{root}/radarr/"
+    rclone_util.lsf("dropbox:Backuparr/radarr")
+    assert run.call_args.args[0][-1] == "dropbox:Backuparr/radarr"
 
 
 def test_test_says_the_bucket_was_not_found(monkeypatch):
@@ -466,7 +477,7 @@ def test_bulk_delete_keeps_the_record_unless_the_backup_is_really_gone(authed_cl
 
     body = authed_client.post("/api/history/s3/delete", json={"backups": [{"app": "radarr", "file": BACKUP}]}).get_json()
 
-    assert calls == [("deletefile", f"{root}/radarr/{BACKUP}"), ("lsf", f"{root}/radarr")]
+    assert calls == [("deletefile", f"{root}/radarr/{BACKUP}"), ("lsf", f"{root}/radarr/")]
     if error is None:
         assert body == {"deleted": [{"app": "radarr", "file": BACKUP}], "failed": []}
         assert backup.manifest.get("radarr", BACKUP) is None

@@ -226,6 +226,10 @@ def _list_s3(args, **kwargs):
     empty. There "directory not found" is a 404 for the bucket itself, or
     from a proxy in front of a server that's down, so it raises too: taken
     for an empty destination, retention would drop its backups' records."""
+    # The / says it's a folder. Without it rclone first asks whether it's a
+    # file, and when that fails (the server is down, or refused the key) takes
+    # it for one: History's error was then "can't limit to single files".
+    args = [*args[:-1], args[-1].rstrip("/") + "/"]
     try:
         return _run(args, **kwargs)
     except RcloneError as exc:
