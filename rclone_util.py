@@ -191,6 +191,11 @@ def _s3_flags(*paths, flags=_S3_FLAGS):
 def copyto(source, target):
     """Copies one file, to a destination or from it."""
     _run(["copyto", *_s3_flags(source, target, flags=_S3_COPY_FLAGS), source, target], timeout=None)
+    # S3 has no real folders, so rclone takes a file that's gone for an empty
+    # one, copies nothing and doesn't fail.
+    if source.startswith(S3_REMOTE_PREFIX) and not os.path.isfile(target):
+        detail = f"{source.rpartition('/')[2]} isn't in Cloud Storage any more"
+        raise RcloneError(f"rclone copyto failed: {detail}", detail)
 
 
 def delete_file(remote_path):

@@ -12,11 +12,13 @@ import backup
 import config_store
 import destination_util
 import rclone_util
+import restore_actions
 import s3_storage
 
 
 CONFIG = {"enabled": True, "provider": "aws", "bucket": "backups-test",
           "access_key_id": "example-key-id", "secret_access_key": "example-secret-value"}
+BACKUP = "radarr_20260101_030000.zip"
 
 
 @pytest.mark.parametrize("provider, endpoint, region, backend, expected_region, expected_endpoint", [
@@ -396,7 +398,7 @@ def test_keys_saved_during_a_run_are_hidden_in_its_errors(monkeypatch):
     lambda root: rclone_util.lsjson(root, recursive=True),
     lambda root: rclone_util.lsf(f"{root}/radarr"),
     lambda root: rclone_util.copyto("/tmp/backup.zip", f"{root}/radarr/backup.zip"),
-    lambda root: rclone_util.copyto(f"{root}/radarr/backup.zip", "/tmp/backup.zip"),
+    lambda root: rclone_util.copyto(f"{root}/radarr/backup.zip", __file__),  # a file that's there
     lambda root: rclone_util.delete_file(f"{root}/radarr/backup.zip"),
 ])
 def test_a_server_that_is_down_does_not_hold_up_a_command_for_long(monkeypatch, command):
@@ -414,6 +416,29 @@ def test_a_server_that_is_down_does_not_hold_up_a_command_for_long(monkeypatch, 
     for root in ("gdrive:", "dropbox:Backuparr", "/config/backuparr/backups"):
         command(root)
         assert not {"--low-level-retries", "--contimeout", "--retries-sleep", "--multi-thread-cutoff"} & {*run.call_args.args[0]}
+
+
+def test_a_download_of_a_backup_that_is_gone_fails(tmp_path, monkeypatch):
+    # rclone 1.76.0 exits 0 and makes no file.
+    monkeypatch.setattr(rclone_util.subprocess, "run", Mock(return_value=CompletedProcess([], 0, "", "")))
+    source, target = f"{s3_storage.remote_root(CONFIG)}/radarr/{BACKUP}", tmp_path / BACKUP
+    with pytest.raises(rclone_util.RcloneError) as error:
+        rclone_util.copyto(source, str(target))
+    assert error.value.detail == f"{BACKUP} isn't in Cloud Storage any more"
+    target.write_bytes(b"backup")
+    rclone_util.copyto(source, str(target))
+    rclone_util.copyto(str(tmp_path / "upload.zip"), source)  # only a download is checked
+
+
+def test_download_and_restore_say_the_backup_is_gone(authed_client, monkeypatch):
+    assert authed_client.post("/api/config", json={"destinations": {"s3": CONFIG}}).status_code == 200
+    monkeypatch.setattr(rclone_util, "_run", Mock(return_value=""))
+    download = authed_client.get(f"/api/history/s3/radarr/{BACKUP}/download")
+    assert download.status_code == 500
+    assert download.get_json()["error"] == f"{BACKUP} isn't in Cloud Storage any more"
+    with pytest.raises(rclone_util.RcloneError) as error:
+        restore_actions.fetch_backup(s3_storage.remote_root(CONFIG), "radarr", BACKUP)
+    assert error.value.detail == f"{BACKUP} isn't in Cloud Storage any more"
 
 
 def test_listings_make_no_request_per_backup(monkeypatch):
@@ -453,9 +478,6 @@ def test_retention_keeps_the_records_when_the_bucket_is_missing(monkeypatch):
     backup.apply_retention(s3_storage.remote_root(CONFIG), 7, dest_id="s3")
     reconcile.assert_not_called()
     delete.assert_not_called()
-
-
-BACKUP = "radarr_20260101_030000.zip"
 
 
 @pytest.mark.parametrize("listing, error", [
