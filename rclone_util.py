@@ -169,13 +169,26 @@ def connected_remote(name, connected, remotes=None):
     return remote
 
 
-def copyto(local_path, remote_path):
-    _run(["copyto", local_path, remote_path], timeout=None)
+# How hard rclone tries when an S3 server is down. By default it makes each
+# request 20 times, waiting longer after each one, and up to a minute every
+# time when nothing answers. One upload then takes over 11 minutes to fail, or
+# far longer, and the run goes on to the next app's. With these it's 6 times,
+# and 15 seconds, as in Test. More retries did no better on a bad connection.
+_S3_FLAGS = ("--low-level-retries", "3", "--contimeout", "15s")
+
+
+def _s3_flags(*paths):
+    return _S3_FLAGS if any(path.startswith(S3_REMOTE_PREFIX) for path in paths) else ()
+
+
+def copyto(source, target):
+    """Copies one file, to a destination or from it."""
+    _run(["copyto", *_s3_flags(source, target), source, target], timeout=None)
 
 
 def delete_file(remote_path):
     """Deletes a single remote file, unlike `delete` which targets a dir."""
-    _run(["deletefile", remote_path])
+    _run(["deletefile", *_s3_flags(remote_path), remote_path])
 
 
 def delete_if_there(remote_path):
@@ -222,7 +235,7 @@ def _list_s3(args, **kwargs):
 
 
 def lsf(remote_dir):
-    out = _list(["lsf", remote_dir])
+    out = _list(["lsf", *_s3_flags(remote_dir), remote_dir])
     return [line.strip() for line in out.splitlines() if line.strip()]
 
 
@@ -236,7 +249,7 @@ _S3_LIST_FLAGS = ("--use-server-modtime", "--no-mimetype")
 def lsjson(remote_dir, recursive=False, include=()):
     """include: rclone --include patterns; a recursive listing with them
     never opens a folder they can't match."""
-    args = ["lsjson", *(["--recursive"] if recursive else [])]
+    args = ["lsjson", *_s3_flags(remote_dir), *(["--recursive"] if recursive else [])]
     if remote_dir.startswith(S3_REMOTE_PREFIX):
         args += _S3_LIST_FLAGS
     for pattern in include:

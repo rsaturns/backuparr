@@ -392,13 +392,32 @@ def test_keys_saved_during_a_run_are_hidden_in_its_errors(monkeypatch):
     assert error.detail == "No such key: ***/***" and "GKnew" not in str(error)
 
 
+@pytest.mark.parametrize("command", [
+    lambda root: rclone_util.lsjson(root, recursive=True),
+    lambda root: rclone_util.lsf(f"{root}/radarr"),
+    lambda root: rclone_util.copyto("/tmp/backup.zip", f"{root}/radarr/backup.zip"),
+    lambda root: rclone_util.copyto(f"{root}/radarr/backup.zip", "/tmp/backup.zip"),
+    lambda root: rclone_util.delete_file(f"{root}/radarr/backup.zip"),
+])
+def test_a_server_that_is_down_does_not_hold_up_a_command_for_long(monkeypatch, command):
+    run = Mock(return_value=CompletedProcess([], 0, "", ""))
+    monkeypatch.setattr(rclone_util.subprocess, "run", run)
+    command(s3_storage.remote_root(CONFIG))
+    args = run.call_args.args[0]
+    assert args[2:6] == ["--low-level-retries", "3", "--contimeout", "15s"]
+    # Every other destination keeps rclone's own.
+    for root in ("gdrive:", "dropbox:Backuparr", "/config/backuparr/backups"):
+        command(root)
+        assert "--low-level-retries" not in run.call_args.args[0] and "--contimeout" not in run.call_args.args[0]
+
+
 def test_listings_make_no_request_per_backup(monkeypatch):
     run = Mock(return_value=CompletedProcess([], 0, "[]", ""))
     monkeypatch.setattr(rclone_util.subprocess, "run", run)
     root = s3_storage.remote_root(CONFIG)
     rclone_util.lsjson(root, recursive=True, include=["/radarr/*"])
-    assert run.call_args.args[0] == ["rclone", "lsjson", "--recursive", "--use-server-modtime", "--no-mimetype",
-                                     "--include", "/radarr/*", root]
+    assert run.call_args.args[0] == ["rclone", "lsjson", "--low-level-retries", "3", "--contimeout", "15s", "--recursive",
+                                     "--use-server-modtime", "--no-mimetype", "--include", "/radarr/*", root]
     rclone_util.lsjson("gdrive:", recursive=True)
     assert run.call_args.args[0] == ["rclone", "lsjson", "--recursive", "gdrive:"]
 
