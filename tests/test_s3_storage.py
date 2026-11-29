@@ -383,6 +383,42 @@ def test_retention_keeps_the_records_when_the_bucket_is_missing(monkeypatch):
     delete.assert_not_called()
 
 
+BACKUP = "radarr_20260101_030000.zip"
+
+
+@pytest.mark.parametrize("listing, error", [
+    ("radarr_20260102_030000.zip\n", None),  # really gone
+    ("", None),  # it was its folder's last backup
+    (rclone_util.RcloneError("lsf failed", "directory not found", 3), "the bucket wasn't found"),  # or a proxy's 404
+    (rclone_util.RcloneError("lsf failed", "connection refused", 1), "connection refused"),
+    (f"{BACKUP}\n", "object not found"),  # still there
+])
+def test_bulk_delete_keeps_the_record_unless_the_backup_is_really_gone(authed_client, monkeypatch, listing, error):
+    assert authed_client.post("/api/config", json={"destinations": {"s3": CONFIG}}).status_code == 200
+    root = s3_storage.remote_root(CONFIG)
+    backup.manifest.record("radarr", BACKUP, ["s3"], app_version="5.1", sha256="0" * 64, size=1, backuparr_version="3.5.0")
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append((args[0], args[-1]))
+        if args[0] == "deletefile":
+            raise rclone_util.RcloneError("deletefile failed", "Failed to deletefile: object not found", 4)
+        if isinstance(listing, Exception):
+            raise listing
+        return listing
+    monkeypatch.setattr(rclone_util, "_run", run)
+
+    body = authed_client.post("/api/history/s3/delete", json={"backups": [{"app": "radarr", "file": BACKUP}]}).get_json()
+
+    assert calls == [("deletefile", f"{root}/radarr/{BACKUP}"), ("lsf", f"{root}/radarr")]
+    if error is None:
+        assert body == {"deleted": [{"app": "radarr", "file": BACKUP}], "failed": []}
+        assert backup.manifest.get("radarr", BACKUP) is None
+    else:
+        assert body["deleted"] == [] and error in body["failed"][0]["error"]
+        assert backup.manifest.get("radarr", BACKUP) is not None
+
+
 def test_cloud_storage_space_is_unknown_without_calling_about(authed_client, monkeypatch):
     assert authed_client.post("/api/config", json={"destinations": {"s3": CONFIG}}).status_code == 200
     about = Mock()

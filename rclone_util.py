@@ -178,6 +178,22 @@ def delete_file(remote_path):
     _run(["deletefile", remote_path])
 
 
+def delete_if_there(remote_path):
+    """delete_file, where a file that's already gone is fine. On S3 "object
+    not found" can also be a 404 for the bucket itself, or from a proxy in
+    front of a server that's down, so there it's only gone when its folder
+    can be listed and it isn't in it."""
+    try:
+        delete_file(remote_path)
+    except RcloneError as exc:
+        if "object not found" not in exc.detail:
+            raise
+        if remote_path.startswith(S3_REMOTE_PREFIX):
+            folder, _, name = remote_path.rpartition("/")
+            if name in lsf(folder):
+                raise
+
+
 def _list(args):
     """A listing's output, or "" when the directory (args' last) doesn't
     exist yet. Any other failure - an expired token, say - raises, so it
