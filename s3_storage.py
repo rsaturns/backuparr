@@ -243,12 +243,16 @@ def backup_target(cfg):
     return f"{_bucket_name(cfg)}/{prefix}"
 
 
+def _hide_keys(name, options):
+    rclone_util.hide_in_errors(name, (options["access_key_id"], options["secret_access_key"]))
+
+
 def remote_root(cfg):
     options = _options(cfg)
     name = _remote_name(cfg, options)
     # Every command on this destination gets its path here, so none can
     # start before its errors leave these out.
-    rclone_util.hide_in_errors(name, (options["access_key_id"], options["secret_access_key"]))
+    _hide_keys(name, options)
     return f"{name}:{backup_target(cfg)}"
 
 
@@ -258,6 +262,9 @@ def sync_rclone_remote(cfg, remotes):
     if cfg.get("enabled") and not validation_error(cfg):
         fields = _options(cfg)
         name = _remote_name(cfg, fields)
+        # A run that already has its path uses new keys as soon as they're
+        # saved here, without asking for the path again.
+        _hide_keys(name, fields)
         remote = remotes.get(name, {})
         if remote.get("type") != RCLONE_TYPE or any(str(remote.get(k, "")) != v for k, v in fields.items()):
             rclone_util.config_set(name, RCLONE_TYPE, fields, force=True)

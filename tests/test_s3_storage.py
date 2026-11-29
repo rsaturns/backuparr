@@ -355,6 +355,27 @@ def test_no_command_shows_a_key_the_server_names(monkeypatch, command):
     assert "GK31c2" not in str(error.value)
 
 
+def test_keys_saved_during_a_run_are_hidden_in_its_errors(monkeypatch):
+    root = s3_storage.remote_root(CONFIG)  # the run's, from before the new keys
+    new = {**CONFIG, "access_key_id": "GKnew31c2f218a2e44f48", "secret_access_key": "new-secret-value"}
+    stderr = "2026/11/28 23:00:00 ERROR : No such key: GKnew31c2f218a2e44f48/new-secret-value"
+    failed = []
+
+    def set_remote(name, *args, **kwargs):
+        # From here the run's next command uses them.
+        monkeypatch.setattr(rclone_util.subprocess, "run", Mock(return_value=CompletedProcess([], 1, "", stderr)))
+        with pytest.raises(rclone_util.RcloneError) as error:
+            rclone_util.copyto("/tmp/backup.zip", f"{root}/radarr/backup.zip")
+        failed.append((name, error.value))
+    monkeypatch.setattr(rclone_util, "config_set", set_remote)
+
+    s3_storage.sync_rclone_remote(new, remotes={})
+
+    [(name, error)] = failed
+    assert root.startswith(f"{name}:")  # the same remote
+    assert error.detail == "No such key: ***/***" and "GKnew" not in str(error)
+
+
 def test_listings_make_no_request_per_backup(monkeypatch):
     run = Mock(return_value=CompletedProcess([], 0, "[]", ""))
     monkeypatch.setattr(rclone_util.subprocess, "run", run)
