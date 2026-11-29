@@ -474,6 +474,37 @@ def test_an_upload_works_once_the_server_is_back(monkeypatch):
     sleep.assert_called_once_with(30)
 
 
+CHECK_FAILED = 'Failed to copyto: corrupted on transfer: md5 hashes differ src({}) "63a69839f0c5b753349e8970c591aefc" vs dst({}) "b058492e119807bb1b3d9d12ef9214f3"'
+LOCAL, BUCKET = "Local file system at /tmp", "S3 bucket backups path Backuparr/radarr"
+
+
+def test_an_upload_that_fails_its_check_is_not_tried_again(monkeypatch):
+    # When the key can't delete, rclone leaves the file there. Its next try
+    # skips it, as it has the same size and date, and exits 0.
+    failed = CompletedProcess([], 1, "", CHECK_FAILED.format(LOCAL, BUCKET))
+    run, sleep = Mock(side_effect=[failed, CompletedProcess([], 0, "", "")]), Mock()
+    monkeypatch.setattr(rclone_util.subprocess, "run", run)
+    monkeypatch.setattr("time.sleep", sleep)
+    with pytest.raises(rclone_util.RcloneError, match="hashes differ"):
+        rclone_util.copyto("/tmp/backup.zip", f"{s3_storage.remote_root(CONFIG)}/radarr/{BACKUP}")
+    assert run.call_count == 1
+    sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("source, target, hinted", [
+    (LOCAL, BUCKET, True),
+    (BUCKET, LOCAL, True),
+    (LOCAL, "Google drive root 'radarr'", False),
+])
+def test_a_failed_check_says_what_to_do_about_kms_only_on_s3(monkeypatch, source, target, hinted):
+    failed = CompletedProcess([], 1, "", CHECK_FAILED.format(source, target))
+    monkeypatch.setattr(rclone_util.subprocess, "run", Mock(return_value=failed))
+    with pytest.raises(rclone_util.RcloneError) as error:
+        rclone_util.copyto("a.zip", "b.zip")
+    hint = " (if the bucket uses KMS encryption, change its default encryption to SSE-S3)"
+    assert error.value.detail == failed.stderr + (hint if hinted else "")
+
+
 def test_a_download_of_a_backup_that_is_gone_fails(tmp_path, monkeypatch):
     # rclone 1.76.0 exits 0 and makes no file.
     monkeypatch.setattr(rclone_util.subprocess, "run", Mock(return_value=CompletedProcess([], 0, "", "")))

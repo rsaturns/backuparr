@@ -108,6 +108,10 @@ changes. For Backblaze B2 or Wasabi buckets outside the default region, enter
 the bucket's region or regional S3 endpoint. Check the region and endpoint when
 using a custom or alias URL.
 
+AWS buckets that use KMS encryption aren't supported: backups under 16 MB fail.
+Change the bucket's [default encryption](https://docs.aws.amazon.com/AmazonS3/latest/userguide/default-bucket-encryption.html)
+to SSE-S3, which AWS uses unless you choose another type.
+
 Backups appear in **History** and **Restore**. The Overview shows the space
 Backuparr's backups use. Free space is unknown for S3-compatible destinations.
 After a bucket or prefix change, select the old settings again to see its

@@ -58,6 +58,8 @@ _HINTS = (
     (re.compile(r"permission denied", re.I), "the folder isn't writable by Backuparr's user (PUID:PGID)"),
     (re.compile(r"no space left|disk quota|insufficient storage|insufficient[ _]space|quota ?limit ?reached|storagequotaexceeded|out of space|quota.*exceeded", re.I), "the destination is out of space"),
     (re.compile(r"invalid_grant|expired or revoked|couldn't fetch token|unauthorized_client|401 unauthorized", re.I), "the connection to this destination has expired or been revoked - reconnect it in Settings"),
+    # With KMS, AWS's ETag isn't the file's MD5, but rclone compares the two.
+    (re.compile(r"hashes differ.*S3 bucket", re.I), "if the bucket uses KMS encryption, change its default encryption to SSE-S3"),
     (re.compile(r"no such host|lookup .* on .*:", re.I), "the destination's hostname couldn't be resolved - check this container's network and DNS"),
 )
 
@@ -216,7 +218,9 @@ def _upload_s3(source, target):
         try:
             return _run(["copyto", *_S3_COPY_FLAGS, "--retries", "1", source, target], timeout=None)
         except RcloneError as exc:
-            if not tries_left:
+            # A file that failed rclone's check stays if the key can't delete
+            # it. Another try would skip it as already there, and succeed.
+            if not tries_left or "hashes differ" in exc.detail:
                 raise
             if _S3_DOWN.search(exc.detail):
                 time.sleep(_S3_WAIT)
