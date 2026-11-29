@@ -2,6 +2,7 @@ import json
 import os
 import re
 import subprocess
+import time
 
 
 class RcloneError(RuntimeError):
@@ -177,11 +178,19 @@ def connected_remote(name, connected, remotes=None):
 _S3_FLAGS = ("--low-level-retries", "3", "--contimeout", "15s")
 # That alone is too few for a copy. Each time the connection drops, a file
 # sent in one request starts again, and a download uses up one of its
-# retries, so both go in small pieces with retries of their own. The wait
-# after each of rclone's 3 tries at the whole copy covers a server that's
-# restarting: with 20s, 6 of 20 copies failed when it was down for a minute.
-_S3_COPY_FLAGS = (*_S3_FLAGS, "--retries-sleep", "30s", "--s3-upload-cutoff", "16Mi",
+# retries, so both go in small pieces with retries of their own.
+_S3_COPY_FLAGS = (*_S3_FLAGS, "--s3-upload-cutoff", "16Mi",
                   "--multi-thread-cutoff", "16Mi", "--multi-thread-chunk-size", "8Mi")
+# An upload also waits between its tries when the server is down, in case it's
+# restarting: with 20s, 6 of 20 failed when it was down for a minute. rclone's
+# own --retries-sleep also waits after the last try, and whatever the error,
+# so each upload and download with a key that's refused took 90 seconds.
+_S3_WAIT = 30
+# The errors to wait for: no answer (0), busy, or one from a proxy in front of
+# a server that's down, which can be a 404. A certificate that isn't trusted
+# is a 0 too, and a missing bucket a 404. Anything else can't be put right by
+# waiting: a key that's refused, a full disk, a remote removed during the run.
+_S3_DOWN = re.compile(r"StatusCode: (?:0|404|408|429|50[0234]|52\d|530)\b(?!.*(?:NoSuchBucket|x509:))")
 
 
 def _s3_flags(*paths, flags=_S3_FLAGS):
@@ -190,12 +199,27 @@ def _s3_flags(*paths, flags=_S3_FLAGS):
 
 def copyto(source, target):
     """Copies one file, to a destination or from it."""
-    _run(["copyto", *_s3_flags(source, target, flags=_S3_COPY_FLAGS), source, target], timeout=None)
+    if target.startswith(S3_REMOTE_PREFIX):
+        return _upload_s3(source, target)
+    _run(["copyto", *_s3_flags(source, flags=_S3_COPY_FLAGS), source, target], timeout=None)
     # S3 has no real folders, so rclone takes a file that's gone for an empty
     # one, copies nothing and doesn't fail.
     if source.startswith(S3_REMOTE_PREFIX) and not os.path.isfile(target):
         detail = f"{source.rpartition('/')[2]} isn't in Cloud Storage any more"
         raise RcloneError(f"rclone copyto failed: {detail}", detail)
+
+
+def _upload_s3(source, target):
+    """3 tries, as rclone makes itself, with a wait when the server is down.
+    A download doesn't wait: someone is usually there to try it again."""
+    for tries_left in (2, 1, 0):
+        try:
+            return _run(["copyto", *_S3_COPY_FLAGS, "--retries", "1", source, target], timeout=None)
+        except RcloneError as exc:
+            if not tries_left:
+                raise
+            if _S3_DOWN.search(exc.detail):
+                time.sleep(_S3_WAIT)
 
 
 def delete_file(remote_path):

@@ -407,15 +407,71 @@ def test_a_server_that_is_down_does_not_hold_up_a_command_for_long(monkeypatch, 
     command(s3_storage.remote_root(CONFIG))
     args = run.call_args.args[0]
     assert args[2:6] == ["--low-level-retries", "3", "--contimeout", "15s"]
-    # A copy waits for a server that's restarting, and goes in pieces, so a
-    # connection that drops doesn't start it again. Nothing else waits: a web
-    # request does it.
-    assert args[6:14] == ["--retries-sleep", "30s", "--s3-upload-cutoff", "16Mi", "--multi-thread-cutoff", "16Mi",
-                          "--multi-thread-chunk-size", "8Mi"] if args[1] == "copyto" else "--retries-sleep" not in args
+    # A copy goes in pieces, so a connection that drops doesn't start it
+    # again. An upload's retries are Backuparr's own (below).
+    if args[1] == "copyto":
+        retries = ["--retries", "1"] if args[-1].startswith(rclone_util.S3_REMOTE_PREFIX) else []
+        assert args[6:-2] == ["--s3-upload-cutoff", "16Mi", "--multi-thread-cutoff", "16Mi",
+                              "--multi-thread-chunk-size", "8Mi", *retries]
+    # rclone's wait also comes after the last try, and when the key is refused.
+    assert "--retries-sleep" not in args
     # Every other destination keeps rclone's own.
     for root in ("gdrive:", "dropbox:Backuparr", "/config/backuparr/backups"):
         command(root)
-        assert not {"--low-level-retries", "--contimeout", "--retries-sleep", "--multi-thread-cutoff"} & {*run.call_args.args[0]}
+        assert not {"--low-level-retries", "--contimeout", "--retries", "--multi-thread-cutoff"} & {*run.call_args.args[0]}
+
+
+# rclone 1.76.0's own errors.
+NO_ANSWER = 'operation error S3: HeadObject, exceeded maximum number of attempts, 3, https response error StatusCode: 0, RequestID: , HostID: , request send failed, Head "http://s3.example.test/x": '
+ANSWER = "operation error S3: PutObject, https response error StatusCode: {}, RequestID: , HostID: , api error {}: test"
+
+
+@pytest.mark.parametrize("error, waits", [
+    (NO_ANSWER + "dial tcp 192.0.2.1:9000: connect: connection refused", [30, 30]),
+    (NO_ANSWER + "dial tcp: lookup s3.example.test on 127.0.0.11:53: no such host", [30, 30]),
+    (NO_ANSWER + "EOF", [30, 30]),
+    (ANSWER.format(503, "SlowDown"), [30, 30]),
+    ("multi-thread copy: failed to open chunk writer: create multipart upload failed: "
+     + ANSWER.format(500, "InternalError"), [30, 30]),
+    *[(ANSWER.format(code, "Error"), [30, 30]) for code in (408, 429, 502, 504, 521, 530)],
+    (ANSWER.format(404, "NotFound"), [30, 30]),  # from a proxy
+    (ANSWER.format(404, "NoSuchBucket"), []),
+    (NO_ANSWER + "tls: failed to verify certificate: x509: certificate signed by unknown authority", []),
+    (ANSWER.format(401, "Unauthorized"), []),
+    (ANSWER.format(403, "AccessDenied"), []),
+    (ANSWER.format(400, "InvalidRequest"), []),
+    (ANSWER.format(507, "XMinioStorageFull"), []),
+    ("didn't find section in config file", []),  # S3's target was changed during the run
+    ("directory not found", []),
+])
+def test_an_upload_waits_only_for_a_server_that_is_down(monkeypatch, error, waits):
+    failed = CompletedProcess([], 1, "", f"2026/01/01 03:00:00 NOTICE: Failed to copyto: {error}\n")
+    run, sleep = Mock(return_value=failed), Mock()
+    monkeypatch.setattr(rclone_util.subprocess, "run", run)
+    monkeypatch.setattr("time.sleep", sleep)
+
+    def copy(source, target):
+        run.reset_mock(), sleep.reset_mock()
+        with pytest.raises(rclone_util.RcloneError):
+            rclone_util.copyto(source, target)
+        return run.call_count, [call.args[0] for call in sleep.call_args_list]
+
+    remote = f"{s3_storage.remote_root(CONFIG)}/radarr/{BACKUP}"
+    assert copy("/tmp/backup.zip", remote) == (3, waits)
+    # rclone makes every other copy's retries, with no wait. A web request
+    # makes most downloads.
+    assert copy(remote, "/tmp/backup.zip") == (1, [])
+    assert copy("/tmp/backup.zip", f"gdrive:radarr/{BACKUP}") == (1, [])
+
+
+def test_an_upload_works_once_the_server_is_back(monkeypatch):
+    down = CompletedProcess([], 1, "", f"Failed to copyto: {NO_ANSWER}EOF")
+    run, sleep = Mock(side_effect=[down, CompletedProcess([], 0, "", "")]), Mock()
+    monkeypatch.setattr(rclone_util.subprocess, "run", run)
+    monkeypatch.setattr("time.sleep", sleep)
+    rclone_util.copyto("/tmp/backup.zip", f"{s3_storage.remote_root(CONFIG)}/radarr/{BACKUP}")
+    assert run.call_count == 2
+    sleep.assert_called_once_with(30)
 
 
 def test_a_download_of_a_backup_that_is_gone_fails(tmp_path, monkeypatch):
