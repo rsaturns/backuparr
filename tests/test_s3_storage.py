@@ -175,6 +175,22 @@ def test_an_endpoints_scheme_is_used_in_lowercase(authed_client):
     assert config_store.load_config()["destinations"]["s3"] == saved
 
 
+@pytest.mark.parametrize("provider, endpoint, valid", [
+    ("aws", "http://s3.us-east-1.amazonaws.com", False),
+    ("aws", "HTTP://s3.amazonaws.com:80/", False),
+    ("aws", "http://s3.amazonaws.com.", False),
+    ("aws", "http://s3.cn-north-1.amazonaws.com.cn", False),
+    ("other", "http://s3.us-east-1.amazonaws.com", False),
+    ("aws", "https://s3.us-east-1.amazonaws.com", True),
+    ("aws", "http://garage.example.test:3900", True),
+    ("aws", "http://s3.amazonaws.com.example.test", True),
+    ("minio", "http://minio:9000", True),
+])
+def test_amazons_own_endpoints_need_https(provider, endpoint, valid):
+    error = s3_storage.validation_error({**CONFIG, "provider": provider, "endpoint": endpoint})
+    assert error == (None if valid else "Cloud Storage: use https:// for an Amazon endpoint")
+
+
 @pytest.mark.parametrize("endpoint, valid", [
     ("http://minio:9000", True), ("http://my_minio:9000", True), ("http://192.0.2.10:9000", True),
     ("http://[2001:db8::10]:9000", True), ("https://s3.example.test.", True), ("https://s3.example.test/", True),

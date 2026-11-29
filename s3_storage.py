@@ -154,6 +154,11 @@ def validation_error(cfg, required=True):
             return "Cloud Storage: enter the S3 API endpoint URL without credentials, a path, or a query"
         if not endpoint and not provider.get("endpoint_optional"):
             return "Cloud Storage: the endpoint URL is required for this provider"
+        if endpoint:
+            # http:// is for a server of your own.
+            url = urlsplit(endpoint)
+            if url.scheme == "http" and _is_aws_s3_endpoint(url.hostname.removesuffix(".")):
+                return "Cloud Storage: use https:// for an Amazon endpoint"
     region = cfg.get("region")
     if "region" in provider:
         # AWS's, Backblaze's and Wasabi's regions make the hostname when

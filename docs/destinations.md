@@ -102,10 +102,11 @@ Backups go to a `Backuparr` folder.
 
 **AWS S3** uses AWS settings for its own endpoints and rclone's generic S3
 mode for custom endpoints on other hosts. Enter the S3 API address, including
-`https://` (or `http://` for a local service that uses plain HTTP). Enter the
-access keys for the endpoint whenever it changes. For Backblaze B2 or Wasabi
-buckets outside the default region, enter the bucket's region or regional S3
-endpoint. Check the region and endpoint when using a custom or alias URL.
+`https://` (or `http://` for a local service that uses plain HTTP, but not for
+Amazon's own endpoints). Enter the access keys for the endpoint whenever it
+changes. For Backblaze B2 or Wasabi buckets outside the default region, enter
+the bucket's region or regional S3 endpoint. Check the region and endpoint when
+using a custom or alias URL.
 
 Backups appear in **History** and **Restore**. The Overview shows the space
 Backuparr's backups use. Free space is unknown for S3-compatible destinations.
