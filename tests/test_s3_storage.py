@@ -410,7 +410,7 @@ def test_a_server_that_is_down_does_not_hold_up_a_command_for_long(monkeypatch, 
     # A copy goes in pieces, so a connection that drops doesn't start it
     # again. An upload's retries are Backuparr's own (below).
     if args[1] == "copyto":
-        retries = ["--retries", "1"] if args[-1].startswith(rclone_util.S3_REMOTE_PREFIX) else []
+        retries = ["--retries", "1", "--checksum"] if args[-1].startswith(rclone_util.S3_REMOTE_PREFIX) else []
         assert args[6:-2] == ["--s3-upload-cutoff", "16Mi", "--multi-thread-cutoff", "16Mi",
                               "--multi-thread-chunk-size", "8Mi", *retries]
     # rclone's wait also comes after the last try, and when the key is refused.
@@ -418,7 +418,8 @@ def test_a_server_that_is_down_does_not_hold_up_a_command_for_long(monkeypatch, 
     # Every other destination keeps rclone's own.
     for root in ("gdrive:", "dropbox:Backuparr", "/config/backuparr/backups"):
         command(root)
-        assert not {"--low-level-retries", "--contimeout", "--retries", "--multi-thread-cutoff"} & {*run.call_args.args[0]}
+        assert not {"--low-level-retries", "--contimeout", "--retries", "--checksum",
+                    "--multi-thread-cutoff"} & {*run.call_args.args[0]}
 
 
 # rclone 1.76.0's own errors.
@@ -478,17 +479,18 @@ CHECK_FAILED = 'Failed to copyto: corrupted on transfer: md5 hashes differ src({
 LOCAL, BUCKET = "Local file system at /tmp", "S3 bucket backups path Backuparr/radarr"
 
 
-def test_an_upload_that_fails_its_check_is_not_tried_again(monkeypatch):
-    # When the key can't delete, rclone leaves the file there. Its next try
-    # skips it, as it has the same size and date, and exits 0.
-    failed = CompletedProcess([], 1, "", CHECK_FAILED.format(LOCAL, BUCKET))
-    run, sleep = Mock(side_effect=[failed, CompletedProcess([], 0, "", "")]), Mock()
+@pytest.mark.parametrize("error", [
+    CHECK_FAILED.format(LOCAL, BUCKET),  # and the key couldn't delete the file
+    f"Failed to copyto: {NO_ANSWER}EOF",  # after the file was stored, so it wasn't checked
+])
+def test_every_try_of_an_upload_compares_checksums(monkeypatch, error):
+    # By size and date, the next try would skip the file that's there and exit 0.
+    run = Mock(return_value=CompletedProcess([], 1, "", error))
     monkeypatch.setattr(rclone_util.subprocess, "run", run)
-    monkeypatch.setattr("time.sleep", sleep)
-    with pytest.raises(rclone_util.RcloneError, match="hashes differ"):
+    monkeypatch.setattr("time.sleep", Mock())
+    with pytest.raises(rclone_util.RcloneError):
         rclone_util.copyto("/tmp/backup.zip", f"{s3_storage.remote_root(CONFIG)}/radarr/{BACKUP}")
-    assert run.call_count == 1
-    sleep.assert_not_called()
+    assert ["--checksum" in call.args[0] for call in run.call_args_list] == [True, True, True]
 
 
 @pytest.mark.parametrize("source, target, hinted", [

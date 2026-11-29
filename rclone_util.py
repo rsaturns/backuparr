@@ -214,13 +214,15 @@ def copyto(source, target):
 def _upload_s3(source, target):
     """3 tries, as rclone makes itself, with a wait when the server is down.
     A download doesn't wait: someone is usually there to try it again."""
+    # A try that fails can leave a file that was never checked, or that failed
+    # rclone's check and couldn't be deleted. The next try skips a file that's
+    # already there and succeeds, by default when its size and date match.
+    # With --checksum its MD5 has to match, so a bad one is uploaded again.
     for tries_left in (2, 1, 0):
         try:
-            return _run(["copyto", *_S3_COPY_FLAGS, "--retries", "1", source, target], timeout=None)
+            return _run(["copyto", *_S3_COPY_FLAGS, "--retries", "1", "--checksum", source, target], timeout=None)
         except RcloneError as exc:
-            # A file that failed rclone's check stays if the key can't delete
-            # it. Another try would skip it as already there, and succeed.
-            if not tries_left or "hashes differ" in exc.detail:
+            if not tries_left:
                 raise
             if _S3_DOWN.search(exc.detail):
                 time.sleep(_S3_WAIT)
