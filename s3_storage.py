@@ -35,6 +35,10 @@ _SIGNING_REGION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
 _AWS_HOST_LABEL = re.compile(r"[a-z0-9-]+")
 _AWS_REGION = re.compile(r"[a-z]{2}(?:-[a-z]+)+-[0-9]+")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+# What rclone.conf can't hold. A value that starts with """ makes the whole
+# file unreadable, for every destination. One in """, or with a backtick or
+# %(name)s anywhere in it, is read back as something else.
+_NOT_SAVED = ("`", '"""', "%(")
 # One part of a hostname. Docker names can have underscores.
 _HOST_LABEL = re.compile(r"[a-z0-9_-]{1,63}")
 
@@ -167,6 +171,8 @@ def validation_error(cfg, required=True):
         value = cfg.get(key, "")
         if not value or any(c.isspace() for c in value):
             return f"Cloud Storage: enter a valid {label}"
+        if any(text in value for text in _NOT_SAVED):
+            return f'Cloud Storage: a backtick, """ or %( can\'t be used in the {label}'
     return None
 
 

@@ -30,6 +30,9 @@ SENSITIVE_FIELDS = {"client_secret", "token", "password", "pass", "access_key_id
 # app's status line. "2026/09/14 03:02:00 ERROR : " / "... NOTICE: " prefix.
 _LOG_PREFIX_RE = re.compile(r"^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}\s+(?:[A-Z]+\s*:\s*)?")
 _URL_RE = re.compile(r'"https?://[^"]*"|`https?://[^`]*`', re.I)
+# When rclone.conf can't be read, every command's error ends with the line
+# that's wrong, and most of its lines hold a key or a token.
+_CONF_LINE_RE = re.compile(r"(could not parse line:).*")
 
 
 def _clean_stderr(stderr):
@@ -38,12 +41,13 @@ def _clean_stderr(stderr):
     complete NOTICE/Fatal summary line (earlier lines are just the same
     error repeated per retry attempt). Strips that line's timestamp/level
     prefix and collapses any embedded request URL, which carries no useful
-    information for a human and is often long enough to overflow the UI."""
+    information for a human and is often long enough to overflow the UI, and
+    hides a line of rclone.conf."""
     lines = [line.strip() for line in stderr.strip().splitlines() if line.strip()]
     if not lines:
         return "(no output)"
     last = _LOG_PREFIX_RE.sub("", lines[-1], count=1)
-    return _URL_RE.sub('"<url>"', last)
+    return _URL_RE.sub('"<url>"', _CONF_LINE_RE.sub(r"\1 ***", last))
 
 
 # rclone's own wording says what failed but not what to do about it. First

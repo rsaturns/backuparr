@@ -103,11 +103,30 @@ def test_target_change_retires_only_the_old_cloud_remote(monkeypatch):
     ({"prefix": "/backups//other/"}, "relative path prefix"),
     ({"prefix": "/backups/\n"}, "single-line text"),
     ({"secret_access_key": "test\ninjected"}, "single-line text"),
+    ({"secret_access_key": '"""starts-with-quotes'}, "can't be used in the secret access key"),
+    ({"secret_access_key": '"""in-quotes"""'}, "can't be used in the secret access key"),
+    ({"secret_access_key": "back`tick"}, "can't be used in the secret access key"),
+    ({"secret_access_key": "%(type)s"}, "can't be used in the secret access key"),
+    ({"access_key_id": '"""starts-with-quotes'}, "can't be used in the access key ID"),
+    ({"access_key_id": "back`tick"}, "can't be used in the access key ID"),
 ])
 def test_rejects_invalid_settings(authed_client, edits, message):
     result = authed_client.post("/api/config", json={"destinations": {"s3": {**CONFIG, **edits}}})
     assert result.status_code == 400
     assert message in result.get_json()["error"]
+
+
+@pytest.mark.parametrize("key", ["wJalr+XUtn/FEMI=", '"quoted"', '""two', "it's#50%;[x]", "-starts-with-a-dash", "100%", "(x)s"])
+def test_accepts_a_key_rclone_can_save(key):
+    assert s3_storage.validation_error({**CONFIG, "access_key_id": key, "secret_access_key": key}) is None
+
+
+def test_test_refuses_a_key_rclone_cannot_save(authed_client, monkeypatch):
+    run = Mock()
+    monkeypatch.setattr(rclone_util, "check_bucket", run)
+    result = authed_client.post("/api/test-destination/s3", json={**CONFIG, "secret_access_key": "back`tick"})
+    assert result.status_code == 400 and "back`tick" not in result.get_data(as_text=True)
+    run.assert_not_called()
 
 
 @pytest.mark.parametrize("provider, endpoint, region, valid", [
