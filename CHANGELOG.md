@@ -7,7 +7,8 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Back up to S3-compatible Cloud Storage, including AWS S3, Backblaze B2, Cloudflare R2, Wasabi, and MinIO (#268). Thanks to @sschadwick for the contribution (#295).
 - The logo menu in the bottom-right corner of the web UI opens the report forms on https://backuparr.com, which need no GitHub account, and adds Report security issue, which stays private.
-- New contributors: @sschadwick made their first contribution in #295.
+- The bug report form's version example is now a real image tag (#305). Thanks to @kannan3520 for the contribution (#306).
+- New contributors: @sschadwick made their first contribution in #295, and @kannan3520 made their first contribution in #306.
 
 ## [3.0.2] - 2026-11-28
 
