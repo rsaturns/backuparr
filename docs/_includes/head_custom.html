@@ -13,10 +13,22 @@
 
   dark_media is the dark device's query for all three: the preload, the
   noscript copy, and theme.js (data-dark-media).
+
+  A page whose first screenshot is near its top names it in its front matter
+  (preload_screenshot: overview). Screenshots load lazily (screenshot.html),
+  so without this one it would wait for the page's layout, behind the
+  theme's scripts. Only the one for the device's theme is fetched, so as
+  with the stylesheet, a visitor who chose the other theme with the button
+  fetches one they don't need.
 {%- endcomment -%}
 {%- assign dark_css = '/assets/css/just-the-docs-dark.css' | relative_url -%}
 {%- assign dark_media = 'screen and (prefers-color-scheme: dark)' -%}
 <meta name="color-scheme" content="light dark">
 <link rel="preload" as="style" href="{{ dark_css }}" media="{{ dark_media }}">
+{%- if page.preload_screenshot %}
+{%- assign shot = '/screenshots/' | append: page.preload_screenshot %}
+<link rel="preload" as="image" fetchpriority="high" href="{{ shot | append: '.png' | relative_url }}" media="screen and (prefers-color-scheme: light)">
+<link rel="preload" as="image" fetchpriority="high" href="{{ shot | append: '-dark.png' | relative_url }}" media="{{ dark_media }}">
+{%- endif %}
 <script src="{{ '/assets/js/theme.js' | relative_url }}" data-dark-css="{{ dark_css }}" data-dark-media="{{ dark_media }}"></script>
 <noscript><link rel="stylesheet" href="{{ dark_css }}" media="{{ dark_media }}"></noscript>

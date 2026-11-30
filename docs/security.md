@@ -190,7 +190,7 @@ encrypted backups and Backuparr's own backup can't be opened, and its stored
 secrets can't be read.
 If you set `BACKUPARR_SECRETS_KEY`, that's the key shown.
 
-![Save Your Encryption Key: the key with a Copy button, and "Yes, I have saved my encryption key"]({{ '/screenshots/encryption-key.png' | relative_url }})
+{% include screenshot.html name="encryption-key" width="360" height="442" alt='Save Your Encryption Key: the key with a Copy button, and "Yes, I have saved my encryption key"' %}
 
 ## Backuparr's own backup
 
