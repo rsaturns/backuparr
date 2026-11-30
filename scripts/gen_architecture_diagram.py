@@ -118,8 +118,10 @@ ICON_SIZE, ICON_GAP, ICONS_PER_ROW = 38, 12, 6
 DEST_W, DEST_H, DEST_GAP, DEST_ICON = 250, 90, 42, 38
 HUB_W, HUB_H = 240, 220
 LEFT_X = 40
-HUB_X = (W - HUB_W) // 2
 RIGHT_X = W - 40 - DEST_W
+# Midway between the columns, not in the middle of the diagram: the apps'
+# column is wider, which left their lines less room than the destinations'.
+HUB_X = (LEFT_X + BOX_W + RIGHT_X - HUB_W) // 2
 
 # Standard Material "folder" glyph - stands in for Local storage, which has
 # no brand icon of its own the way the other destinations do.
