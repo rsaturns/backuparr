@@ -76,16 +76,39 @@ scripts/smoke_test.sh backuparr:dev    # the same container check CI runs
 - **Shell scripts** start with `set -euo pipefail` and quote their variables.
   Not checked by a tool yet.
 
+### Where things go
+
+| Folder | What's in it |
+|---|---|
+| `apps/` | A driver for each app |
+| `backups/` | Backups, restores and their records |
+| `core/` | What the rest is built on: settings, secrets, logins, HTTPS and files |
+| `destinations/` | Storage drivers: the destinations, their sign-ins, the S3 providers and rclone |
+| `webui/` | The web UI and its API |
+| `docs/`, `scripts/`, `templates/`, `tests/`, `vex/` | The documentation site, tools, the Unraid template, the tests and the [VEX document](vex/README.md) |
+
+- **The root** is only for files that have to be there, because a tool, a
+  link or a path in the image needs them. `tests/test_repo_layout.py` has the
+  list, and fails for any other file.
+- **Import a module from its folder**, as in
+  `from destinations import rclone_util`, never `import destinations`:
+  `webui/` has modules called `backups` and `destinations`.
+- **`__init__.py` files stay empty.** One that imports its folder's modules
+  can make an import loop.
+- **A new folder of code** needs an empty `__init__.py`, a `COPY` line in the
+  `Dockerfile`, and a place in the module list in `scripts/smoke_test.sh` and
+  in `FOLDERS` in `tests/test_lint.py`. The layout test checks all four.
+
 ### Adding an app
 
 Each app is a driver in `apps/<name>.py`, researched against the app's real
 API or source code (the existing drivers' docstrings show the depth expected).
-A new app also needs an entry in `config_store.py`'s `APP_META`, its driver in
-`backup.py`'s `DRIVERS` (built from the `APP_META` extra fields), its restore
-in `restore_actions.py`'s `RESTORES` (with a `restore_warning` in `APP_META`
-when the user must know something first), an icon in `webui/static/icons/`,
-its row in `docs/apps/index.md` (plus a page in `docs/apps/` if it needs
-notes), the issue-form dropdown, and the generator in
+A new app also needs an entry in `core/config_store.py`'s `APP_META`, its
+driver in `backups/backup.py`'s `DRIVERS` (built from the `APP_META` extra
+fields), its restore in `backups/restore_actions.py`'s `RESTORES` (with a
+`restore_warning` in `APP_META` when the user must know something first), an
+icon in `webui/static/icons/`, its row in `docs/apps/index.md` (plus a page in
+`docs/apps/` if it needs notes), the issue-form dropdown, and the generator in
 `scripts/gen_architecture_diagram.py`. Ask in the issue if any of that is
 unclear.
 
