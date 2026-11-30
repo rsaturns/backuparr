@@ -1,6 +1,7 @@
 ---
 title: Backups and history
 nav_order: 6
+preload_screenshot: run
 ---
 
 # Backups and history
@@ -16,7 +17,7 @@ and Run & Status say so until you fix it in Settings.
 (Backuparr itself included), and shows the run live. A backup and a restore
 never run at the same time.
 
-![Run & Status tab: a backup of all apps in progress, with its live log]({{ '/screenshots/run.png' | relative_url }})
+{% include screenshot.html name="run" alt="Run & Status tab: a backup of all apps in progress, with its live log" %}
 
 ## The Overview
 
@@ -99,7 +100,7 @@ latest run is always kept.
   on that destination is listed greyed out as **Backup failed**; its log
   says why.
 
-![An app's run log: when it ran, the app version, the file it made and where it was uploaded, then the log lines]({{ '/screenshots/run-log.png' | relative_url }})
+{% include screenshot.html name="run-log" width="720" height="459" alt="An app's run log: when it ran, the app version, the file it made and where it was uploaded, then the log lines" %}
 
 ## History
 
@@ -113,7 +114,7 @@ The apps are grouped under the same categories as on Settings, each with a
 header that folds it away; Backuparr's own backups are under Server. Which
 categories are folded is remembered in your browser.
 
-![History tab: the categories folded except Server, which lists Backuparr's own backups with their version, size, date and Encrypted badge, and Select and Refresh buttons]({{ '/screenshots/history.png' | relative_url }})
+{% include screenshot.html name="history" alt="History tab: the categories folded except Server, which lists Backuparr's own backups with their version, size, date and Encrypted badge, and Select and Refresh buttons" %}
 
 **Several at once:** click **Select**, tick the backups (or a whole app with
 the box beside its name), then use the bar at the bottom of the window:
@@ -129,7 +130,7 @@ the box beside its name), then use the bar at the bottom of the window:
 
 While the bar is busy, the selection can't change.
 
-![Picking several backups: two of Sonarr's ticked, and the bar at the bottom with 2 selected, Download, Delete and Cancel]({{ '/screenshots/history-select.png' | relative_url }})
+{% include screenshot.html name="history-select" alt="Picking several backups: two of Sonarr's ticked, and the bar at the bottom with 2 selected, Download, Delete and Cancel" %}
 
 ## The backup record
 

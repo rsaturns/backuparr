@@ -1,0 +1,18 @@
+{%- comment -%}
+  A screenshot in both themes: docs/screenshots/<name>.png and
+  <name>-dark.png, taken from the same state so only the theme differs.
+  custom.scss shows the one for the page's theme, like the architecture
+  diagram's, so it follows the device and the light/dark button.
+
+    {% raw %}{% include screenshot.html name="overview" alt="Overview tab: ..." %}{% endraw %}
+
+  width and height are the PNG's, 1280x800 unless given: they keep its space
+  on the page while it loads. Both are lazy: browsers don't download a hidden
+  lazy image (they do when JavaScript is off). A description that holds "
+  goes in '...'. tests/test_docs_screenshots.py checks all of this.
+{%- endcomment -%}
+{%- assign width = include.width | default: 1280 -%}
+{%- assign height = include.height | default: 800 -%}
+{%- assign light = '/screenshots/' | append: include.name | append: '.png' -%}
+{%- assign dark = '/screenshots/' | append: include.name | append: '-dark.png' -%}
+<img class="light-only" src="{{ light | relative_url }}" alt="{{ include.alt | escape }}" width="{{ width }}" height="{{ height }}" loading="lazy"><img class="dark-only" src="{{ dark | relative_url }}" alt="{{ include.alt | escape }}" width="{{ width }}" height="{{ height }}" loading="lazy">

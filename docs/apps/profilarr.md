@@ -34,7 +34,7 @@ applied when it restarts, with no API, so Backuparr can't restore it itself.
 Pick Profilarr and a backup on Backuparr's **Restore** tab: instead of
 **Restore** it shows a **Download** button and these steps.
 
-![Restore tab with Profilarr picked: a Download button, the steps to restore it in Profilarr, and a link to this page]({{ '/screenshots/restore-manual.png' | relative_url }})
+{% include screenshot.html name="restore-manual" alt="Restore tab with Profilarr picked: a Download button, the steps to restore it in Profilarr, and a link to this page" %}
 
 1. **Download** the backup. An encrypted backup downloads decrypted, as a
    `.tar.gz`; anyone with access to that computer can read it, so delete it
