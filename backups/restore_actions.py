@@ -11,12 +11,12 @@ import zipfile
 from dataclasses import dataclass
 from typing import Callable
 
-import archive_crypto
-import rclone_util
+from backups import archive_crypto
+from destinations import rclone_util
 from apps.sabnzbd import MASKED
-from backup import build_app
-from config_store import instance_type
-from destination_util import is_backup_name
+from backups.backup import build_app
+from core.config_store import instance_type
+from destinations.destination_util import is_backup_name
 
 # Restored by uploading the archive to the app, which then restarts.
 UPLOAD_RESTORE_APPS = {"radarr", "sonarr", "lidarr", "whisparr", "prowlarr"}

@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-import auth_store
+from core import auth_store
 
 PASSWORD = "test-password"
 

@@ -11,15 +11,11 @@ import urllib.parse
 
 from flask import Blueprint, jsonify, redirect, request, session
 
-import destination_util
-import dropbox_oauth
-import gdrive_oauth
-import onedrive_oauth
-import rclone_token
-import rclone_util
-import s3_storage
-from backup import humanize_error, log_failure
-from config_store import DEFAULT_DEST, DEST_EDITABLE_FIELDS, DEST_NAMES, editing_config, load_config
+from destinations import (
+    destination_util, dropbox_oauth, gdrive_oauth, onedrive_oauth, rclone_token, rclone_util, s3_storage,
+)
+from backups.backup import humanize_error, log_failure
+from core.config_store import DEFAULT_DEST, DEST_EDITABLE_FIELDS, DEST_NAMES, editing_config, load_config
 from webui.body import json_object
 from webui.settings import destination_field_error, text_error
 

@@ -8,9 +8,9 @@ import pytest
 from conftest import PASSWORD
 import requests
 
-import restore_actions
+from backups import restore_actions
 from apps.servarr import ServarrError
-from config_store import APP_NAMES
+from core.config_store import APP_NAMES
 
 
 @pytest.fixture
@@ -628,7 +628,7 @@ def bulk_download(client, dest, *items):
 def test_a_bulk_download_is_one_zip_of_the_backups_as_single_downloads_give_them(authed_client, isolated_webui):
     import io
     import zipfile as zf
-    import archive_crypto
+    from backups import archive_crypto
     local_backup(isolated_webui, "radarr_20260101_030000.zip", b"PK radarr")
     local_backup(isolated_webui, "radarr_20260102_030000.zip.enc", archive_crypto.encrypt_bytes(b"PK secret"))
     own = os.path.join(isolated_webui.backups.destination_util.DEFAULT_LOCAL_DIR, "backuparr")
@@ -737,8 +737,8 @@ def test_a_bulk_download_counts_up_as_it_prepares(authed_client, isolated_webui,
 # --- apps restored by hand (#151) ---------------------------------------------
 
 def test_every_manual_restore_has_steps_and_a_docs_page():
-    from config_store import APP_META, restore_supported
-    from restore_actions import RESTORES
+    from core.config_store import APP_META, restore_supported
+    from backups.restore_actions import RESTORES
     manual = [m for m in APP_META if m.get("manual_restore")]
     assert [m["id"] for m in manual] == ["profilarr", "opnsense", "pfsense", "unifi", "bitwarden", "qnap", "synology", "unraid"]
     for meta in manual:
@@ -751,7 +751,7 @@ def test_every_manual_restore_has_steps_and_a_docs_page():
 
 
 def test_a_manual_restore_apps_backup_downloads_decrypted(authed_client, rclone, isolated_webui):
-    import archive_crypto
+    from backups import archive_crypto
     folder = os.path.join(isolated_webui.backups.destination_util.DEFAULT_LOCAL_DIR, "profilarr")
     os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, "profilarr_20261111_030000.tar.gz.enc"), "wb") as f:

@@ -8,12 +8,9 @@ from unittest.mock import Mock
 
 import pytest
 
-import backup
-import config_store
-import destination_util
-import rclone_util
-import restore_actions
-import s3_storage
+from backups import backup, restore_actions
+from core import config_store
+from destinations import destination_util, rclone_util, s3_storage
 
 
 CONFIG = {"enabled": True, "provider": "aws", "bucket": "backups-test",

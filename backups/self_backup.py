@@ -29,15 +29,9 @@ import tempfile
 import zipfile
 from datetime import datetime, timezone
 
-import archive_crypto
-import auth_store
-import config_store
-import destination_util
-import manifest
-import rclone_util
-import s3_storage
-import runlog
-import tls
+from backups import archive_crypto, manifest, runlog
+from core import auth_store, config_store, tls
+from destinations import destination_util, rclone_util, s3_storage
 from apps.base import AppError
 from webui.version import VERSION
 

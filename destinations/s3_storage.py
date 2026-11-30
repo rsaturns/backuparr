@@ -5,13 +5,7 @@ import json
 import re
 from urllib.parse import urlsplit
 
-import rclone_util
-import s3_aws
-import s3_backblaze
-import s3_cloudflare
-import s3_minio
-import s3_other
-import s3_wasabi
+from destinations import rclone_util, s3_aws, s3_backblaze, s3_cloudflare, s3_minio, s3_other, s3_wasabi
 
 
 PROVIDERS = {

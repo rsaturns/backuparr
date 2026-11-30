@@ -8,11 +8,10 @@ import zipfile
 import pytest
 import requests
 
-import backup
-import restore_actions
+from backups import backup, restore_actions
 from apps import seerr
 from apps.seerr import MANIFEST, SeerrApp, SeerrError
-from config_store import restore_supported
+from core.config_store import restore_supported
 
 KEY = "seerr-secret-key"
 CLIENT_ID = "d6d9ae99-b67f-4729-b41d-cfa5b287eaaf"

@@ -8,17 +8,9 @@ import threading
 
 import pytest
 
-import archive_check
-import auth_store
-import backup
-import config_store
-import destination_util
-import manifest
-import rclone_util
-import restore_version
-import runlog
-import self_backup
-import secrets_crypto
+from backups import archive_check, backup, manifest, restore_version, runlog, self_backup
+from core import auth_store, config_store, secrets_crypto
+from destinations import destination_util, rclone_util
 
 PASSWORD = "test-password"
 
@@ -37,7 +29,7 @@ def manifest_in_tmp(tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def rclone_conf_synced_afresh(monkeypatch):
     """No test skips a sync because another one's files looked the same."""
-    import destination_util
+    from destinations import destination_util
     monkeypatch.setattr(destination_util, "_synced", None)
 
 
@@ -55,7 +47,7 @@ def secrets_key_in_tmp(tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def sessions_in_tmp(tmp_path, monkeypatch):
     """Every test's list of signed-in sessions lives in its own tmp_path."""
-    import session_store
+    from core import session_store
     monkeypatch.setattr(session_store, "SESSIONS_PATH", str(tmp_path / "sessions.json"))
     monkeypatch.setattr(session_store, "_sessions", None)
 
@@ -86,7 +78,7 @@ def logs_at_info():
 def sign_in(session):
     """Marks a test client's session (from session_transaction()) signed in,
     as a real login does: authed, with an id the server lists."""
-    import session_store
+    from core import session_store
     session["authed"] = True
     session["sid"] = session_store.start()
 
@@ -96,7 +88,7 @@ def tls_in_tmp(tmp_path, monkeypatch):
     """Every test's HTTPS key and certificate live in its own tmp_path (#177),
     with no certificate of the user's, HTTPS only unset, and no server
     listening for certificate changes."""
-    import tls
+    from core import tls
     for name in ("BACKUPARR_TLS_CERT", "BACKUPARR_TLS_KEY", "BACKUPARR_HTTPS_ONLY"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(tls, "TLS_DIR", str(tmp_path / "tls"))

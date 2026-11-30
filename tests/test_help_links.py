@@ -5,7 +5,7 @@ import os
 import re
 from html.parser import HTMLParser
 
-from config_store import APP_META, DOCS_URL, SELF_APP, SETUP_SECTION, docs_page
+from core.config_store import APP_META, DOCS_URL, SELF_APP, SETUP_SECTION, docs_page
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOCS = os.path.join(ROOT, "docs")

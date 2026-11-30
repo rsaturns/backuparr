@@ -18,7 +18,7 @@ import zipfile
 import requests
 
 from apps.servarr import ServarrError, UnsafeRedirectError
-from config_store import DISCOVERABLE_APPS
+from core.config_store import DISCOVERABLE_APPS
 
 _CLIENT_PORTS = {"sabnzbd": 8080, "nzbget": 6789}  # Prowlarr's defaults
 MAX_BACKUP_BYTES = 512 * 1024 * 1024

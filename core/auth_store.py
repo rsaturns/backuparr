@@ -13,7 +13,7 @@ import threading
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerifyMismatchError
 
-import atomic_file
+from core import atomic_file
 
 AUTH_PATH = os.environ.get("BACKUPARR_AUTH", "/config/backuparr/auth.json")
 _hasher = PasswordHasher()

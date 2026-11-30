@@ -26,9 +26,14 @@ RUN apk upgrade --no-cache && apk add --no-cache bash \
 USER ${TEST_UID}
 EOF
 
+# The image has no git, so tests/test_repo_layout.py gets git's list of the
+# root's files from here (empty without git: it lists the checkout instead).
+REPO_ROOT_FILES="$(git -C "$ROOT" ls-files 2>/dev/null | grep -v / || true)"
+export REPO_ROOT_FILES
+
 # The checkout is mounted read-only: the tests write only to their own
 # temporary folders.
-docker run --rm -v "$ROOT":/src:ro -w /src -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 "$TAG" sh -euc '
+docker run --rm -v "$ROOT":/src:ro -w /src -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 -e REPO_ROOT_FILES "$TAG" sh -euc '
     python -m venv /tmp/venv
     /tmp/venv/bin/pip install -q --disable-pip-version-check --require-hashes \
         -r requirements.txt -r requirements-dev.txt

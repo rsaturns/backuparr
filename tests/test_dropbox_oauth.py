@@ -3,9 +3,8 @@ import zipfile
 import pytest
 import requests
 
-import backup
-import destination_util
-import dropbox_oauth
+from backups import backup
+from destinations import destination_util, dropbox_oauth
 
 
 class FakeResponse:

@@ -27,8 +27,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-import config_store
-from atomic_file import write_private
+from core import config_store
+from core.atomic_file import write_private
 
 log = logging.getLogger("backuparr.tls")
 

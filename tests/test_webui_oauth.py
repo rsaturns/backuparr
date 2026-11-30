@@ -6,10 +6,7 @@ import urllib.parse
 import pytest
 import requests
 
-import dropbox_oauth
-import gdrive_oauth
-import onedrive_oauth
-import rclone_token
+from destinations import dropbox_oauth, gdrive_oauth, onedrive_oauth, rclone_token
 from conftest import sign_in
 
 

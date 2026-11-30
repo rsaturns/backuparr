@@ -11,13 +11,10 @@ import pytest
 import requests
 import websocket
 
-import archive_check
-import backup
-import manifest_backfill
-import restore_actions
+from backups import archive_check, backup, manifest_backfill, restore_actions
 from apps import base, cert_pin, homeassistant
 from apps.homeassistant import HomeAssistantApp, HomeAssistantError
-from config_store import always_encrypted, app_meta, restore_supported
+from core.config_store import always_encrypted, app_meta, restore_supported
 from ha_backup import make_ha_backup
 
 TOKEN = "ha-long-lived-token"

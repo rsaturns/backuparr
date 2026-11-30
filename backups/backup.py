@@ -31,14 +31,8 @@ from urllib.parse import parse_qs, urlparse
 
 import requests
 
-import archive_check
-import archive_crypto
-import destination_util
-import manifest
-import manifest_backfill
-import rclone_util
-import runlog
-import self_backup
+from backups import archive_check, archive_crypto, manifest, manifest_backfill, runlog, self_backup
+from destinations import destination_util, rclone_util
 from apps.base import AppError
 from apps.bazarr import BazarrApp
 from apps.emby import EmbyApp
@@ -69,8 +63,8 @@ from apps.unifi import UnifiApp
 from apps.synology import SynologyApp
 from apps.qnap import QnapApp
 from apps.unraid import UnraidApp
-from config_store import (ConfigError, app_label, app_meta, enabled_apps, enabled_destinations, encrypts, instance_type, retention_days,
-                          self_backup_on)
+from core.config_store import (ConfigError, app_label, app_meta, enabled_apps, enabled_destinations, encrypts, instance_type, retention_days,
+                               self_backup_on)
 from webui.version import VERSION
 
 LOG_DIR = os.environ.get("BACKUPARR_LOG_DIR", "/var/log/backuparr")

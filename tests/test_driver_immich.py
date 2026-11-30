@@ -9,11 +9,10 @@ import re
 import pytest
 import requests
 
-import backup
-import restore_actions
+from backups import backup, restore_actions
 from apps import base, immich
 from apps.immich import ImmichApp, ImmichError, upload_name
-from config_store import always_encrypted, app_meta, restore_supported
+from core.config_store import always_encrypted, app_meta, restore_supported
 
 KEY = "immich-api-key"
 DUMP = gzip.compress(b"--\n-- PostgreSQL database dump\n--\n\nCREATE TABLE t ();\n\n--\n-- PostgreSQL database dump complete\n--\n")

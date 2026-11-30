@@ -5,7 +5,7 @@ up; the trade-off is that it's shared by every rclone user.
 """
 import requests
 
-import rclone_util
+from destinations import rclone_util
 
 REMOTE_NAME = "backuparr-dropbox"
 RCLONE_TYPE = "dropbox"

@@ -18,9 +18,7 @@ import os
 import re
 import threading
 
-import atomic_file
-import config_store
-import file_cache
+from core import atomic_file, config_store, file_cache
 
 log = logging.getLogger("backuparr.manifest")
 
