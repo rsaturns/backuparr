@@ -7,7 +7,7 @@ import pytest
 import requests
 
 from destinations import destination_util
-from config_store import APP_CATEGORIES, APP_META, APP_NAMES, DEST_NAMES, DESTINATION_META, SELF_APP
+from core.config_store import APP_CATEGORIES, APP_META, APP_NAMES, DEST_NAMES, DESTINATION_META, SELF_APP
 
 
 def save(client, body):
@@ -556,7 +556,7 @@ def test_settings_fields_must_be_the_right_kind(authed_client, body, message):
 
 
 def test_a_url_left_on_a_disabled_card_or_an_unchanged_notify_url_doesnt_stop_a_save(authed_client, isolated_webui):
-    import config_store
+    from core import config_store
     authed_client.post("/api/secrets-key/acknowledge", json={"confirm": True})
     cfg = config_store.load_config()
     cfg["notify_url"] = "ntfy.example/backups"  # saved before the check existed

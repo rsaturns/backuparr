@@ -11,7 +11,7 @@ import requests
 
 from backups import backup, restore_actions
 from apps.lazylibrarian import LazyLibrarianApp, LazyLibrarianError
-from config_store import app_meta, restore_supported
+from core.config_store import app_meta, restore_supported
 
 KEY = "0123456789abcdef0123456789abcdef"
 ARCHIVE = "api_Tue_Nov__3_08_28_49_2026.tgz"

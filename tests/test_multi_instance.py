@@ -8,9 +8,8 @@ from pathlib import Path
 
 import pytest
 
-import config_store
-import secrets_crypto
 from backups import backup, restore_actions
+from core import config_store, secrets_crypto
 from apps.radarr import RadarrApp
 from apps.sonarr import SonarrApp
 

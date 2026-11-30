@@ -18,7 +18,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, ed448, ed25519, rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from conftest import PASSWORD
-import tls
+from core import tls
 from webui.forwarded import ForwardedHeaders
 
 HTTPS = {"base_url": "https://localhost"}
@@ -325,7 +325,7 @@ def test_only_the_self_restore_uploads_take_large_bodies():
 
 
 def test_a_broken_config_doesnt_stop_the_server_starting(monkeypatch, caplog):
-    import config_store
+    from core import config_store
     from webui import serve
 
     def broken():
@@ -340,9 +340,8 @@ def test_a_broken_config_doesnt_stop_the_server_starting(monkeypatch, caplog):
 
 # ------------------------------------------------ Backuparr's own backup ----
 def test_own_backup_carries_the_certificate_and_restore_keeps_https_only(authed_client, monkeypatch):
-    import config_store
-    import secrets_crypto
     from backups import self_backup, self_restore
+    from core import config_store, secrets_crypto
     cfg = config_store.load_config()
     cfg["https_only"] = True
     config_store.save_config(cfg)

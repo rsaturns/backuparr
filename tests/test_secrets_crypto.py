@@ -2,7 +2,7 @@
 documented "wrong key -> return empty string, don't crash" behavior."""
 import pytest
 
-import secrets_crypto
+from core import secrets_crypto
 
 
 @pytest.fixture(autouse=True)

@@ -9,11 +9,9 @@ import re
 import threading
 import time
 
-import atomic_file
-import config_store
-import file_cache
+from core import atomic_file, config_store, file_cache
 from destinations import dropbox_oauth, gdrive_oauth, onedrive_oauth, rclone_util, s3_storage
-from config_store import APP_NAMES, DEFAULT_LOCAL_DIR, MULTI_INSTANCE_APPS, instance_type
+from core.config_store import APP_NAMES, DEFAULT_LOCAL_DIR, MULTI_INSTANCE_APPS, instance_type
 
 
 log = logging.getLogger("backuparr")

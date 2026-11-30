@@ -10,7 +10,7 @@ import requests
 from backups import backup
 from apps import cert_pin
 from apps.pfsense import PfsenseApp, PfsenseError
-from config_store import always_encrypted, restore_supported
+from core.config_store import always_encrypted, restore_supported
 
 USER, PASSWORD = "backuparr", "pf-secret"
 TRUSTED = {"sha256": "ab" * 32, "subject": "pfSense-6530c9e8b3d4", "not_after": "2027-12-13T06:16:39+00:00"}

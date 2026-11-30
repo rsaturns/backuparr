@@ -95,12 +95,12 @@ def test_extract_zip_extracts_well_formed_zip(tmp_path):
 # --- the restore table -------------------------------------------------
 
 def test_every_app_with_automated_restore_has_a_restore_and_no_other_does():
-    from config_store import APP_META, restore_supported
+    from core.config_store import APP_META, restore_supported
     assert set(restore_actions.RESTORES) == {m["id"] for m in APP_META if restore_supported(m["id"])}
 
 
 def test_restore_warnings_have_a_lead_and_text():
-    from config_store import APP_META
+    from core.config_store import APP_META
     warnings = [m["restore_warning"] for m in APP_META if "restore_warning" in m]
     assert warnings and all(w["lead"] and w["text"] and set(w) <= {"lead", "text", "danger"} for w in warnings)
 

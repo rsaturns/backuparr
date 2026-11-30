@@ -14,7 +14,7 @@ from synology_backup import config_info, make_dss
 from backups import backup, manifest_backfill
 from apps import cert_pin, synology
 from apps.synology import NEW_CODE, CodeRequiredError, SynologyApp, SynologyError, backup_version, read_backup
-from config_store import always_encrypted, restore_supported
+from core.config_store import always_encrypted, restore_supported
 
 USER, PASSWORD = "backuparr", "dsm-secret"
 SID = "sid-must-never-be-in-a-url"

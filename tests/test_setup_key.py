@@ -7,10 +7,8 @@ import os
 import pytest
 from cryptography.fernet import Fernet
 
-import auth_store
-import config_store
-import secrets_crypto
 from backups import archive_crypto, self_backup
+from core import auth_store, config_store, secrets_crypto
 
 PASSWORD = "the-old-password"
 NEW = "a-new-password"

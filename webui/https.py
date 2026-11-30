@@ -7,8 +7,8 @@ lock anyone out. BACKUPARR_HTTPS_ONLY, when set, wins and locks the switch;
 setting it to false reopens HTTP for anyone who did get locked out."""
 from flask import Blueprint, jsonify, request
 
-import tls
-from config_store import editing_config
+from core import tls
+from core.config_store import editing_config
 from webui import serve
 from webui.body import json_object
 

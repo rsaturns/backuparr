@@ -13,8 +13,8 @@ import zipfile
 import pytest
 import requests
 
-import config_store
 from backups import backup, restore_actions
+from core import config_store
 from apps.emby import EmbyError
 from apps.lazylibrarian import LazyLibrarianError
 from apps.seerr import SeerrError

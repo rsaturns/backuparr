@@ -9,7 +9,7 @@ restores with a warning instead."""
 from backups import manifest
 from apps.base import AppError
 from backups.backup import build_app, humanize_error
-from config_store import app_meta, instance_type, recorded_metadata
+from core.config_store import app_meta, instance_type, recorded_metadata
 
 # Restored while stopped: they can't be asked their version at restore time,
 # so the check runs on the Restore tab first, while they're still running.

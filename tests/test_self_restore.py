@@ -10,10 +10,8 @@ import zipfile
 import pytest
 from cryptography.fernet import Fernet
 
-import auth_store
-import config_store
-import secrets_crypto
 from backups import archive_crypto, manifest, runlog, self_backup, self_restore
+from core import auth_store, config_store, secrets_crypto
 from destinations import rclone_util
 
 PASSWORD = "the-old-password"

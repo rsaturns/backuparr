@@ -8,7 +8,7 @@ import requests
 
 from backups import backup, restore_actions
 from apps.nzbget import CONFIG, MANIFEST, NzbgetApp, NzbgetError, format_options, parse_options
-from config_store import restore_supported
+from core.config_store import restore_supported
 
 AUTH = "Basic " + base64.b64encode(b"nzbget:control-pass").decode()
 

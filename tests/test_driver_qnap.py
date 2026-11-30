@@ -15,7 +15,7 @@ from qnap_backup import make_bin
 from backups import backup, manifest_backfill
 from apps import cert_pin
 from apps.qnap import NEW_CODE, CodeRequiredError, QnapApp, QnapError, check_backup, parse_version
-from config_store import always_encrypted, restore_supported
+from core.config_store import always_encrypted, restore_supported
 
 USER, PASSWORD = "backuparr", "qnap-secret"
 SID = "sidneverinaurlmessage"

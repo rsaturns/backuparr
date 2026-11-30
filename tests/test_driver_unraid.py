@@ -13,7 +13,7 @@ import requests
 from backups import backup, manifest_backfill
 from apps import cert_pin
 from apps.unraid import UnraidApp, UnraidError, backup_version, read_backup
-from config_store import always_encrypted, restore_supported
+from core.config_store import always_encrypted, restore_supported
 
 PASSWORD = "unraid-secret"
 API_KEY = "unraid-api-key-must-not-leak"

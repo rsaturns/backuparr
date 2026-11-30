@@ -17,7 +17,7 @@ import secrets
 import threading
 import time
 
-import atomic_file
+from core import atomic_file
 
 SESSIONS_PATH = os.environ.get("BACKUPARR_SESSIONS", "/config/backuparr/sessions.json")
 LIFETIME = 30 * 24 * 3600  # the session cookie's own (webui/app.py PERMANENT_SESSION_LIFETIME)

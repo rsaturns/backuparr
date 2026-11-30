@@ -3,9 +3,7 @@ from pathlib import Path
 
 import pytest
 
-import auth_store
-import config_store
-import secrets_crypto
+from core import auth_store, config_store, secrets_crypto
 from destinations import destination_util
 from conftest import load_webui
 

@@ -15,7 +15,7 @@ from backups import archive_crypto
 from destinations import rclone_util
 from apps.sabnzbd import MASKED
 from backups.backup import build_app
-from config_store import instance_type
+from core.config_store import instance_type
 from destinations.destination_util import is_backup_name
 
 # Restored by uploading the archive to the app, which then restarts.

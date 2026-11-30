@@ -63,8 +63,8 @@ from apps.unifi import UnifiApp
 from apps.synology import SynologyApp
 from apps.qnap import QnapApp
 from apps.unraid import UnraidApp
-from config_store import (ConfigError, app_label, app_meta, enabled_apps, enabled_destinations, encrypts, instance_type, retention_days,
-                          self_backup_on)
+from core.config_store import (ConfigError, app_label, app_meta, enabled_apps, enabled_destinations, encrypts, instance_type, retention_days,
+                               self_backup_on)
 from webui.version import VERSION
 
 LOG_DIR = os.environ.get("BACKUPARR_LOG_DIR", "/var/log/backuparr")

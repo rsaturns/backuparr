@@ -5,7 +5,7 @@ import json
 import pytest
 
 from destinations import destination_util, rclone_util
-from config_store import DEFAULTS
+from core.config_store import DEFAULTS
 
 
 @pytest.fixture

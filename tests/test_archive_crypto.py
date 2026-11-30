@@ -11,9 +11,8 @@ from pathlib import Path
 import pytest
 from cryptography.fernet import Fernet
 
-import config_store
-import secrets_crypto
 from backups import archive_crypto, backup, manifest, manifest_backfill, restore_actions, self_backup
+from core import config_store, secrets_crypto
 
 OTHER_KEY = Fernet.generate_key().decode("ascii")
 

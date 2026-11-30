@@ -11,7 +11,7 @@ import requests
 from backups import backup, restore_actions
 from apps import vaultwarden
 from apps.vaultwarden import MANIFEST, VaultwardenApp, VaultwardenError
-from config_store import always_encrypted, restore_supported
+from core.config_store import always_encrypted, restore_supported
 
 MIGRATION = "20261007120000"  # Vaultwarden 1.37.5's newest migration (lab, 2026-11-11)
 RSA_KEY = "-----BEGIN PRIVATE KEY-----\nlab\n-----END PRIVATE KEY-----\n"

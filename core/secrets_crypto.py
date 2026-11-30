@@ -16,7 +16,7 @@ import os
 
 from cryptography.fernet import Fernet, InvalidToken
 
-import atomic_file
+from core import atomic_file
 
 log = logging.getLogger("backuparr.secrets_crypto")
 

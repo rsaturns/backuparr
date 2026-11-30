@@ -10,7 +10,7 @@ import requests
 from backups import backup, restore_actions
 from apps import base, pihole
 from apps.pihole import PiholeApp, PiholeError
-from config_store import always_encrypted, app_meta, MULTI_INSTANCE_APPS, restore_supported
+from core.config_store import always_encrypted, app_meta, MULTI_INSTANCE_APPS, restore_supported
 
 APP_PASSWORD = "app-password-fixture"
 

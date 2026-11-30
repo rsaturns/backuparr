@@ -29,7 +29,7 @@ trap cleanup EXIT
 echo "1/7 every module is in the image"
 # Every module in the root and in each folder of the app's code
 # (tests/test_repo_layout.py checks none is missing), as apps.radarr.
-MODULES="$(cd "$ROOT" && for f in *.py apps/*.py backups/*.py destinations/*.py webui/*.py; do
+MODULES="$(cd "$ROOT" && for f in *.py apps/*.py backups/*.py core/*.py destinations/*.py webui/*.py; do
     f="${f%.py}"; f="${f%/__init__}"; printf '%s ' "${f//\//.}"; done)"
 docker run --rm --entrypoint python "$IMAGE" -c \
     "import importlib, sys; [importlib.import_module(m) for m in sys.argv[1:]]" $MODULES \

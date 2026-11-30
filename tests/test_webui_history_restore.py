@@ -10,7 +10,7 @@ import requests
 
 from backups import restore_actions
 from apps.servarr import ServarrError
-from config_store import APP_NAMES
+from core.config_store import APP_NAMES
 
 
 @pytest.fixture
@@ -737,7 +737,7 @@ def test_a_bulk_download_counts_up_as_it_prepares(authed_client, isolated_webui,
 # --- apps restored by hand (#151) ---------------------------------------------
 
 def test_every_manual_restore_has_steps_and_a_docs_page():
-    from config_store import APP_META, restore_supported
+    from core.config_store import APP_META, restore_supported
     from backups.restore_actions import RESTORES
     manual = [m for m in APP_META if m.get("manual_restore")]
     assert [m["id"] for m in manual] == ["profilarr", "opnsense", "pfsense", "unifi", "bitwarden", "qnap", "synology", "unraid"]

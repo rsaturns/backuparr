@@ -6,8 +6,7 @@ import os
 
 import pytest
 
-import config_store
-import secrets_crypto
+from core import config_store, secrets_crypto
 
 
 @pytest.fixture(autouse=True)

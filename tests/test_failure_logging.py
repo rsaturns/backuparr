@@ -10,8 +10,8 @@ import zipfile
 import pytest
 import requests
 
-import config_store
 from backups import backup
+from core import config_store
 from destinations import destination_util, rclone_util
 from apps.plex import PlexError
 from apps.servarr import ServarrError, UnsafeRedirectError

@@ -16,12 +16,8 @@ import re
 
 from cryptography.fernet import Fernet
 
-import atomic_file
-import auth_store
-import config_store
-import secrets_crypto
-import tls
 from backups import manifest, runlog, self_backup
+from core import atomic_file, auth_store, config_store, secrets_crypto, tls
 from destinations import destination_util, rclone_util
 from apps.base import AppError
 from webui.version import VERSION

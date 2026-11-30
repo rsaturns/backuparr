@@ -3,7 +3,7 @@ copied cookie too (session_store.py)."""
 import json
 import os
 
-import session_store
+from core import session_store
 from conftest import PASSWORD
 
 LOGIN = {"username": "admin", "password": PASSWORD}

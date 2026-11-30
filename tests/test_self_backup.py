@@ -7,10 +7,8 @@ import os
 import pytest
 from cryptography.fernet import Fernet
 
-import auth_store
-import config_store
-import secrets_crypto
 from backups import backup, manifest, runlog, self_backup
+from core import auth_store, config_store, secrets_crypto
 from destinations import destination_util, rclone_util
 
 REMOTES = {"backuparr-gdrive": {"type": "drive", "token": '{"refresh_token": "drive-secret"}'}}

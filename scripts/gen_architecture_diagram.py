@@ -40,7 +40,7 @@ from PIL import Image
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
-from config_store import APP_CATEGORIES, APP_META, SELF_APP  # noqa: E402
+from core.config_store import APP_CATEGORIES, APP_META, SELF_APP  # noqa: E402
 from destinations.s3_storage import PROVIDERS  # noqa: E402
 ICONS = os.path.join(REPO, "webui", "static", "icons")
 STATIC = os.path.join(REPO, "webui", "static")

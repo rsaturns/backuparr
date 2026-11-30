@@ -10,8 +10,7 @@ import threading
 
 from croniter import croniter
 
-import atomic_file
-import secrets_crypto
+from core import atomic_file, secrets_crypto
 from destinations import s3_storage
 from apps.http_headers import RequestHeadersError, validate_request_headers
 

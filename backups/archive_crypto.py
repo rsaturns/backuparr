@@ -30,7 +30,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-import secrets_crypto
+from core import secrets_crypto
 from apps.base import AppError
 
 MAGIC = b"BKPARR\x00\x01"  # "BKPARR", a zero byte, format 1

@@ -39,6 +39,7 @@ RUN pip install --no-cache-dir --require-hashes -r requirements.txt \
 COPY *.py entrypoint.sh VERSION LICENSE /app/
 COPY apps /app/apps
 COPY backups /app/backups
+COPY core /app/core
 COPY destinations /app/destinations
 COPY webui /app/webui
 # Compiled here: the web server runs as PUID, which can't write /app, so it

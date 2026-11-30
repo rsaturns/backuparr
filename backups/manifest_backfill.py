@@ -33,7 +33,7 @@ from backups import archive_crypto, manifest
 from destinations import destination_util, rclone_util
 from apps import bitwarden, homeassistant, synology, unifi, unraid
 from apps.base import AppError
-from config_store import enabled_destinations, has_metadata_option, instance_type, load_config
+from core.config_store import enabled_destinations, has_metadata_option, instance_type, load_config
 
 log = logging.getLogger("backuparr.manifest")
 

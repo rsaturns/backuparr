@@ -8,8 +8,8 @@ from unittest.mock import Mock
 
 import pytest
 
-import config_store
 from backups import backup, restore_actions
+from core import config_store
 from destinations import destination_util, rclone_util, s3_storage
 
 

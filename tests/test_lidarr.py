@@ -8,8 +8,8 @@ import zipfile
 
 import pytest
 
-import config_store
 from backups import backup, restore_actions
+from core import config_store
 from apps.lidarr import LidarrApp
 
 

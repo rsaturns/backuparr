@@ -11,14 +11,10 @@ import time
 
 from flask import Blueprint, current_app, jsonify, redirect, render_template, request, session
 
-import atomic_file
-import auth_store
-import config_store
-import secrets_crypto
-import session_store
 from backups import manifest, runlog, self_restore
+from core import atomic_file, auth_store, config_store, secrets_crypto, session_store
 from destinations import destination_util
-from config_store import CONFIG_PATH, load_config
+from core.config_store import CONFIG_PATH, load_config
 from webui.body import json_object
 from webui.services import DISCOVERY_JOBS, PLEX_LOGINS
 from webui.version import VERSION

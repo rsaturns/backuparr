@@ -20,7 +20,7 @@ from apps import bitwarden, homeassistant, immich, opnsense, pfsense, qnap, syno
 from apps.base import AppError
 from apps.sqlite_snapshot import quick_check
 from apps.tdarr import COLLECTIONS as TDARR_COLLECTIONS
-from config_store import instance_type
+from core.config_store import instance_type
 
 _SERVARR = {"radarr", "sonarr", "lidarr", "whisparr", "prowlarr"}
 
