@@ -1,6 +1,7 @@
 ---
 title: Restoring
 nav_order: 7
+preload_screenshot: restore
 ---
 
 # Restoring
@@ -16,7 +17,7 @@ nav_order: 7
 
 The restore shows live progress and a log.
 
-![Restore tab: Radarr and a backup picked, with the check saying the backup is from the installed Radarr version]({{ '/screenshots/restore.png' | relative_url }})
+{% include screenshot.html name="restore" alt="Restore tab: Radarr and a backup picked, with the check saying the backup is from the installed Radarr version" %}
 
 An app Backuparr can't restore itself (Profilarr, OPNsense, pfSense, UniFi, Unraid, Synology DSM, QNAP QuTS hero, Bitwarden) is listed too: picking it
 shows a **Download** button (decrypted, like History's), the steps for
@@ -94,7 +95,7 @@ connections and login. It's `backuparr/backuparr_<date>_<time>.enc` on each
 destination, and you can also download it from History. You need the
 [encryption key](security.md#your-encryption-key) you saved.
 
-![Setup screen of a new install: Restore Backuparr, with the backup file and the encryption key]({{ '/screenshots/setup-restore.png' | relative_url }})
+{% include screenshot.html name="setup-restore" width="360" height="400" alt="Setup screen of a new install: Restore Backuparr, with the backup file and the encryption key" %}
 
 - **On a new install:** the setup screen asks "Do you wish to restore your
   Backuparr configuration?" Choose **Yes, restore**, pick the file and enter
