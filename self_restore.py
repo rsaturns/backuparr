@@ -19,13 +19,12 @@ from cryptography.fernet import Fernet
 import atomic_file
 import auth_store
 import config_store
-import destination_util
 import manifest
-import rclone_util
 import runlog
 import secrets_crypto
 import tls
 import self_backup
+from destinations import destination_util, rclone_util
 from apps.base import AppError
 from webui.version import VERSION
 

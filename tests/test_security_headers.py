@@ -92,7 +92,7 @@ def test_state_changes_need_json_even_with_a_session(authed_client, path):
 
 
 def test_reads_and_deletes_need_no_body(authed_client, monkeypatch):
-    import rclone_util
+    from destinations import rclone_util
     monkeypatch.setattr(rclone_util, "delete_file", lambda path: None)
     assert authed_client.get("/api/config").status_code == 200
     # DELETE isn't a simple method: another site needs a CORS preflight to send one.

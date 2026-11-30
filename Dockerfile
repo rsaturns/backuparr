@@ -38,6 +38,7 @@ RUN pip install --no-cache-dir --require-hashes -r requirements.txt \
 # The license travels with the image (/app/LICENSE).
 COPY *.py entrypoint.sh VERSION LICENSE /app/
 COPY apps /app/apps
+COPY destinations /app/destinations
 COPY webui /app/webui
 # Compiled here: the web server runs as PUID, which can't write /app, so it
 # would otherwise compile every module again on each start.

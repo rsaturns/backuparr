@@ -7,7 +7,7 @@ import pytest
 import requests
 
 import backup
-import destination_util
+from destinations import destination_util
 from apps.tautulli import TautulliApp
 
 KEY = "SECRET-TAUTULLI-KEY"

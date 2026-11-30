@@ -10,12 +10,11 @@ from cryptography.fernet import Fernet
 import auth_store
 import backup
 import config_store
-import destination_util
 import manifest
-import rclone_util
 import runlog
 import secrets_crypto
 import self_backup
+from destinations import destination_util, rclone_util
 
 REMOTES = {"backuparr-gdrive": {"type": "drive", "token": '{"refresh_token": "drive-secret"}'}}
 

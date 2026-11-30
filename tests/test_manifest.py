@@ -14,10 +14,9 @@ import pytest
 import requests
 
 import backup
-import destination_util
 import manifest
 import manifest_backfill
-import rclone_util
+from destinations import destination_util, rclone_util
 from apps.bazarr import BazarrApp
 from apps.sabnzbd import SabnzbdApp
 from apps.tautulli import TautulliApp

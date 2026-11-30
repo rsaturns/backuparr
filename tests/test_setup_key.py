@@ -99,7 +99,7 @@ def restore_upload(archive, key):
 
 @pytest.fixture
 def rclone(monkeypatch):
-    import rclone_util
+    from destinations import rclone_util
     monkeypatch.setattr(rclone_util, "config_dump", lambda: {})
     monkeypatch.setattr(rclone_util, "config_delete", lambda name: None)
     monkeypatch.setattr(rclone_util, "config_set", lambda *args, **kwargs: None)

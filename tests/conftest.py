@@ -12,13 +12,12 @@ import archive_check
 import auth_store
 import backup
 import config_store
-import destination_util
 import manifest
-import rclone_util
 import restore_version
 import runlog
 import self_backup
 import secrets_crypto
+from destinations import destination_util, rclone_util
 
 PASSWORD = "test-password"
 
@@ -37,7 +36,7 @@ def manifest_in_tmp(tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def rclone_conf_synced_afresh(monkeypatch):
     """No test skips a sync because another one's files looked the same."""
-    import destination_util
+    from destinations import destination_util
     monkeypatch.setattr(destination_util, "_synced", None)
 
 

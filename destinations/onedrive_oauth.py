@@ -7,7 +7,7 @@ predates that requirement. Personal Microsoft accounts only.
 """
 import requests
 
-import rclone_util
+from destinations import rclone_util
 
 REMOTE_NAME = "backuparr-onedrive"
 RCLONE_TYPE = "onedrive"

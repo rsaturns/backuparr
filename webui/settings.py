@@ -4,8 +4,7 @@ import re
 
 from flask import Blueprint, jsonify, request
 
-import destination_util
-import s3_storage
+from destinations import destination_util, s3_storage
 from apps import cert_pin
 from apps.http_headers import headers_for_app, refusal_hint, RequestHeadersError, validate_request_headers
 from backup import branded, build_app, humanize_error, notify

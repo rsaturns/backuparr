@@ -6,7 +6,7 @@ import re
 import pytest
 import requests
 
-import destination_util
+from destinations import destination_util
 from config_store import APP_CATEGORIES, APP_META, APP_NAMES, DEST_NAMES, DESTINATION_META, SELF_APP
 
 

@@ -12,8 +12,7 @@ import requests
 
 import backup
 import config_store
-import destination_util
-import rclone_util
+from destinations import destination_util, rclone_util
 from apps.plex import PlexError
 from apps.servarr import ServarrError, UnsafeRedirectError
 

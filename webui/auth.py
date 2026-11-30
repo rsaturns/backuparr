@@ -14,12 +14,12 @@ from flask import Blueprint, current_app, jsonify, redirect, render_template, re
 import atomic_file
 import auth_store
 import config_store
-import destination_util
 import manifest
 import runlog
 import secrets_crypto
 import self_restore
 import session_store
+from destinations import destination_util
 from config_store import CONFIG_PATH, load_config
 from webui.body import json_object
 from webui.services import DISCOVERY_JOBS, PLEX_LOGINS

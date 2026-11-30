@@ -11,7 +11,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Named folders, not the whole checkout: a virtualenv inside it (.venv, as
 # CONTRIBUTING.md suggests) must not be linted.
-FOLDERS = ("apps", "webui", "scripts", "tests")
+FOLDERS = ("apps", "destinations", "webui", "scripts", "tests")
 
 
 def python_files():

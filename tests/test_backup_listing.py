@@ -5,9 +5,8 @@ import fnmatch
 import re
 
 import backup
-import destination_util
 import manifest_backfill
-import rclone_util
+from destinations import destination_util, rclone_util
 
 
 def _folders_matched(pattern, names):

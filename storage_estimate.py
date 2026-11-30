@@ -22,8 +22,8 @@ from datetime import datetime, timedelta
 from croniter import croniter, CroniterBadDateError
 
 import config_store
-import destination_util
 import manifest
+from destinations import destination_util
 
 # The runs counted at most. A schedule every minute kept for weeks has more,
 # and an estimate that large needs no precision ("over 20,000 backups").

@@ -14,7 +14,7 @@ import json
 
 import requests
 
-import rclone_util
+from destinations import rclone_util
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"

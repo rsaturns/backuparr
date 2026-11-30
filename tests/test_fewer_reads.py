@@ -10,8 +10,8 @@ import pytest
 import archive_crypto
 import backup
 import manifest
-import rclone_util
 import runlog
+from destinations import rclone_util
 
 
 @pytest.fixture

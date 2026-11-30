@@ -14,11 +14,11 @@ import archive_crypto
 import auth_store
 import config_store
 import manifest
-import rclone_util
 import runlog
 import secrets_crypto
 import self_backup
 import self_restore
+from destinations import rclone_util
 
 PASSWORD = "the-old-password"
 

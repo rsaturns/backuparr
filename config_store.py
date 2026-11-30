@@ -11,8 +11,8 @@ import threading
 from croniter import croniter
 
 import atomic_file
-import s3_storage
 import secrets_crypto
+from destinations import s3_storage
 from apps.http_headers import RequestHeadersError, validate_request_headers
 
 log = logging.getLogger("backuparr.config_store")

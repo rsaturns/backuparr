@@ -11,12 +11,8 @@ import time
 
 import atomic_file
 import config_store
-import dropbox_oauth
 import file_cache
-import gdrive_oauth
-import onedrive_oauth
-import rclone_util
-import s3_storage
+from destinations import dropbox_oauth, gdrive_oauth, onedrive_oauth, rclone_util, s3_storage
 from config_store import APP_NAMES, DEFAULT_LOCAL_DIR, MULTI_INSTANCE_APPS, instance_type
 
 

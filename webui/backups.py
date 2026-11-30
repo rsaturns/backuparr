@@ -13,10 +13,9 @@ from datetime import datetime, timezone
 from flask import after_this_request, Blueprint, jsonify, send_file
 
 import archive_crypto
-import destination_util
 import manifest
-import rclone_util
 import runlog
+from destinations import destination_util, rclone_util
 import restore_actions as ra
 import restore_version as rv
 import storage_estimate

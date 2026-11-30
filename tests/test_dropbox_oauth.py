@@ -4,8 +4,7 @@ import pytest
 import requests
 
 import backup
-import destination_util
-import dropbox_oauth
+from destinations import destination_util, dropbox_oauth
 
 
 class FakeResponse:
