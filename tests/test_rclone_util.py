@@ -187,6 +187,17 @@ def test_the_bandwidth_limit_applies_to_remotes_but_not_local_storage(monkeypatc
     assert rclone_util._env(["copyto", "/tmp/a", "/tmp/b"]) is None
 
 
+def test_a_line_of_rclone_conf_is_never_shown():
+    # rclone 1.76.0's words for a config file it can't read, from any command.
+    stderr = ('2026/11/29 04:39:23 CRITICAL: Failed to load config file "/config/backuparr/rclone.conf": '
+              'could not parse line: secret_access_key = """topsecret value')
+    with patch("rclone_util.subprocess.run", return_value=MagicMock(returncode=1, stdout="", stderr=stderr)):
+        with pytest.raises(rclone_util.RcloneError) as exc_info:
+            rclone_util.config_dump()
+    assert exc_info.value.detail == 'Failed to load config file "/config/backuparr/rclone.conf": could not parse line: ***'
+    assert "topsecret" not in str(exc_info.value) and "value" not in str(exc_info.value)
+
+
 def test_a_listing_passes_its_include_patterns(monkeypatch):
     calls = []
     monkeypatch.setattr(rclone_util, "_run", lambda args, redact=(): calls.append(args) or "[]")

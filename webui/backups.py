@@ -203,6 +203,8 @@ def api_storage_space(dest_id):
     root, error = _destination_root_or_error(cfg, dest_id)
     if error:
         return error
+    if dest_id == "s3":
+        return jsonify({"total": None, "free": None})
     space = _destination_space(dest_id, root)
     return jsonify(space), 502 if "error" in space else 200
 
@@ -373,12 +375,11 @@ def api_history_bulk_delete(dest_id):
     deleted, failed = [], []
     for app_name, filename in backups:
         try:
-            rclone_util.delete_file(f"{root}/{app_name}/{filename}")
-        except rclone_util.RcloneError as exc:
             # Already gone (retention, or another browser) is what was wanted.
-            if "object not found" not in (exc.detail or ""):
-                failed.append({"app": app_name, "file": filename, "error": humanize_error(exc)})
-                continue
+            rclone_util.delete_if_there(f"{root}/{app_name}/{filename}")
+        except rclone_util.RcloneError as exc:
+            failed.append({"app": app_name, "file": filename, "error": humanize_error(exc)})
+            continue
         manifest.remove(app_name, filename, dest_id)
         if manifest.get(app_name, filename) is None:
             runlog.forget_file(app_name, filename)  # gone from every destination
