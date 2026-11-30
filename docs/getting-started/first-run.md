@@ -2,6 +2,7 @@
 title: First run
 parent: Getting started
 nav_order: 4
+preload_screenshot: settings
 ---
 
 # First run
@@ -24,7 +25,7 @@ nav_order: 4
 6. Set retention and a schedule under **Schedule & Notifications**.
 7. Click **Save settings**.
 
-![Settings tab: apps grouped by category on the left, each category folding away under a header with its enabled count, Server open on Backuparr's own card, and destinations on the right, Local Storage's retention saying how many backups of each app it keeps and their size]({{ '/screenshots/settings.png' | relative_url }})
+{% include screenshot.html name="settings" alt="Settings tab: apps grouped by category on the left, each category folding away under a header with its enabled count, Server open on Backuparr's own card, and destinations on the right, Local Storage's retention saying how many backups of each app it keeps and their size" %}
 
 Then click **Run backup now** on **Run & Status** to make your first backup.
 See [Backups and history](../backups.md) for the schedule, retention, logs and

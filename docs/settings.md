@@ -79,7 +79,7 @@ Assistant and Bitwarden can be trusted this way.
 3. If they match, click **Trust**, then **Save**. From then on Backuparr
    accepts only that certificate.
 
-![OPNsense card: Test connection says the certificate isn't trusted, the ? next to SHA-256 shows its fingerprint in four rows, and a Trust button below]({{ '/screenshots/opnsense-certificate.png' | relative_url }})
+{% include screenshot.html name="opnsense-certificate" alt="OPNsense card: Test connection says the certificate isn't trusted, the ? next to SHA-256 shows its fingerprint in four rows, and a Trust button below" %}
 
 If the certificate changes (the app made a new one, or you replaced it),
 backups stop with "...certificate changed. Check it and trust the new one to
