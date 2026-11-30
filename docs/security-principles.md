@@ -22,8 +22,8 @@ attacker's side.
 ## The principles
 
 - **Your data stays yours.** Backups go only to the destinations you enable:
-  a folder you mount, or your own Google Drive, OneDrive or Dropbox. There's no
-  Backuparr account, cloud service or telemetry.
+  a folder you mount, or your own Google Drive, OneDrive, Dropbox or
+  S3-compatible bucket. There's no Backuparr account, cloud service or telemetry.
 - **Encrypted before it leaves.** Backups are encrypted with a key only your
   install holds, so a destination stores files it can't read.
 - **Secure by default.** The safe setting is the one you get without asking:
@@ -42,15 +42,16 @@ attacker's side.
 
 ## Your credentials
 
-Backuparr needs each app's API key or login, and a token for each cloud
-destination. They're kept like this:
+Backuparr needs each app's API key or login, a token for each connected
+cloud account and, for Cloud Storage, an access key pair. They're kept like
+this:
 
 - **Encrypted in `config.json`** with your install's encryption key
   (`secrets.key`, made on first start). Set `BACKUPARR_SECRETS_KEY` to keep
   the key off the volume, so a copy of the volume alone can't read them. See
   [Encryption at rest](security.md#encryption-at-rest).
-- **rclone's settings** (`rclone.conf`, the cloud tokens) are encrypted with
-  rclone's own config encryption.
+- **rclone's settings** (`rclone.conf`, the cloud tokens and Cloud Storage's
+  keys) are encrypted with rclone's own config encryption.
 - **Files are private.** Backuparr drops from root to your `PUID` before it
   starts, and its files are readable by that user only.
 - **The key is shown once.** After setup Backuparr shows your encryption key

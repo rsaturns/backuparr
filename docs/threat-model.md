@@ -17,6 +17,7 @@ adds a way in, such as a new app, destination or API route.
 |---|---|---|
 | Your apps' API keys and logins | `config.json`, encrypted | Control of every app Backuparr backs up |
 | Cloud tokens | `rclone.conf`, encrypted | Your backups in the cloud, and for OneDrive and Dropbox more of the account |
+| Cloud Storage access keys | `config.json` and `rclone.conf`, encrypted | Read and write access to the bucket, subject to the key's permissions |
 | The encryption key | `secrets.key`, or `BACKUPARR_SECRETS_KEY` | Opens the stored credentials and every encrypted backup |
 | Backups | Your destinations | A full copy of each app: password vaults, firewall configs, your smart home |
 | The admin login | `auth.json` (an Argon2id hash) and server-side sessions | Everything above, through the web UI |
@@ -108,7 +109,8 @@ everything; that's outside what Backuparr can defend.
   *Left:* by default the key sits on the same volume, so a copy of the whole
   volume opens them; set `BACKUPARR_SECRETS_KEY` to keep it apart.
 - **Watching the container's processes.** When a cloud destination is
-  connected or changed, its token is briefly in rclone's command line.
+  connected or changed, its token or access keys are briefly in rclone's
+  command line.
   *Left:* accepted; see SECURITY.md.
 - **`BACKUPARR_DISABLE_AUTH`** turns the login off for a reverse proxy that
   signs you in. *Left:* Backuparr then trusts anything that reaches it, so
