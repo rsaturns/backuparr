@@ -45,8 +45,11 @@ def _read(*parts):
 
 def _root_files():
     """The root's files in git, so a contributor's own untracked ones (a
-    .DS_Store, say) don't count. The image CI tests in has no git: there it's
-    every file but the ones .gitignore names."""
+    .DS_Store, say) don't count. The image CI tests in has no git, so
+    scripts/test_in_image.sh passes them in. With neither, it's every file
+    but the ones .gitignore names."""
+    if os.environ.get("REPO_ROOT_FILES"):
+        return set(os.environ["REPO_ROOT_FILES"].split("\n"))
     try:
         listed = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
         return {name for name in listed.split("\0") if name and "/" not in name}
@@ -100,6 +103,14 @@ def test_a_code_folder_is_in_the_image_the_smoke_test_and_the_linter(folder):
     modules = re.search(r"^MODULES=.*?; done\)\"$", _read("scripts", "smoke_test.sh"), re.M | re.S).group()
     assert f" {folder}/*.py" in modules, "the smoke test doesn't check it"
     assert folder in test_lint.FOLDERS, "the linter test doesn't check it"
+
+
+def test_code_is_not_in_subfolders():
+    """The smoke test and the test below only look at the folders themselves:
+    teach both about subfolders before adding one."""
+    nested = [os.path.relpath(path, ROOT) for folder in _code_folders() for path in _python_files(folder)
+              if os.path.dirname(path) != os.path.join(ROOT, folder)]
+    assert nested == []
 
 
 def test_a_folder_of_code_has_an_empty_init():
