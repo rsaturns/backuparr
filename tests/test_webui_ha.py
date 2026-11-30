@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-import runlog
+from backups import runlog
 
 
 def enable(client):

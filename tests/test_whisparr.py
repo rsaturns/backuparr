@@ -9,9 +9,8 @@ import zipfile
 
 import pytest
 
-import backup
 import config_store
-import restore_actions
+from backups import backup, restore_actions
 from apps.servarr import ServarrApp
 from apps.whisparr import WhisparrApp
 

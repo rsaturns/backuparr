@@ -186,7 +186,7 @@ def test_a_replaced_header_row_doesnt_inherit_an_unreadable_value(monkeypatch):
 
 
 def test_every_app_has_a_driver_built_from_its_meta():
-    import backup
+    from backups import backup
     assert set(backup.DRIVERS) == set(config_store.APP_NAMES)
     for meta in config_store.APP_META:
         cfg = {"url": "http://app.example", "api_key": "key", **{f["name"]: "x" for f in meta["extra_fields"]}}

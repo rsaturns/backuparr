@@ -9,10 +9,9 @@ from datetime import datetime, timezone
 from croniter import croniter
 from flask import Blueprint, jsonify
 
-import backup
 import config_store
-import runlog
-from backup import describe_failure, format_run_message, log_failure, notify, run_backup
+from backups import backup, runlog
+from backups.backup import describe_failure, format_run_message, log_failure, notify, run_backup
 from config_store import load_config, valid_schedule
 from webui.body import json_object
 

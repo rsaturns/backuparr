@@ -19,11 +19,9 @@ from cryptography.fernet import Fernet
 import atomic_file
 import auth_store
 import config_store
-import manifest
-import runlog
 import secrets_crypto
 import tls
-import self_backup
+from backups import manifest, runlog, self_backup
 from destinations import destination_util, rclone_util
 from apps.base import AppError
 from webui.version import VERSION

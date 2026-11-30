@@ -10,8 +10,7 @@ import zipfile
 import pytest
 import requests
 
-import backup
-import manifest_backfill
+from backups import backup, manifest_backfill
 from apps import cert_pin
 from apps.unraid import UnraidApp, UnraidError, backup_version, read_backup
 from config_store import always_encrypted, restore_supported

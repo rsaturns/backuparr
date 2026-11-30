@@ -7,9 +7,8 @@ import logging
 import pytest
 import requests
 
-import manifest
-import restore_actions
-import restore_version as rv
+from backups import manifest, restore_actions
+from backups import restore_version as rv
 
 pytestmark = pytest.mark.version_check
 

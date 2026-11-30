@@ -4,7 +4,7 @@ from datetime import datetime
 
 import pytest
 
-import backup
+from backups import backup
 from destinations import destination_util
 
 NOW = datetime(2026, 10, 29, 3, 0, 0)

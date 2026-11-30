@@ -3,7 +3,7 @@ import zipfile
 import pytest
 import requests
 
-import backup
+from backups import backup
 from destinations import destination_util, dropbox_oauth
 
 

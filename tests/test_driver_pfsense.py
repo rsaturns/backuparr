@@ -7,7 +7,7 @@ import urllib.parse
 import pytest
 import requests
 
-import backup
+from backups import backup
 from apps import cert_pin
 from apps.pfsense import PfsenseApp, PfsenseError
 from config_store import always_encrypted, restore_supported

@@ -8,8 +8,7 @@ import zipfile
 import pytest
 import requests
 
-import backup
-import restore_actions
+from backups import backup, restore_actions
 from apps import vaultwarden
 from apps.vaultwarden import MANIFEST, VaultwardenApp, VaultwardenError
 from config_store import always_encrypted, restore_supported

@@ -15,9 +15,7 @@ from qnap_backup import make_bin
 from synology_backup import make_dss
 from unifi_backup import make_unf, make_unifi
 
-import archive_check
-import backup
-import manifest
+from backups import archive_check, backup, manifest
 from destinations import destination_util, rclone_util
 
 pytestmark = pytest.mark.archive_check

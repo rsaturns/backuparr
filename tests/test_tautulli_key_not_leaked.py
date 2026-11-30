@@ -6,7 +6,7 @@ import threading
 import pytest
 import requests
 
-import backup
+from backups import backup
 from destinations import destination_util
 from apps.tautulli import TautulliApp
 

@@ -341,9 +341,8 @@ def test_a_broken_config_doesnt_stop_the_server_starting(monkeypatch, caplog):
 # ------------------------------------------------ Backuparr's own backup ----
 def test_own_backup_carries_the_certificate_and_restore_keeps_https_only(authed_client, monkeypatch):
     import config_store
-    import self_backup
-    import self_restore
     import secrets_crypto
+    from backups import self_backup, self_restore
     cfg = config_store.load_config()
     cfg["https_only"] = True
     config_store.save_config(cfg)

@@ -9,10 +9,10 @@ import zipfile
 import pytest
 import requests
 
-import backup
+from backups import backup
 from apps import plex
 from apps.plex import LIBRARY_DB, MANIFEST, PREFERENCES, PlexApp, PlexError
-from backup import build_app
+from backups.backup import build_app
 from config_store import restore_supported
 
 

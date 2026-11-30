@@ -8,7 +8,7 @@ import json
 import pytest
 import requests
 
-import backup
+from backups import backup
 from apps import cert_pin
 from apps.cert_pin import CertificateUntrusted
 from apps.opnsense import OpnsenseApp, OpnsenseError

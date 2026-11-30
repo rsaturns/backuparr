@@ -31,12 +31,7 @@ from urllib.parse import parse_qs, urlparse
 
 import requests
 
-import archive_check
-import archive_crypto
-import manifest
-import manifest_backfill
-import runlog
-import self_backup
+from backups import archive_check, archive_crypto, manifest, manifest_backfill, runlog, self_backup
 from destinations import destination_util, rclone_util
 from apps.base import AppError
 from apps.bazarr import BazarrApp

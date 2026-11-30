@@ -6,8 +6,7 @@ import zipfile
 import pytest
 import requests
 
-import backup
-import restore_actions
+from backups import backup, restore_actions
 from apps.nzbget import CONFIG, MANIFEST, NzbgetApp, NzbgetError, format_options, parse_options
 from config_store import restore_supported
 

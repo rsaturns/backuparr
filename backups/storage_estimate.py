@@ -22,7 +22,7 @@ from datetime import datetime, timedelta
 from croniter import croniter, CroniterBadDateError
 
 import config_store
-import manifest
+from backups import manifest
 from destinations import destination_util
 
 # The runs counted at most. A schedule every minute kept for weeks has more,

@@ -4,8 +4,7 @@ lost+found at the root of a disk) doesn't fail the listing."""
 import fnmatch
 import re
 
-import backup
-import manifest_backfill
+from backups import backup, manifest_backfill
 from destinations import destination_util, rclone_util
 
 

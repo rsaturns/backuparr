@@ -3,7 +3,7 @@
 # Only rules and paths whose every alert was triaged and dismissed for the
 # same reason are left out. A config file can't exclude single lines, so
 # rules that still catch real problems elsewhere stay on and their
-# by-design alerts are dismissed one by one (py/full-ssrf in backup.py:
+# by-design alerts are dismissed one by one (py/full-ssrf in backups/backup.py:
 # Backuparr calls the URLs the admin configures).
 name: Backuparr CodeQL
 

@@ -13,9 +13,7 @@ from datetime import datetime
 import pytest
 import requests
 
-import backup
-import manifest
-import manifest_backfill
+from backups import backup, manifest, manifest_backfill
 from destinations import destination_util, rclone_util
 from apps.bazarr import BazarrApp
 from apps.sabnzbd import SabnzbdApp

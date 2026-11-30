@@ -8,15 +8,10 @@ import threading
 
 import pytest
 
-import archive_check
 import auth_store
-import backup
 import config_store
-import manifest
-import restore_version
-import runlog
-import self_backup
 import secrets_crypto
+from backups import archive_check, backup, manifest, restore_version, runlog, self_backup
 from destinations import destination_util, rclone_util
 
 PASSWORD = "test-password"

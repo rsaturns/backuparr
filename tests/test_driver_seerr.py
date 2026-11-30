@@ -8,8 +8,7 @@ import zipfile
 import pytest
 import requests
 
-import backup
-import restore_actions
+from backups import backup, restore_actions
 from apps import seerr
 from apps.seerr import MANIFEST, SeerrApp, SeerrError
 from config_store import restore_supported

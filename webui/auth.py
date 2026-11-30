@@ -14,11 +14,9 @@ from flask import Blueprint, current_app, jsonify, redirect, render_template, re
 import atomic_file
 import auth_store
 import config_store
-import manifest
-import runlog
 import secrets_crypto
-import self_restore
 import session_store
+from backups import manifest, runlog, self_restore
 from destinations import destination_util
 from config_store import CONFIG_PATH, load_config
 from webui.body import json_object

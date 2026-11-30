@@ -9,9 +9,8 @@ from datetime import timedelta
 from flask import Flask, jsonify, render_template, request
 from flask.sessions import SecureCookieSessionInterface
 
-import backup
-import manifest_backfill
-from backup import describe_failure
+from backups import backup, manifest_backfill
+from backups.backup import describe_failure
 from config_store import APP_CATEGORIES, APP_META, ConfigError, DESTINATION_META, DISCOVERABLE_APPS, SELF_APP
 from webui import auth, backups, cookies, destinations, ha, https, runs, serve, services, settings
 from webui.version import VERSION

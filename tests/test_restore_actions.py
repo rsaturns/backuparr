@@ -6,7 +6,7 @@ import zipfile
 
 import pytest
 
-import restore_actions
+from backups import restore_actions
 
 
 # --- SAFE_FILENAME -----------------------------------------------------

@@ -9,8 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 import requests
 
-import backup
-import restore_actions
+from backups import backup, restore_actions
 from apps.lazylibrarian import LazyLibrarianApp, LazyLibrarianError
 from config_store import app_meta, restore_supported
 

@@ -11,10 +11,10 @@ import zipfile
 from dataclasses import dataclass
 from typing import Callable
 
-import archive_crypto
+from backups import archive_crypto
 from destinations import rclone_util
 from apps.sabnzbd import MASKED
-from backup import build_app
+from backups.backup import build_app
 from config_store import instance_type
 from destinations.destination_util import is_backup_name
 

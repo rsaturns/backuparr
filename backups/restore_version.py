@@ -6,9 +6,9 @@ leaves an app half-migrated, and a mismatch names the version to install.
 A backup with no recorded version (Bazarr, SABnzbd and Tdarr backups made
 before the manifest, or one the startup backfill hasn't reached yet)
 restores with a warning instead."""
-import manifest
+from backups import manifest
 from apps.base import AppError
-from backup import build_app, humanize_error
+from backups.backup import build_app, humanize_error
 from config_store import app_meta, instance_type, recorded_metadata
 
 # Restored while stopped: they can't be asked their version at restore time,

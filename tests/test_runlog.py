@@ -7,9 +7,7 @@ from datetime import datetime
 
 import pytest
 
-import backup
-import manifest
-import runlog
+from backups import backup, manifest, runlog
 from destinations import destination_util, rclone_util
 
 
