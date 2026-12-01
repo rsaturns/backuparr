@@ -11,6 +11,7 @@ but that don't affect Backuparr, each with the reason (`impact_statement`):
 | GO-2026-5932 | `golang.org/x/crypto/openpgp`, in rclone | Used by rclone backends Backuparr doesn't use |
 | CVE-2026-119586 | SQLite | The `sqlite3` shell's `.recover`; the image has only the library |
 | CVE-2026-107891 | musl | Already fixed in Alpine 3.24's musl 1.2.6-r3, which the image has |
+| CVE-2026-140044 | BusyBox | In `busybox-extras-openrc`, which the image doesn't have; also already fixed in Alpine 3.24's 1.37.0-r32, which 3.0.3 has |
 
 ## Checking an image against it
 
@@ -37,5 +38,5 @@ Add `--platform linux/arm64` for the arm64 image.
 - Docker Scout matches each platform's image digest
   (`pkg:docker/rsaturns/backuparr@sha256:...`). A new release needs its
   amd64 and arm64 digests added for the statements that still apply.
-- When rclone, SQLite or musl is updated and a finding goes away, remove
+- When rclone, SQLite, musl or BusyBox is updated and a finding goes away, remove
   its statement and raise `version`.
