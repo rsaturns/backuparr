@@ -5,6 +5,8 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- The image has Alpine's OpenSSL 3.5.10 (3.0.2 has 3.5.9), with fixes for CVE-2026-84785, CVE-2026-84786, CVE-2026-107493, CVE-2026-107494, CVE-2026-120666, CVE-2026-121482 and CVE-2026-124709. OpenSSL rates all seven low; image scanners rate CVE-2026-124709 high. Alpine's BusyBox and apk-tools are updated too.
+
 ## [3.0.2] - 2026-11-28
 
 - New contributors: @avaldivieso-meraki made their first contribution in #273.
