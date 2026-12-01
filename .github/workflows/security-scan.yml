@@ -91,7 +91,7 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: backuparr:scan
-          version: v0.76.2
+          version: v0.77.0
           cache: false
           scanners: vuln
           severity: CRITICAL,HIGH,MEDIUM
@@ -114,7 +114,7 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: backuparr:scan
-          version: v0.76.2
+          version: v0.77.0
           cache: false
           skip-setup-trivy: true
           scanners: vuln
@@ -145,7 +145,7 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ghcr.io/${{ github.repository }}:${{ matrix.image.tag }}
-          version: v0.76.2
+          version: v0.77.0
           cache: false
           scanners: vuln
           severity: CRITICAL,HIGH,MEDIUM
@@ -166,7 +166,7 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ghcr.io/${{ github.repository }}:${{ matrix.image.tag }}
-          version: v0.76.2
+          version: v0.77.0
           cache: false
           skip-setup-trivy: true
           scanners: vuln
