@@ -15,6 +15,9 @@ ARG TARGETARCH
 # su-exec (from the community repo, enabled in python:alpine) drops from root
 # to the PUID/PGID entrypoint.sh resolves at startup. rclone's zip is
 # checksum-verified against its own SHA256SUMS.
+# CI sets ALPINE_UPDATES to the date (checks.yml), so its cached copy of
+# this step is rebuilt daily and gets new updates. It's empty elsewhere.
+ARG ALPINE_UPDATES=
 RUN apk upgrade --no-cache \
     && apk add --no-cache bash tzdata su-exec \
     && cd /tmp \
