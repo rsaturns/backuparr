@@ -3,8 +3,8 @@
   "@id": "https://github.com/rsaturns/backuparr/blob/main/vex/backuparr.vex.json",
   "author": "Backuparr maintainers <https://github.com/rsaturns/backuparr>",
   "role": "Project maintainer",
-  "timestamp": "2026-11-28T00:00:00Z",
-  "version": 3,
+  "timestamp": "2026-12-01T00:00:00Z",
+  "version": 4,
   "statements": [
     {
       "vulnerability": {
@@ -56,6 +56,22 @@
         },
         {
           "@id": "pkg:docker/rsaturns/backuparr@sha256:5a600d30739072b0494ce18fec99c1872a948f8ed2e386e5fd15ec059ee22d19",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/stdlib@1.27.3"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:docker/rsaturns/backuparr@sha256:54f6be6660f8642371dd0293d8e9418413df0ce64d273d835fe5992ee178d0c7",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/stdlib@1.27.3"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:docker/rsaturns/backuparr@sha256:a2f25d52af39f506d7c52e354bded83b22a447e5c211f223af16707fd97937d6",
           "subcomponents": [
             {
               "@id": "pkg:golang/stdlib@1.27.3"
@@ -141,6 +157,22 @@
           ]
         },
         {
+          "@id": "pkg:docker/rsaturns/backuparr@sha256:54f6be6660f8642371dd0293d8e9418413df0ce64d273d835fe5992ee178d0c7",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/go.opentelemetry.io/otel/trace@1.45.0"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:docker/rsaturns/backuparr@sha256:a2f25d52af39f506d7c52e354bded83b22a447e5c211f223af16707fd97937d6",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/go.opentelemetry.io/otel/trace@1.45.0"
+            }
+          ]
+        },
+        {
           "@id": "pkg:oci/backuparr?repository_url=index.docker.io%2Frsaturns%2Fbackuparr",
           "subcomponents": [
             {
@@ -212,6 +244,22 @@
         },
         {
           "@id": "pkg:docker/rsaturns/backuparr@sha256:5a600d30739072b0494ce18fec99c1872a948f8ed2e386e5fd15ec059ee22d19",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/go.opentelemetry.io/otel@1.45.0"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:docker/rsaturns/backuparr@sha256:54f6be6660f8642371dd0293d8e9418413df0ce64d273d835fe5992ee178d0c7",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/go.opentelemetry.io/otel@1.45.0"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:docker/rsaturns/backuparr@sha256:a2f25d52af39f506d7c52e354bded83b22a447e5c211f223af16707fd97937d6",
           "subcomponents": [
             {
               "@id": "pkg:golang/go.opentelemetry.io/otel@1.45.0"
@@ -293,6 +341,22 @@
           ]
         },
         {
+          "@id": "pkg:docker/rsaturns/backuparr@sha256:54f6be6660f8642371dd0293d8e9418413df0ce64d273d835fe5992ee178d0c7",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/crypto@0.58.0"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:docker/rsaturns/backuparr@sha256:a2f25d52af39f506d7c52e354bded83b22a447e5c211f223af16707fd97937d6",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/crypto@0.58.0"
+            }
+          ]
+        },
+        {
           "@id": "pkg:oci/backuparr?repository_url=index.docker.io%2Frsaturns%2Fbackuparr",
           "subcomponents": [
             {
@@ -367,6 +431,22 @@
           ]
         },
         {
+          "@id": "pkg:docker/rsaturns/backuparr@sha256:54f6be6660f8642371dd0293d8e9418413df0ce64d273d835fe5992ee178d0c7",
+          "subcomponents": [
+            {
+              "@id": "pkg:apk/alpine/sqlite-libs@3.53.4-r0"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:docker/rsaturns/backuparr@sha256:a2f25d52af39f506d7c52e354bded83b22a447e5c211f223af16707fd97937d6",
+          "subcomponents": [
+            {
+              "@id": "pkg:apk/alpine/sqlite-libs@3.53.4-r0"
+            }
+          ]
+        },
+        {
           "@id": "pkg:oci/backuparr?repository_url=index.docker.io%2Frsaturns%2Fbackuparr",
           "subcomponents": [
             {
@@ -434,6 +514,22 @@
         },
         {
           "@id": "pkg:docker/rsaturns/backuparr@sha256:5a600d30739072b0494ce18fec99c1872a948f8ed2e386e5fd15ec059ee22d19",
+          "subcomponents": [
+            {
+              "@id": "pkg:apk/alpine/musl@1.2.6-r3"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:docker/rsaturns/backuparr@sha256:54f6be6660f8642371dd0293d8e9418413df0ce64d273d835fe5992ee178d0c7",
+          "subcomponents": [
+            {
+              "@id": "pkg:apk/alpine/musl@1.2.6-r3"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:docker/rsaturns/backuparr@sha256:a2f25d52af39f506d7c52e354bded83b22a447e5c211f223af16707fd97937d6",
           "subcomponents": [
             {
               "@id": "pkg:apk/alpine/musl@1.2.6-r3"
