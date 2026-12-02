@@ -721,3 +721,17 @@ def test_the_card_renders_its_options(authed_client):
     assert '<select class="f-extra" data-field="apps" data-default="none">' in card
     assert '<input type="hidden" class="f-extra" data-field="install_type">' in card
     assert "Always encrypted for safety." in card and 'class="f-encrypt"' not in card
+
+
+def test_a_backup_still_running_after_an_hour_is_noted_as_late(ha, tmp_path, monkeypatch):
+    app = make()
+
+    def still_running(connection, subscription):
+        raise homeassistant._StillRunning("homeassistant: Home Assistant's backup didn't finish within an hour")
+
+    monkeypatch.setattr(app, "_wait_for_backup", still_running)
+    with pytest.raises(HomeAssistantError, match="didn't finish within an hour"):
+        app.backup(str(tmp_path))
+    assert app.late_copy == []  # the user's own backup isn't one Backuparr could have made
+    # Once Home Assistant finishes it, it's the one new "Backuparr <hex>" backup the next run finds.
+    assert [c["name"] for c in app.copies_now()] == [ha.generated["name"]]

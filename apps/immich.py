@@ -49,7 +49,7 @@ import zlib
 
 import requests
 
-from apps.base import AppError, listed, note_copy, poll_until, save_stream
+from apps.base import AppError, listed, note_copy, note_late, poll_until, save_stream
 from apps.multipart import MultipartFile
 from apps.servarr import SameHostSession
 
@@ -228,6 +228,10 @@ class ImmichApp:
     def copy_present(self, copy):
         return listed(copy, self._dump_entries())
 
+    def copies_now(self):
+        """Immich's routine dumps, the kind its job makes for Backuparr."""
+        return [entry for entry in self._dump_entries() if _ROUTINE_DUMP.fullmatch(entry["name"])]
+
     def delete_copy(self, copy):
         self._call("DELETE", "/admin/database-backups", json={"backups": [copy["name"]]})
 
@@ -306,6 +310,7 @@ class ImmichApp:
         dump = poll_until(done, _BACKUP_TIMEOUT_S, 1,
                           lambda waited: logger.info("immich: waiting for Immich's database backup (%ds)...", waited))
         if dump is None:
+            note_late(self, "immich", before)
             raise ImmichError("immich: Immich's database backup didn't finish within 2 hours")
         return dump
 

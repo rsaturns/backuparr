@@ -9,6 +9,8 @@ recognised but no longer open: restore them with 2.5.7 (#162). It holds:
 - config.json as stored (its secret fields stay encrypted with the same key)
 - auth.json: the admin username and password hash
 - manifest.json and run_logs.json
+- app_copies.json, when an app keeps a copy Backuparr still has to delete
+  (#304)
 - rclone-remotes.json: the rclone remotes, so a restore needs no second
   password (rclone.conf itself is encrypted with rclone.pass)
 - backuparr-meta.json: Backuparr's version, when it was made, the format
@@ -29,7 +31,7 @@ import tempfile
 import zipfile
 from datetime import datetime, timezone
 
-from backups import archive_crypto, manifest, runlog
+from backups import app_copies, archive_crypto, manifest, runlog
 from core import auth_store, config_store, tls
 from destinations import destination_util, rclone_util, s3_storage
 from apps.base import AppError
@@ -44,7 +46,8 @@ META = "backuparr-meta.json"
 REMOTES = "rclone-remotes.json"
 # The only files an archive may hold, and how big they may be unzipped -
 # a restore reads them into memory.
-MEMBERS = {"config.json", "auth.json", "manifest.json", "run_logs.json", REMOTES, META, *tls.BACKUP_NAMES}
+COPIES = "app_copies.json"
+MEMBERS = {"config.json", "auth.json", "manifest.json", "run_logs.json", COPIES, REMOTES, META, *tls.BACKUP_NAMES}
 MAX_UNZIPPED = 256 * 1024 * 1024
 
 
@@ -70,6 +73,7 @@ def build():
         "auth.json": _read(auth_store.AUTH_PATH),
         "manifest.json": _read(manifest.path()),
         "run_logs.json": _read(runlog.path()),
+        COPIES: _read(app_copies.path()),
         REMOTES: json.dumps(remotes, indent=1).encode("utf-8"),
         META: json.dumps({"format": FORMAT, "backuparr_version": VERSION,
                           "created": datetime.now(timezone.utc).isoformat(timespec="seconds")}).encode("utf-8"),

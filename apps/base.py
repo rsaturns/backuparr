@@ -24,6 +24,16 @@ def note_copy(driver, label, name, **details):
     logger.info("%s: the app saved this backup as %s", label, name)
 
 
+def note_late(driver, label, before):
+    """Called by a driver that stops waiting while the app may still be
+    making its backup (#304): before is the names of the copies the app
+    listed before this run (copies_now()). The next run looks for exactly
+    one new one, and treats it as a copy this run left."""
+    driver.late_copy = sorted(str(name) for name in before)
+    logger.info("%s: the app may still finish this backup - the next run looks for it and deletes it once a "
+                "backup works", label)
+
+
 def listed(copy, entries):
     """Whether one of entries (the app's list, each in note_copy()'s form)
     has every detail saved with copy."""

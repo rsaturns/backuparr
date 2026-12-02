@@ -405,3 +405,11 @@ def test_a_moment_of_start_while_immich_boots_isnt_a_dropped_restore(app, server
                                {"active": True, "action": "restore_database", "task": "restore"},
                                None, {"active": False, "action": "end"}]
     assert app.restore_from_file(write_backup(tmp_path))["key_ok"] is True
+
+
+def test_a_dump_still_running_after_two_hours_is_noted_as_late(app, server, tmp_path, monkeypatch):
+    monkeypatch.setattr(immich, "poll_until", lambda *args, **kwargs: None)
+    with pytest.raises(ImmichError, match="didn't finish within 2 hours"):
+        app.backup(str(tmp_path))
+    assert app.late_copy == [NIGHTLY]
+    assert [c["name"] for c in app.copies_now()] == [NIGHTLY, NEW]  # NEW: the one the next run finds

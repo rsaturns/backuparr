@@ -524,6 +524,8 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
         return [], ["no destinations enabled in config"]
 
     destination_util.sync(cfg)
+    # A copy kept for an app that's off or gone is never deleted now (#304).
+    app_copies.let_go_of(set(enabled_apps(cfg)), lambda app_id: app_label(app_id, cfg.get("apps", {}).get(app_id)))
 
     dest_roots = {}
     failed = []

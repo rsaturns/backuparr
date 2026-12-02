@@ -163,3 +163,14 @@ def test_the_archive_is_placed_readable_to_bazarr(restore):
     restore(patch_result=reply(200))
     placed = restore.target_dir / "bazarr_backup_vbazarr_20261028_210819.zip"
     assert placed.read_bytes() == b"zip" and placed.stat().st_mode & 0o777 == 0o644
+
+
+def test_a_backup_bazarr_hasnt_listed_in_time_is_noted_as_late(tmp_path, monkeypatch):
+    from apps.bazarr import BazarrError
+    app = BazarrApp("http://bazarr.example", "fake-api-key")
+    monkeypatch.setattr(app, "list_backups", lambda: [{"filename": "bazarr_backup_v0.zip", "size": "1 KB"}])
+    monkeypatch.setattr(app, "trigger_backup", lambda: None)
+    with pytest.raises(BazarrError, match="did not produce a new file in time"):
+        app.backup(str(tmp_path), poll_interval=0, timeout_s=0)
+    assert app.late_copy == ["bazarr_backup_v0.zip"]
+    assert [c["name"] for c in app.copies_now()] == ["bazarr_backup_v0.zip"]

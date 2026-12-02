@@ -264,3 +264,18 @@ def test_restore_never_writes_through_a_link_in_the_backups_folder(app, server, 
         app.restore_from_file(source)
     assert outside.read_text() == "Backuparr's login"
     assert not any(r.path_url == "/Backup/Restore" for r in server.sent)
+
+
+def test_a_backup_still_running_when_the_request_times_out_is_noted_as_late(app, server, folder, tmp_path,
+                                                                             monkeypatch):
+    archive(folder / "jellyfin-backup-20261101.zip")
+    archive(folder / "jellyfin_20261101_030000.zip")  # a restore's upload, not one of Jellyfin's backups
+
+    def timed_out(*args, **kwargs):
+        raise requests.ReadTimeout("read timed out")
+
+    monkeypatch.setattr(app.session, "post", timed_out)
+    with pytest.raises(requests.ReadTimeout):
+        app.backup(str(tmp_path / "work"))
+    assert app.late_copy == ["jellyfin-backup-20261101.zip"]
+    assert [c["name"] for c in app.copies_now()] == ["jellyfin-backup-20261101.zip"]

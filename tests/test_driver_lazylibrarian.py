@@ -370,3 +370,18 @@ def test_restore_never_writes_through_a_link_in_lazylibrarians_folder(app, serve
     with pytest.raises(LazyLibrarianError, match="^lazylibrarian: config.ini in .* is a link - Backuparr won't write through it$"):
         app.restore_from_file(archive)
     assert outside.read_text() == "Backuparr's login" and rows(folder / "lazylibrarian.db") == ["book"]
+
+
+def test_a_backup_still_running_when_the_call_times_out_is_noted_as_late(app, server, folder, tmp_path, monkeypatch):
+    real = app._json
+
+    def timed_out(cmd, timeout=None):
+        if cmd == "backup":
+            raise requests.ReadTimeout("lazylibrarian: ReadTimeout calling backup")
+        return real(cmd, timeout)
+
+    monkeypatch.setattr(app, "_json", timed_out)
+    with pytest.raises(requests.ReadTimeout):
+        make_backup(app, tmp_path)
+    assert app.late_copy == []  # LazyLibrarian's own scheduled_*.tgz isn't one Backuparr makes
+    assert app.copies_now() == []

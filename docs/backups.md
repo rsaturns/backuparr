@@ -58,8 +58,13 @@ check, when it's encrypted) and reached at least one destination.
 
 - **After a failed run** the copy stays in the app, and the run's log names
   it. Backuparr keeps at most one per app: if the next run fails too, its copy
-  takes the kept one's place only if it passed the check, and the other is
-  deleted. The kept copy is deleted after the next backup that works.
+  takes the kept one's place if it passed the check, or if the kept one is no
+  longer in the app. The other is deleted. The kept copy is deleted after the
+  next backup that works.
+- **When Backuparr stops waiting** while the app is still making its backup,
+  the next run looks for the one new backup in the app and deletes it once a
+  backup works. With none, or more than one, the log says so and Backuparr
+  stops looking.
 - **A cancelled run:** if an upload had already worked, the backup is kept on
   the destinations it reached and the app's copy is deleted; the run still
   shows as cancelled. Otherwise the copy stays, as after a failed run.
@@ -70,6 +75,11 @@ check, when it's encrypted) and reached at least one destination.
   you to delete.
 - **If deleting fails,** the log warns and the backup still counts as a
   success. Backuparr tries again after the next backup that works.
+- **An app you turn off or remove** keeps its copy: the next run names it in
+  the log, for you to delete.
+- **Backuparr's own backup** holds which copies it still has to delete, so a
+  [restore of Backuparr](restoring.md#restoring-backuparr-itself) brings that
+  back too.
 - A kept copy counts toward the app's own limit on backups, where it has one,
   such as Immich's **keep last** count.
 - **Exceptions:** on Unraid before 7.4, Backuparr deletes the copy straight

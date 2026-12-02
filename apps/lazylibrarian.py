@@ -37,7 +37,7 @@ import tempfile
 import requests
 
 from apps import mounted, sqlite_snapshot
-from apps.base import AppError, note_copy
+from apps.base import AppError, note_copy, note_late
 from apps.servarr import SameHostSession, UnsafeRedirectError
 
 logger = logging.getLogger(f"backuparr.{__name__}")
@@ -152,7 +152,14 @@ class LazyLibrarianApp:
         version = self.version()
         self._require_folder()
         logger.info("lazylibrarian: running LazyLibrarian's backup (database and settings)...")
-        made = self._json("backup", timeout=max(self.timeout, 600)).get("Data") or ""
+        writable = os.access(self.data_dir, os.W_OK)
+        before = [copy["name"] for copy in self.copies_now()] if writable else None
+        try:
+            made = self._json("backup", timeout=max(self.timeout, 600)).get("Data") or ""
+        except requests.Timeout:
+            if writable:
+                note_late(self, "lazylibrarian", before)
+            raise
         name = made.replace("\\", "/").rsplit("/", 1)[-1]
         if not _API_ARCHIVE.fullmatch(name):
             raise LazyLibrarianError(f"lazylibrarian: unexpected backup file name {name!r}")
@@ -161,7 +168,7 @@ class LazyLibrarianApp:
             raise LazyLibrarianError(
                 f"lazylibrarian: LazyLibrarian wrote {made}, but {name} isn't in {self.data_dir} - "
                 "mount the folder LazyLibrarian has at /config")
-        if os.access(self.data_dir, os.W_OK):
+        if writable:
             try:
                 details = self._file_details(name)
             except OSError:
@@ -191,6 +198,16 @@ class LazyLibrarianApp:
 
     def copy_place(self):
         return [self.url, os.path.normpath(self.data_dir or "")]
+
+    def copies_now(self):
+        """The API's archives (api_<time>.tgz) in the data folder."""
+        copies = []
+        for name in sorted(os.listdir(self.data_dir)):
+            if _API_ARCHIVE.fullmatch(name):
+                details = self._file_details(name)
+                if details:
+                    copies.append({"name": name, **details})
+        return copies
 
     def copy_present(self, copy):
         try:

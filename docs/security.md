@@ -222,7 +222,7 @@ be read or changed without it.
 
 | In it | Not in it |
 |---|---|
-| Its settings and destinations, the cloud connections, the admin login, the backup record, the run logs and its own [HTTPS certificate](#https) | The key itself, the session key, `rclone.pass`, and your own certificate from `BACKUPARR_TLS_CERT` |
+| Its settings and destinations, the cloud connections, the admin login, the backup record, the run logs, the copies apps keep that it still has to delete, and its own [HTTPS certificate](#https) | The key itself, the session key, `rclone.pass`, and your own certificate from `BACKUPARR_TLS_CERT` |
 
 - **Its card:** it has its own **Backuparr** card under **Server** on the
   Settings tab. Switch it off there.

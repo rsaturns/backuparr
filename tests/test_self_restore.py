@@ -10,7 +10,7 @@ import zipfile
 import pytest
 from cryptography.fernet import Fernet
 
-from backups import archive_crypto, manifest, runlog, self_backup, self_restore
+from backups import app_copies, archive_crypto, manifest, runlog, self_backup, self_restore
 from core import auth_store, config_store, secrets_crypto
 from destinations import rclone_util
 
@@ -284,3 +284,25 @@ def test_settings_restore_of_a_backup_from_before_3_0_says_to_use_2_5_7(running_
     response = client.post("/api/backuparr/restore", json=upload(legacy, key, confirm=True, password="new-admin-password"))
     assert response.status_code == 400 and "Restore it with Backuparr 2.5.7, then update" in response.get_json()["error"]
     assert auth_store.verify_password("newadmin", "new-admin-password")
+
+
+def test_the_copies_kept_in_apps_come_back_and_a_backup_without_them_clears_them(old_install, isolated_webui):
+    """#304: app_copies.json is in Backuparr's own backup, like the run logs."""
+    archive, key = old_install
+    self_restore.apply(self_restore.prepare(archive, key), key)
+    kept = {"place": "abc", "checked": True, "copy": {"name": "radarr_backup_1.zip", "id": 1}}
+    app_copies._set("radarr", kept)
+    with_copies, key = self_backup.build(), secrets_crypto.current_key()
+    assert json.loads(self_backup.open_archive(with_copies)[self_backup.COPIES])["apps"]["radarr"] == kept
+    app_copies.clear()
+    self_restore.apply(self_restore.prepare(with_copies, key), key)
+    assert app_copies.kept("radarr") == kept
+    self_restore.apply(self_restore.prepare(archive, key), key)  # made with nothing kept
+    assert app_copies.kept("radarr") is None
+
+
+def test_a_damaged_copies_file_in_the_backup_is_refused_before_anything_changes(isolated_webui):
+    key = Fernet.generate_key().decode()
+    members = {self_backup.META: META, "config.json": "{}", "auth.json": AUTH, self_backup.COPIES: "[not json"}
+    with pytest.raises(self_restore.SelfRestoreError):
+        self_restore.prepare(encrypted_zip(members, key), key)

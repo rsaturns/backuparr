@@ -18,7 +18,7 @@ import zipfile
 
 import requests
 
-from apps.base import AppError, listed, note_copy, poll_until
+from apps.base import AppError, listed, note_copy, note_late, poll_until
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
@@ -47,6 +47,10 @@ _LOGIN_METHODS = ("forms", "basic")
 
 class ServarrError(AppError):
     pass
+
+
+class StillRunningError(ServarrError):
+    """The backup command was still running when Backuparr stopped waiting."""
 
 
 class LoginRequiredError(ServarrError):
@@ -257,7 +261,7 @@ class ServarrApp:
 
         command = poll_until(finished, timeout_s, poll_interval)
         if command is None:
-            raise ServarrError(f"{self.name}: backup command timed out after {timeout_s}s")
+            raise StillRunningError(f"{self.name}: backup command timed out after {timeout_s}s")
         return command
 
     def list_backups(self):
@@ -360,13 +364,22 @@ class ServarrApp:
     def copy_present(self, copy):
         return listed(copy, [self._copy_of(b) for b in self.list_backups() if isinstance(b, dict)])
 
+    def copies_now(self):
+        """The manual backups, the kind Backuparr makes."""
+        return [self._copy_of(b) for b in self.list_backups() if isinstance(b, dict) and b.get("type") == "manual"]
+
     def delete_copy(self, copy):
         self.delete_backup(copy["id"])
 
     def backup(self, dest_dir):
         """Makes a manual backup and downloads it. The copy stays in the app
         until the backup run deletes it (#304)."""
-        self.trigger_backup()
+        before = [copy["name"] for copy in self.copies_now()]
+        try:
+            self.trigger_backup()
+        except StillRunningError:
+            note_late(self, self.name, before)
+            raise
         return self.download_latest_manual(dest_dir)[0]
 
     def restore_upload(self, file_path):

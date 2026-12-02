@@ -6,8 +6,8 @@ the key given (the encryption is authenticated, so a wrong key or a
 damaged file fails here), hold only Backuparr's files, come from this or an older
 Backuparr, and every file must parse. Then the restored key becomes this
 install's key - first, so a restore cut short can simply be run again -
-followed by the config, the login, the manifest, the run logs and the
-rclone remotes. The caller then replaces the session key, which signs
+followed by the config, the login, the manifest, the run logs, the copies
+kept in apps (#304) and the rclone remotes. The caller then replaces the session key, which signs
 everyone out."""
 import json
 import logging
@@ -16,7 +16,7 @@ import re
 
 from cryptography.fernet import Fernet
 
-from backups import manifest, runlog, self_backup
+from backups import app_copies, manifest, runlog, self_backup
 from core import atomic_file, auth_store, config_store, secrets_crypto, tls
 from destinations import destination_util, rclone_util
 from apps.base import AppError
@@ -77,7 +77,7 @@ def prepare(data, key):
     auth = _json(members, "auth.json", dict)
     if not isinstance(auth.get("username"), str) or not isinstance(auth.get("password_hash"), str):
         raise SelfRestoreError("backuparr: the login in the backup is incomplete")
-    for name in ("manifest.json", "run_logs.json"):
+    for name in ("manifest.json", "run_logs.json", self_backup.COPIES):
         if name in members:
             _json(members, name, dict)
     remotes = _json(members, self_backup.REMOTES, dict) if self_backup.REMOTES in members else {}
@@ -128,6 +128,7 @@ def apply(members, key):
     atomic_file.write_private(auth_store.AUTH_PATH, members["auth.json"])
     _write_or_remove(manifest.path(), members.get("manifest.json"))
     _write_or_remove(runlog.path(), members.get("run_logs.json"))
+    _write_or_remove(app_copies.path(), members.get(self_backup.COPIES))
 
     remotes = json.loads(members.get(self_backup.REMOTES, b"{}"))
     try:

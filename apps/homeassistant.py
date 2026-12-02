@@ -67,7 +67,7 @@ import requests
 import websocket
 
 from apps import cert_pin
-from apps.base import AppError, listed, note_copy, poll_until, save_stream
+from apps.base import AppError, listed, note_copy, note_late, poll_until, save_stream
 from apps.multipart import MultipartFile
 from apps.servarr import SameHostSession
 
@@ -135,6 +135,10 @@ class _TokenRefused(HomeAssistantError):
 
 class _StartedWithoutBackup(HomeAssistantError):
     """Home Assistant is running again, but its backup integration isn't."""
+
+
+class _StillRunning(HomeAssistantError):
+    """The backup was still running when Backuparr stopped waiting."""
 
 
 class _Closed(Exception):
@@ -548,7 +552,7 @@ class HomeAssistantApp:
             elif started and state == "failed":
                 reason = str(event.get("reason") or "unknown_error").replace("_", " ")
                 raise HomeAssistantError(f"homeassistant: Home Assistant's backup failed ({reason}) - its log says why")
-        raise HomeAssistantError("homeassistant: Home Assistant's backup didn't finish within an hour")
+        raise _StillRunning("homeassistant: Home Assistant's backup didn't finish within an hour")
 
     def _find_backup(self, connection, name, agent):
         for backup in self._admin(connection, "backup/info").get("backups") or []:
@@ -635,14 +639,29 @@ class HomeAssistantApp:
     def copy_place(self):
         return self.url
 
+    def _listed_copies(self, connection, agent, own_only=False):
+        """Home Assistant's backups in note_copy()'s form; own_only: just the
+        ones named the way Backuparr names its own."""
+        backups = self._admin(connection, "backup/info").get("backups") or []
+        return [self._copy_of(b, agent) for b in backups if isinstance(b, dict)
+                and (not own_only or str(b.get("name") or "").startswith("Backuparr "))]
+
     def copy_present(self, copy):
         connection = self._connect()
         try:
             _install, agent = self._agents(connection)
-            backups = self._admin(connection, "backup/info").get("backups") or []
+            return listed(copy, self._listed_copies(connection, agent))
         finally:
             connection.close()
-        return listed(copy, [self._copy_of(b, agent) for b in backups if isinstance(b, dict)])
+
+    def copies_now(self):
+        """The backups named as Backuparr names its own ("Backuparr <hex>")."""
+        connection = self._connect()
+        try:
+            _install, agent = self._agents(connection)
+            return self._listed_copies(connection, agent, own_only=True)
+        finally:
+            connection.close()
 
     def delete_copy(self, copy):
         self._remove(copy["id"])
@@ -654,6 +673,7 @@ class HomeAssistantApp:
         try:
             install, agent = self._agents(connection)
             options = self._generate_options(connection, install, agent)
+            before = [copy["name"] for copy in self._listed_copies(connection, agent, own_only=True)]
             subscription = self._subscribe(connection)
             logger.info("homeassistant: starting Home Assistant's backup...")
             try:
@@ -664,7 +684,11 @@ class HomeAssistantApp:
                                              "try again when it's done") from None
                 raise HomeAssistantError(f"homeassistant: Home Assistant refused to start the backup "
                                          f"({str(exc).removeprefix('homeassistant: ')})") from None
-            self._wait_for_backup(connection, subscription)
+            try:
+                self._wait_for_backup(connection, subscription)
+            except _StillRunning:
+                note_late(self, "homeassistant", before)
+                raise
             made = self._find_backup(connection, name, agent)
         finally:
             connection.close()

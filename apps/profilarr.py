@@ -19,7 +19,7 @@ import os
 import tarfile
 import zipfile
 
-from apps.base import AppError, listed, note_copy, poll_until, save_stream
+from apps.base import AppError, listed, note_copy, note_late, poll_until, save_stream
 from apps.servarr import SameHostSession
 
 logger = logging.getLogger(f"backuparr.{__name__}")
@@ -27,6 +27,10 @@ logger = logging.getLogger(f"backuparr.{__name__}")
 
 class ProfilarrError(AppError):
     pass
+
+
+class ProfilarrStillRunning(ProfilarrError):
+    """The backup job was still running when Backuparr stopped waiting."""
 
 
 class ProfilarrApp:
@@ -68,7 +72,7 @@ class ProfilarrApp:
 
         if not poll_until(finished, timeout_s, poll_interval,
                           lambda waited: logger.info("profilarr: still waiting on the backup job (%ds)...", waited)):
-            raise ProfilarrError(f"profilarr: backup job timed out after {timeout_s}s")
+            raise ProfilarrStillRunning(f"profilarr: backup job timed out after {timeout_s}s")
 
     def list_backups(self):
         res = self.session.get(self._api("/backups"), timeout=self.timeout)
@@ -104,7 +108,10 @@ class ProfilarrApp:
         return self.url
 
     def copy_present(self, copy):
-        return listed(copy, [self._copy_of(b) for b in self.list_backups() if isinstance(b, dict)])
+        return listed(copy, self.copies_now())
+
+    def copies_now(self):
+        return [self._copy_of(b) for b in self.list_backups() if isinstance(b, dict)]
 
     def delete_copy(self, copy):
         self.delete_backup(copy["name"])
@@ -112,5 +119,10 @@ class ProfilarrApp:
     def backup(self, dest_dir):
         """Makes a backup and downloads it. The copy stays in Profilarr until
         the backup run deletes it (#304)."""
-        self.trigger_backup()
+        before = [copy["name"] for copy in self.copies_now()]
+        try:
+            self.trigger_backup()
+        except ProfilarrStillRunning:
+            note_late(self, "profilarr", before)
+            raise
         return self.download_latest(dest_dir)[0]

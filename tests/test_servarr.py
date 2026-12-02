@@ -303,3 +303,18 @@ def test_a_saved_login_is_only_used_when_the_app_itself_asks(server, tmp_path, m
         assert mode != "plain"
     assert not logins(server[1]) and not sent_credentials(server[1])
     assert not instance.signed_in
+
+
+def test_a_backup_still_running_when_backuparr_stops_waiting_is_noted_as_late(server, tmp_path, monkeypatch):
+    from apps.servarr import StillRunningError
+    instance = driver(server)
+
+    def still_running(**kwargs):
+        raise StillRunningError("radarr: backup command timed out after 300s")
+
+    monkeypatch.setattr(instance, "trigger_backup", still_running)
+    with pytest.raises(StillRunningError):
+        instance.backup(tmp_path)
+    assert instance.late_copy == ["current.zip"]  # what was there before, to find the late one by
+    assert getattr(instance, "made_copy", None) is None
+    assert [c["name"] for c in instance.copies_now()] == ["current.zip"]

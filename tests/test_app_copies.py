@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 import requests
 
-from apps.base import AppError, listed, note_copy
+from apps.base import AppError, listed, note_copy, note_late
 from backups import app_copies, archive_check, backup, manifest, runlog
 from destinations import destination_util, rclone_util
 
@@ -28,6 +28,11 @@ class FakeRadarr:
         number = len(self.server.made) + 1
         name = f"radarr_backup_{number}.zip"
         details = {"id": number, "size": 100 + number, "time": f"2026-12-0{number}T03:00:00Z"}
+        if self.server.still_running:  # the app finishes it after Backuparr stops waiting
+            note_late(self, "radarr", [c["name"] for c in self.copies_now()])
+            self.server.made.append(name)
+            self.server.late.append({"name": name, **details})
+            raise AppError("radarr: backup command timed out after 300s")
         self.server.copies[name] = {"name": name, **details}
         self.server.made.append(name)
         note_copy(self, "radarr", name, **details)
@@ -44,6 +49,11 @@ class FakeRadarr:
 
     def copy_place(self):
         return [self.url, self.folder]
+
+    def copies_now(self):
+        if self.server.unreachable:
+            raise AppError("radarr: could not connect")
+        return list(self.server.copies.values())
 
     def copy_present(self, copy):
         if self.server.unreachable == "http":
@@ -66,7 +76,9 @@ class FakeRadarr:
 @pytest.fixture
 def radarr(monkeypatch):
     server = SimpleNamespace(copies={}, made=[], events=[], download_fails=False, delete_fails=False,
-                             unreachable=False, check_fails=False, fail_upload=set(), cancel_at=None)
+                             unreachable=False, check_fails=False, fail_upload=set(), cancel_at=None,
+                             still_running=False, late=[])
+    server.finish = lambda: [server.copies.update({c["name"]: c}) for c in server.late] and server.late.clear()
     server.cfg = {"apps": {"radarr": {"url": URL, "api_key": "k"}}, "destinations": {"local": {}, "gdrive": {}}}
     monkeypatch.setattr(backup, "enabled_apps", lambda cfg: ["radarr"])
     monkeypatch.setattr(backup, "enabled_destinations", lambda cfg: ["local", "gdrive"])
@@ -324,8 +336,9 @@ def test_when_both_deletes_fail_this_runs_copy_is_tracked_and_the_other_named(ra
     with caplog.at_level(logging.WARNING, logger="backuparr"):
         radarr.go()
     assert kept_name() == "radarr_backup_2.zip"
-    assert "radarr: radarr_backup_1.zip stays in Radarr, and Backuparr no longer tracks it - delete it there" \
-        in caplog.text
+    assert "radarr: couldn't delete radarr_backup_1.zip from Radarr (HTTP 500) - it stays there, and Backuparr no " \
+           "longer tracks it: delete it there" in caplog.text
+    assert "radarr_backup_1.zip from Radarr (HTTP 500) - Backuparr tries again" not in caplog.text
 
 
 def test_a_copy_that_couldnt_be_deleted_after_a_failed_run_is_named(radarr, caplog):
@@ -366,9 +379,11 @@ def test_a_file_that_cant_be_written_never_fails_the_run(radarr, monkeypatch, ca
 
     monkeypatch.setattr(app_copies.atomic_file, "write_private", full)
     radarr.fail_upload = {"local", "gdrive"}
-    with caplog.at_level(logging.WARNING, logger="backuparr"):
+    with caplog.at_level(logging.INFO, logger="backuparr"):
         radarr.go()
-    assert "couldn't save which copy stays in the app (No space left on device)" in caplog.text
+    assert "couldn't save which copy stays in Radarr (No space left on device), so Backuparr won't delete " \
+           "radarr_backup_1.zip later - delete it there once a backup works" in caplog.text
+    assert "until a backup works, then Backuparr deletes it" not in caplog.text
 
 
 def test_reset_forgets_the_kept_copies(authed_client, isolated_webui):
@@ -376,3 +391,158 @@ def test_reset_forgets_the_kept_copies(authed_client, isolated_webui):
     assert app_copies.kept("radarr")
     authed_client.post("/api/reset", json={"confirm": isolated_webui.auth.RESET_CONFIRM_PHRASE})
     assert app_copies.kept("radarr") is None
+
+
+# ------------------------------------------------- review fixes (#304) ----
+
+def test_a_newer_unchecked_copy_stays_when_the_kept_one_is_gone(radarr, caplog):
+    radarr.fail_upload = {"local", "gdrive"}
+    radarr.go()
+    del radarr.copies["radarr_backup_1.zip"]  # deleted in the app, or by its own cleanup
+    radarr.download_fails = True
+    with caplog.at_level(logging.INFO, logger="backuparr"):
+        radarr.go()
+    assert list(radarr.copies) == ["radarr_backup_2.zip"] and kept_name() == "radarr_backup_2.zip"
+    assert "radarr_backup_1.zip isn't in Radarr as an earlier run left it" in caplog.text
+
+
+def test_a_newer_unchecked_copy_isnt_deleted_when_the_kept_one_cant_be_checked(radarr, caplog):
+    radarr.fail_upload = {"local", "gdrive"}
+    radarr.go()
+    radarr.download_fails, radarr.unreachable = True, True
+    with caplog.at_level(logging.WARNING, logger="backuparr"):
+        radarr.go()
+    assert sorted(radarr.copies) == ["radarr_backup_1.zip", "radarr_backup_2.zip"]
+    assert kept_name() == "radarr_backup_1.zip"
+    assert "radarr_backup_2.zip stays in Radarr, and Backuparr doesn't track it" in caplog.text
+
+
+@pytest.fixture
+def same_copy_again(radarr, monkeypatch):
+    """Run 1 keeps radarr_backup_1.zip; later runs get that copy again, as when
+    Radarr folds the command into a scheduled backup and the newest manual
+    one is the kept copy."""
+    radarr.fail_upload = {"local", "gdrive"}
+    radarr.go()
+
+    def again(self, dest_dir):
+        copy = self.server.copies["radarr_backup_1.zip"]
+        note_copy(self, "radarr", copy["name"], **{k: v for k, v in copy.items() if k != "name"})
+        path = os.path.join(dest_dir, copy["name"])
+        with open(path, "wb") as f:
+            f.write(b"archive")
+        return path
+
+    monkeypatch.setattr(FakeRadarr, "backup", again)
+    return radarr
+
+
+def test_the_kept_copy_given_again_to_a_failed_run_stays_the_one_copy(same_copy_again, caplog):
+    with caplog.at_level(logging.INFO, logger="backuparr"):
+        same_copy_again.go()
+    assert list(same_copy_again.copies) == ["radarr_backup_1.zip"] and kept_name() == "radarr_backup_1.zip"
+    assert ("deleted", "radarr_backup_1.zip") not in same_copy_again.events
+
+
+def test_the_kept_copy_given_again_to_a_good_run_is_deleted_once(same_copy_again, caplog):
+    same_copy_again.fail_upload = set()
+    with caplog.at_level(logging.WARNING, logger="backuparr"):
+        same_copy_again.go()
+    assert same_copy_again.copies == {} and kept_name() is None
+    assert same_copy_again.events.count(("deleted", "radarr_backup_1.zip")) == 1
+    assert "couldn't" not in caplog.text and "isn't in" not in caplog.text
+
+
+def test_a_backup_the_app_finishes_late_is_found_and_deleted_after_a_good_run(radarr, caplog):
+    radarr.copies["radarr_backup_users.zip"] = {"name": "radarr_backup_users.zip", "id": 50}  # the user's own
+    radarr.still_running = True
+    with caplog.at_level(logging.INFO, logger="backuparr"):
+        radarr.go()
+    assert app_copies.kept("radarr")["late"] == ["radarr_backup_users.zip"]
+    assert "the app may still finish this backup" in caplog.text
+    radarr.finish()  # Radarr finishes radarr_backup_1.zip later
+    radarr.still_running = False
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="backuparr"):
+        radarr.go()
+    assert list(radarr.copies) == ["radarr_backup_users.zip"] and kept_name() is None
+    assert "found radarr_backup_1.zip in Radarr, the backup an earlier run stopped waiting for" in caplog.text
+
+
+def test_a_late_backup_that_never_appears_is_let_go(radarr, caplog):
+    radarr.still_running = True
+    radarr.go()
+    radarr.still_running = False
+    with caplog.at_level(logging.INFO, logger="backuparr"):
+        radarr.go()
+    assert radarr.copies == {} and app_copies.kept("radarr") is None
+    assert "the backup an earlier run stopped waiting for isn't in Radarr" in caplog.text
+
+
+def test_with_two_new_backups_since_a_late_one_none_is_deleted(radarr, caplog):
+    radarr.still_running = True
+    radarr.go()
+    radarr.finish()
+    radarr.copies["radarr_backup_users.zip"] = {"name": "radarr_backup_users.zip", "id": 50}  # made meanwhile
+    radarr.still_running = False
+    with caplog.at_level(logging.WARNING, logger="backuparr"):
+        radarr.go()
+    assert sorted(radarr.copies) == ["radarr_backup_1.zip", "radarr_backup_users.zip"] and kept_name() is None
+    assert "more than one new backup since an earlier run stopped waiting (radarr_backup_1.zip, " \
+           "radarr_backup_users.zip)" in caplog.text
+
+
+def test_a_late_backup_is_looked_for_again_when_the_app_cant_say(radarr):
+    radarr.still_running = True
+    radarr.go()
+    radarr.finish()
+    radarr.still_running, radarr.unreachable = False, True
+    radarr.go()
+    assert app_copies.kept("radarr")["late"] == []
+    radarr.unreachable = False
+    radarr.go()
+    assert radarr.copies == {} and app_copies.kept("radarr") is None
+
+
+def test_a_late_backup_while_a_copy_is_kept_is_named_not_tracked(radarr, caplog):
+    radarr.fail_upload = {"local", "gdrive"}
+    radarr.go()
+    radarr.still_running = True
+    with caplog.at_level(logging.WARNING, logger="backuparr"):
+        radarr.go()
+    assert kept_name() == "radarr_backup_1.zip"
+    assert "if Radarr finishes this backup, it stays there, as Backuparr already keeps radarr_backup_1.zip" \
+        in caplog.text
+
+
+def test_a_failed_check_of_the_kept_copy_says_once_what_happens_to_it(radarr, caplog):
+    radarr.fail_upload = {"local", "gdrive"}
+    radarr.go()
+    radarr.unreachable = True  # the new copy passed its check, but every upload fails again
+    with caplog.at_level(logging.WARNING, logger="backuparr"):
+        radarr.go()
+    assert "couldn't check radarr_backup_1.zip in Radarr (could not connect) - it stays there, and Backuparr no " \
+           "longer tracks it: delete it there" in caplog.text
+    assert "tries again" not in caplog.text
+    assert kept_name() == "radarr_backup_2.zip"
+
+
+def test_the_file_goes_once_nothing_is_kept(radarr):
+    radarr.fail_upload = {"local", "gdrive"}
+    radarr.go()
+    assert os.path.exists(app_copies.path())
+    radarr.fail_upload = set()
+    radarr.go()
+    assert not os.path.exists(app_copies.path())
+
+
+def test_a_copy_kept_for_an_app_thats_off_is_named_and_let_go(radarr, monkeypatch, caplog):
+    radarr.fail_upload = {"local", "gdrive"}
+    radarr.go()
+    monkeypatch.setattr(backup, "enabled_apps", lambda cfg: ["sonarr"])
+    radarr.cfg["apps"]["sonarr"] = {"url": "http://sonarr:8989", "api_key": "k"}
+    with caplog.at_level(logging.WARNING, logger="backuparr"):
+        backup.run_backup(radarr.cfg, only="sonarr")
+    assert app_copies.kept("radarr") is None and "radarr_backup_1.zip" in radarr.copies
+    assert "radarr: radarr_backup_1.zip stays in Radarr: it's turned off or removed in Backuparr, so Backuparr no " \
+           "longer tracks it - delete it there" in caplog.text

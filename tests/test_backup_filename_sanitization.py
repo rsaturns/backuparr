@@ -93,3 +93,19 @@ def test_profilarr_refuses_a_download_that_isnt_an_archive(tmp_path):
             patch.object(app.session, "get", return_value=fake_response):
         with pytest.raises(ProfilarrError, match="didn't download as a backup archive"):
             app.download_latest(str(tmp_path))
+
+
+def test_profilarr_notes_a_backup_still_running_as_late(tmp_path):
+    from apps.profilarr import ProfilarrStillRunning
+    app = ProfilarrApp("http://profilarr.example", "fake-api-key")
+
+    def still_running(**kwargs):
+        raise ProfilarrStillRunning("profilarr: backup job timed out after 300s")
+
+    listing = [{"filename": "backup-2026-12-01-030000.tar.gz", "size": 5, "created": "2026-12-01T03:00:00Z"}]
+    with patch.object(app, "list_backups", return_value=listing), patch.object(app, "trigger_backup", still_running):
+        with pytest.raises(ProfilarrStillRunning):
+            app.backup(str(tmp_path))
+        assert app.late_copy == ["backup-2026-12-01-030000.tar.gz"]
+        assert app.copies_now() == [{"name": "backup-2026-12-01-030000.tar.gz", "size": 5,
+                                     "time": "2026-12-01T03:00:00Z"}]

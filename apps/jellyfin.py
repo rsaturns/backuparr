@@ -42,7 +42,7 @@ import stat
 import requests
 
 from apps import mounted
-from apps.base import AppError, note_copy, poll_until
+from apps.base import AppError, note_copy, note_late, poll_until
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
@@ -166,7 +166,14 @@ class JellyfinApp:
         else:
             logger.info("jellyfin: creating a backup (database and config, no metadata images)...")
         options = {**BACKUP_OPTIONS, "Metadata": metadata}
-        res = self.session.post(f"{self.url}/Backup/Create", json=options, timeout=self.backup_timeout)
+        writable = os.access(self.backup_dir, os.W_OK)
+        before = [copy["name"] for copy in self.copies_now()] if writable else None
+        try:
+            res = self.session.post(f"{self.url}/Backup/Create", json=options, timeout=self.backup_timeout)
+        except requests.Timeout:
+            if writable:
+                note_late(self, "jellyfin", before)
+            raise
         if res.status_code == 404:
             raise JellyfinError("jellyfin: this server has no backup API - Jellyfin 10.11 or newer is needed")
         manifest = self._check(res).json()
@@ -179,7 +186,7 @@ class JellyfinApp:
                 f"{self.backup_dir} - mount that folder of Jellyfin's container there"
             )
 
-        if os.access(self.backup_dir, os.W_OK):
+        if writable:
             try:
                 details = self._file_details(filename)
             except OSError:
@@ -211,6 +218,17 @@ class JellyfinApp:
 
     def copy_place(self):
         return [self.url, os.path.normpath(self.backup_dir or "")]
+
+    def copies_now(self):
+        """Jellyfin's own archives in the folder (jellyfin-backup-<time>.zip),
+        not the ones a restore copied in."""
+        copies = []
+        for name in sorted(os.listdir(self.backup_dir)):
+            if name.startswith("jellyfin-backup-") and name.endswith(".zip") and _SAFE_NAME.fullmatch(name):
+                details = self._file_details(name)
+                if details:
+                    copies.append({"name": name, **details})
+        return copies
 
     def copy_present(self, copy):
         try:

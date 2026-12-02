@@ -29,7 +29,7 @@ import zipfile
 import requests
 
 from apps import mounted
-from apps.base import AppError, listed, note_copy, poll_until, save_stream
+from apps.base import AppError, listed, note_copy, note_late, poll_until, save_stream
 from apps.servarr import SameHostSession
 
 logger = logging.getLogger(f"backuparr.{__name__}")
@@ -100,6 +100,9 @@ class BazarrApp:
     def copy_present(self, copy):
         return listed(copy, self._listed_copies())
 
+    def copies_now(self):
+        return self._listed_copies()
+
     def delete_copy(self, copy):
         self.delete_backup(copy["name"])
 
@@ -117,6 +120,7 @@ class BazarrApp:
         new_filename = poll_until(new_file, timeout_s, poll_interval,
                                   lambda waited: logger.info("bazarr: still waiting on the backup file (%ds)...", waited))
         if not new_filename:
+            note_late(self, "bazarr", [os.path.basename(name) for name in before])
             raise BazarrError("bazarr: backup job did not produce a new file in time")
         note_copy(self, "bazarr", new_filename)
 
