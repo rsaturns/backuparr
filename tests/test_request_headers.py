@@ -152,7 +152,9 @@ def test_cookie_auth_survives_set_cookie_during_backup_restore_and_redirects(tmp
             elif self.path == "/api/v3/command/1":
                 data = {"status": "completed"}
             elif self.path == "/api/v3/system/backup":
-                data = [{"id": 1, "type": "manual", "path": "/backup/manual/config.zip"}]
+                # Listed only once a Backup command was sent, as a real app's new backup is (#304's guard).
+                commanded = any(c == "POST" and p.endswith("/command") for c, p, *_ in sent)
+                data = [{"id": 1, "type": "manual", "path": "/backup/manual/config.zip"}] if commanded else []
             content = zip_bytes if self.path == "/backup/manual/final.zip" else json.dumps(data).encode()
             self.send_response((302 if location else 200) if authenticated else 401)
             self.send_header("Set-Cookie", server_cookie + "; Path=/")
@@ -419,7 +421,9 @@ def test_scheduled_backup_and_web_restore_send_headers_at_every_phase(authed_cli
         if path == "/api/v3/command/1":
             return reply(request, {"status": "completed"})
         if path == "/api/v3/system/backup":
-            return reply(request, [{"id": 1, "type": "manual", "path": "/backup/manual/config.zip"}])
+            # Listed only once a Backup command was sent, as a real app's new backup is (#304's guard).
+            commanded = any(r.method == "POST" and r.url.endswith("/command") for r in sent)
+            return reply(request, [{"id": 1, "type": "manual", "path": "/backup/manual/config.zip"}] if commanded else [])
         if path == "/backup/manual/config.zip":
             return reply(request, content=zip_bytes)
         if path.endswith("/restore/upload"):

@@ -673,7 +673,6 @@ class HomeAssistantApp:
         try:
             install, agent = self._agents(connection)
             options = self._generate_options(connection, install, agent)
-            before = [copy["name"] for copy in self._listed_copies(connection, agent, own_only=True)]
             subscription = self._subscribe(connection)
             logger.info("homeassistant: starting Home Assistant's backup...")
             try:
@@ -687,7 +686,7 @@ class HomeAssistantApp:
             try:
                 self._wait_for_backup(connection, subscription)
             except _StillRunning:
-                note_late(self, "homeassistant", before)
+                note_late(self, "homeassistant", name=name)  # unique: found by it next run
                 raise
             made = self._find_backup(connection, name, agent)
         finally:

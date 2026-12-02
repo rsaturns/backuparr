@@ -62,9 +62,11 @@ def server():
             if path.endswith("/command/7"):
                 return self.reply(200, b'{"id":7,"status":"completed"}')
             if path.endswith("/system/backup"):
+                # Listed only once a Backup command was sent, as a real app's new backup is (#304's guard).
+                commanded = any(r[0] == "POST" and r[1].endswith("/command") for r in state["requests"])
                 return self.reply(200, json.dumps([{
                     "id": 8, "type": "manual", "path": "/backup/manual/current.zip",
-                }]).encode())
+                }] if commanded else []).encode())
             mode = state["mode"]
             if path == "/arr/":  # the web UI's front page, behind the same login as /backup/
                 if mode == "forms":
@@ -315,6 +317,15 @@ def test_a_backup_still_running_when_backuparr_stops_waiting_is_noted_as_late(se
     monkeypatch.setattr(instance, "trigger_backup", still_running)
     with pytest.raises(StillRunningError):
         instance.backup(tmp_path)
-    assert instance.late_copy == ["current.zip"]  # what was there before, to find the late one by
+    assert instance.late_copy == {"before": []}  # nothing was there before
     assert getattr(instance, "made_copy", None) is None
-    assert [c["name"] for c in instance.copies_now()] == ["current.zip"]
+
+
+def test_a_newest_backup_that_was_there_before_is_never_taken_as_this_runs(server, tmp_path, monkeypatch):
+    from apps.servarr import ServarrError
+    instance = driver(server)
+    server[1]["requests"].append(("POST", "/arr/api/v3/command", {}, b""))  # the user's own manual backup exists
+    monkeypatch.setattr(instance, "trigger_backup", lambda **kwargs: None)  # folded into a running command
+    with pytest.raises(ServarrError, match="the app didn't make a new backup - see its log"):
+        instance.backup(tmp_path)
+    assert getattr(instance, "made_copy", None) is None and not server[1]["deleted"]

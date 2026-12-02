@@ -383,5 +383,19 @@ def test_a_backup_still_running_when_the_call_times_out_is_noted_as_late(app, se
     monkeypatch.setattr(app, "_json", timed_out)
     with pytest.raises(requests.ReadTimeout):
         make_backup(app, tmp_path)
-    assert app.late_copy == []  # LazyLibrarian's own scheduled_*.tgz isn't one Backuparr makes
+    assert app.late_copy == {"before": []}  # LazyLibrarian's own scheduled_*.tgz isn't one Backuparr makes
     assert app.copies_now() == []
+
+
+def test_a_call_that_never_reached_lazylibrarian_isnt_late(app, server, folder, tmp_path, monkeypatch):
+    real = app._json
+
+    def unreachable(cmd, timeout=None):
+        if cmd == "backup":
+            raise requests.ConnectTimeout("lazylibrarian: ConnectTimeout calling backup")
+        return real(cmd, timeout)
+
+    monkeypatch.setattr(app, "_json", unreachable)
+    with pytest.raises(requests.ConnectTimeout):
+        make_backup(app, tmp_path)
+    assert getattr(app, "late_copy", None) is None

@@ -172,5 +172,5 @@ def test_a_backup_bazarr_hasnt_listed_in_time_is_noted_as_late(tmp_path, monkeyp
     monkeypatch.setattr(app, "trigger_backup", lambda: None)
     with pytest.raises(BazarrError, match="did not produce a new file in time"):
         app.backup(str(tmp_path), poll_interval=0, timeout_s=0)
-    assert app.late_copy == ["bazarr_backup_v0.zip"]
+    assert app.late_copy == {"before": ["bazarr_backup_v0.zip"]}
     assert [c["name"] for c in app.copies_now()] == ["bazarr_backup_v0.zip"]

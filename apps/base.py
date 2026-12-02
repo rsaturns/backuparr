@@ -24,14 +24,16 @@ def note_copy(driver, label, name, **details):
     logger.info("%s: the app saved this backup as %s", label, name)
 
 
-def note_late(driver, label, before):
+def note_late(driver, label, before=None, name=None):
     """Called by a driver that stops waiting while the app may still be
-    making its backup (#304): before is the names of the copies the app
-    listed before this run (copies_now()). The next run looks for exactly
-    one new one, and treats it as a copy this run left."""
-    driver.late_copy = sorted(str(name) for name in before)
-    logger.info("%s: the app may still finish this backup - the next run looks for it and deletes it once a "
-                "backup works", label)
+    making its backup (#304). name: the exact name Backuparr gave that
+    backup (Home Assistant), so the next run can find it and delete it.
+    Otherwise before: the names of the copies the app listed before this run
+    (copies_now()), so the next run can name any new ones in the log - it
+    never deletes those, as one could be the user's. app_copies logs what
+    happens next."""
+    driver.late_copy = {"name": str(name)} if name is not None else {"before": sorted(str(n) for n in before or ())}
+    logger.info("%s: the app may still finish this backup", label)
 
 
 def listed(copy, entries):

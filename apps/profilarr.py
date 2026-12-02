@@ -85,11 +85,16 @@ class ProfilarrApp:
         return {"name": os.path.basename(str(backup.get("filename") or "")), "size": backup.get("size"),
                 "time": backup.get("created")}
 
-    def download_latest(self, dest_dir):
+    def download_latest(self, dest_dir, before=None):
+        """Downloads the newest backup. before: the names listed before the
+        job; a newest one among them isn't this run's, so the run fails and
+        leaves it alone (#304)."""
         backups = self.list_backups()
         if not backups:
             raise ProfilarrError("profilarr: no backup found after trigger")
         filename = os.path.basename(backups[0]["filename"])  # API returns newest first
+        if before is not None and filename in before:
+            raise ProfilarrError("profilarr: Profilarr didn't make a new backup - see its log")
         note_copy(self, "profilarr", filename, size=backups[0].get("size"), time=backups[0].get("created"))
 
         dest = os.path.join(dest_dir, filename)
@@ -123,6 +128,6 @@ class ProfilarrApp:
         try:
             self.trigger_backup()
         except ProfilarrStillRunning:
-            note_late(self, "profilarr", before)
+            note_late(self, "profilarr", before=before)
             raise
-        return self.download_latest(dest_dir)[0]
+        return self.download_latest(dest_dir, before)[0]

@@ -306,3 +306,11 @@ def test_a_damaged_copies_file_in_the_backup_is_refused_before_anything_changes(
     members = {self_backup.META: META, "config.json": "{}", "auth.json": AUTH, self_backup.COPIES: "[not json"}
     with pytest.raises(self_restore.SelfRestoreError):
         self_restore.prepare(encrypted_zip(members, key), key)
+
+
+def test_a_restore_names_each_copy_it_stops_tracking(old_install, isolated_webui):
+    archive, key = old_install  # made while nothing was kept
+    app_copies._set("radarr", {"place": "abc", "checked": True, "copy": {"name": "radarr_backup_9.zip", "id": 9}})
+    warnings = self_restore.apply(self_restore.prepare(archive, key), key)
+    assert "Backuparr no longer tracks radarr_backup_9.zip in Radarr: delete it there if you don't need it." in warnings
+    assert app_copies.kept("radarr") is None

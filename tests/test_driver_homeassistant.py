@@ -732,6 +732,6 @@ def test_a_backup_still_running_after_an_hour_is_noted_as_late(ha, tmp_path, mon
     monkeypatch.setattr(app, "_wait_for_backup", still_running)
     with pytest.raises(HomeAssistantError, match="didn't finish within an hour"):
         app.backup(str(tmp_path))
-    assert app.late_copy == []  # the user's own backup isn't one Backuparr could have made
+    assert app.late_copy == {"name": ha.generated["name"]}  # its exact name: the next run finds it by that
     # Once Home Assistant finishes it, it's the one new "Backuparr <hex>" backup the next run finds.
     assert [c["name"] for c in app.copies_now()] == [ha.generated["name"]]

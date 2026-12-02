@@ -120,7 +120,7 @@ class BazarrApp:
         new_filename = poll_until(new_file, timeout_s, poll_interval,
                                   lambda waited: logger.info("bazarr: still waiting on the backup file (%ds)...", waited))
         if not new_filename:
-            note_late(self, "bazarr", [os.path.basename(name) for name in before])
+            note_late(self, "bazarr", before=[os.path.basename(name) for name in before])
             raise BazarrError("bazarr: backup job did not produce a new file in time")
         note_copy(self, "bazarr", new_filename)
 

@@ -340,13 +340,19 @@ class ServarrApp:
         return {"name": os.path.basename(str(backup.get("path") or "")), "id": backup.get("id"),
                 "path": backup.get("path"), "size": backup.get("size"), "time": backup.get("time")}
 
-    def download_latest_manual(self, dest_dir):
+    def download_latest_manual(self, dest_dir, before=None):
+        """Downloads the newest manual backup. before: the names listed before
+        the command; a newest one among them isn't this run's, so the run
+        fails and leaves it alone (#304; #302 compares the lists in full)."""
         manual = [b for b in self.list_backups() if b.get("type") == "manual"]
         if not manual:
             raise ServarrError(f"{self.name}: no manual backup found after trigger")
         latest = max(manual, key=lambda b: b.get("time", ""))
 
         filename = os.path.basename(latest["path"])
+        if before is not None and filename in before:
+            raise ServarrError(f"{self.name}: the app didn't make a new backup - see its log, and check its backup "
+                               "folder setting")
         if latest.get("id") is not None:
             note_copy(self, self.name, filename, id=latest["id"], path=latest["path"], size=latest.get("size"),
                       time=latest.get("time"))
@@ -378,9 +384,9 @@ class ServarrApp:
         try:
             self.trigger_backup()
         except StillRunningError:
-            note_late(self, self.name, before)
+            note_late(self, self.name, before=before)
             raise
-        return self.download_latest_manual(dest_dir)[0]
+        return self.download_latest_manual(dest_dir, before)[0]
 
     def restore_upload(self, file_path):
         """Uploads the zip to /system/backup/restore/upload. That only stages

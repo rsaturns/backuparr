@@ -310,7 +310,7 @@ class ImmichApp:
         dump = poll_until(done, _BACKUP_TIMEOUT_S, 1,
                           lambda waited: logger.info("immich: waiting for Immich's database backup (%ds)...", waited))
         if dump is None:
-            note_late(self, "immich", before)
+            note_late(self, "immich", before=before)
             raise ImmichError("immich: Immich's database backup didn't finish within 2 hours")
         return dump
 

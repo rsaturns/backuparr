@@ -106,6 +106,16 @@ def test_profilarr_notes_a_backup_still_running_as_late(tmp_path):
     with patch.object(app, "list_backups", return_value=listing), patch.object(app, "trigger_backup", still_running):
         with pytest.raises(ProfilarrStillRunning):
             app.backup(str(tmp_path))
-        assert app.late_copy == ["backup-2026-12-01-030000.tar.gz"]
+        assert app.late_copy == {"before": ["backup-2026-12-01-030000.tar.gz"]}
         assert app.copies_now() == [{"name": "backup-2026-12-01-030000.tar.gz", "size": 5,
                                      "time": "2026-12-01T03:00:00Z"}]
+
+
+
+def test_profilarr_never_takes_a_backup_that_was_there_before_as_this_runs(tmp_path):
+    app = ProfilarrApp("http://profilarr.example", "fake-api-key")
+    listing = [{"filename": "backup-2026-12-01-030000.tar.gz", "size": 5, "created": "2026-12-01T03:00:00Z"}]
+    with patch.object(app, "list_backups", return_value=listing), patch.object(app, "trigger_backup", lambda: None):
+        with pytest.raises(ProfilarrError, match="didn't make a new backup"):
+            app.backup(str(tmp_path))
+    assert getattr(app, "made_copy", None) is None

@@ -61,10 +61,12 @@ check, when it's encrypted) and reached at least one destination.
   takes the kept one's place if it passed the check, or if the kept one is no
   longer in the app. The other is deleted. The kept copy is deleted after the
   next backup that works.
-- **When Backuparr stops waiting** while the app is still making its backup,
-  the next run looks for the one new backup in the app and deletes it once a
-  backup works. With none, or more than one, the log says so and Backuparr
-  stops looking.
+- **When Backuparr stops waiting** while the app is still making its backup:
+  - **Home Assistant:** the next run finds that backup by the name Backuparr
+    gave it, and deletes it once a backup works.
+  - **Other apps:** Backuparr can't tell that backup from one made in the app,
+    so the next run only names any new backups in the log, for you to delete
+    Backuparr's. It never deletes them.
 - **A cancelled run:** if an upload had already worked, the backup is kept on
   the destinations it reached and the app's copy is deleted; the run still
   shows as cancelled. Otherwise the copy stays, as after a failed run.

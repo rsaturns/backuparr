@@ -153,12 +153,17 @@ class LazyLibrarianApp:
         self._require_folder()
         logger.info("lazylibrarian: running LazyLibrarian's backup (database and settings)...")
         writable = os.access(self.data_dir, os.W_OK)
-        before = [copy["name"] for copy in self.copies_now()] if writable else None
+        before = None
+        if writable:
+            try:
+                before = [copy["name"] for copy in self.copies_now()]
+            except OSError:
+                pass  # no late copy to name, then; the backup itself goes ahead
         try:
             made = self._json("backup", timeout=max(self.timeout, 600)).get("Data") or ""
-        except requests.Timeout:
-            if writable:
-                note_late(self, "lazylibrarian", before)
+        except requests.ReadTimeout:  # the request reached the app (not a ConnectTimeout)
+            if before is not None:
+                note_late(self, "lazylibrarian", before=before)
             raise
         name = made.replace("\\", "/").rsplit("/", 1)[-1]
         if not _API_ARCHIVE.fullmatch(name):
@@ -204,7 +209,10 @@ class LazyLibrarianApp:
         copies = []
         for name in sorted(os.listdir(self.data_dir)):
             if _API_ARCHIVE.fullmatch(name):
-                details = self._file_details(name)
+                try:
+                    details = self._file_details(name)
+                except FileNotFoundError:
+                    continue  # deleted while it was listed
                 if details:
                     copies.append({"name": name, **details})
         return copies

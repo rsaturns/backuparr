@@ -167,12 +167,17 @@ class JellyfinApp:
             logger.info("jellyfin: creating a backup (database and config, no metadata images)...")
         options = {**BACKUP_OPTIONS, "Metadata": metadata}
         writable = os.access(self.backup_dir, os.W_OK)
-        before = [copy["name"] for copy in self.copies_now()] if writable else None
+        before = None
+        if writable:
+            try:
+                before = [copy["name"] for copy in self.copies_now()]
+            except OSError:
+                pass  # no late copy to name, then; the backup itself goes ahead
         try:
             res = self.session.post(f"{self.url}/Backup/Create", json=options, timeout=self.backup_timeout)
-        except requests.Timeout:
-            if writable:
-                note_late(self, "jellyfin", before)
+        except requests.ReadTimeout:  # the request reached the app (not a ConnectTimeout)
+            if before is not None:
+                note_late(self, "jellyfin", before=before)
             raise
         if res.status_code == 404:
             raise JellyfinError("jellyfin: this server has no backup API - Jellyfin 10.11 or newer is needed")
@@ -225,7 +230,10 @@ class JellyfinApp:
         copies = []
         for name in sorted(os.listdir(self.backup_dir)):
             if name.startswith("jellyfin-backup-") and name.endswith(".zip") and _SAFE_NAME.fullmatch(name):
-                details = self._file_details(name)
+                try:
+                    details = self._file_details(name)
+                except FileNotFoundError:
+                    continue  # deleted while it was listed
                 if details:
                     copies.append({"name": name, **details})
         return copies

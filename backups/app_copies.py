@@ -19,10 +19,14 @@ name is logged and it's no longer tracked. A delete that fails is a
 warning, and is tried again after the next good backup.
 
 A run that stops waiting while the app may still be making its backup
-leaves a late copy: the names the app listed before. The next run looks
-for exactly one new copy and treats it as a kept one; with none or several,
-it logs that and stops looking. A copy kept for an app that's then turned
-off or removed is logged at the next run, and no longer tracked.
+leaves a late copy. Only Home Assistant's can be told apart from one the
+user made, by the exact name Backuparr gave it: the next run finds it by
+that name and handles it as a kept copy. For the other apps the driver
+saves the names the app listed before, and the next run only names any new
+backups in the log, for the user to delete Backuparr's: it never deletes
+one, as it could be the user's own, or the app's (Immich's nightly dumps
+are named like Backuparr's). A copy kept for an app that's then turned off
+or removed is logged at the next run, and no longer tracked.
 
 A driver that leaves a copy calls apps.base.note_copy() as soon as it
 knows the copy's name (or note_late() when it stops waiting), and has:
@@ -73,7 +77,14 @@ def _load():
 
 
 def _valid(entry):
-    return isinstance(entry, dict) and (isinstance(entry.get("copy"), dict) or isinstance(entry.get("late"), list))
+    return isinstance(entry, dict) and (isinstance(entry.get("copy"), dict)
+                                        or isinstance(entry.get("late"), (dict, list)))
+
+
+def _late(entry):
+    """A late entry's {"name"} or {"before"} (an early build saved a list)."""
+    late = entry["late"]
+    return {"before": late} if isinstance(late, list) else late
 
 
 def kept(app):
@@ -132,7 +143,10 @@ def place(driver):
 
 
 def _name(entry):
-    return entry["copy"].get("name") if "copy" in entry else _LATE
+    if "copy" in entry:
+        return entry["copy"].get("name")
+    name = _late(entry).get("name")
+    return f"{_LATE} ({name})" if name else _LATE
 
 
 def _same(a, b):
@@ -191,8 +205,9 @@ def _present(driver, app, label, entry, why, after):
 def _current(driver, app, label, entry, copy, where, why):
     """The kept entry, made concrete: None when nothing usable is kept (a
     copy left where the card no longer points, or a late copy that isn't
-    there). A late copy that's found becomes a kept copy; one the app can't
-    be asked about stays late."""
+    there or can't be told apart). Home Assistant's late copy, found by its
+    name, becomes a kept copy; one the app can't be asked about stays late.
+    For other apps, new backups since a late run are only named in the log."""
     if entry is None:
         return None
     if entry.get("place") != where:
@@ -200,25 +215,42 @@ def _current(driver, app, label, entry, copy, where, why):
         return None
     if "late" not in entry:
         return entry
+    late = _late(entry)
     try:
-        now = driver.copies_now()
+        now = [c for c in driver.copies_now() if isinstance(c, dict)]
     except Exception as exc:  # noqa: BLE001
-        log.warning("%s: couldn't look in %s for %s (%s) - Backuparr looks again next run", app, label, _LATE,
+        log.warning("%s: couldn't look in %s for %s (%s) - Backuparr looks again next run", app, label, _name(entry),
                     why(exc))
         return entry
-    before = set(entry["late"])
-    new = [c for c in now if isinstance(c, dict) and c.get("name") not in before
-           and not (copy is not None and _same(c, copy))]
-    if not new:
-        log.info("%s: %s isn't in %s: it didn't finish it, or it's been deleted", app, _LATE, label)
+    # Backups new since then, other than this run's copy. This run's copy may
+    # itself be the late one: an app can hand a new request the backup it's
+    # still making (Servarr apps return the running command).
+    new = [] if "name" in late else sorted(
+        str(c.get("name")) for c in now
+        if c.get("name") not in late["before"] and not (copy is not None and _same(c, copy)))
+    if copy is not None and copy.get("name") == late.get("name"):
+        log.info("%s: %s is this run's own copy (%s)", app, _LATE, copy["name"])
         return None
-    if len(new) > 1:
-        log.warning("%s: %s has more than one new backup since an earlier run stopped waiting (%s), so Backuparr "
-                    "can't tell which is its own and deletes none of them - delete it there",
-                    app, label, ", ".join(sorted(str(c.get("name")) for c in new)))
+    if copy is not None and "before" in late and copy.get("name") not in late["before"] and not new:
+        log.info("%s: no other new backup in %s since an earlier run stopped waiting: it didn't finish it, or it's "
+                 "this run's own copy (%s)", app, label, copy["name"])
         return None
-    log.info("%s: found %s in %s, the backup an earlier run stopped waiting for", app, new[0]["name"], label)
-    return {"place": entry["place"], "checked": False, "copy": new[0]}
+    if "name" in late:
+        found = [c for c in now if c.get("name") == late["name"]]
+        if not found:
+            log.info("%s: %s isn't in %s: it didn't finish it, or it's been deleted", app, _name(entry), label)
+            return None
+        log.info("%s: found %s in %s, the backup an earlier run stopped waiting for", app, late["name"], label)
+        return {"place": entry["place"], "checked": False, "copy": found[0]}
+    if new:
+        log.warning("%s: %s has %s since an earlier run stopped waiting (%s). Backuparr can't tell whether one is "
+                    "its own, so it leaves %s - delete Backuparr's there, if one is", app, label,
+                    "a new backup" if len(new) == 1 else "new backups", ", ".join(new),
+                    "it" if len(new) == 1 else "them")
+    else:
+        log.info("%s: %s has no new backup since an earlier run stopped waiting: it didn't finish it, or it's been "
+                 "deleted", app, label)
+    return None
 
 
 def _remove_kept(driver, app, label, entry, why, keeps_tracking):
@@ -285,9 +317,18 @@ def failed(driver, app, label, copy, checked, why):
         entry = kept(app)
         stays = "%s: %s stays in %s until a backup works, then Backuparr deletes it"
         if copy is None:
+            entry = _current(driver, app, label, entry, None, where, why)
             if entry is None:
-                _save(app, label, {"place": where, "checked": False, "late": late})
+                if _save(app, label, {"place": where, "checked": False, "late": late}):
+                    if "name" in late:
+                        log.info("%s: if %s finishes %s, the next run deletes it once a backup works", app, label,
+                                 late["name"])
+                    else:
+                        log.info("%s: if %s finishes this backup, the next run names it in the log, for you to "
+                                 "delete: Backuparr can't tell it from one made in %s", app, label, label)
             else:
+                if entry != kept(app):
+                    _save(app, label, entry)  # an earlier late copy, found: now the kept one
                 log.warning("%s: if %s finishes this backup, it stays there, as Backuparr already keeps %s - "
                             "delete it there", app, label, _name(entry))
             return
@@ -336,3 +377,23 @@ def let_go_of(apps, label_of):
             _save(app, label, None)
     except Exception:  # noqa: BLE001 - never fails the run
         log.exception("couldn't check the copies kept for apps that are off")
+
+
+def dropped_by(restored, label_of):
+    """Messages naming each copy tracked now that a restore of Backuparr's
+    own backup, holding restored (app_copies.json's bytes, or None), won't
+    track: no run will delete it after the restore."""
+    try:
+        data = json.loads(restored) if restored else {}
+        incoming = data.get("apps") if isinstance(data, dict) else None
+        incoming = incoming if isinstance(incoming, dict) else {}
+    except ValueError:
+        incoming = {}
+    messages = []
+    for app in tracked():
+        entry = kept(app)
+        if entry is not None and incoming.get(app) != entry:
+            label = label_of(app)
+            messages.append(f"Backuparr no longer tracks {_name(entry)} in {label}: delete it there if you don't "
+                            "need it.")
+    return messages

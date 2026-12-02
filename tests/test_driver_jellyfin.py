@@ -277,5 +277,29 @@ def test_a_backup_still_running_when_the_request_times_out_is_noted_as_late(app,
     monkeypatch.setattr(app.session, "post", timed_out)
     with pytest.raises(requests.ReadTimeout):
         app.backup(str(tmp_path / "work"))
-    assert app.late_copy == ["jellyfin-backup-20261101.zip"]
+    assert app.late_copy == {"before": ["jellyfin-backup-20261101.zip"]}
     assert [c["name"] for c in app.copies_now()] == ["jellyfin-backup-20261101.zip"]
+
+
+def test_a_request_that_never_reached_jellyfin_isnt_late(app, server, folder, tmp_path, monkeypatch):
+    def unreachable(*args, **kwargs):
+        raise requests.ConnectTimeout("connect timed out")
+
+    monkeypatch.setattr(app.session, "post", unreachable)
+    with pytest.raises(requests.ConnectTimeout):
+        app.backup(str(tmp_path / "work"))
+    assert getattr(app, "late_copy", None) is None
+
+
+def test_a_file_deleted_while_the_folder_is_listed_doesnt_fail_the_backup(app, server, folder, tmp_path, monkeypatch):
+    server.routes["POST /Backup/Create"] = (200, created(folder))
+    archive(folder / "jellyfin-backup-20261101.zip")
+    real_lstat = os.lstat
+
+    def gone(path, *args, **kwargs):
+        if str(path).endswith("jellyfin-backup-20261101.zip"):
+            raise FileNotFoundError(2, "No such file or directory", str(path))
+        return real_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(jellyfin.os, "lstat", gone)
+    assert os.path.isfile(app.backup(str(tmp_path / "work")))

@@ -411,5 +411,5 @@ def test_a_dump_still_running_after_two_hours_is_noted_as_late(app, server, tmp_
     monkeypatch.setattr(immich, "poll_until", lambda *args, **kwargs: None)
     with pytest.raises(ImmichError, match="didn't finish within 2 hours"):
         app.backup(str(tmp_path))
-    assert app.late_copy == [NIGHTLY]
+    assert app.late_copy == {"before": [NIGHTLY]}
     assert [c["name"] for c in app.copies_now()] == [NIGHTLY, NEW]  # NEW: the one the next run finds

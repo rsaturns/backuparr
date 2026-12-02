@@ -128,6 +128,7 @@ def apply(members, key):
     atomic_file.write_private(auth_store.AUTH_PATH, members["auth.json"])
     _write_or_remove(manifest.path(), members.get("manifest.json"))
     _write_or_remove(runlog.path(), members.get("run_logs.json"))
+    warnings.extend(app_copies.dropped_by(members.get(self_backup.COPIES), config_store.app_label))
     _write_or_remove(app_copies.path(), members.get(self_backup.COPIES))
 
     remotes = json.loads(members.get(self_backup.REMOTES, b"{}"))

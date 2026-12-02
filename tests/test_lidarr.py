@@ -41,11 +41,13 @@ def lidarr():
             if path == "/api/v1/command/12":
                 return self.reply(200, b'{"id":12,"status":"completed"}')
             if path == "/api/v1/system/backup":
+                # Listed only once a Backup command was sent, as a real app's new backup is (#304's guard).
+                commanded = any(r[0] == "POST" and r[1].endswith("/command") for r in state["requests"])
                 return self.reply(200, json.dumps([
                     {"id": 3, "type": "scheduled", "path": "/backup/scheduled/old.zip", "time": "2026-11-01T00:00:00Z"},
                     {"id": 4, "type": "manual", "path": "/backup/manual/lidarr_backup_v3.1.6.5079_2026.11.03_08.00.00.zip",
                      "time": "2026-11-03T08:00:00Z"},
-                ]).encode())
+                ][:2 if commanded else 1]).encode())
             if path == "/backup/manual/lidarr_backup_v3.1.6.5079_2026.11.03_08.00.00.zip":
                 return self.reply(200, state["archive"])
             return self.reply(404)
