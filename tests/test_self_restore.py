@@ -301,13 +301,6 @@ def test_the_copies_kept_in_apps_come_back_and_a_backup_without_them_clears_them
     assert app_copies.kept("radarr") is None
 
 
-def test_a_damaged_copies_file_in_the_backup_is_refused_before_anything_changes(isolated_webui):
-    key = Fernet.generate_key().decode()
-    members = {self_backup.META: META, "config.json": "{}", "auth.json": AUTH, self_backup.COPIES: "[not json"}
-    with pytest.raises(self_restore.SelfRestoreError):
-        self_restore.prepare(encrypted_zip(members, key), key)
-
-
 def test_a_restore_names_each_copy_it_stops_tracking(old_install, isolated_webui):
     archive, key = old_install  # made while nothing was kept
     app_copies._set("radarr", {"place": "abc", "checked": True, "copy": {"name": "radarr_backup_9.zip", "id": 9}})
@@ -330,9 +323,38 @@ def test_a_restore_names_a_dropped_copy_by_its_cards_name(isolated_webui, rclone
            "need it." in warnings
 
 
-def test_a_copies_file_backuparr_doesnt_write_is_refused_before_anything_changes(isolated_webui):
-    key = Fernet.generate_key().decode()
-    copies = json.dumps({"schema": 1, "apps": {"radarr": {"place": "x", "late": {}}}})
-    members = {self_backup.META: META, "config.json": "{}", "auth.json": AUTH, self_backup.COPIES: copies}
-    with pytest.raises(self_restore.SelfRestoreError, match="app_copies.json in the backup isn't what Backuparr writes"):
-        self_restore.prepare(encrypted_zip(members, key), key)
+@pytest.mark.parametrize("copies", ["[not json", json.dumps({"schema": 1, "apps": {"radarr": {"place": "x", "late": {}}}})])
+def test_a_copies_record_backuparr_doesnt_write_never_stops_a_restore(old_install, isolated_webui, copies):
+    """The record is only advisory (#304): what Backuparr doesn't write is left out, with a warning."""
+    archive, key = old_install
+    members = self_restore.prepare(archive, key)
+    members[self_backup.COPIES] = copies.encode()
+    warnings = self_restore.apply(members, key)
+    assert any("isn't what Backuparr writes, so it was left out" in w for w in warnings)
+    assert app_copies.kept("radarr") is None and not os.path.exists(app_copies.path())
+    assert auth_store.verify_password("olduser", PASSWORD)  # the rest is restored
+
+
+def test_an_own_backup_made_with_a_bad_entry_in_the_record_still_restores(old_install, isolated_webui):
+    archive, key = old_install
+    self_restore.apply(self_restore.prepare(archive, key), key)
+    good = {"place": "y", "checked": True, "copy": {"name": "radarr_backup_1.zip"}}
+    with open(app_copies.path(), "w") as f:
+        json.dump({"schema": 1, "apps": {"sonarr": {"place": "x", "late": {}}, "radarr": good}}, f)
+    data, key = self_backup.build(), secrets_crypto.current_key()
+    assert json.loads(self_backup.open_archive(data)[self_backup.COPIES])["apps"] == {"radarr": good}
+    app_copies.clear()
+    self_restore.apply(self_restore.prepare(data, key), key)
+    assert app_copies.kept("radarr") == good
+
+
+def test_a_restore_names_an_instance_added_since_the_backup_by_its_card(old_install, isolated_webui):
+    archive, key = old_install  # made before radarr-4k existed
+    cfg = json.loads(open(config_store.CONFIG_PATH).read()) if os.path.exists(config_store.CONFIG_PATH) else {"apps": {}}
+    cfg.setdefault("apps", {})["radarr-4k"] = {"enabled": True, "url": "http://radarr4k:7878", "name": "4K Movies"}
+    with open(config_store.CONFIG_PATH, "w") as f:
+        json.dump(cfg, f)
+    app_copies._set("radarr-4k", {"place": "abc", "checked": True, "copy": {"name": "radarr_backup_9.zip"}})
+    warnings = self_restore.apply(self_restore.prepare(archive, key), key)
+    assert "Backuparr no longer tracks radarr_backup_9.zip in Radarr (4K Movies): delete it there if you don't " \
+           "need it." in warnings

@@ -174,3 +174,29 @@ def test_a_backup_bazarr_hasnt_listed_in_time_is_noted_as_late(tmp_path, monkeyp
         app.backup(str(tmp_path), poll_interval=0, timeout_s=0)
     assert app.late_copy == {"before": ["bazarr_backup_v0.zip"]}
     assert [c["name"] for c in app.copies_now()] == ["bazarr_backup_v0.zip"]
+
+
+@pytest.mark.parametrize("failure, late", [("listing-fails", True), ("trigger-read-timeout", True),
+                                           ("trigger-refused", False)])
+def test_bazarr_notes_a_late_backup_only_when_it_may_have_made_it(tmp_path, monkeypatch, failure, late):
+    from urllib3.exceptions import MaxRetryError, NewConnectionError
+    app = BazarrApp("http://bazarr.example", "fake-api-key")
+    calls = []
+
+    def listing():
+        calls.append(1)
+        if failure == "listing-fails" and len(calls) > 1:
+            raise requests.ReadTimeout("read timed out")
+        return []
+
+    def trigger():
+        if failure == "trigger-read-timeout":
+            raise requests.ReadTimeout("read timed out")
+        if failure == "trigger-refused":
+            raise requests.ConnectionError(MaxRetryError(None, "/", reason=NewConnectionError(None, "refused")))
+
+    monkeypatch.setattr(app, "list_backups", listing)
+    monkeypatch.setattr(app, "trigger_backup", trigger)
+    with pytest.raises(Exception):
+        app.backup(str(tmp_path), poll_interval=0, timeout_s=5)
+    assert (getattr(app, "late_copy", None) is not None) == late

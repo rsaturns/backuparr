@@ -77,11 +77,11 @@ def prepare(data, key):
     auth = _json(members, "auth.json", dict)
     if not isinstance(auth.get("username"), str) or not isinstance(auth.get("password_hash"), str):
         raise SelfRestoreError("backuparr: the login in the backup is incomplete")
-    for name in ("manifest.json", "run_logs.json", self_backup.COPIES):
+    for name in ("manifest.json", "run_logs.json"):
         if name in members:
             _json(members, name, dict)
-    if self_backup.COPIES in members and not app_copies.valid_file(members[self_backup.COPIES]):
-        raise SelfRestoreError(f"backuparr: {self_backup.COPIES} in the backup isn't what Backuparr writes")
+    # app_copies.json is only advisory: what in it Backuparr doesn't write is
+    # left out when it's applied (app_copies.cleaned), never a reason to refuse.
     remotes = _json(members, self_backup.REMOTES, dict) if self_backup.REMOTES in members else {}
     if not all(isinstance(fields, dict) and isinstance(fields.get("type"), str) for fields in remotes.values()):
         raise SelfRestoreError(f"backuparr: {self_backup.REMOTES} in the backup isn't what Backuparr writes")
@@ -98,6 +98,17 @@ def _write_or_remove(path, data):
         atomic_file.write_private(path, data)
 
 
+def _cards_now():
+    """This install's app cards as stored, before a restore replaces them;
+    {} when they can't be read. Only their names are used."""
+    try:
+        with open(config_store.CONFIG_PATH, encoding="utf-8") as f:
+            apps = json.load(f).get("apps")
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return apps if isinstance(apps, dict) else {}
+
+
 def _current_https_only():
     try:
         return config_store.stored_setting("https_only") is True
@@ -110,6 +121,7 @@ def apply(members, key):
     warnings for the user."""
     key = key.strip()
     warnings = []
+    current_cards = _cards_now()  # before anything changes: the names the user sees now
     atomic_file.write_private(secrets_crypto.KEY_PATH, key)
     secrets_crypto.forget_key()
     env_key = os.environ.get("BACKUPARR_SECRETS_KEY")
@@ -131,9 +143,13 @@ def apply(members, key):
     _write_or_remove(manifest.path(), members.get("manifest.json"))
     _write_or_remove(runlog.path(), members.get("run_logs.json"))
     cards = restored.get("apps") if isinstance(restored.get("apps"), dict) else {}
-    warnings.extend(app_copies.dropped_by(members.get(self_backup.COPIES),
-                                          lambda app_id: config_store.app_label(app_id, cards.get(app_id))))
-    _write_or_remove(app_copies.path(), members.get(self_backup.COPIES))
+    copies, left_out = app_copies.cleaned(members.get(self_backup.COPIES))
+    warnings.extend(app_copies.dropped_by(copies, lambda app_id: config_store.app_label(
+        app_id, current_cards.get(app_id) or cards.get(app_id))))
+    if left_out:
+        warnings.append("Part of the backup's record of copies kept in apps isn't what Backuparr writes, so it was "
+                        "left out: check those apps' backups.")
+    _write_or_remove(app_copies.path(), copies)
 
     remotes = json.loads(members.get(self_backup.REMOTES, b"{}"))
     try:

@@ -553,8 +553,8 @@ def test_a_late_backup_while_a_copy_is_kept_is_named_not_tracked(radarr, caplog)
     with caplog.at_level(logging.WARNING, logger="backuparr"):
         radarr.go()
     assert kept_name() == "radarr_backup_1.zip"
-    assert "if Radarr finishes this backup, it stays there, as Backuparr already keeps radarr_backup_1.zip" \
-        in caplog.text
+    assert "if Radarr finishes this backup, Backuparr won't look for it, as it already keeps radarr_backup_1.zip - " \
+           "check its backups there later" in caplog.text
     assert "next run" not in caplog.text  # one thing said about it, not two
 
 
@@ -621,14 +621,74 @@ def test_an_entry_backuparr_doesnt_write_is_ignored_and_the_run_still_tidies(rad
     with caplog.at_level(logging.WARNING, logger="backuparr"):
         assert radarr.go() == (["radarr"], [])
     assert radarr.copies == {} and not os.path.exists(app_copies.path())
-    assert "isn't what Backuparr writes, so it's ignored" in caplog.text
+    assert "left out what app_copies.json held for radarr, as it isn't what Backuparr writes" in caplog.text
     assert "couldn't tidy up" not in caplog.text
 
 
-def test_valid_file_accepts_only_what_backuparr_writes():
-    good = {"schema": 1, "apps": {"radarr": {"place": "x", "checked": True, "copy": {"name": "a.zip", "id": 1}},
-                                   "homeassistant": {"place": "y", "checked": False, "late": {"name": "Backuparr 1"}},
-                                   "jellyfin": {"place": "z", "checked": False, "late": {"before": ["b.zip"]}}}}
-    assert app_copies.valid_file(json.dumps(good).encode())
+def test_packed_and_cleaned_keep_only_what_backuparr_writes():
+    good = {"radarr": {"place": "x", "checked": True, "copy": {"name": "a.zip", "id": 1}},
+            "homeassistant": {"place": "y", "checked": False, "late": {"name": "Backuparr 1"}},
+            "jellyfin": {"place": "z", "checked": False, "late": {"before": ["b.zip"]}}}
+    with open(app_copies.path(), "w", encoding="utf-8") as f:
+        json.dump({"schema": 1, "apps": {**good, "sonarr": {"place": "w", "late": {}}}}, f)
+    assert json.loads(app_copies.packed())["apps"] == good
+    assert app_copies.cleaned(app_copies.packed()) == (app_copies.packed(), False)
+    data, left_out = app_copies.cleaned(json.dumps({"apps": {**good, "sonarr": {"late": {}}}}).encode())
+    assert json.loads(data)["apps"] == good and left_out
     for bad in (b"[]", b"{}", b"not json", json.dumps({"apps": {"radarr": {"place": "x", "late": {}}}}).encode()):
-        assert not app_copies.valid_file(bad)
+        assert app_copies.cleaned(bad) == (None, True)
+    assert app_copies.cleaned(None) == (None, False)
+
+
+def test_a_bad_entry_is_dropped_at_the_start_of_a_run_and_good_ones_stay(radarr, caplog):
+    radarr.fail_upload = {"local", "gdrive"}
+    radarr.go()
+    data = json.load(open(app_copies.path()))
+    data["apps"]["sonarr"] = {"place": "x", "late": {}}
+    with open(app_copies.path(), "w") as f:
+        json.dump(data, f)
+    radarr.fail_upload = set()
+    radarr.copies["radarr_backup_users.zip"] = {"name": "radarr_backup_users.zip"}
+    with caplog.at_level(logging.WARNING, logger="backuparr"):
+        radarr.go()
+    assert "left out what app_copies.json held for sonarr" in caplog.text
+    assert list(radarr.copies) == ["radarr_backup_users.zip"] and not os.path.exists(app_copies.path())
+
+
+def test_a_late_backup_known_only_by_the_list_is_never_named_as_a_file(radarr, monkeypatch, caplog):
+    radarr.still_running = True
+    radarr.go()
+    assert app_copies.dropped_by(None, lambda app_id: "Radarr") == [
+        "Backuparr no longer looks for a backup Radarr may have made after an earlier run stopped waiting: check its "
+        "backups there."]
+    monkeypatch.setattr(backup, "enabled_apps", lambda cfg: ["sonarr"])
+    radarr.cfg["apps"]["sonarr"] = {"url": "http://sonarr:8989", "api_key": "k"}
+    with caplog.at_level(logging.WARNING, logger="backuparr"):
+        backup.run_backup(radarr.cfg, only="sonarr")
+    assert "Radarr is turned off or removed in Backuparr, so Backuparr no longer looks for a backup it may have made " \
+           "after an earlier run stopped waiting - check its backups there" in caplog.text
+    assert "the backup an earlier run stopped waiting for stays" not in caplog.text
+
+
+def test_a_second_late_run_reports_the_first_then_keeps_its_own_list(radarr, caplog):
+    radarr.still_running = True
+    radarr.go()
+    radarr.finish()  # Radarr finishes the first one
+    with caplog.at_level(logging.INFO, logger="backuparr"):
+        radarr.go()
+    assert "Radarr has a new backup since an earlier run stopped waiting (radarr_backup_1.zip)" in caplog.text
+    assert app_copies.kept("radarr")["late"] == {"before": ["radarr_backup_1.zip"]}
+    assert "radarr_backup_1.zip" in radarr.copies  # named, never deleted
+
+
+def test_a_late_backup_given_up_on_is_never_named_as_a_file(radarr, caplog):
+    radarr.still_running = True
+    radarr.go()  # a late backup, known only by the list before
+    radarr.still_running, radarr.unreachable = False, True  # it can't be looked for...
+    radarr.fail_upload = {"local", "gdrive"}  # ...and this run keeps its own copy instead
+    with caplog.at_level(logging.WARNING, logger="backuparr"):
+        radarr.go()
+    assert kept_name() == "radarr_backup_2.zip"
+    assert "radarr: Backuparr no longer looks for a backup Radarr may have made after an earlier run stopped " \
+           "waiting - check its backups there" in caplog.text
+    assert "stopped waiting for stays" not in caplog.text

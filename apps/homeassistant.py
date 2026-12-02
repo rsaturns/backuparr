@@ -142,7 +142,8 @@ class _StillRunning(HomeAssistantError):
 
 
 class _BackupFailed(HomeAssistantError):
-    """Home Assistant said the backup failed: there's no backup to find."""
+    """Home Assistant said the backup failed, or didn't keep it in its local
+    location: there's no backup to find there."""
 
 
 class _Closed(Exception):
@@ -562,8 +563,8 @@ class HomeAssistantApp:
         for backup in self._admin(connection, "backup/info").get("backups") or []:
             if isinstance(backup, dict) and backup.get("name") == name:
                 if agent not in (backup.get("agents") or {}):
-                    raise HomeAssistantError("homeassistant: Home Assistant made the backup but didn't keep it in its "
-                                             "local backup location - its log may say why")
+                    raise _BackupFailed("homeassistant: Home Assistant made the backup but didn't keep it in its "
+                                        "local backup location - its log may say why")
                 for kind, label in (("failed_addons", "apps"), ("failed_folders", "folders")):
                     failed = backup.get(kind) or []
                     if failed:
@@ -687,17 +688,22 @@ class HomeAssistantApp:
                                              "try again when it's done") from None
                 raise HomeAssistantError(f"homeassistant: Home Assistant refused to start the backup "
                                          f"({str(exc).removeprefix('homeassistant: ')})") from None
+            except Exception:
+                # Sent, but no answer (or the connection dropped): it may have
+                # started. Its name is unique, so the next run finds it by that.
+                note_late(self, "homeassistant", name=name)
+                raise
             try:
                 self._wait_for_backup(connection, subscription)
+                made = self._find_backup(connection, name, agent)
             except _BackupFailed:
                 raise
             except Exception:
-                # The wait ended early (an hour, or the connection dropped):
-                # Home Assistant may still finish it. Its name is unique, so
-                # the next run finds it by that.
+                # The wait ended early (an hour, or the connection dropped), or
+                # the finished backup wasn't seen: Home Assistant may still
+                # have it. Its name is unique, so the next run finds it by that.
                 note_late(self, "homeassistant", name=name)
                 raise
-            made = self._find_backup(connection, name, agent)
         finally:
             connection.close()
         backup_id = made["backup_id"]

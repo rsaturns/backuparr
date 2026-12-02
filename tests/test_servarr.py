@@ -312,6 +312,7 @@ def test_a_backup_still_running_when_backuparr_stops_waiting_is_noted_as_late(se
     instance = driver(server)
 
     def still_running(**kwargs):
+        instance.backup_started = True  # the app took the command
         raise StillRunningError("radarr: backup command timed out after 300s")
 
     monkeypatch.setattr(instance, "trigger_backup", still_running)
@@ -340,3 +341,41 @@ def test_an_older_backup_with_a_later_time_isnt_taken_over_the_new_one(server, t
     monkeypatch.setattr(instance, "trigger_backup", lambda **kwargs: None)
     assert instance.backup(tmp_path).endswith("current.zip")
     assert instance.made_copy["id"] == 8
+
+
+@pytest.mark.parametrize("failure, late", [
+    ("post-read-timeout", True), ("poll-dropped", True), ("list-fails", True),
+    ("command-failed", False), ("post-refused", False),
+])
+def test_a_backup_this_run_cant_identify_is_noted_as_late_only_when_the_app_may_have_made_it(server, tmp_path,
+                                                                                             monkeypatch, failure, late):
+    import requests
+    from urllib3.exceptions import MaxRetryError, NewConnectionError, ProtocolError
+    from apps.servarr import CommandFailedError
+    instance = driver(server)
+    real_list = instance.list_backups
+
+    def trigger(**kwargs):
+        if failure == "post-read-timeout":
+            raise requests.ReadTimeout("read timed out")
+        if failure == "post-refused":
+            raise requests.ConnectionError(MaxRetryError(None, "/", reason=NewConnectionError(None, "refused")))
+        instance.backup_started = True
+        if failure == "poll-dropped":
+            raise requests.ConnectionError(ProtocolError("Connection aborted.", ConnectionResetError()))
+        if failure == "command-failed":
+            raise CommandFailedError("radarr: backup command failed")
+
+    calls = []
+
+    def listing():
+        calls.append(1)
+        if failure == "list-fails" and len(calls) > 1:
+            raise requests.ReadTimeout("read timed out")
+        return real_list()
+
+    monkeypatch.setattr(instance, "trigger_backup", trigger)
+    monkeypatch.setattr(instance, "list_backups", listing)
+    with pytest.raises(Exception):
+        instance.backup(tmp_path)
+    assert (getattr(instance, "late_copy", None) is not None) == late

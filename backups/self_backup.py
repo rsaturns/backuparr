@@ -73,7 +73,7 @@ def build():
         "auth.json": _read(auth_store.AUTH_PATH),
         "manifest.json": _read(manifest.path()),
         "run_logs.json": _read(runlog.path()),
-        COPIES: _read(app_copies.path()),
+        COPIES: app_copies.packed(),  # only entries Backuparr writes
         REMOTES: json.dumps(remotes, indent=1).encode("utf-8"),
         META: json.dumps({"format": FORMAT, "backuparr_version": VERSION,
                           "created": datetime.now(timezone.utc).isoformat(timespec="seconds")}).encode("utf-8"),

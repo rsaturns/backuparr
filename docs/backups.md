@@ -60,14 +60,17 @@ check, when it's encrypted) and reached at least one destination.
   it. Backuparr keeps at most one per app: if the next run fails too, its copy
   takes the kept one's place if it passed the check, or if the kept one is no
   longer in the app. The other is deleted. The kept copy is deleted after the
-  next backup that works.
-- **When Backuparr stops waiting** while the app is still making its backup:
+  next backup that works. If the app can't be asked about the kept copy, the
+  newer one stays too, and the log names it.
+- **When Backuparr stops waiting**, or loses the connection, while the app may
+  still be making its backup:
   - **Home Assistant:** when no other copy is kept, the next run finds that
     backup by the name Backuparr gave it, and deletes it once a backup works.
     When one is, the log names it, for you to delete.
   - **Other apps:** Backuparr can't tell that backup from one made in the app,
-    so the next run only names any new backups in the log, for you to delete
-    Backuparr's. It never deletes them.
+    so it never deletes it. When no other copy is kept, the next run names any
+    new backups in the log, for you to delete Backuparr's. When one is, the log
+    says to check the app's backups.
 - **A cancelled run:** if an upload had already worked, the backup is kept on
   the destinations it reached and the app's copy is deleted; the run still
   shows as cancelled. Otherwise the copy stays, as after a failed run.
@@ -77,12 +80,15 @@ check, when it's encrypted) and reached at least one destination.
   size and time. If not, the copy is left in the app and the log names it, for
   you to delete.
 - **If deleting fails,** the log warns and the backup still counts as a
-  success. Backuparr tries again after the next backup that works.
+  success. Backuparr tries again after the next backup that works. When it
+  can't keep tracking a copy, as it keeps only one per app, the log names that
+  copy, for you to delete.
 - **An app you turn off or remove** keeps its copy: the next run names it in
   its log under Run & Status (not in the app's History), for you to delete.
 - **Backuparr's own backup** holds which copies it still has to delete, so a
   [restore of Backuparr](restoring.md#restoring-backuparr-itself) brings that
-  back too.
+  back too. That record never stops a restore: any part of it Backuparr
+  can't read is left out, and the restore's warnings say so.
 - A kept copy counts toward the app's own limit on backups, where it has one,
   such as Immich's **keep last** count.
 - **Exceptions:** on Unraid before 7.4, Backuparr deletes the copy straight

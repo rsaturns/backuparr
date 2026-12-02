@@ -39,7 +39,13 @@ knows the copy's name (or note_late() when it stops waiting), and has:
 
 Unraid before 7.4 is the exception: its copy can be 1.2 GB in the server's
 RAM, so its driver deletes it straight after the download, as before. None
-of this ever fails a run: the backup itself is already decided."""
+of this ever fails a run: the backup itself is already decided.
+
+The record is only advisory. Anything in it Backuparr doesn't write (a hand
+edit, a damaged file) is dropped and named in the log at the start of a run
+(tidy()); Backuparr's own backup packs only good entries (packed()), and its
+restore leaves out what it can't use (cleaned()). It never stops a run, a
+backup or a restore."""
 import hashlib
 import json
 import logging
@@ -62,18 +68,49 @@ def path():
     return os.path.join(os.path.dirname(config_store.CONFIG_PATH), "app_copies.json")
 
 
-def _load():
+def _parse(data):
+    """(the entries Backuparr writes, the ids of any others) from
+    app_copies.json's bytes. A file that isn't JSON of the right shape has
+    no good entries, and "*" stands for all of it."""
     try:
-        with open(path(), encoding="utf-8") as f:
-            data = json.load(f)
+        parsed = json.loads(data)
+    except (TypeError, ValueError):
+        return {}, ["*"]
+    apps = parsed.get("apps") if isinstance(parsed, dict) else None
+    if not isinstance(apps, dict):
+        return {}, ["*"]
+    good = {app: entry for app, entry in apps.items() if isinstance(app, str) and _valid(entry)}
+    return good, sorted(str(app) for app in apps if app not in good)
+
+
+def _read():
+    """_parse() of the file; nothing kept when there's none, or it can't be
+    read."""
+    try:
+        with open(path(), "rb") as f:
+            data = f.read()
     except FileNotFoundError:
-        return {}
-    except (OSError, ValueError) as exc:
-        log.warning("app copies: %s couldn't be read (%s), so earlier runs' copies are no longer tracked",
-                    path(), getattr(exc, "strerror", None) or type(exc).__name__)
-        return {}
-    apps = data.get("apps") if isinstance(data, dict) else None
-    return apps if isinstance(apps, dict) else {}
+        return {}, []
+    except OSError as exc:
+        log.warning("app copies: %s couldn't be read (%s), so earlier runs' copies aren't tracked this run", path(),
+                    exc.strerror or type(exc).__name__)
+        return {}, []
+    return _parse(data)
+
+
+def _dump(apps):
+    return json.dumps({"schema": SCHEMA, "apps": apps}, indent=1, sort_keys=True).encode("utf-8")
+
+
+def _write(apps):
+    """The file as apps: removed when nothing is kept. Raises OSError."""
+    if apps:
+        atomic_file.write_private(path(), _dump(apps))
+    else:
+        try:
+            os.remove(path())
+        except FileNotFoundError:
+            pass
 
 
 def _names(value):
@@ -93,17 +130,6 @@ def _valid(entry):
     return _names(late)
 
 
-def valid_file(data):
-    """Whether data (app_copies.json's bytes) is one Backuparr writes: the
-    restore of its own backup refuses one that isn't."""
-    try:
-        parsed = json.loads(data)
-    except (TypeError, ValueError):
-        return False
-    apps = parsed.get("apps") if isinstance(parsed, dict) else None
-    return isinstance(apps, dict) and all(isinstance(app, str) and _valid(entry) for app, entry in apps.items())
-
-
 def _late(entry):
     """A late entry's {"name"} or {"before"} (an early build saved a list)."""
     late = entry["late"]
@@ -115,42 +141,72 @@ def kept(app):
     for a copy, or {"place", "checked", "late"} for one an earlier run
     stopped waiting for. None when nothing is."""
     with _lock:
-        entry = _load().get(app)
-    if entry is not None and not _valid(entry):
-        log.warning("%s: what's saved about its copy in %s isn't what Backuparr writes, so it's ignored", app,
-                    os.path.basename(path()))
-        return None
-    return entry
+        return _read()[0].get(app)
 
 
 def tracked():
     """Every app or instance id something is kept for."""
     with _lock:
-        return sorted(app for app, entry in _load().items() if _valid(entry))
+        return sorted(_read()[0])
+
+
+def tidy():
+    """Drops what the file holds that Backuparr doesn't write (a hand edit, a
+    damaged file), naming it in the log: the record is only advisory, so it
+    never stops a run, a backup or a restore. Runs at the start of each run."""
+    with _lock:
+        apps, others = _read()
+        if not others:
+            return
+        try:
+            _write(apps)
+        except OSError as exc:
+            log.warning("app copies: couldn't tidy %s (%s)", path(), exc.strerror or type(exc).__name__)
+            return
+    if others == ["*"]:
+        log.warning("app copies: %s isn't what Backuparr writes, so it's left out: earlier runs' copies are no "
+                    "longer tracked", os.path.basename(path()))
+    else:
+        log.warning("app copies: left out what %s held for %s, as it isn't what Backuparr writes", os.path.basename(path()),
+                    ", ".join(others))
 
 
 def _set(app, entry):
-    """Saves what's kept for app (None: nothing). The file goes once nothing
-    is kept. Returns None, or why it couldn't be saved."""
+    """Saves what's kept for app (None: nothing), keeping only entries
+    Backuparr writes. The file goes once nothing is kept. Returns None, or
+    why it couldn't be saved."""
     with _lock:
-        apps = _load()
+        apps, others = _read()
+        old = dict(apps)
         if entry is None:
-            if app not in apps and apps:
-                return None  # nothing to change
             apps.pop(app, None)
         else:
             apps[app] = entry
+        if apps == old and not others and (apps or not os.path.exists(path())):
+            return None  # nothing to change
         try:
-            if apps:
-                atomic_file.write_private(path(), json.dumps({"schema": SCHEMA, "apps": apps}, indent=1,
-                                                             sort_keys=True))
-            else:
-                os.remove(path())
-        except FileNotFoundError:
-            return None
+            _write(apps)
         except OSError as exc:
             return exc.strerror or type(exc).__name__
     return None
+
+
+def packed():
+    """app_copies.json for Backuparr's own backup: only entries Backuparr
+    writes, or None when nothing's kept."""
+    with _lock:
+        apps = _read()[0]
+    return _dump(apps) if apps else None
+
+
+def cleaned(data):
+    """For a restore of Backuparr's own backup: (the file to write from the
+    backup's app_copies.json, or None for none; whether anything in it was
+    left out, as Backuparr doesn't write it). Never a reason to refuse."""
+    if data is None:
+        return None, False
+    apps, others = _parse(data)
+    return (_dump(apps) if apps else None), bool(others)
 
 
 def clear():
@@ -169,11 +225,14 @@ def place(driver):
     return hashlib.sha256(json.dumps(driver.copy_place()).encode("utf-8")).hexdigest()
 
 
-def _name(entry):
+def _what(entry):
+    """How the log names what's kept: a copy's name, Home Assistant's late
+    backup by its name, or None for a late backup known only by what the app
+    listed before - nothing identifies that one."""
     if "copy" in entry:
-        return entry["copy"].get("name")
+        return entry["copy"]["name"]
     name = _late(entry).get("name")
-    return f"{_LATE} ({name})" if name else _LATE
+    return f"{name} ({_LATE})" if name else None
 
 
 def _same(a, b):
@@ -183,26 +242,37 @@ def _same(a, b):
 
 
 def _save(app, label, entry):
-    """_set(), and a warning naming the copy when it can't be saved. True
+    """_set(), and a warning about what's kept when it can't be saved. True
     once saved."""
     problem = _set(app, entry)
     if problem is None:
         return True
     if entry is None:
         log.warning("%s: couldn't save that Backuparr no longer tracks a copy in %s (%s)", app, label, problem)
-    else:
+    elif _what(entry):
         log.warning("%s: couldn't save which copy stays in %s (%s), so Backuparr won't delete %s later - delete it "
-                    "there once a backup works", app, label, problem, _name(entry))
+                    "there once a backup works", app, label, problem, _what(entry))
+    else:
+        log.warning("%s: couldn't save that an earlier run stopped waiting for %s (%s) - check its backups there "
+                    "later", app, label, problem)
     return False
 
 
 def _moved(app, label, entry):
-    log.warning("%s: %s stays where an earlier run left it: %s's address or folder has changed since, so "
-                "Backuparr won't delete it - delete it there if you don't need it", app, _name(entry), label)
+    if _what(entry):
+        log.warning("%s: %s stays where an earlier run left it: %s's address or folder has changed since, so "
+                    "Backuparr won't delete it - delete it there if you don't need it", app, _what(entry), label)
+    else:
+        log.warning("%s: %s's address or folder has changed since an earlier run stopped waiting, so Backuparr no "
+                    "longer looks for a backup it may have made there - check its backups there", app, label)
 
 
 def _let_go(app, label, entry):
-    log.warning("%s: %s stays in %s, and Backuparr no longer tracks it - delete it there", app, _name(entry), label)
+    if _what(entry):
+        log.warning("%s: %s stays in %s, and Backuparr no longer tracks it - delete it there", app, _what(entry), label)
+    else:
+        log.warning("%s: Backuparr no longer looks for a backup %s may have made after an earlier run stopped "
+                    "waiting - check its backups there", app, label)
 
 
 def _delete(driver, app, label, copy, after, why):
@@ -221,11 +291,11 @@ def _present(driver, app, label, entry, why, after):
     try:
         present = driver.copy_present(entry["copy"])
     except Exception as exc:  # noqa: BLE001
-        log.warning("%s: couldn't check %s in %s (%s) - %s", app, _name(entry), label, why(exc), after)
+        log.warning("%s: couldn't check %s in %s (%s) - %s", app, _what(entry), label, why(exc), after)
         return None
     if not present:
         log.warning("%s: %s isn't in %s as an earlier run left it (deleted or changed since), so Backuparr "
-                    "no longer tracks it", app, _name(entry), label)
+                    "no longer tracks it", app, _what(entry), label)
     return bool(present)
 
 
@@ -246,8 +316,8 @@ def _current(driver, app, label, entry, copy, where, why):
     try:
         now = [c for c in driver.copies_now() if isinstance(c, dict)]
     except Exception as exc:  # noqa: BLE001
-        log.warning("%s: couldn't look in %s for %s (%s) - Backuparr looks again next run", app, label, _name(entry),
-                    why(exc))
+        log.warning("%s: couldn't look in %s for %s (%s) - Backuparr looks again next run", app, label,
+                    _what(entry) or "backups made since an earlier run stopped waiting", why(exc))
         return entry
     # Backups new since then, other than this run's copy. This run's copy may
     # itself be the late one: an app can hand a new request the backup it's
@@ -265,7 +335,7 @@ def _current(driver, app, label, entry, copy, where, why):
     if "name" in late:
         found = [c for c in now if c.get("name") == late["name"]]
         if not found:
-            log.info("%s: %s isn't in %s: it didn't finish it, or it's been deleted", app, _name(entry), label)
+            log.info("%s: %s isn't in %s: it didn't finish it, or it's been deleted", app, _what(entry), label)
             return None
         log.info("%s: found %s in %s, the backup an earlier run stopped waiting for", app, late["name"], label)
         return {"place": entry["place"], "checked": False, "copy": found[0]}
@@ -292,7 +362,7 @@ def _remove_kept(driver, app, label, entry, why, keeps_tracking):
         return _UNTRACKED
     if not _delete(driver, app, label, entry["copy"], after, why):
         return _FAILED
-    log.info("%s: deleted %s from %s, the copy an earlier run left there", app, _name(entry), label)
+    log.info("%s: deleted %s from %s, the copy an earlier run left there", app, _what(entry), label)
     return _DELETED
 
 
@@ -353,11 +423,20 @@ def failed(driver, app, label, copy, checked, why):
                     else:
                         log.info("%s: if %s finishes this backup, the next run names it in the log, for you to "
                                  "delete: Backuparr can't tell it from one made in %s", app, label, label)
+            elif _what(entry) is None:
+                # An earlier late backup is already looked for: its list,
+                # older, covers this one too.
+                log.info("%s: if %s finishes this backup, the next run names it with any others since an earlier "
+                         "run stopped waiting", app, label)
             else:
                 if entry != kept(app):
                     _save(app, label, entry)  # an earlier late copy, found: now the kept one
-                log.warning("%s: if %s finishes %s, it stays there, as Backuparr already keeps %s - delete it there",
-                            app, label, late.get("name") or "this backup", _name(entry))
+                if "name" in late:
+                    log.warning("%s: if %s finishes %s, it stays there, as Backuparr already keeps %s - delete it "
+                                "there", app, label, late["name"], _what(entry))
+                else:
+                    log.warning("%s: if %s finishes this backup, Backuparr won't look for it, as it already keeps %s "
+                                "- check its backups there later", app, label, _what(entry))
             return
         entry = _current(driver, app, label, entry, copy, where, why)
         new = {"place": where, "checked": bool(checked), "copy": copy}
@@ -384,7 +463,7 @@ def failed(driver, app, label, copy, checked, why):
                             "already keeps - delete it there", app, copy["name"], label)
             elif _delete(driver, app, label, copy, "delete it there", why):
                 log.info("%s: deleted %s from %s: the copy an earlier run left there (%s) stays instead",
-                         app, copy["name"], label, _name(entry))
+                         app, copy["name"], label, _what(entry))
     except Exception:  # noqa: BLE001 - never fails the run
         log.exception("%s: couldn't decide which copy stays in %s", app, label)
 
@@ -392,35 +471,42 @@ def failed(driver, app, label, copy, checked, why):
 def let_go_of(apps, label_of):
     """Stops tracking what's kept for app or instance ids that are off or
     gone (not in apps, the ones enabled), naming each copy in the log: no
-    run will delete it now. label_of(id) is the name its card shows."""
+    run will delete it now. label_of(id) is the name its card shows. Drops
+    anything Backuparr doesn't write first (tidy())."""
     try:
+        tidy()
         for app in tracked():
             if app in apps:
                 continue
             entry = kept(app)
             label = label_of(app)
-            log.warning("%s: %s stays in %s: it's turned off or removed in Backuparr, so Backuparr no longer tracks "
-                        "it - delete it there", app, _name(entry), label)
+            if _what(entry):
+                log.warning("%s: %s stays in %s: it's turned off or removed in Backuparr, so Backuparr no longer "
+                            "tracks it - delete it there", app, _what(entry), label)
+            else:
+                log.warning("%s: %s is turned off or removed in Backuparr, so Backuparr no longer looks for a backup "
+                            "it may have made after an earlier run stopped waiting - check its backups there", app,
+                            label)
             _save(app, label, None)
     except Exception:  # noqa: BLE001 - never fails the run
         log.exception("couldn't check the copies kept for apps that are off")
 
 
 def dropped_by(restored, label_of):
-    """Messages naming each copy tracked now that a restore of Backuparr's
-    own backup, holding restored (app_copies.json's bytes, or None), won't
-    track: no run will delete it after the restore."""
-    try:
-        data = json.loads(restored) if restored else {}
-        incoming = data.get("apps") if isinstance(data, dict) else None
-        incoming = incoming if isinstance(incoming, dict) else {}
-    except ValueError:
-        incoming = {}
+    """Messages about each copy tracked now that a restore of Backuparr's own
+    backup won't track, restored being the file it writes (cleaned()'s, or
+    None): no run will delete it after the restore."""
+    incoming = _parse(restored)[0] if restored else {}
     messages = []
     for app in tracked():
         entry = kept(app)
-        if entry is not None and incoming.get(app) != entry:
-            label = label_of(app)
-            messages.append(f"Backuparr no longer tracks {_name(entry)} in {label}: delete it there if you don't "
+        if entry is None or incoming.get(app) == entry:
+            continue
+        label = label_of(app)
+        if _what(entry):
+            messages.append(f"Backuparr no longer tracks {_what(entry)} in {label}: delete it there if you don't "
                             "need it.")
+        else:
+            messages.append(f"Backuparr no longer looks for a backup {label} may have made after an earlier run "
+                            "stopped waiting: check its backups there.")
     return messages

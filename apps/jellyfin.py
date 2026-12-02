@@ -42,7 +42,7 @@ import stat
 import requests
 
 from apps import mounted
-from apps.base import AppError, note_copy, note_late, poll_until
+from apps.base import AppError, note_copy, note_late, poll_until, reached_app
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
@@ -177,8 +177,8 @@ class JellyfinApp:
                 pass  # no late copy to name, then; the backup itself goes ahead
         try:
             res = self.session.post(f"{self.url}/Backup/Create", json=options, timeout=self.backup_timeout)
-        except requests.ReadTimeout:  # the request reached the app (not a ConnectTimeout)
-            if before is not None:
+        except requests.RequestException as exc:
+            if before is not None and reached_app(exc):  # Jellyfin got it: it may still make the backup
                 note_late(self, "jellyfin", before=before)
             raise
         if res.status_code in _GATEWAY_GAVE_UP and before is not None:

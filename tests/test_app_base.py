@@ -27,3 +27,13 @@ def test_listed_needs_every_saved_detail_to_match():
     assert base.listed(copy, [{"name": "b.zip"}, {"name": "a.zip", "id": 8, "size": 100, "time": "t"}])
     assert not base.listed(copy, [{"name": "a.zip", "id": 8, "size": 101}, "a.zip", None])
     assert base.listed({"name": "a.zip"}, [{"name": "a.zip", "size": 5}])  # a name alone matches by name
+
+
+def test_reached_app_tells_a_request_the_app_got_from_one_it_never_did():
+    import requests
+    from urllib3.exceptions import MaxRetryError, NewConnectionError, ProtocolError
+    refused = requests.ConnectionError(MaxRetryError(None, "/", reason=NewConnectionError(None, "refused")))
+    dropped = requests.ConnectionError(ProtocolError("Connection aborted.", ConnectionResetError()))
+    assert base.reached_app(requests.ReadTimeout()) and base.reached_app(dropped)
+    for never in (requests.ConnectTimeout(), refused, requests.exceptions.SSLError(), base.AppError("x: y"), ValueError()):
+        assert not base.reached_app(never)

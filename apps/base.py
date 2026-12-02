@@ -2,6 +2,9 @@
 import logging
 import time
 
+import requests
+from urllib3.exceptions import NewConnectionError
+
 logger = logging.getLogger(f"backuparr.{__name__}")
 
 _PROGRESS_EVERY = 10  # seconds between "still waiting" log lines
@@ -34,6 +37,20 @@ def note_late(driver, label, before=None, name=None):
     happens next."""
     driver.late_copy = {"name": str(name)} if name is not None else {"before": sorted(str(n) for n in before or ())}
     logger.info("%s: the app may still finish this backup", label)
+
+
+def reached_app(exc):
+    """Whether a failed request got to the app, which may then still act on
+    it: a read timeout or a connection dropped mid-answer, not one that never
+    connected (refused, timed out, a name that didn't resolve, TLS)."""
+    if isinstance(exc, (requests.ConnectTimeout, requests.exceptions.SSLError, requests.exceptions.ProxyError)):
+        return False
+    if isinstance(exc, requests.ReadTimeout):
+        return True
+    if isinstance(exc, requests.ConnectionError):
+        cause = exc.args[0] if exc.args else None
+        return not isinstance(getattr(cause, "reason", cause), NewConnectionError)
+    return False
 
 
 def listed(copy, entries):

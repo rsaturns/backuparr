@@ -29,7 +29,7 @@ import zipfile
 import requests
 
 from apps import mounted
-from apps.base import AppError, listed, note_copy, note_late, poll_until, save_stream
+from apps.base import AppError, listed, note_copy, note_late, poll_until, reached_app, save_stream
 from apps.servarr import SameHostSession
 
 logger = logging.getLogger(f"backuparr.{__name__}")
@@ -108,7 +108,12 @@ class BazarrApp:
 
     def backup(self, dest_dir, poll_interval=2, timeout_s=180):
         before = {b["filename"] for b in self.list_backups()}
-        self.trigger_backup()
+        try:
+            self.trigger_backup()
+        except Exception as exc:
+            if reached_app(exc):  # Bazarr got the request: it may still make the backup
+                note_late(self, "bazarr", before=[os.path.basename(name) for name in before])
+            raise
         logger.info("bazarr: backup triggered, waiting for the file to appear...")
 
         deadline = time.monotonic() + timeout_s
@@ -117,11 +122,17 @@ class BazarrApp:
             new = {b["filename"] for b in self.list_backups()} - before
             return os.path.basename(sorted(new)[-1]) if new else None
 
-        new_filename = poll_until(new_file, timeout_s, poll_interval,
-                                  lambda waited: logger.info("bazarr: still waiting on the backup file (%ds)...", waited))
-        if not new_filename:
+        try:
+            new_filename = poll_until(new_file, timeout_s, poll_interval,
+                                      lambda waited: logger.info("bazarr: still waiting on the backup file (%ds)...",
+                                                                 waited))
+            if not new_filename:
+                raise BazarrError("bazarr: backup job did not produce a new file in time")
+        except Exception:
+            # Bazarr took the request, but its file wasn't seen (in time, or a
+            # listing failed): it may still appear. Names only.
             note_late(self, "bazarr", before=[os.path.basename(name) for name in before])
-            raise BazarrError("bazarr: backup job did not produce a new file in time")
+            raise
         note_copy(self, "bazarr", new_filename)
 
         dest = os.path.join(dest_dir, new_filename)

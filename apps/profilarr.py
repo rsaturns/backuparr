@@ -19,7 +19,7 @@ import os
 import tarfile
 import zipfile
 
-from apps.base import AppError, listed, note_copy, note_late, poll_until, save_stream
+from apps.base import AppError, listed, note_copy, note_late, poll_until, reached_app, save_stream
 from apps.servarr import SameHostSession
 
 logger = logging.getLogger(f"backuparr.{__name__}")
@@ -31,6 +31,10 @@ class ProfilarrError(AppError):
 
 class ProfilarrStillRunning(ProfilarrError):
     """The backup job was still running when Backuparr stopped waiting."""
+
+
+class _NoBackup(ProfilarrError):
+    """The job failed, or finished with no new backup: nothing to look for."""
 
 
 class ProfilarrApp:
@@ -60,6 +64,7 @@ class ProfilarrApp:
         res = self.session.post(self._api("/backups"), timeout=self.timeout)
         res.raise_for_status()
         job_id = res.json()["jobId"]
+        self.backup_started = True  # Profilarr took it: it may make a backup now, whatever happens next
         logger.info("profilarr: backup job %s started, waiting for it to finish...", job_id)
 
         def finished():
@@ -67,7 +72,7 @@ class ProfilarrApp:
             res.raise_for_status()
             status = res.json().get("status")
             if status in ("failed", "cancelled"):
-                raise ProfilarrError(f"profilarr: backup job {status}")
+                raise _NoBackup(f"profilarr: backup job {status}")
             return True if status == "success" else None
 
         if not poll_until(finished, timeout_s, poll_interval,
@@ -91,11 +96,11 @@ class ProfilarrApp:
         leaves it alone (#304)."""
         backups = self.list_backups()
         if not backups:
-            raise ProfilarrError("profilarr: no backup found after trigger")
+            raise _NoBackup("profilarr: no backup found after trigger")
         if before is not None:  # only one that wasn't there before can be this run's
             backups = [b for b in backups if os.path.basename(str(b.get("filename") or "")) not in before]
             if not backups:
-                raise ProfilarrError("profilarr: Profilarr didn't make a new backup - see its log")
+                raise _NoBackup("profilarr: Profilarr didn't make a new backup - see its log")
         filename = os.path.basename(backups[0]["filename"])  # API returns newest first
         note_copy(self, "profilarr", filename, size=backups[0].get("size"), time=backups[0].get("created"))
 
@@ -127,9 +132,16 @@ class ProfilarrApp:
         """Makes a backup and downloads it. The copy stays in Profilarr until
         the backup run deletes it (#304)."""
         before = [copy["name"] for copy in self.copies_now()]
+        self.backup_started = False
         try:
             self.trigger_backup()
-        except ProfilarrStillRunning:
-            note_late(self, "profilarr", before=before)
+            return self.download_latest(dest_dir, before)[0]
+        except _NoBackup:
             raise
-        return self.download_latest(dest_dir, before)[0]
+        except Exception as exc:
+            # Profilarr took the job (or the request reached it), but this run
+            # doesn't know the backup it made: the wait ended, or the list or a
+            # poll failed. Names only.
+            if (self.backup_started or reached_app(exc)) and getattr(self, "made_copy", None) is None:
+                note_late(self, "profilarr", before=before)
+            raise

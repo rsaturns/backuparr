@@ -18,7 +18,7 @@ import zipfile
 
 import requests
 
-from apps.base import AppError, listed, note_copy, note_late, poll_until
+from apps.base import AppError, listed, note_copy, note_late, poll_until, reached_app
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
@@ -51,6 +51,15 @@ class ServarrError(AppError):
 
 class StillRunningError(ServarrError):
     """The backup command was still running when Backuparr stopped waiting."""
+
+
+class CommandFailedError(ServarrError):
+    """The app said the backup command failed or was aborted: no backup."""
+
+
+class NoNewBackupError(ServarrError):
+    """The command finished, but no backup this run could have made is
+    listed: nothing to look for later."""
 
 
 class LoginRequiredError(ServarrError):
@@ -249,6 +258,7 @@ class ServarrApp:
                                 timeout=self.timeout, headers=request_headers)
         res.raise_for_status()
         command_id = res.json()["id"]
+        self.backup_started = True  # the app took it: it may make a backup now, whatever happens next
 
         def finished():
             res = self.session.get(self._api(f"/command/{command_id}"), timeout=self.timeout)
@@ -256,7 +266,7 @@ class ServarrApp:
             command = res.json()
             status = command.get("status")
             if status in ("failed", "aborted"):
-                raise ServarrError(f"{self.name}: backup command {status}")
+                raise CommandFailedError(f"{self.name}: backup command {status}")
             return command if status == "completed" else None
 
         command = poll_until(finished, timeout_s, poll_interval)
@@ -346,14 +356,14 @@ class ServarrApp:
         fails and leaves it alone (#304; #302 compares the lists in full)."""
         manual = [b for b in self.list_backups() if b.get("type") == "manual"]
         if not manual:
-            raise ServarrError(f"{self.name}: no manual backup found after trigger")
+            raise NoNewBackupError(f"{self.name}: no manual backup found after trigger")
         if before is not None:
             # Only a backup that wasn't there before can be this run's, even
             # if an older one has a later time (a clock moved back).
             manual = [b for b in manual if os.path.basename(str(b.get("path") or "")) not in before]
             if not manual:
-                raise ServarrError(f"{self.name}: the app didn't make a new backup - see its log, and check its "
-                                   "backup folder setting")
+                raise NoNewBackupError(f"{self.name}: the app didn't make a new backup - see its log, and check "
+                                       "its backup folder setting")
         latest = max(manual, key=lambda b: b.get("time", ""))
 
         filename = os.path.basename(latest["path"])
@@ -385,12 +395,19 @@ class ServarrApp:
         """Makes a manual backup and downloads it. The copy stays in the app
         until the backup run deletes it (#304)."""
         before = [copy["name"] for copy in self.copies_now()]
+        self.backup_started = False
         try:
             self.trigger_backup()
-        except StillRunningError:
-            note_late(self, self.name, before=before)
+            return self.download_latest_manual(dest_dir, before)[0]
+        except (CommandFailedError, NoNewBackupError):
             raise
-        return self.download_latest_manual(dest_dir, before)[0]
+        except Exception as exc:
+            # The app took the command (or the request reached it), but this
+            # run doesn't know the backup it made: the wait ended, or the list
+            # or a poll failed. Names only.
+            if (self.backup_started or reached_app(exc)) and getattr(self, "made_copy", None) is None:
+                note_late(self, self.name, before=before)
+            raise
 
     def restore_upload(self, file_path):
         """Uploads the zip to /system/backup/restore/upload. That only stages

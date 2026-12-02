@@ -310,3 +310,19 @@ def test_a_proxy_that_stops_waiting_leaves_a_late_backup(app, server, folder, tm
     with pytest.raises(requests.HTTPError):
         app.backup(str(tmp_path / "work"))
     assert app.late_copy == {"before": []}
+
+
+@pytest.mark.parametrize("dropped, late", [(True, True), (False, False)])
+def test_a_connection_dropped_mid_answer_is_late_but_a_refused_one_isnt(app, server, folder, tmp_path, monkeypatch,
+                                                                         dropped, late):
+    from urllib3.exceptions import MaxRetryError, NewConnectionError, ProtocolError
+    cause = ProtocolError("Connection aborted.", ConnectionResetError()) if dropped else \
+        MaxRetryError(None, "/", reason=NewConnectionError(None, "refused"))
+
+    def fails(*args, **kwargs):
+        raise requests.ConnectionError(cause)
+
+    monkeypatch.setattr(app.session, "post", fails)
+    with pytest.raises(requests.ConnectionError):
+        app.backup(str(tmp_path / "work"))
+    assert (getattr(app, "late_copy", None) is not None) == late

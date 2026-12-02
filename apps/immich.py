@@ -49,7 +49,7 @@ import zlib
 
 import requests
 
-from apps.base import AppError, listed, note_copy, note_late, poll_until, save_stream
+from apps.base import AppError, listed, note_copy, note_late, poll_until, reached_app, save_stream
 from apps.multipart import MultipartFile
 from apps.servarr import SameHostSession
 
@@ -81,6 +81,10 @@ _TASKS = {"ready": "starting", "backup": "making Immich's restore point", "resto
 
 class ImmichError(AppError):
     pass
+
+
+class _DumpFailed(ImmichError):
+    """Immich said its job failed: there's no dump to look for."""
 
 
 def check_dump(path):
@@ -302,7 +306,7 @@ class ImmichApp:
             if new:
                 return max(new, key=lambda entry: entry["name"])  # names sort by their timestamp
             if int(stats.get("failed") or 0) > failed_before:
-                raise ImmichError("immich: Immich's database backup job failed - its log says why")
+                raise _DumpFailed("immich: Immich's database backup job failed - its log says why")
             if time.monotonic() - started > _PICKUP_S:
                 raise ImmichError("immich: Immich didn't make a database backup - its log may say why")
             return None
@@ -310,7 +314,6 @@ class ImmichApp:
         dump = poll_until(done, _BACKUP_TIMEOUT_S, 1,
                           lambda waited: logger.info("immich: waiting for Immich's database backup (%ds)...", waited))
         if dump is None:
-            note_late(self, "immich", before=before)
             raise ImmichError("immich: Immich's database backup didn't finish within 2 hours")
         return dump
 
@@ -318,10 +321,27 @@ class ImmichApp:
         os.makedirs(dest_dir, exist_ok=True)
         self._ready()
         before = set(self._dumps())
-        failed_before = int(self._queue()[1].get("failed") or 0)
+        paused, stats = self._queue()
+        if paused:  # before the job is queued, so resuming the queue doesn't make an untracked dump
+            raise ImmichError("immich: Immich's Backup Database job queue is paused - resume it under "
+                              "Administration > Job Queues")
+        failed_before = int(stats.get("failed") or 0)
         logger.info("immich: starting Immich's database backup job...")
-        self._call("POST", "/jobs", json={"name": "backup-database"})
-        dump = self._wait_for_dump(before, failed_before)
+        try:
+            self._call("POST", "/jobs", json={"name": "backup-database"})
+        except Exception as exc:
+            if reached_app(exc):  # Immich got the request: it may still queue the job
+                note_late(self, "immich", before=before)
+            raise
+        try:
+            dump = self._wait_for_dump(before, failed_before)
+        except _DumpFailed:
+            raise
+        except Exception:
+            # Any other end to the wait (2 hours, a paused queue, a failed
+            # request): the job may still make its dump. Names only.
+            note_late(self, "immich", before=before)
+            raise
         name = dump["name"]
         if not _SAFE_NAME.fullmatch(name):
             raise ImmichError("immich: Immich named its database backup unexpectedly")

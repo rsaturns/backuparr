@@ -753,3 +753,35 @@ def test_a_wait_the_connection_cut_short_is_noted_as_late_but_a_failed_backup_is
     with pytest.raises(HomeAssistantError, match="backup failed"):
         app.backup(str(tmp_path))
     assert getattr(app, "late_copy", None) is None  # Home Assistant said it failed: nothing to find
+
+
+def test_a_generate_with_no_answer_or_a_backup_not_listed_is_late_but_not_kept_locally_isnt(ha, tmp_path, monkeypatch):
+    app = make()
+    real_call = homeassistant._Connection.call
+
+    def no_answer(self, kind, timeout=10, **fields):
+        if kind == "backup/generate":
+            self.send(kind, **fields)
+            raise HomeAssistantError("homeassistant: Home Assistant didn't answer in time")
+        return real_call(self, kind, timeout, **fields)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(homeassistant._Connection, "call", no_answer)
+        with pytest.raises(HomeAssistantError, match="didn't answer in time"):
+            app.backup(str(tmp_path))
+    assert app.late_copy["name"].startswith("Backuparr ")
+
+    app = make()
+    monkeypatch.setattr(app, "_find_backup", lambda connection, name, agent: (_ for _ in ()).throw(
+        HomeAssistantError("homeassistant: Home Assistant finished the backup but it isn't in its backup list")))
+    with pytest.raises(HomeAssistantError, match="isn't in its backup list"):
+        app.backup(str(tmp_path))
+    assert app.late_copy == {"name": ha.generated["name"]}
+
+    app = make()
+    monkeypatch.setattr(app, "_find_backup", lambda connection, name, agent: (_ for _ in ()).throw(
+        homeassistant._BackupFailed("homeassistant: Home Assistant made the backup but didn't keep it in its local "
+                                    "backup location")))
+    with pytest.raises(HomeAssistantError, match="didn't keep it"):
+        app.backup(str(tmp_path))
+    assert getattr(app, "late_copy", None) is None

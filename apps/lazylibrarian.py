@@ -37,7 +37,7 @@ import tempfile
 import requests
 
 from apps import mounted, sqlite_snapshot
-from apps.base import AppError, note_copy, note_late
+from apps.base import AppError, note_copy, note_late, reached_app
 from apps.servarr import SameHostSession, UnsafeRedirectError
 
 logger = logging.getLogger(f"backuparr.{__name__}")
@@ -87,8 +87,11 @@ class LazyLibrarianApp:
         except UnsafeRedirectError:
             raise  # its message says what to do, and holds no URL
         except requests.RequestException as exc:
-            # requests' messages embed the full URL, apikey included.
-            raise type(exc)(f"lazylibrarian: {type(exc).__name__} calling {cmd}") from None
+            # requests' messages embed the full URL, apikey included. Whether
+            # it reached LazyLibrarian is kept, as the message can't say.
+            error = type(exc)(f"lazylibrarian: {type(exc).__name__} calling {cmd}")
+            error.reached_app = reached_app(exc)
+            raise error from None
         if res.status_code != 200:
             error = LazyLibrarianError(f"lazylibrarian: HTTP {res.status_code} calling {cmd}")
             error.status = res.status_code
@@ -163,8 +166,8 @@ class LazyLibrarianApp:
                 pass  # no late copy to name, then; the backup itself goes ahead
         try:
             made = self._json("backup", timeout=max(self.timeout, 600)).get("Data") or ""
-        except requests.ReadTimeout:  # the request reached the app (not a ConnectTimeout)
-            if before is not None:
+        except requests.RequestException as exc:
+            if before is not None and getattr(exc, "reached_app", reached_app(exc)):  # it may still make it
                 note_late(self, "lazylibrarian", before=before)
             raise
         except LazyLibrarianError as exc:

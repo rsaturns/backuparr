@@ -415,3 +415,22 @@ def test_a_proxy_that_stops_waiting_leaves_a_late_backup(app, server, folder, tm
     with pytest.raises(LazyLibrarianError, match="HTTP 504"):
         make_backup(app, tmp_path)
     assert app.late_copy == {"before": []}
+
+
+@pytest.mark.parametrize("dropped, late", [(True, True), (False, False)])
+def test_a_dropped_call_is_late_but_a_refused_one_isnt(app, server, folder, tmp_path, monkeypatch, dropped, late):
+    from urllib3.exceptions import MaxRetryError, NewConnectionError, ProtocolError
+    cause = ProtocolError("Connection aborted.", ConnectionResetError()) if dropped else \
+        MaxRetryError(None, "/", reason=NewConnectionError(None, "refused"))
+    real_get = app.session.get
+
+    def get(url, params=None, **kwargs):
+        if params and params.get("cmd") == "backup":
+            raise requests.ConnectionError(cause)
+        return real_get(url, params=params, **kwargs)
+
+    monkeypatch.setattr(app.session, "get", get)
+    with pytest.raises(requests.ConnectionError) as raised:
+        make_backup(app, tmp_path)
+    assert "apikey" not in str(raised.value)  # _call's message still leaves the key out
+    assert (getattr(app, "late_copy", None) is not None) == late

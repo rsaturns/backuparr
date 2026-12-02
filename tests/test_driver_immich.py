@@ -413,3 +413,31 @@ def test_a_dump_still_running_after_two_hours_is_noted_as_late(app, server, tmp_
         app.backup(str(tmp_path))
     assert app.late_copy == {"before": [NIGHTLY]}
     assert [c["name"] for c in app.copies_now()] == [NIGHTLY, NEW]  # NEW: the one the next run finds
+
+
+def test_a_paused_queue_is_refused_before_the_job_is_queued(app, server, tmp_path):
+    server.paused = True
+    with pytest.raises(ImmichError, match="job queue is paused"):
+        app.backup(str(tmp_path))
+    assert server.queued == 0 and getattr(app, "late_copy", None) is None
+
+
+def test_a_job_post_that_reached_immich_but_got_no_answer_is_noted_as_late(app, server, tmp_path, monkeypatch):
+    real = app._call
+
+    def no_answer(method, path, **kwargs):
+        if method == "POST" and path == "/jobs":
+            raise requests.ReadTimeout("read timed out")
+        return real(method, path, **kwargs)
+
+    monkeypatch.setattr(app, "_call", no_answer)
+    with pytest.raises(requests.ReadTimeout):
+        app.backup(str(tmp_path))
+    assert app.late_copy == {"before": [NIGHTLY]}
+
+
+def test_a_failed_job_isnt_late(app, server, tmp_path):
+    server.job_makes = None
+    with pytest.raises(ImmichError, match="job failed"):
+        app.backup(str(tmp_path))
+    assert getattr(app, "late_copy", None) is None

@@ -100,6 +100,7 @@ def test_profilarr_notes_a_backup_still_running_as_late(tmp_path):
     app = ProfilarrApp("http://profilarr.example", "fake-api-key")
 
     def still_running(**kwargs):
+        app.backup_started = True  # Profilarr took the job
         raise ProfilarrStillRunning("profilarr: backup job timed out after 300s")
 
     listing = [{"filename": "backup-2026-12-01-030000.tar.gz", "size": 5, "created": "2026-12-01T03:00:00Z"}]
@@ -135,3 +136,27 @@ def test_profilarr_takes_the_new_backup_even_after_one_with_a_later_time(tmp_pat
             patch.object(app.session, "get", return_value=fake_response), \
             patch("apps.profilarr.tarfile.is_tarfile", return_value=True):
         assert app.backup(str(tmp_path)).endswith("backup-2026-12-02-030000.tar.gz")
+
+
+@pytest.mark.parametrize("job_failed", [False, True])
+def test_profilarr_notes_a_late_backup_when_the_list_fails_but_not_when_the_job_failed(tmp_path, job_failed):
+    import requests
+    from apps.profilarr import _NoBackup
+    app = ProfilarrApp("http://profilarr.example", "fake-api-key")
+    lists = iter([[], requests.ReadTimeout("read timed out")])
+
+    def listing():
+        value = next(lists)
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    def trigger():
+        app.backup_started = True
+        if job_failed:
+            raise _NoBackup("profilarr: backup job failed")
+
+    with patch.object(app, "list_backups", listing), patch.object(app, "trigger_backup", trigger):
+        with pytest.raises(Exception):
+            app.backup(str(tmp_path))
+    assert (getattr(app, "late_copy", None) is None) == job_failed
