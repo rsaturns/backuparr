@@ -15,10 +15,6 @@ from test_architecture_diagram import DOCS
 LIMIT = 80
 
 PENDING = {
-    "apps/emby.md",
-    "apps/qnap.md",
-    "apps/synology.md",
-    "apps/unraid.md",
     "architecture.md",
     "backups.md",
 }

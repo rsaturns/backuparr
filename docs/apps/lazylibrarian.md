@@ -8,24 +8,38 @@ nav_order: 7
 
 ## Setting it up
 
-Mount the folder LazyLibrarian has at `/config` into Backuparr. It's
-LazyLibrarian's [datadir](https://lazylibrarian.gitlab.io/config_commandline/#-datadir),
-which holds its database and config; LazyLibrarian's docs have no page on
-backups.
+1. Mount the folder LazyLibrarian has at `/config` into Backuparr. It's
+   LazyLibrarian's
+   [datadir](https://lazylibrarian.gitlab.io/config_commandline/#-datadir),
+   which holds its database and config. LazyLibrarian's docs have no page on
+   backups.
+2. On LazyLibrarian's card, enter its URL, for example
+   `http://lazylibrarian:5299`, and the **full-access** API key (Config >
+   Interface > API).
+3. Set that folder as the **Data folder**, then click **Test connection**.
 
-On LazyLibrarian's card, enter its URL - for example
-`http://lazylibrarian:5299` - the **full-access** API key (Config > Interface
-> API), and that folder as the **Data folder**. Click **Test connection**.
+{: .important }
+Mount the folder read-write. LazyLibrarian writes each backup into it, and
+Backuparr removes it once its own backup is confirmed good. With a read-only
+mount the files stay there, and restores don't work.
 
-## Backups and restores
+After a failed run, one copy stays until a backup works: see
+[The app's own copy](../backups.md#the-apps-own-copy).
 
-- **What's in the backup:** LazyLibrarian's own backup - its database,
-  `config.ini`, and any `dicts.json`, `genres.json` and file/login templates.
-  Books, magazines and covers aren't included.
-- **Mount it read-write:** LazyLibrarian writes each backup into that folder
-  and Backuparr removes it once its own backup is confirmed good (after a
-  failed run, one stays until a backup works:
-  [The app's own copy](../backups.md#the-apps-own-copy)). With a read-only mount the files stay there
-  and restores don't work.
-- **Restore** only while LazyLibrarian is stopped. It replaces the database
-  and settings, the API key included.
+## What's in a backup
+
+LazyLibrarian's own backup:
+
+| What | In the backup |
+|---|---|
+| Its database | Yes |
+| `config.ini` | Yes |
+| Any `dicts.json`, `genres.json` and file/login templates | Yes |
+| Books, magazines and covers | No |
+
+Backups are encrypted unless you turn off **Encrypt backup** on the card.
+
+## Restoring
+
+Restore only while LazyLibrarian is stopped. A restore replaces the database
+and settings, the API key included.
