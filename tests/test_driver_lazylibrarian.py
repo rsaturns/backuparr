@@ -399,3 +399,19 @@ def test_a_call_that_never_reached_lazylibrarian_isnt_late(app, server, folder, 
     with pytest.raises(requests.ConnectTimeout):
         make_backup(app, tmp_path)
     assert getattr(app, "late_copy", None) is None
+
+
+def test_a_proxy_that_stops_waiting_leaves_a_late_backup(app, server, folder, tmp_path, monkeypatch):
+    real = app._json
+
+    def gateway(cmd, timeout=None):
+        if cmd == "backup":
+            error = LazyLibrarianError("lazylibrarian: HTTP 504 calling backup")
+            error.status = 504
+            raise error
+        return real(cmd, timeout)
+
+    monkeypatch.setattr(app, "_json", gateway)
+    with pytest.raises(LazyLibrarianError, match="HTTP 504"):
+        make_backup(app, tmp_path)
+    assert app.late_copy == {"before": []}

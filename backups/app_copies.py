@@ -76,9 +76,32 @@ def _load():
     return apps if isinstance(apps, dict) else {}
 
 
+def _names(value):
+    return isinstance(value, list) and all(isinstance(name, str) for name in value)
+
+
 def _valid(entry):
-    return isinstance(entry, dict) and (isinstance(entry.get("copy"), dict)
-                                        or isinstance(entry.get("late"), (dict, list)))
+    """Whether entry is one Backuparr writes: a place, and a copy with a name
+    or a late copy (a name, or the names listed before)."""
+    if not isinstance(entry, dict) or not isinstance(entry.get("place"), str):
+        return False
+    copy, late = entry.get("copy"), entry.get("late")
+    if isinstance(copy, dict):
+        return isinstance(copy.get("name"), str) and bool(copy["name"])
+    if isinstance(late, dict):
+        return isinstance(late.get("name"), str) if "name" in late else _names(late.get("before"))
+    return _names(late)
+
+
+def valid_file(data):
+    """Whether data (app_copies.json's bytes) is one Backuparr writes: the
+    restore of its own backup refuses one that isn't."""
+    try:
+        parsed = json.loads(data)
+    except (TypeError, ValueError):
+        return False
+    apps = parsed.get("apps") if isinstance(parsed, dict) else None
+    return isinstance(apps, dict) and all(isinstance(app, str) and _valid(entry) for app, entry in apps.items())
 
 
 def _late(entry):
@@ -93,7 +116,11 @@ def kept(app):
     stopped waiting for. None when nothing is."""
     with _lock:
         entry = _load().get(app)
-    return entry if _valid(entry) else None
+    if entry is not None and not _valid(entry):
+        log.warning("%s: what's saved about its copy in %s isn't what Backuparr writes, so it's ignored", app,
+                    os.path.basename(path()))
+        return None
+    return entry
 
 
 def tracked():
@@ -329,8 +356,8 @@ def failed(driver, app, label, copy, checked, why):
             else:
                 if entry != kept(app):
                     _save(app, label, entry)  # an earlier late copy, found: now the kept one
-                log.warning("%s: if %s finishes this backup, it stays there, as Backuparr already keeps %s - "
-                            "delete it there", app, label, _name(entry))
+                log.warning("%s: if %s finishes %s, it stays there, as Backuparr already keeps %s - delete it there",
+                            app, label, late.get("name") or "this backup", _name(entry))
             return
         entry = _current(driver, app, label, entry, copy, where, why)
         new = {"place": where, "checked": bool(checked), "copy": copy}

@@ -90,7 +90,9 @@ class LazyLibrarianApp:
             # requests' messages embed the full URL, apikey included.
             raise type(exc)(f"lazylibrarian: {type(exc).__name__} calling {cmd}") from None
         if res.status_code != 200:
-            raise LazyLibrarianError(f"lazylibrarian: HTTP {res.status_code} calling {cmd}")
+            error = LazyLibrarianError(f"lazylibrarian: HTTP {res.status_code} calling {cmd}")
+            error.status = res.status_code
+            raise error
         return res
 
     def _json(self, cmd, timeout=None):
@@ -164,6 +166,10 @@ class LazyLibrarianApp:
         except requests.ReadTimeout:  # the request reached the app (not a ConnectTimeout)
             if before is not None:
                 note_late(self, "lazylibrarian", before=before)
+            raise
+        except LazyLibrarianError as exc:
+            if getattr(exc, "status", None) in (502, 503, 504) and before is not None:
+                note_late(self, "lazylibrarian", before=before)  # a proxy stopped waiting
             raise
         name = made.replace("\\", "/").rsplit("/", 1)[-1]
         if not _API_ARCHIVE.fullmatch(name):

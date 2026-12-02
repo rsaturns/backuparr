@@ -119,3 +119,19 @@ def test_profilarr_never_takes_a_backup_that_was_there_before_as_this_runs(tmp_p
         with pytest.raises(ProfilarrError, match="didn't make a new backup"):
             app.backup(str(tmp_path))
     assert getattr(app, "made_copy", None) is None
+
+
+def test_profilarr_takes_the_new_backup_even_after_one_with_a_later_time(tmp_path):
+    app = ProfilarrApp("http://profilarr.example", "fake-api-key")
+    old = {"filename": "backup-2099-01-01-000000.tar.gz", "size": 5, "created": "2099-01-01T00:00:00Z"}
+    new = {"filename": "backup-2026-12-02-030000.tar.gz", "size": 6, "created": "2026-12-02T03:00:00Z"}
+    fake_response = MagicMock()
+    fake_response.status_code = 200
+    fake_response.raise_for_status = MagicMock()
+    fake_response.iter_content = lambda chunk_size: iter([b"\x1f\x8b" + b"x" * 10])
+    fake_response.__enter__.return_value = fake_response
+    with patch.object(app, "list_backups", side_effect=[[old], [old, new]]), \
+            patch.object(app, "trigger_backup", lambda: None), \
+            patch.object(app.session, "get", return_value=fake_response), \
+            patch("apps.profilarr.tarfile.is_tarfile", return_value=True):
+        assert app.backup(str(tmp_path)).endswith("backup-2026-12-02-030000.tar.gz")

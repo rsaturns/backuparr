@@ -80,6 +80,8 @@ def prepare(data, key):
     for name in ("manifest.json", "run_logs.json", self_backup.COPIES):
         if name in members:
             _json(members, name, dict)
+    if self_backup.COPIES in members and not app_copies.valid_file(members[self_backup.COPIES]):
+        raise SelfRestoreError(f"backuparr: {self_backup.COPIES} in the backup isn't what Backuparr writes")
     remotes = _json(members, self_backup.REMOTES, dict) if self_backup.REMOTES in members else {}
     if not all(isinstance(fields, dict) and isinstance(fields.get("type"), str) for fields in remotes.values()):
         raise SelfRestoreError(f"backuparr: {self_backup.REMOTES} in the backup isn't what Backuparr writes")
@@ -128,7 +130,9 @@ def apply(members, key):
     atomic_file.write_private(auth_store.AUTH_PATH, members["auth.json"])
     _write_or_remove(manifest.path(), members.get("manifest.json"))
     _write_or_remove(runlog.path(), members.get("run_logs.json"))
-    warnings.extend(app_copies.dropped_by(members.get(self_backup.COPIES), config_store.app_label))
+    cards = restored.get("apps") if isinstance(restored.get("apps"), dict) else {}
+    warnings.extend(app_copies.dropped_by(members.get(self_backup.COPIES),
+                                          lambda app_id: config_store.app_label(app_id, cards.get(app_id))))
     _write_or_remove(app_copies.path(), members.get(self_backup.COPIES))
 
     remotes = json.loads(members.get(self_backup.REMOTES, b"{}"))

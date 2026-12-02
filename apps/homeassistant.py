@@ -141,6 +141,10 @@ class _StillRunning(HomeAssistantError):
     """The backup was still running when Backuparr stopped waiting."""
 
 
+class _BackupFailed(HomeAssistantError):
+    """Home Assistant said the backup failed: there's no backup to find."""
+
+
 class _Closed(Exception):
     """The WebSocket closed - Home Assistant stopped or restarted."""
 
@@ -551,7 +555,7 @@ class HomeAssistantApp:
                 return
             elif started and state == "failed":
                 reason = str(event.get("reason") or "unknown_error").replace("_", " ")
-                raise HomeAssistantError(f"homeassistant: Home Assistant's backup failed ({reason}) - its log says why")
+                raise _BackupFailed(f"homeassistant: Home Assistant's backup failed ({reason}) - its log says why")
         raise _StillRunning("homeassistant: Home Assistant's backup didn't finish within an hour")
 
     def _find_backup(self, connection, name, agent):
@@ -685,8 +689,13 @@ class HomeAssistantApp:
                                          f"({str(exc).removeprefix('homeassistant: ')})") from None
             try:
                 self._wait_for_backup(connection, subscription)
-            except _StillRunning:
-                note_late(self, "homeassistant", name=name)  # unique: found by it next run
+            except _BackupFailed:
+                raise
+            except Exception:
+                # The wait ended early (an hour, or the connection dropped):
+                # Home Assistant may still finish it. Its name is unique, so
+                # the next run finds it by that.
+                note_late(self, "homeassistant", name=name)
                 raise
             made = self._find_backup(connection, name, agent)
         finally:

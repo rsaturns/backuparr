@@ -51,6 +51,8 @@ BACKUP_OPTIONS = {"Database": True, "Metadata": False, "Trickplay": False, "Subt
 METADATA_RESTORE_FIXED = (10, 11, 7)
 
 _SAFE_NAME = re.compile(r"^(?!\.)[A-Za-z0-9._-]+\Z")
+# A reverse proxy's answers when it stops waiting for the app.
+_GATEWAY_GAVE_UP = (502, 503, 504)
 
 
 class JellyfinError(AppError):
@@ -179,6 +181,8 @@ class JellyfinApp:
             if before is not None:
                 note_late(self, "jellyfin", before=before)
             raise
+        if res.status_code in _GATEWAY_GAVE_UP and before is not None:
+            note_late(self, "jellyfin", before=before)  # a proxy stopped waiting; Jellyfin may not have
         if res.status_code == 404:
             raise JellyfinError("jellyfin: this server has no backup API - Jellyfin 10.11 or newer is needed")
         manifest = self._check(res).json()

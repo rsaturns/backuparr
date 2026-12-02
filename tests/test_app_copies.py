@@ -596,3 +596,39 @@ def test_an_empty_file_left_behind_goes_at_the_next_run(radarr):
         f.write('{"apps": {}, "schema": 1}')
     radarr.go()
     assert not os.path.exists(app_copies.path())
+
+
+def test_a_late_backup_named_by_backuparr_is_named_in_the_log_when_a_copy_is_kept(radarr, caplog):
+    radarr.fail_upload = {"local", "gdrive"}
+    radarr.go()
+    radarr.late_by_name = radarr.still_running = True
+    with caplog.at_level(logging.WARNING, logger="backuparr"):
+        radarr.go()
+    assert kept_name() == "radarr_backup_1.zip"
+    assert "if Radarr finishes radarr_backup_2.zip, it stays there, as Backuparr already keeps radarr_backup_1.zip " \
+           "- delete it there" in caplog.text
+
+
+@pytest.mark.parametrize("entry", [
+    {"place": "x", "late": {}},
+    {"place": "x", "copy": {"id": 1}},
+    {"late": {"name": "radarr_backup_1.zip"}},
+    {"place": "x", "late": {"before": [1, 2]}},
+])
+def test_an_entry_backuparr_doesnt_write_is_ignored_and_the_run_still_tidies(radarr, caplog, entry):
+    with open(app_copies.path(), "w", encoding="utf-8") as f:
+        json.dump({"schema": 1, "apps": {"radarr": entry}}, f)
+    with caplog.at_level(logging.WARNING, logger="backuparr"):
+        assert radarr.go() == (["radarr"], [])
+    assert radarr.copies == {} and not os.path.exists(app_copies.path())
+    assert "isn't what Backuparr writes, so it's ignored" in caplog.text
+    assert "couldn't tidy up" not in caplog.text
+
+
+def test_valid_file_accepts_only_what_backuparr_writes():
+    good = {"schema": 1, "apps": {"radarr": {"place": "x", "checked": True, "copy": {"name": "a.zip", "id": 1}},
+                                   "homeassistant": {"place": "y", "checked": False, "late": {"name": "Backuparr 1"}},
+                                   "jellyfin": {"place": "z", "checked": False, "late": {"before": ["b.zip"]}}}}
+    assert app_copies.valid_file(json.dumps(good).encode())
+    for bad in (b"[]", b"{}", b"not json", json.dumps({"apps": {"radarr": {"place": "x", "late": {}}}}).encode()):
+        assert not app_copies.valid_file(bad)

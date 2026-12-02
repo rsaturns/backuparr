@@ -62,8 +62,9 @@ check, when it's encrypted) and reached at least one destination.
   longer in the app. The other is deleted. The kept copy is deleted after the
   next backup that works.
 - **When Backuparr stops waiting** while the app is still making its backup:
-  - **Home Assistant:** the next run finds that backup by the name Backuparr
-    gave it, and deletes it once a backup works.
+  - **Home Assistant:** when no other copy is kept, the next run finds that
+    backup by the name Backuparr gave it, and deletes it once a backup works.
+    When one is, the log names it, for you to delete.
   - **Other apps:** Backuparr can't tell that backup from one made in the app,
     so the next run only names any new backups in the log, for you to delete
     Backuparr's. It never deletes them.
@@ -78,7 +79,7 @@ check, when it's encrypted) and reached at least one destination.
 - **If deleting fails,** the log warns and the backup still counts as a
   success. Backuparr tries again after the next backup that works.
 - **An app you turn off or remove** keeps its copy: the next run names it in
-  the log, for you to delete.
+  its log under Run & Status (not in the app's History), for you to delete.
 - **Backuparr's own backup** holds which copies it still has to delete, so a
   [restore of Backuparr](restoring.md#restoring-backuparr-itself) brings that
   back too.

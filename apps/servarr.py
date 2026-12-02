@@ -347,12 +347,16 @@ class ServarrApp:
         manual = [b for b in self.list_backups() if b.get("type") == "manual"]
         if not manual:
             raise ServarrError(f"{self.name}: no manual backup found after trigger")
+        if before is not None:
+            # Only a backup that wasn't there before can be this run's, even
+            # if an older one has a later time (a clock moved back).
+            manual = [b for b in manual if os.path.basename(str(b.get("path") or "")) not in before]
+            if not manual:
+                raise ServarrError(f"{self.name}: the app didn't make a new backup - see its log, and check its "
+                                   "backup folder setting")
         latest = max(manual, key=lambda b: b.get("time", ""))
 
         filename = os.path.basename(latest["path"])
-        if before is not None and filename in before:
-            raise ServarrError(f"{self.name}: the app didn't make a new backup - see its log, and check its backup "
-                               "folder setting")
         if latest.get("id") is not None:
             note_copy(self, self.name, filename, id=latest["id"], path=latest["path"], size=latest.get("size"),
                       time=latest.get("time"))

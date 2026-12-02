@@ -314,3 +314,25 @@ def test_a_restore_names_each_copy_it_stops_tracking(old_install, isolated_webui
     warnings = self_restore.apply(self_restore.prepare(archive, key), key)
     assert "Backuparr no longer tracks radarr_backup_9.zip in Radarr: delete it there if you don't need it." in warnings
     assert app_copies.kept("radarr") is None
+
+
+def test_a_restore_names_a_dropped_copy_by_its_cards_name(isolated_webui, rclone):
+    cfg = config_store.load_config()
+    cfg["apps"]["radarr-4k"] = {**cfg["apps"]["radarr"], "enabled": True, "url": "http://radarr4k:7878",
+                                "api_key": "k", "name": "4K Movies"}
+    cfg["secrets_key_acknowledged"] = True
+    config_store.save_config(cfg)
+    auth_store.set_credentials("olduser", PASSWORD)
+    archive, key = self_backup.build(), secrets_crypto.current_key()
+    app_copies._set("radarr-4k", {"place": "abc", "checked": True, "copy": {"name": "radarr_backup_9.zip"}})
+    warnings = self_restore.apply(self_restore.prepare(archive, key), key)
+    assert "Backuparr no longer tracks radarr_backup_9.zip in Radarr (4K Movies): delete it there if you don't " \
+           "need it." in warnings
+
+
+def test_a_copies_file_backuparr_doesnt_write_is_refused_before_anything_changes(isolated_webui):
+    key = Fernet.generate_key().decode()
+    copies = json.dumps({"schema": 1, "apps": {"radarr": {"place": "x", "late": {}}}})
+    members = {self_backup.META: META, "config.json": "{}", "auth.json": AUTH, self_backup.COPIES: copies}
+    with pytest.raises(self_restore.SelfRestoreError, match="app_copies.json in the backup isn't what Backuparr writes"):
+        self_restore.prepare(encrypted_zip(members, key), key)

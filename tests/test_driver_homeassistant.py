@@ -735,3 +735,21 @@ def test_a_backup_still_running_after_an_hour_is_noted_as_late(ha, tmp_path, mon
     assert app.late_copy == {"name": ha.generated["name"]}  # its exact name: the next run finds it by that
     # Once Home Assistant finishes it, it's the one new "Backuparr <hex>" backup the next run finds.
     assert [c["name"] for c in app.copies_now()] == [ha.generated["name"]]
+
+
+def test_a_wait_the_connection_cut_short_is_noted_as_late_but_a_failed_backup_isnt(ha, tmp_path, monkeypatch):
+    app = make()
+
+    def dropped(connection, subscription):
+        raise HomeAssistantError("homeassistant: Home Assistant closed the connection during the backup")
+
+    monkeypatch.setattr(app, "_wait_for_backup", dropped)
+    with pytest.raises(HomeAssistantError, match="closed the connection"):
+        app.backup(str(tmp_path))
+    assert app.late_copy == {"name": ha.generated["name"]}
+
+    app = make()
+    ha.generate = "fail"
+    with pytest.raises(HomeAssistantError, match="backup failed"):
+        app.backup(str(tmp_path))
+    assert getattr(app, "late_copy", None) is None  # Home Assistant said it failed: nothing to find

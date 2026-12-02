@@ -92,9 +92,11 @@ class ProfilarrApp:
         backups = self.list_backups()
         if not backups:
             raise ProfilarrError("profilarr: no backup found after trigger")
+        if before is not None:  # only one that wasn't there before can be this run's
+            backups = [b for b in backups if os.path.basename(str(b.get("filename") or "")) not in before]
+            if not backups:
+                raise ProfilarrError("profilarr: Profilarr didn't make a new backup - see its log")
         filename = os.path.basename(backups[0]["filename"])  # API returns newest first
-        if before is not None and filename in before:
-            raise ProfilarrError("profilarr: Profilarr didn't make a new backup - see its log")
         note_copy(self, "profilarr", filename, size=backups[0].get("size"), time=backups[0].get("created"))
 
         dest = os.path.join(dest_dir, filename)

@@ -329,3 +329,14 @@ def test_a_newest_backup_that_was_there_before_is_never_taken_as_this_runs(serve
     with pytest.raises(ServarrError, match="the app didn't make a new backup - see its log"):
         instance.backup(tmp_path)
     assert getattr(instance, "made_copy", None) is None and not server[1]["deleted"]
+
+
+def test_an_older_backup_with_a_later_time_isnt_taken_over_the_new_one(server, tmp_path, monkeypatch):
+    instance = driver(server)
+    old = {"id": 1, "type": "manual", "path": "/backup/manual/copied-in.zip", "time": "2099-01-01T00:00:00Z"}
+    new = {"id": 8, "type": "manual", "path": "/backup/manual/current.zip", "time": "2026-12-02T03:00:00Z"}
+    lists = iter([[old], [old, new]])
+    monkeypatch.setattr(instance, "list_backups", lambda: next(lists))
+    monkeypatch.setattr(instance, "trigger_backup", lambda **kwargs: None)
+    assert instance.backup(tmp_path).endswith("current.zip")
+    assert instance.made_copy["id"] == 8
