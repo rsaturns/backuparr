@@ -35,11 +35,19 @@ Immich release.
 
 Backuparr starts Immich's **Create Database Dump** job, waits for it, and
 downloads the `.sql.gz` it writes. Once Backuparr's own backup is confirmed
-good, it deletes that dump, so Backuparr's backups don't push Immich's own
-nightly dumps out of its **keep last** count (**Administration > Settings >
-Database Dump Settings**). After a failed run, one dump stays until a backup
-works, and Immich keeps one fewer of its own dumps until then. Immich's own
-dumps are left alone.
+good, it deletes that dump. Backuparr never deletes Immich's own dumps.
+
+Immich keeps only its newest dumps, up to its **keep last** count
+(**Administration > Settings > Database Dump Settings**), and the dumps
+Backuparr asks for count too:
+
+- **When Immich already holds that many,** making Backuparr's dump deletes
+  Immich's oldest one straight away. Backuparr then deletes its own, so
+  Immich holds one fewer until its next nightly dump.
+- **After a failed run,** the dump Backuparr keeps counts as well, until a
+  backup works.
+- **To keep a number of Immich's own dumps,** set **keep last** two higher
+  than that number.
 
 The backup is encrypted when **Encrypt backup** is on (the default). It holds
 your users' details and face data, so leave it on.
