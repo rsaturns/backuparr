@@ -12,23 +12,39 @@ This is the official self-hosted Bitwarden server. For Vaultwarden, see the
 ## Setting it up
 
 Bitwarden has no backup API. Backuparr reads a folder you mount into it
-instead, and works out from that folder which kind of install you have:
+instead, and works out from that folder which kind of install you have.
 
-```yaml
-    volumes:
-      # A standard install: its bwdata folder.
-      - /opt/bitwarden/bwdata:/mnt/bitwarden:ro
-      # Or Bitwarden lite: the folder lite has at /backups.
-      #- /opt/bitwarden-lite/backups:/mnt/bitwarden:ro
-```
+1. Mount the folder into Backuparr:
 
-Then fill in the card: the URL you open Bitwarden at (for example
-`https://vault.example.com`) and the folder, `/mnt/bitwarden`. The URL is
-only used to read Bitwarden's version (`/api/config`, no login needed).
-**Test connection** says which install it found and names the newest
-database backup. If Bitwarden uses a self-signed certificate (an option in
-both installers), trust it on the card, as
+   ```yaml
+       volumes:
+         # A standard install: its bwdata folder.
+         - /opt/bitwarden/bwdata:/mnt/bitwarden:ro
+         # Or Bitwarden lite: the folder lite has at /backups.
+         #- /opt/bitwarden-lite/backups:/mnt/bitwarden:ro
+   ```
+
+2. On Bitwarden's card, enter the URL you open Bitwarden at (for example
+   `https://vault.example.com`) and the folder, `/mnt/bitwarden`. The URL is
+   only used to read Bitwarden's version (`/api/config`, no login needed).
+3. Click **Test connection**. It says which install it found and names the
+   newest database backup.
+4. Follow the steps for your install: [Standard install](#standard-install)
+   or [Bitwarden lite](#bitwarden-lite).
+
+If Bitwarden uses a self-signed certificate (an option in both installers),
+trust it on the card, as
 [Trusting a certificate](../settings.md#trusting-a-certificate) describes.
+
+## What's in a backup
+
+| What | In the backup |
+|---|---|
+| **Standard install:** `env/`, `core/` (attachments, `aspnet-dataprotection` and licenses), `identity/`, `ssl/` and `config.yml` | Yes |
+| **Standard install:** the newest finished nightly database backup | Yes, in place of the live database |
+| **Standard install:** `logs/` and the live database in `mssql/data` | No |
+| **Bitwarden lite:** the newest of lite's daily backups, as it is: the database dump and lite's `/etc/bitwarden` | Yes |
+| **Bitwarden lite:** `settings.env` | Only when lite includes it ([below](#bitwarden-lite)) |
 
 Backups are always encrypted with your encryption key. They hold the
 database and certificate passwords, and the data-protection keys that
@@ -36,16 +52,12 @@ Bitwarden encrypts parts of its database with.
 
 ## Standard install
 
-Bitwarden's [backup
-guide](https://bitwarden.com/help/backup-on-premise/) says to keep the whole
-`./bwdata` folder. Backuparr takes all of it except `logs/` and the live
-database in `mssql/data`. That covers `env/`, `core/` (attachments,
-`aspnet-dataprotection` and licenses), `identity/`, `ssl/` and
-`config.yml`.
-
-In place of the live database it takes the newest of the nightly database
-backups in `mssql/backups` (`vault_FULL_YYYYMMDD_HHMMSS.BAK`). Bitwarden's
-`mssql` container makes one at midnight UTC and keeps them for 30 days.
+Bitwarden's [backup guide](https://bitwarden.com/help/backup-on-premise/)
+says to keep the whole `./bwdata` folder, and Backuparr takes all of it but
+the logs and the live database. In place of the live database, it takes the
+newest of the nightly database backups in `mssql/backups`
+(`vault_FULL_YYYYMMDD_HHMMSS.BAK`). Bitwarden's `mssql` container makes one at
+midnight UTC and keeps them for 30 days.
 
 - **Make one now** if there isn't one yet:
   `docker exec -i bitwarden-mssql /backup-db.sh`.
@@ -63,8 +75,7 @@ Bitwarden lite 2026.10.1 and newer [back themselves
 up](https://github.com/bitwarden/self-host/blob/main/bitwarden-lite/backup/README.md)
 once a day, into the folder lite has at `/backups`
 (`bitwarden-lite_YYYYMMDD_HHMMSS.tar.gz`). Each one holds the database
-dump, whichever database lite uses, and lite's `/etc/bitwarden`. Backuparr
-copies the newest of them as it is. Mount that backups folder, not
+dump, whichever database lite uses. Mount that backups folder, not
 `/etc/bitwarden`.
 
 - **Older lite:** update to 2026.10.1 or newer, and add the `/backups`
@@ -76,11 +87,12 @@ copies the newest of them as it is. Mount that backups folder, not
   somewhere else.
 - **Permissions:** lite writes its backups readable only by its own user
   (`PUID`, 911 by default). Set `BACKUP_FILE_MODE=640` in lite's
-  `settings.env` so its group can read them too, and give lite and Backuparr
-  the same `PGID`: set lite's `PGID` to Backuparr's (for example `PGID=100`
-  on Unraid), or Backuparr's to lite's (911). Docker's `group_add` isn't
-  enough, because Backuparr runs as just its `PUID` and `PGID`. Test
-  connection tells you if it can't read them.
+  `settings.env` so its group can read them too.
+- **The same group:** give lite and Backuparr the same `PGID`. Set lite's
+  `PGID` to Backuparr's (for example `PGID=100` on Unraid), or Backuparr's to
+  lite's (911). Docker's `group_add` isn't enough, because Backuparr runs as
+  just its `PUID` and `PGID`. Test connection tells you if it can't read
+  them.
 
 ## Old backups
 
@@ -94,7 +106,7 @@ and these steps.
 
 **Standard install**, following Bitwarden's [backup
 guide](https://bitwarden.com/help/backup-on-premise/). This works on the
-same server and on a new one; on a new server, the backup brings the
+same server and on a new one. On a new server, the backup brings the
 installation ID, certificates and passwords with it, so you don't run
 Bitwarden's install.
 
@@ -125,8 +137,7 @@ Bitwarden's install.
    existing user and open an item to check that the vault decrypts.
 
 **Bitwarden lite**, following lite's [backup
-guide](https://github.com/bitwarden/self-host/blob/main/bitwarden-lite/backup/README.md#restoring):
-
+guide](https://github.com/bitwarden/self-host/blob/main/bitwarden-lite/backup/README.md#restoring).
 These commands use the service name in lite's own `docker-compose.yml`,
 `bitwarden`.
 

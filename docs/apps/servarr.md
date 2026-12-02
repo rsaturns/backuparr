@@ -7,24 +7,35 @@ nav_order: 16
 # Radarr, Sonarr, Lidarr, Whisparr and Prowlarr
 
 Backuparr asks the app to make a backup over its API, then downloads the file
-from the app's web UI, which doesn't accept the API key. If the app asks every
-address to log in, **Test connection** says so and shows **Username** and
-**Password** on the card: pick one of the two options below. Restores go
-through the API and work either way.
+from the app's web UI, which doesn't accept the API key. Restores go through
+the API.
 
 The app's copy of each backup is deleted once Backuparr's own is confirmed
 good: see [The app's own copy](../backups.md#the-apps-own-copy).
 
 ## Setting it up
 
-On the app's card, enter its URL - for example `http://radarr:7878` (Sonarr
-uses port 8989, Lidarr 8686 and Prowlarr 9696) - and its API key, from the
-app's **Settings > General > Security > API Key**. Click **Test connection**.
+1. On the app's card, enter its URL, for example `http://radarr:7878`.
 
-Using Prowlarr? Fill in its card first and click **Discover services**: it
-fills in the cards of the apps Prowlarr knows, API keys included - see
-[Prowlarr discovery](../settings.md#prowlarr-discovery). Whisparr has its own
-page: [Whisparr](whisparr.md).
+   | App | Port |
+   |---|---|
+   | Radarr | 7878 |
+   | Sonarr | 8989 |
+   | Lidarr | 8686 |
+   | Prowlarr | 9696 |
+
+2. Enter its API key, from the app's **Settings > General > Security > API
+   Key**.
+3. Click **Test connection**. If the app asks every address to log in, it says
+   so and shows **Username** and **Password** on the card: pick one of the
+   two options below. Restores work either way.
+
+Good to know:
+
+- **Using Prowlarr?** Fill in its card first and click **Discover services**.
+  It fills in the cards of the apps Prowlarr knows, API keys included - see
+  [Prowlarr discovery](../settings.md#prowlarr-discovery).
+- **Whisparr** has its own page: [Whisparr](whisparr.md).
 
 Each app's own guide to its backups and restores:
 [Radarr](https://wiki.servarr.com/radarr/faq#how-do-i-backuprestore-radarr),
@@ -32,6 +43,19 @@ Each app's own guide to its backups and restores:
 [Lidarr](https://wiki.servarr.com/lidarr/system#backup),
 [Whisparr](https://wiki.servarr.com/whisparr/faq#how-do-i-backuprestore-whisparr) and
 [Prowlarr](https://wiki.servarr.com/prowlarr/faq#how-do-i-backuprestore-prowlarr).
+
+## What's in a backup
+
+The app's own backup, a `.zip`, as the app makes it:
+
+| What | In the backup |
+|---|---|
+| The app's database, for example `radarr.db`: what you've added and set up in the app | Yes, when it's SQLite (the default) |
+| `config.xml`: the app's startup settings, its API key included | Yes |
+| A database in PostgreSQL | No: the apps back up only a SQLite database |
+| The logs database | No |
+
+It holds the app's API key, so leave **Encrypt backup** on (the default).
 
 ## Option 1: enter the app's login
 
@@ -51,8 +75,11 @@ Required** to **Disabled for Local Addresses**. It's listed once
 **Authentication** is Forms or Basic.
 
 Backuparr reaches the app from a private address (its Docker network or your
-LAN), so it counts as local. Anyone else on your local network can then open
-the app without logging in too; from outside it still asks.
+LAN), so it counts as local.
+
+{: .warning }
+Anyone else on your local network can then open the app without logging in
+too. From outside, it still asks.
 
 - **Allowed Hosts:** if you fill it in, include the name in the URL on the
   app's card in Backuparr, such as `sonarr` for `http://sonarr:8989`.

@@ -8,24 +8,35 @@ nav_order: 13
 
 ## Setting it up
 
-On Profilarr's card, enter its URL - for example `http://profilarr:6868` - and
-an API key. Make one in Profilarr's **Settings > Security > API Keys > New**:
+1. In Profilarr, open **Settings > Security > API Keys > New** and make a
+   key:
 
-- **Name:** something like `Backuparr`.
-- **Expires After:** **Never** - a key stops working when it expires (the
-  default is 90 days), and backups with it.
-- **Access:** only what Backuparr uses - **System: Read**, **Jobs: Read** and
-  **Backups: Read & write** - or **Full access**.
+   | Field | Value |
+   |---|---|
+   | **Name** | Something like `Backuparr` |
+   | **Expires After** | **Never**. A key stops working when it expires (the default is 90 days), and backups with it. |
+   | **Access** | Only what Backuparr uses: **System: Read**, **Jobs: Read** and **Backups: Read & write**. Or **Full access**. |
 
-Profilarr shows the key once: copy it onto the card, then click **Test
-connection**.
+2. Profilarr shows the key once: copy it.
+3. On Profilarr's card, enter its URL, for example `http://profilarr:6868`,
+   and the key. Click **Test connection**.
 
 ## What's in a backup
 
-Profilarr strips secrets from its backups: Arr instances (their URLs, API keys
-and sync settings), notification services, accounts and sessions, API keys,
-linked database credentials, and AI and TMDB keys. Re-add them after a
-restore.
+Profilarr's own backup, a `.tar.gz`. Profilarr strips secrets from it:
+
+| What | In the backup |
+|---|---|
+| Profilarr's data, without the secrets below | Yes |
+| Arr instances: their URLs, API keys and sync settings | No |
+| Notification services | No |
+| Accounts and sessions, and API keys | No |
+| Linked database credentials | No |
+| AI and TMDB keys | No |
+| Settings in your compose file, such as `ORIGIN`, `AUTH` and the `OIDC_` variables | No: keep that file too |
+
+Re-add the secrets after a restore. Backups are encrypted unless you turn off
+**Encrypt backup** on the card.
 
 Profilarr's copy of each backup is deleted once Backuparr's own is confirmed
 good: see [The app's own copy](../backups.md#the-apps-own-copy).
@@ -40,7 +51,7 @@ Pick Profilarr and a backup on Backuparr's **Restore** tab: instead of
 {% include screenshot.html name="restore-manual" alt="Restore tab with Profilarr picked: a Download button, the steps to restore it in Profilarr, and a link to this page" %}
 
 1. **Download** the backup. An encrypted backup downloads decrypted, as a
-   `.tar.gz`; anyone with access to that computer can read it, so delete it
+   `.tar.gz`. Anyone with access to that computer can read it, so delete it
    when you're done.
 2. In Profilarr, open **Settings > Backups**. The restore replaces all of
    Profilarr's data and can't be undone once it restarts, so click **Create
@@ -54,7 +65,5 @@ Pick Profilarr and a backup on Backuparr's **Restore** tab: instead of
    create an account. Then add back the secrets listed above.
 
 Profilarr's own guide, [Backups](https://profilarr.com/installation/backups),
-covers the rest, including moving to a new machine. Settings in your compose
-file (such as `ORIGIN`, `AUTH` and the `OIDC_` variables) aren't in any
-backup, so keep that file too. The same backup can also be downloaded from
-**History**.
+covers the rest, including moving to a new machine. The same backup can also
+be downloaded from **History**.
