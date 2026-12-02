@@ -97,9 +97,9 @@ def _set(app, entry):
     with _lock:
         apps = _load()
         if entry is None:
-            if app not in apps:
-                return None
-            apps.pop(app)
+            if app not in apps and apps:
+                return None  # nothing to change
+            apps.pop(app, None)
         else:
             apps[app] = entry
         try:

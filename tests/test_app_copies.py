@@ -546,3 +546,10 @@ def test_a_copy_kept_for_an_app_thats_off_is_named_and_let_go(radarr, monkeypatc
     assert app_copies.kept("radarr") is None and "radarr_backup_1.zip" in radarr.copies
     assert "radarr: radarr_backup_1.zip stays in Radarr: it's turned off or removed in Backuparr, so Backuparr no " \
            "longer tracks it - delete it there" in caplog.text
+
+
+def test_an_empty_file_left_behind_goes_at_the_next_run(radarr):
+    with open(app_copies.path(), "w", encoding="utf-8") as f:
+        f.write('{"apps": {}, "schema": 1}')
+    radarr.go()
+    assert not os.path.exists(app_copies.path())
