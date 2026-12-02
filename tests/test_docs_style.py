@@ -2,8 +2,9 @@
 paragraph or list item is over 80 words, and every callout is one the site
 configures.
 
-Tables, headings, code and includes aren't counted, and each list item is
-counted on its own. PENDING holds the pages #317 hasn't rewritten yet; it
+Tables, headings, code, images and includes aren't counted (an image's alt
+text is for screen readers, like a screenshot include's), and each list item
+is counted on its own. PENDING holds the pages #317 hasn't rewritten yet; it
 shrinks to nothing as they're done, and a page on it that already passes has
 to come off it. EXCEPTIONS is for a block that truly can't be shorter:
 (page, its first words)."""
@@ -19,8 +20,6 @@ PENDING = {
     "apps/qnap.md",
     "apps/synology.md",
     "apps/unraid.md",
-    "architecture.md",
-    "backups.md",
 }
 EXCEPTIONS = set()
 
@@ -29,7 +28,7 @@ _FRONT_MATTER = re.compile(r"\A---\n.*?\n---\n", re.S)
 _FENCE = re.compile(r"^(```|~~~)")
 _ITEM = re.compile(r"^\s*(?:[-*+]|\d+\.)\s")
 _LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
-_SKIP = re.compile(r"^\s*(?:#|\||\{%|\{:|<)")
+_SKIP = re.compile(r"^\s*(?:#|\||\{%|\{:|<|!\[)")
 _IAL_CLASS = re.compile(r"^\{:\s*([^}]*)\}\s*$")
 
 
@@ -87,7 +86,8 @@ def _too_long(page, text):
 
 def test_blocks_measure_paragraphs_and_list_items_on_their_own():
     text = ("---\ntitle: x\n---\n\n# Heading\n\none two three\nfour\n\n- a [linked](x.md) item\n  goes on\n"
-            "- b\n\n| a | b |\n|---|---|\n\n```\ncode code\n```\n\n{: .warning }\n> five six\n")
+            "- b\n\n| a | b |\n|---|---|\n\n```\ncode code\n```\n\n{: .warning }\n> five six\n\n"
+            "![a long alt text](x.png){: .light-only }\n![the same alt text](x-dark.png){: .dark-only }\n")
     assert [(line, words) for line, words, _ in blocks(text)] == [(7, 4), (10, 5), (12, 1), (22, 2)]
 
 
