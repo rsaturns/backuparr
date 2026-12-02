@@ -7,6 +7,8 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Back up to S3-compatible Cloud Storage, including AWS S3, Backblaze B2, Cloudflare R2, Wasabi, and MinIO (#268). Thanks to @sschadwick for the contribution (#295).
 - The logo menu in the bottom-right corner of the web UI opens the report forms on https://backuparr.com, which need no GitHub account, and adds Report security issue, which stays private.
+- An app's own copy of each backup Backuparr asks it to make (Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Profilarr, Bazarr, Immich, Jellyfin, LazyLibrarian and Home Assistant) is deleted only once Backuparr's own backup has passed its check and reached a destination. After a failed run, one copy stays in the app until a backup works (#304).
+- A run cancelled between two uploads records the backup on the destinations it reached. Before, it had no record until Backuparr restarted, so a restore couldn't check its checksum and app version (#304).
 - New contributors: @sschadwick made their first contribution in #295.
 
 ## [3.0.3] - 2026-12-01

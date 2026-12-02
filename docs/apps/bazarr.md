@@ -12,6 +12,9 @@ On Bazarr's card, enter its URL - for example `http://bazarr:6767` - and its
 API key, from Bazarr's **Settings > General > Security > API Key**. Click
 **Test connection**.
 
+Bazarr's copy of each backup is deleted once Backuparr's own is confirmed
+good: see [The app's own copy](../backups.md#the-apps-own-copy).
+
 ## Backup downloads and Bazarr's web auth
 
 Bazarr's backup download follows its **Settings > General > Security**, not

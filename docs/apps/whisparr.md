@@ -20,6 +20,8 @@ see the [Radarr, Sonarr, Lidarr and Prowlarr note](servarr.md). Whisparr's own g
 
 ## Good to know
 
+- **Whisparr's copy** of each backup is deleted once Backuparr's own is
+  confirmed good: see [The app's own copy](../backups.md#the-apps-own-copy).
 - **v3 restores:** Whisparr v3's own restore skips the database in its backups
   (they hold `whisparr3.db`, but it only accepts `whisparr.db`) and still
   reports success. Backuparr renames the file when it uploads the backup, so

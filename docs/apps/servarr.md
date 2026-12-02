@@ -10,7 +10,8 @@ Backuparr asks the app to make a backup over its API, then downloads the file
 from the app's web UI, which doesn't accept the API key. If the app asks every
 address to log in, **Test connection** says so and shows **Username** and
 **Password** on the card: pick one of the two options below. Restores go
-through the API and work either way.
+through the API and work either way. The app's copy of each backup is deleted
+once Backuparr's own is confirmed good: see [The app's own copy](../backups.md#the-apps-own-copy).
 
 ## Setting it up
 

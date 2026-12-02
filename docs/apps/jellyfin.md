@@ -47,8 +47,10 @@ folder Jellyfin actually uses.
     ([jellyfin#16425](https://github.com/jellyfin/jellyfin/pull/16425)), so on
     them Backuparr leaves it out and Test connection says so.
 - **Mount the folder read-write**: Backuparr removes Jellyfin's copy of each
-  archive after taking it, and a restore writes into the folder. Read-only,
-  backups still work but restores don't.
+  archive once its own backup is confirmed good (after a failed run, one stays
+  until a backup works: [The app's own copy](../backups.md#the-apps-own-copy)), and a restore writes
+  into the folder. Read-only, backups still work but restores don't, and each
+  archive stays in the folder.
 - **Restore** replaces Jellyfin's database and settings, and its metadata if
   the backup has it, then Jellyfin restarts to apply them, as in Jellyfin's
   guide,

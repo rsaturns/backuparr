@@ -48,6 +48,35 @@ on its card under Settings > Destinations - for example 28 days on Local
 Storage and 7 on Google Drive. Left blank, a destination uses the default. Once
 a destination has its own, the Overview shows each destination's retention.
 
+## The app's own copy
+
+Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Profilarr, Bazarr, Immich,
+Jellyfin, LazyLibrarian and Home Assistant keep a copy of each backup
+Backuparr asks them to make. Backuparr deletes that copy only once its own
+backup is confirmed good: it passed Backuparr's check (and the encryption
+check, when it's encrypted) and reached at least one destination.
+
+- **After a failed run** the copy stays in the app, and the run's log names
+  it. Backuparr keeps at most one per app: if the next run fails too, its copy
+  takes the kept one's place only if it passed the check, and the other is
+  deleted. The kept copy is deleted after the next backup that works.
+- **A cancelled run:** if an upload had already worked, the backup is kept on
+  the destinations it reached and the app's copy is deleted; the run still
+  shows as cancelled. Otherwise the copy stays, as after a failed run.
+- **Only the right copy is deleted.** Before deleting one an earlier run left,
+  Backuparr checks that the app's URL (and folder) on its card hasn't changed,
+  and that the app still lists that copy with the same details, such as its
+  size and time. If not, the copy is left in the app and the log names it, for
+  you to delete.
+- **If deleting fails,** the log warns and the backup still counts as a
+  success. Backuparr tries again after the next backup that works.
+- A kept copy counts toward the app's own limit on backups, where it has one,
+  such as Immich's **keep last** count.
+- **Exceptions:** on Unraid before 7.4, Backuparr deletes the copy straight
+  after the download, even if that fails, as it can take about 1.2 GB of the
+  server's memory. Jellyfin's and LazyLibrarian's copies always stay when their
+  folder is mounted read-only.
+
 ## How much room backups need
 
 On the Overview, **Each run** is what one run uploads: each app's largest
