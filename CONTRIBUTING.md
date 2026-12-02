@@ -57,7 +57,8 @@ scripts/smoke_test.sh backuparr:dev    # the same container check CI runs
   please keep it that way. API calls that change state must send JSON.
 - Update the docs in `docs/` (published as the
   [documentation site](https://docs.backuparr.com/)) when behaviour
-  or setup changes, and add a line under `## [Unreleased]` in
+  or setup changes, following [Writing docs](#writing-docs), and add a line
+  under `## [Unreleased]` in
   [CHANGELOG.md](CHANGELOG.md) for anything users will notice. Contributors
   are credited there.
 
@@ -75,6 +76,32 @@ scripts/smoke_test.sh backuparr:dev    # the same container check CI runs
   yet.
 - **Shell scripts** start with `set -euo pipefail` and quote their variables.
   Not checked by a tool yet.
+
+### Writing docs
+
+People read the docs while they set something up or fix a failed backup, so
+write for a quick read:
+
+- **One idea per paragraph,** at most about 60 words.
+  `tests/test_docs_style.py` fails on a paragraph or list item over 80 words.
+- **Steps** the reader follows are a numbered list, one action per step.
+- **Fields, options, versions, limits and comparisons** are tables. On each
+  app's page, what's in the backup and what isn't use the same layout.
+- **Notes and limits** are short bullet lists with a bold lead-in, under
+  "Good to know:" when a section needs one.
+- **Callouts** go on the line above a paragraph, at most one per section:
+
+  | Callout | For |
+  |---|---|
+  | `{: .warning }` | Something that can cost data or access |
+  | `{: .important }` | A rule the reader has to follow, such as the exact app version |
+  | `{: .note }` | A useful aside, such as a limit of a service |
+
+- **Keep the headings other pages link to.** Their anchors are in links from
+  the web UI (each app page's `## Setting it up`, the **?** on its card), the
+  README, the CHANGELOG and other pages. Adding a heading is fine; renaming
+  one breaks those links.
+- **Plain words and short sentences.** No emojis in headings.
 
 ### Where things go
 
