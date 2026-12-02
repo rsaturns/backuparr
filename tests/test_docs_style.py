@@ -21,8 +21,6 @@ PENDING = {
     "apps/unraid.md",
     "architecture.md",
     "backups.md",
-    "security.md",
-    "threat-model.md",
 }
 EXCEPTIONS = set()
 
