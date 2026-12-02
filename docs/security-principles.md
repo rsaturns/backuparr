@@ -10,13 +10,15 @@ nav_order: 2.5
 A backup of an app is everything it takes to bring that app back: its
 settings, its database, and the API keys, passwords and certificates it holds.
 For a firewall, a password manager or a home automation server, that's some of
-the most sensitive data you have. A backup tool collects all of it in one
-place, and to do that it needs a key or a login for every app.
+the most sensitive data you have.
 
-So the question to ask of a backup tool isn't only "will my backups work?",
-but also "who else could read them, and what could they do with what it
-holds?". This page answers that for Backuparr: what it protects, how, and what
-it leaves to you. The [threat model](threat-model.md) looks at it from an
+A backup tool collects all of it in one place, and to do that it needs a key
+or a login for every app. So the question to ask of a backup tool isn't only
+"will my backups work?", but also "who else could read them, and what could
+they do with what it holds?".
+
+This page answers that for Backuparr: what it protects, how, and what it
+leaves to you. The [threat model](threat-model.md) looks at it from an
 attacker's side.
 
 ## The principles
@@ -146,44 +148,42 @@ Some protection only you can provide:
 - **Protect where your backups land**, and the computers you download them to.
 - **Keep it updated.** Fixes go into the newest release only.
 
-A few trade-offs are deliberate, for a single trusted admin: the
-forgot-password reset works without a login, `BACKUPARR_DISABLE_AUTH` trusts
-your proxy completely, and the key sits on the same volume unless you move it.
+A few trade-offs are deliberate, for a single trusted admin:
+
+- the forgot-password reset works without a login
+- `BACKUPARR_DISABLE_AUTH` trusts your proxy completely
+- the key sits on the same volume unless you move it
+
 [SECURITY.md](https://github.com/rsaturns/backuparr/blob/{{ site.gh_edit_branch }}/SECURITY.md)
 lists each one and why.
 
 ## How the code is checked
 
+| Check | When | A finding |
+|---|---|---|
+| The test suite (over 2,000 tests, in the same Alpine image the app ships in, with a linter) and a smoke test of the built image, on both amd64 and arm64 | Every change, before it's merged | Stops the merge |
+| GitHub's CodeQL security analysis | Every change, before it's merged | One of high or critical severity stops the merge until it's fixed, or dismissed with the reason it can't be exploited |
+| Dependency review | Every change | A package with a known vulnerability, or under an unexpected license, fails its review |
+| A [Trivy](https://trivy.dev/) scan of the image, for known vulnerabilities in its system packages, its Python packages and rclone | Every change, again before each release, and every week after | A critical or high one with a fix out fails the build, so it's fixed before anything is merged or released. The weekly scan catches one found after a release. |
+
 - **Open source** under the [AGPLv3](https://github.com/rsaturns/backuparr/blob/main/LICENSE):
   anyone can read what Backuparr does with their data.
-- **Every change** runs the test suite (over 2,000 tests, in the same
-  Alpine image the app ships in, with a linter), a smoke test of the built image and
-  GitHub's CodeQL security analysis before it's merged, on both amd64 and
-  arm64. A change that adds
-  a package with a known vulnerability, or under an unexpected license,
-  fails its review.
-- **Code analysis findings block the merge.** A CodeQL finding of high or
-  critical severity stops a change from being merged until it's fixed, or
-  dismissed with the reason it can't be exploited.
-- **The image is scanned** with [Trivy](https://trivy.dev/) on every change,
-  again before each release, and every week after, for known
-  vulnerabilities in its system packages, its Python packages and rclone.
-  A critical or high one with a fix out fails the build, so it's fixed
-  before anything is merged or released, and the weekly scan catches one
-  found after a release.
 - **Findings that don't affect Backuparr** - such as code in rclone that
   Backuparr never runs - are listed with the reason in a
   [VEX document](https://github.com/rsaturns/backuparr/blob/{{ site.gh_edit_branch }}/vex/README.md),
   which Trivy and Docker Scout can check an image against.
 - **Dependencies** are pinned to exact versions with their hashes, and the
-  base image to its digest, so each build installs what was tested. Alpine's
-  security updates are installed as each image is built, so they don't wait
-  for a new base image.
-  Dependabot proposes updates weekly; a new version of a package waits a
+  base image to its digest, so each build installs what was tested.
+- **Alpine's security updates** are installed as each image is built, so they
+  don't wait for a new base image.
+- **Dependabot** proposes updates weekly. A new version of a package waits a
   week first, so a hijacked release is usually caught before it gets in.
 - **Releases are built from scratch**, with no build cache, and the job
   that holds the registry credentials runs only once the tests and the scan
   have passed.
+- **Built with AI, reviewed by a human.** Backuparr was written with
+  substantial help from Claude (Anthropic); every change is reviewed and
+  tested by its maintainer.
 
 ## Checking an image
 
@@ -201,9 +201,6 @@ also lists every package in it (an SBOM):
 ```bash
 {% raw %}docker buildx imagetools inspect rsaturns/backuparr:<version> --format '{{ json .SBOM }}'{% endraw %}
 ```
-- **Built with AI, reviewed by a human.** Backuparr was written with
-  substantial help from Claude (Anthropic); every change is reviewed and
-  tested by its maintainer.
 
 ## Reporting a vulnerability
 
