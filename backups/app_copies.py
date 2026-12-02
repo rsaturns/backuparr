@@ -101,49 +101,51 @@ def place(driver):
     return hashlib.sha256(json.dumps(driver.copy_place()).encode("utf-8")).hexdigest()
 
 
-def _why(exc):
-    return str(exc).split(": ", 1)[-1] if str(exc) else type(exc).__name__
+def _moved(app, label, entry):
+    log.warning("%s: %s stays where an earlier run left it: %s's address or folder has changed since, so "
+                "Backuparr won't delete it - delete it there if you don't need it", app, entry["copy"].get("name"),
+                label)
 
 
-def _delete(driver, app, label, copy, after):
+def _delete(driver, app, label, copy, after, why):
     """Deletes a copy this run made. True once it's gone."""
     try:
         driver.delete_copy(copy)
     except Exception as exc:  # noqa: BLE001 - never fails the run
-        log.warning("%s: couldn't delete %s from %s (%s) - %s", app, copy["name"], label, _why(exc), after)
+        log.warning("%s: couldn't delete %s from %s (%s) - %s", app, copy["name"], label, why(exc), after)
         return False
     return True
 
 
-def _remove_kept(driver, app, label, entry, where):
+def _remove_kept(driver, app, label, entry, where, why):
     """Deletes the copy kept from an earlier run, once it's checked to be
     the right one."""
     name = entry["copy"].get("name")
     if entry.get("place") != where:
-        log.warning("%s: %s stays where an earlier run left it: %s's address or folder has changed since, so "
-                    "Backuparr won't delete it - delete it there if you don't need it", app, name, label)
+        _moved(app, label, entry)
         return _UNTRACKED
     try:
         present = driver.copy_present(entry["copy"])
     except Exception as exc:  # noqa: BLE001
         log.warning("%s: couldn't check %s in %s (%s) - Backuparr tries again after the next backup that works",
-                    app, name, label, _why(exc))
+                    app, name, label, why(exc))
         return _FAILED
     if not present:
         log.warning("%s: %s isn't in %s as an earlier run left it (deleted or changed since), so Backuparr "
                     "no longer tracks it", app, name, label)
         return _UNTRACKED
-    if not _delete(driver, app, label, entry["copy"], "Backuparr tries again after the next backup that works"):
+    if not _delete(driver, app, label, entry["copy"], "Backuparr tries again after the next backup that works", why):
         return _FAILED
     log.info("%s: deleted %s from %s, the copy an earlier run left there", app, name, label)
     return _DELETED
 
 
-def confirmed(driver, app, label, copy):
+def confirmed(driver, app, label, copy, why):
     """This run's backup is confirmed good: delete this run's copy, and the
     one kept from an earlier run. A copy that couldn't be deleted is kept
     for the next good backup to try again; if both couldn't, it's this
-    run's, and the other's name is logged."""
+    run's, and the other's name is logged. why(exc) is an error's text for
+    the log, without a URL or key (backup.humanize_error)."""
     try:
         entry = kept(app)
         if entry is None and copy is None:
@@ -151,10 +153,10 @@ def confirmed(driver, app, label, copy):
         where = place(driver)
         owed = None
         if entry is not None:
-            if _remove_kept(driver, app, label, entry, where) == _FAILED:
+            if _remove_kept(driver, app, label, entry, where, why) == _FAILED:
                 owed = entry
         if copy is not None:
-            if _delete(driver, app, label, copy, "Backuparr tries again after the next backup that works"):
+            if _delete(driver, app, label, copy, "Backuparr tries again after the next backup that works", why):
                 log.info("%s: deleted %s from %s", app, copy["name"], label)
             else:
                 if owed is not None:
@@ -166,26 +168,31 @@ def confirmed(driver, app, label, copy):
         log.exception("%s: couldn't tidy up the copy in %s", app, label)
 
 
-def failed(driver, app, label, copy, checked):
+def failed(driver, app, label, copy, checked, why):
     """The run failed, or was cancelled before an upload worked: one copy
     stays in the app. This run's takes the kept one's place only if it
-    passed the full check (checked); the other is deleted."""
+    passed the full check (checked); the other is deleted. A copy kept
+    where the card no longer points doesn't count. why(exc): as for
+    confirmed()."""
     if copy is None:
         return  # nothing new in the app: a kept copy stays as it is
     try:
         where = place(driver)
         entry = kept(app)
+        if entry is not None and entry.get("place") != where:
+            _moved(app, label, entry)
+            entry = None
         stays = "%s: %s stays in %s until a backup works, then Backuparr deletes it"
         if entry is None:
             _set(app, {"place": where, "checked": bool(checked), "copy": copy})
             log.info(stays, app, copy["name"], label)
         elif checked:
-            if _remove_kept(driver, app, label, entry, where) == _FAILED:
+            if _remove_kept(driver, app, label, entry, where, why) == _FAILED:
                 log.warning("%s: %s stays in %s, and Backuparr no longer tracks it - delete it there",
                             app, entry["copy"].get("name"), label)
             _set(app, {"place": where, "checked": True, "copy": copy})
             log.info(stays, app, copy["name"], label)
-        elif _delete(driver, app, label, copy, "delete it there"):
+        elif _delete(driver, app, label, copy, "delete it there", why):
             log.info("%s: deleted %s from %s: the copy an earlier run left there (%s) stays instead",
                      app, copy["name"], label, entry["copy"].get("name"))
     except Exception:  # noqa: BLE001 - never fails the run

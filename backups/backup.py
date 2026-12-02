@@ -629,7 +629,8 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
                         # The backup itself is uploaded; only its record is missing.
                         log.warning("%s: couldn't write the backup record: %s", name, exc.strerror or type(exc).__name__)
                     confirmed = True
-                    app_copies.confirmed(app, name, app_label(name, app_cfg), _made_copy(app))
+                    app_copies.confirmed(app, name, app_label(name, app_cfg), _made_copy(app),
+                                         lambda exc: humanize_error(exc, app_cfg.get("url"), app=name))
                 if stopped:
                     raise RunCancelled()
                 if dest_failures:
@@ -648,7 +649,8 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
                 failed.append(f"{name}: {run['error']}")
             finally:
                 if app is not None and not confirmed:
-                    app_copies.failed(app, name, app_label(name, app_cfg), _made_copy(app), checked)
+                    app_copies.failed(app, name, app_label(name, app_cfg), _made_copy(app), checked,
+                                      lambda exc: humanize_error(exc, app_cfg.get("url"), app=name))
                 capture.stop()
                 run["finished"] = _utc_now()
                 run["lines"] = capture.result()

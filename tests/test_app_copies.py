@@ -8,6 +8,7 @@ import stat
 from types import SimpleNamespace
 
 import pytest
+import requests
 
 from apps.base import AppError, listed, note_copy
 from backups import app_copies, archive_check, backup, manifest, runlog
@@ -45,11 +46,17 @@ class FakeRadarr:
         return [self.url, self.folder]
 
     def copy_present(self, copy):
+        if self.server.unreachable == "http":
+            raise requests.ConnectionError(f"Max retries exceeded with url: {self.url}/api?apikey=SECRETKEY")
         if self.server.unreachable:
             raise AppError("radarr: could not connect")
         return listed(copy, self.server.copies.values())
 
     def delete_copy(self, copy):
+        if self.server.delete_fails == "http":  # requests' own text has the URL
+            res = requests.Response()
+            res.status_code, res.url = 500, f"{self.url}/api/v3/system/backup/1?apikey=SECRETKEY"
+            raise requests.HTTPError(f"500 Server Error: Internal Server Error for url: {res.url}", response=res)
         if self.server.delete_fails:
             raise AppError("radarr: HTTP 500")
         self.server.events.append(("deleted", copy["name"]))
@@ -283,6 +290,18 @@ def test_a_kept_copy_is_checked_again_after_the_app_couldnt_say(radarr, caplog):
     assert radarr.copies == {} and kept_name() is None
 
 
+def test_a_kept_copy_where_the_card_no_longer_points_doesnt_count(radarr, caplog):
+    radarr.fail_upload = {"local", "gdrive"}
+    radarr.go()
+    radarr.cfg["apps"]["radarr"]["url"] = "http://radarr-new:7878"
+    radarr.check_fails = True  # a copy that failed its check, but the only one at the new address
+    with caplog.at_level(logging.INFO, logger="backuparr"):
+        radarr.go()
+    assert sorted(radarr.copies) == ["radarr_backup_1.zip", "radarr_backup_2.zip"]
+    assert kept_name() == "radarr_backup_2.zip"
+    assert "radarr_backup_1.zip stays where an earlier run left it" in caplog.text
+
+
 # ------------------------------------------------------ failed deletes ----
 
 def test_a_failed_delete_is_a_warning_and_is_tried_again_after_the_next_good_backup(radarr, caplog):
@@ -317,6 +336,18 @@ def test_a_copy_that_couldnt_be_deleted_after_a_failed_run_is_named(radarr, capl
         radarr.go()
     assert "couldn't delete radarr_backup_2.zip from Radarr (HTTP 500) - delete it there" in caplog.text
     assert kept_name() == "radarr_backup_1.zip"
+
+
+def test_errors_in_the_log_never_carry_the_apps_url_or_key(radarr, caplog):
+    radarr.fail_upload = {"local", "gdrive"}
+    radarr.go()
+    radarr.fail_upload, radarr.unreachable, radarr.delete_fails = set(), "http", "http"
+    with caplog.at_level(logging.WARNING, logger="backuparr"):
+        radarr.go()
+    assert "couldn't check radarr_backup_1.zip in Radarr (couldn't connect" in caplog.text
+    assert "couldn't delete radarr_backup_2.zip from Radarr (radarr:7878 had an internal error (HTTP 500)" \
+        in caplog.text
+    assert "SECRETKEY" not in caplog.text and "/api" not in caplog.text
 
 
 # ------------------------------------------------------------ the file ----
