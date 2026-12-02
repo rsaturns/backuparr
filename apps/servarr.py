@@ -5,9 +5,10 @@ All five share the same .NET backend (the "Servarr" family), so they expose
 identical system/backup endpoints - only the API version prefix differs
 (Lidarr and Prowlarr are on v1, the rest on v3). This drives the app's own
 official backup mechanism end to end via HTTP: trigger a backup command,
-wait for it to finish, download the resulting zip, delete it from the server,
-and (for restore) upload a zip straight back in. No filesystem/volume access
-at all.
+wait for it to finish, download the resulting zip, and (for restore) upload
+a zip straight back in. No filesystem/volume access at all. The backup run
+deletes the app's copy once Backuparr's own backup is confirmed good
+(#304, backups.app_copies).
 """
 import logging
 import os
@@ -17,7 +18,7 @@ import zipfile
 
 import requests
 
-from apps.base import AppError, poll_until
+from apps.base import AppError, listed, note_copy, note_late, poll_until, reached_app
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
@@ -46,6 +47,19 @@ _LOGIN_METHODS = ("forms", "basic")
 
 class ServarrError(AppError):
     pass
+
+
+class StillRunningError(ServarrError):
+    """The backup command was still running when Backuparr stopped waiting."""
+
+
+class CommandFailedError(ServarrError):
+    """The app said the backup command failed or was aborted: no backup."""
+
+
+class NoNewBackupError(ServarrError):
+    """The command finished, but no backup this run could have made is
+    listed: nothing to look for later."""
 
 
 class LoginRequiredError(ServarrError):
@@ -244,6 +258,7 @@ class ServarrApp:
                                 timeout=self.timeout, headers=request_headers)
         res.raise_for_status()
         command_id = res.json()["id"]
+        self.backup_started = True  # the app took it: it may make a backup now, whatever happens next
 
         def finished():
             res = self.session.get(self._api(f"/command/{command_id}"), timeout=self.timeout)
@@ -251,12 +266,12 @@ class ServarrApp:
             command = res.json()
             status = command.get("status")
             if status in ("failed", "aborted"):
-                raise ServarrError(f"{self.name}: backup command {status}")
+                raise CommandFailedError(f"{self.name}: backup command {status}")
             return command if status == "completed" else None
 
         command = poll_until(finished, timeout_s, poll_interval)
         if command is None:
-            raise ServarrError(f"{self.name}: backup command timed out after {timeout_s}s")
+            raise StillRunningError(f"{self.name}: backup command timed out after {timeout_s}s")
         return command
 
     def list_backups(self):
@@ -328,13 +343,33 @@ class ServarrApp:
                 f"{self.name}: could not connect while downloading the backup. "
                 "Check the app URL and reverse proxy access to /backup/.") from None
 
-    def download_latest_manual(self, dest_dir):
+    @staticmethod
+    def _copy_of(backup):
+        """A listed backup in apps.base.note_copy()'s form: its id comes from
+        its name, so its size and time say it's the same file."""
+        return {"name": os.path.basename(str(backup.get("path") or "")), "id": backup.get("id"),
+                "path": backup.get("path"), "size": backup.get("size"), "time": backup.get("time")}
+
+    def download_latest_manual(self, dest_dir, before=None):
+        """Downloads the newest manual backup. before: the names listed before
+        the command; a newest one among them isn't this run's, so the run
+        fails and leaves it alone (#304; #302 compares the lists in full)."""
         manual = [b for b in self.list_backups() if b.get("type") == "manual"]
         if not manual:
-            raise ServarrError(f"{self.name}: no manual backup found after trigger")
+            raise NoNewBackupError(f"{self.name}: no manual backup found after trigger")
+        if before is not None:
+            # Only a backup that wasn't there before can be this run's, even
+            # if an older one has a later time (a clock moved back).
+            manual = [b for b in manual if os.path.basename(str(b.get("path") or "")) not in before]
+            if not manual:
+                raise NoNewBackupError(f"{self.name}: the app didn't make a new backup - see its log, and check "
+                                       "its backup folder setting")
         latest = max(manual, key=lambda b: b.get("time", ""))
 
         filename = os.path.basename(latest["path"])
+        if latest.get("id") is not None:
+            note_copy(self, self.name, filename, id=latest["id"], path=latest["path"], size=latest.get("size"),
+                      time=latest.get("time"))
         dest = os.path.join(dest_dir, filename)
         self.download_backup(latest["path"], dest)
         return dest, latest.get("id")
@@ -343,15 +378,36 @@ class ServarrApp:
         res = self.session.delete(self._api(f"/system/backup/{backup_id}"), timeout=self.timeout)
         res.raise_for_status()
 
+    def copy_place(self):
+        return self.url
+
+    def copy_present(self, copy):
+        return listed(copy, [self._copy_of(b) for b in self.list_backups() if isinstance(b, dict)])
+
+    def copies_now(self):
+        """The manual backups, the kind Backuparr makes."""
+        return [self._copy_of(b) for b in self.list_backups() if isinstance(b, dict) and b.get("type") == "manual"]
+
+    def delete_copy(self, copy):
+        self.delete_backup(copy["id"])
+
     def backup(self, dest_dir):
-        self.trigger_backup()
-        path, backup_id = self.download_latest_manual(dest_dir)
-        if backup_id is not None:
-            try:
-                self.delete_backup(backup_id)
-            except requests.RequestException:
-                logger.warning("%s: failed to delete server-side backup id %s", self.name, backup_id)
-        return path
+        """Makes a manual backup and downloads it. The copy stays in the app
+        until the backup run deletes it (#304)."""
+        before = [copy["name"] for copy in self.copies_now()]
+        self.backup_started = False
+        try:
+            self.trigger_backup()
+            return self.download_latest_manual(dest_dir, before)[0]
+        except (CommandFailedError, NoNewBackupError):
+            raise
+        except Exception as exc:
+            # The app took the command (or the request reached it), but this
+            # run doesn't know the backup it made: the wait ended, or the list
+            # or a poll failed. Names only.
+            if (self.backup_started or reached_app(exc)) and getattr(self, "made_copy", None) is None:
+                note_late(self, self.name, before=before)
+            raise
 
     def restore_upload(self, file_path):
         """Uploads the zip to /system/backup/restore/upload. That only stages

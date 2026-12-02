@@ -225,15 +225,22 @@ def test_a_wrong_key_is_refused(server):
 def test_backup_runs_the_job_downloads_the_new_dump_and_deletes_it(app, server, tmp_path):
     path = app.backup(str(tmp_path))
     assert open(path, "rb").read() == DUMP and backup.archive_suffix(path) == ".sql.gz"
-    assert server.queued == 1 and server.files == {NIGHTLY}  # Immich's own dump is left alone
     assert f"GET /api/admin/database-backups/{NEW}" in paths(server)
     assert app.app_version() == "3.4.0"
+    # The backup run deletes the dump once Backuparr's own is confirmed good (#304).
+    assert server.files == {NIGHTLY, NEW}
+    assert app.made_copy == {"name": NEW, "size": 1}
+    assert app.copy_present(app.made_copy) and not app.copy_present({"name": NEW, "size": 2})
+    app.delete_copy(app.made_copy)
+    assert server.queued == 1 and server.files == {NIGHTLY}  # Immich's own dump is left alone
 
 
-def test_a_backup_that_cant_delete_its_dump_still_succeeds(app, server, tmp_path, caplog):
+def test_a_dump_immich_wont_delete_raises_for_the_backup_run(app, server, tmp_path):
     server.permissions.discard("backup.delete")
     assert open(app.backup(str(tmp_path)), "rb").read() == DUMP
-    assert NEW in server.files and f"couldn't delete {NEW}" in caplog.text
+    with pytest.raises(ImmichError):
+        app.delete_copy(app.made_copy)
+    assert NEW in server.files
 
 
 @pytest.mark.parametrize("change, fragment", [
@@ -398,3 +405,39 @@ def test_a_moment_of_start_while_immich_boots_isnt_a_dropped_restore(app, server
                                {"active": True, "action": "restore_database", "task": "restore"},
                                None, {"active": False, "action": "end"}]
     assert app.restore_from_file(write_backup(tmp_path))["key_ok"] is True
+
+
+def test_a_dump_still_running_after_two_hours_is_noted_as_late(app, server, tmp_path, monkeypatch):
+    monkeypatch.setattr(immich, "poll_until", lambda *args, **kwargs: None)
+    with pytest.raises(ImmichError, match="didn't finish within 2 hours"):
+        app.backup(str(tmp_path))
+    assert app.late_copy == {"before": [NIGHTLY]}
+    assert [c["name"] for c in app.copies_now()] == [NIGHTLY, NEW]  # NEW: the one the next run finds
+
+
+def test_a_paused_queue_is_refused_before_the_job_is_queued(app, server, tmp_path):
+    server.paused = True
+    with pytest.raises(ImmichError, match="job queue is paused"):
+        app.backup(str(tmp_path))
+    assert server.queued == 0 and getattr(app, "late_copy", None) is None
+
+
+def test_a_job_post_that_reached_immich_but_got_no_answer_is_noted_as_late(app, server, tmp_path, monkeypatch):
+    real = app._call
+
+    def no_answer(method, path, **kwargs):
+        if method == "POST" and path == "/jobs":
+            raise requests.ReadTimeout("read timed out")
+        return real(method, path, **kwargs)
+
+    monkeypatch.setattr(app, "_call", no_answer)
+    with pytest.raises(requests.ReadTimeout):
+        app.backup(str(tmp_path))
+    assert app.late_copy == {"before": [NIGHTLY]}
+
+
+def test_a_failed_job_isnt_late(app, server, tmp_path):
+    server.job_makes = None
+    with pytest.raises(ImmichError, match="job failed"):
+        app.backup(str(tmp_path))
+    assert getattr(app, "late_copy", None) is None

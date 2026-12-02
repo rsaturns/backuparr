@@ -195,17 +195,25 @@ def test_backup_collects_lazylibrarians_own_archive_and_tidies_it_away(app, serv
     assert os.path.basename(path) == ARCHIVE and backup.archive_suffix(path) == ".tgz"
     with tarfile.open(path) as tar:
         assert sorted(tar.getnames()) == ["config.ini", "dicts.json", "lazylibrarian.db"]
+    # The archive stays until the backup run deletes it (#304).
+    copy = app.made_copy
+    info = (folder / ARCHIVE).stat()
+    assert copy == {"name": ARCHIVE, "size": info.st_size, "time": int(info.st_mtime)}
+    assert app.copy_present(copy) and not app.copy_present({**copy, "time": copy["time"] + 1})
+    app.delete_copy(copy)
     assert not (folder / ARCHIVE).exists(), "the API's archive must not pile up in LazyLibrarian's folder"
     assert (folder / "scheduled_Mon_Nov__2_03_00_00_2026.tgz").exists(), "LazyLibrarian's own backups are left alone"
+    with pytest.raises(LazyLibrarianError, match="unexpected backup file name"):
+        app.delete_copy({"name": "scheduled_Mon_Nov__2_03_00_00_2026.tgz"})
 
 
 def test_a_read_only_folder_keeps_the_archive_and_says_so(app, server, folder, tmp_path, monkeypatch, caplog):
-    def refuse(path):
-        raise PermissionError(13, "Read-only file system")
-    monkeypatch.setattr(os, "remove", refuse)
+    real_access = os.access
+    monkeypatch.setattr(os, "access", lambda path, mode: mode != os.W_OK and real_access(path, mode))
     with caplog.at_level(logging.WARNING):
         path = make_backup(app, tmp_path)
     assert os.path.exists(path) and (folder / ARCHIVE).exists()
+    assert getattr(app, "made_copy", None) is None  # nothing for the backup run to delete
     assert "mount it read-write so backups don't pile up there" in caplog.text
 
 
@@ -362,3 +370,67 @@ def test_restore_never_writes_through_a_link_in_lazylibrarians_folder(app, serve
     with pytest.raises(LazyLibrarianError, match="^lazylibrarian: config.ini in .* is a link - Backuparr won't write through it$"):
         app.restore_from_file(archive)
     assert outside.read_text() == "Backuparr's login" and rows(folder / "lazylibrarian.db") == ["book"]
+
+
+def test_a_backup_still_running_when_the_call_times_out_is_noted_as_late(app, server, folder, tmp_path, monkeypatch):
+    real = app._json
+
+    def timed_out(cmd, timeout=None):
+        if cmd == "backup":
+            raise requests.ReadTimeout("lazylibrarian: ReadTimeout calling backup")
+        return real(cmd, timeout)
+
+    monkeypatch.setattr(app, "_json", timed_out)
+    with pytest.raises(requests.ReadTimeout):
+        make_backup(app, tmp_path)
+    assert app.late_copy == {"before": []}  # LazyLibrarian's own scheduled_*.tgz isn't one Backuparr makes
+    assert app.copies_now() == []
+
+
+def test_a_call_that_never_reached_lazylibrarian_isnt_late(app, server, folder, tmp_path, monkeypatch):
+    real = app._json
+
+    def unreachable(cmd, timeout=None):
+        if cmd == "backup":
+            raise requests.ConnectTimeout("lazylibrarian: ConnectTimeout calling backup")
+        return real(cmd, timeout)
+
+    monkeypatch.setattr(app, "_json", unreachable)
+    with pytest.raises(requests.ConnectTimeout):
+        make_backup(app, tmp_path)
+    assert getattr(app, "late_copy", None) is None
+
+
+def test_a_proxy_that_stops_waiting_leaves_a_late_backup(app, server, folder, tmp_path, monkeypatch):
+    real = app._json
+
+    def gateway(cmd, timeout=None):
+        if cmd == "backup":
+            error = LazyLibrarianError("lazylibrarian: HTTP 504 calling backup")
+            error.status = 504
+            raise error
+        return real(cmd, timeout)
+
+    monkeypatch.setattr(app, "_json", gateway)
+    with pytest.raises(LazyLibrarianError, match="HTTP 504"):
+        make_backup(app, tmp_path)
+    assert app.late_copy == {"before": []}
+
+
+@pytest.mark.parametrize("dropped, late", [(True, True), (False, False)])
+def test_a_dropped_call_is_late_but_a_refused_one_isnt(app, server, folder, tmp_path, monkeypatch, dropped, late):
+    from urllib3.exceptions import MaxRetryError, NewConnectionError, ProtocolError
+    cause = ProtocolError("Connection aborted.", ConnectionResetError()) if dropped else \
+        MaxRetryError(None, "/", reason=NewConnectionError(None, "refused"))
+    real_get = app.session.get
+
+    def get(url, params=None, **kwargs):
+        if params and params.get("cmd") == "backup":
+            raise requests.ConnectionError(cause)
+        return real_get(url, params=params, **kwargs)
+
+    monkeypatch.setattr(app.session, "get", get)
+    with pytest.raises(requests.ConnectionError) as raised:
+        make_backup(app, tmp_path)
+    assert "apikey" not in str(raised.value)  # _call's message still leaves the key out
+    assert (getattr(app, "late_copy", None) is not None) == late

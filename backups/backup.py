@@ -31,7 +31,7 @@ from urllib.parse import parse_qs, urlparse
 
 import requests
 
-from backups import archive_check, archive_crypto, manifest, manifest_backfill, runlog, self_backup
+from backups import app_copies, archive_check, archive_crypto, manifest, manifest_backfill, runlog, self_backup
 from destinations import destination_util, rclone_util
 from apps.base import AppError
 from apps.bazarr import BazarrApp
@@ -450,6 +450,13 @@ def _app_version(app, name, url):
         return None
 
 
+def _made_copy(app):
+    """The copy of this backup the app keeps, as its driver noted it
+    (apps.base.note_copy), or None."""
+    copy = getattr(app, "made_copy", None)
+    return copy if isinstance(copy, dict) and copy.get("name") else None
+
+
 def encrypt_archive(name, archive_path):
     """Encrypts a checked archive with the install's key (#147), checks the
     encrypted file decrypts back to it, and removes the plain one. Returns
@@ -482,7 +489,13 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
     should_cancel(), if given, is polled between apps and between
     destination uploads - a blocking API call or upload already in flight
     still runs to completion, so cancelling stops the run at the next
-    safe point rather than instantly."""
+    safe point rather than instantly. Cancelled after an upload worked, the
+    backup is still recorded for the destinations it reached, and the app's
+    copy deleted (#304); the run still counts as cancelled.
+
+    The copy an app keeps of the backup it made is deleted only once
+    Backuparr's own backup is confirmed good: checked, and on at least one
+    destination. Otherwise one copy stays in the app (app_copies)."""
 
     def check_cancel():
         if should_cancel and should_cancel():
@@ -511,6 +524,8 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
         return [], ["no destinations enabled in config"]
 
     destination_util.sync(cfg)
+    # A copy kept for an app that's off or gone is never deleted now (#304).
+    app_copies.let_go_of(set(enabled_apps(cfg)), lambda app_id: app_label(app_id, cfg.get("apps", {}).get(app_id)))
 
     dest_roots = {}
     failed = []
@@ -547,6 +562,9 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
             capture = runlog.Capture().start()
 
             app = None
+            # The app's copy (#304): deleted once this backup is confirmed
+            # good, else one copy stays in the app (app_copies).
+            checked = confirmed = False
             try:
                 os.makedirs(work_dir, exist_ok=True)
                 app = build_app(name, app_cfg)
@@ -577,11 +595,19 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
                 else:
                     sha256 = manifest.file_sha256(archive_path)
                 size = os.path.getsize(archive_path)
+                checked = True
                 app_version = run["app_version"] = _app_version(app, name, app_cfg.get("url"))
                 uploaded = []
                 dest_failures = []
+                stopped = False
                 for dest_id, root in dest_roots.items():
-                    check_cancel()
+                    try:
+                        check_cancel()
+                    except RunCancelled:
+                        # Recorded first, with any copy in the app deleted,
+                        # if an upload already worked (#304).
+                        stopped = True
+                        break
                     remote_dest = f"{root}/{name}/{archive_name}"
                     log.info("%s: uploading to %s...", name, dest_id)
                     try:
@@ -604,6 +630,11 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
                     except OSError as exc:
                         # The backup itself is uploaded; only its record is missing.
                         log.warning("%s: couldn't write the backup record: %s", name, exc.strerror or type(exc).__name__)
+                    confirmed = True
+                    app_copies.confirmed(app, name, app_label(name, app_cfg), _made_copy(app),
+                                         lambda exc: humanize_error(exc, app_cfg.get("url"), app=name))
+                if stopped:
+                    raise RunCancelled()
                 if dest_failures:
                     run["error"] = f"failed on {'; '.join(dest_failures)}"
                     failed.append(f"{name}: {run['error']}")
@@ -619,6 +650,9 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
                 run["error"] = humanize_error(exc, app_cfg.get("url"), app=name) + hint
                 failed.append(f"{name}: {run['error']}")
             finally:
+                if app is not None and not confirmed:
+                    app_copies.failed(app, name, app_label(name, app_cfg), _made_copy(app), checked,
+                                      lambda exc: humanize_error(exc, app_cfg.get("url"), app=name))
                 capture.stop()
                 run["finished"] = _utc_now()
                 run["lines"] = capture.result()

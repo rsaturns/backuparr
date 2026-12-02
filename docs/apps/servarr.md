@@ -12,6 +12,9 @@ address to log in, **Test connection** says so and shows **Username** and
 **Password** on the card: pick one of the two options below. Restores go
 through the API and work either way.
 
+The app's copy of each backup is deleted once Backuparr's own is confirmed
+good: see [The app's own copy](../backups.md#the-apps-own-copy).
+
 ## Setting it up
 
 On the app's card, enter its URL - for example `http://radarr:7878` (Sonarr

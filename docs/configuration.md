@@ -92,6 +92,10 @@ Each destination's settings are under `destinations.<id>`: `local`,
 
 ## Other files
 
-Beside `config.json`, Backuparr keeps `manifest.json`
-([the backup record](backups.md#the-backup-record)) and `run_logs.json`
-([run logs](backups.md#run-logs)). Don't edit them.
+Beside `config.json`, Backuparr keeps these. Don't edit them.
+
+| File | What it holds |
+|---|---|
+| `manifest.json` | [The backup record](backups.md#the-backup-record) |
+| `run_logs.json` | [Run logs](backups.md#run-logs) |
+| `app_copies.json` | The copies apps keep that Backuparr still has to delete: see [The app's own copy](backups.md#the-apps-own-copy). It's there only while there's one. |

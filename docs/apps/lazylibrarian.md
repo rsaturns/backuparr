@@ -23,7 +23,9 @@ On LazyLibrarian's card, enter its URL - for example
   `config.ini`, and any `dicts.json`, `genres.json` and file/login templates.
   Books, magazines and covers aren't included.
 - **Mount it read-write:** LazyLibrarian writes each backup into that folder
-  and Backuparr removes it once collected. With a read-only mount the files
-  stay there and restores don't work.
+  and Backuparr removes it once its own backup is confirmed good (after a
+  failed run, one stays until a backup works:
+  [The app's own copy](../backups.md#the-apps-own-copy)). With a read-only mount the files stay there
+  and restores don't work.
 - **Restore** only while LazyLibrarian is stopped. It replaces the database
   and settings, the API key included.

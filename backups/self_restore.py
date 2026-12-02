@@ -6,8 +6,8 @@ the key given (the encryption is authenticated, so a wrong key or a
 damaged file fails here), hold only Backuparr's files, come from this or an older
 Backuparr, and every file must parse. Then the restored key becomes this
 install's key - first, so a restore cut short can simply be run again -
-followed by the config, the login, the manifest, the run logs and the
-rclone remotes. The caller then replaces the session key, which signs
+followed by the config, the login, the manifest, the run logs, the copies
+kept in apps (#304) and the rclone remotes. The caller then replaces the session key, which signs
 everyone out."""
 import json
 import logging
@@ -16,7 +16,7 @@ import re
 
 from cryptography.fernet import Fernet
 
-from backups import manifest, runlog, self_backup
+from backups import app_copies, manifest, runlog, self_backup
 from core import atomic_file, auth_store, config_store, secrets_crypto, tls
 from destinations import destination_util, rclone_util
 from apps.base import AppError
@@ -80,6 +80,8 @@ def prepare(data, key):
     for name in ("manifest.json", "run_logs.json"):
         if name in members:
             _json(members, name, dict)
+    # app_copies.json is only advisory: what in it Backuparr doesn't write is
+    # left out when it's applied (app_copies.cleaned), never a reason to refuse.
     remotes = _json(members, self_backup.REMOTES, dict) if self_backup.REMOTES in members else {}
     if not all(isinstance(fields, dict) and isinstance(fields.get("type"), str) for fields in remotes.values()):
         raise SelfRestoreError(f"backuparr: {self_backup.REMOTES} in the backup isn't what Backuparr writes")
@@ -96,6 +98,17 @@ def _write_or_remove(path, data):
         atomic_file.write_private(path, data)
 
 
+def _cards_now():
+    """This install's app cards as stored, before a restore replaces them;
+    {} when they can't be read. Only their names are used."""
+    try:
+        with open(config_store.CONFIG_PATH, encoding="utf-8") as f:
+            apps = json.load(f).get("apps")
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return apps if isinstance(apps, dict) else {}
+
+
 def _current_https_only():
     try:
         return config_store.stored_setting("https_only") is True
@@ -108,6 +121,7 @@ def apply(members, key):
     warnings for the user."""
     key = key.strip()
     warnings = []
+    current_cards = _cards_now()  # before anything changes: the names the user sees now
     atomic_file.write_private(secrets_crypto.KEY_PATH, key)
     secrets_crypto.forget_key()
     env_key = os.environ.get("BACKUPARR_SECRETS_KEY")
@@ -128,6 +142,14 @@ def apply(members, key):
     atomic_file.write_private(auth_store.AUTH_PATH, members["auth.json"])
     _write_or_remove(manifest.path(), members.get("manifest.json"))
     _write_or_remove(runlog.path(), members.get("run_logs.json"))
+    cards = restored.get("apps") if isinstance(restored.get("apps"), dict) else {}
+    copies, left_out = app_copies.cleaned(members.get(self_backup.COPIES))
+    warnings.extend(app_copies.dropped_by(copies, lambda app_id: config_store.app_label(
+        app_id, current_cards.get(app_id) or cards.get(app_id))))
+    if left_out:
+        warnings.append("Part of the backup's record of copies kept in apps isn't what Backuparr writes, so it was "
+                        "left out: check those apps' backups.")
+    _write_or_remove(app_copies.path(), copies)
 
     remotes = json.loads(members.get(self_backup.REMOTES, b"{}"))
     try:

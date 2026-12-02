@@ -8,7 +8,7 @@ import threading
 
 import pytest
 
-from backups import archive_check, backup, manifest, restore_version, runlog, self_backup
+from backups import app_copies, archive_check, backup, manifest, restore_version, runlog, self_backup
 from core import auth_store, config_store, secrets_crypto
 from destinations import destination_util, rclone_util
 
@@ -17,12 +17,14 @@ PASSWORD = "test-password"
 
 @pytest.fixture(autouse=True)
 def manifest_in_tmp(tmp_path, monkeypatch):
-    """Every test's manifest.json and run_logs.json live in its own
-    tmp_path, never beside a real config.json."""
+    """Every test's manifest.json, run_logs.json and app_copies.json live
+    in its own tmp_path, never beside a real config.json."""
     path = str(tmp_path / "manifest.json")
     monkeypatch.setattr(manifest, "path", lambda: path)
     run_logs = str(tmp_path / "run_logs.json")
     monkeypatch.setattr(runlog, "path", lambda: run_logs)
+    copies = str(tmp_path / "app_copies.json")
+    monkeypatch.setattr(app_copies, "path", lambda: copies)
     return path
 
 

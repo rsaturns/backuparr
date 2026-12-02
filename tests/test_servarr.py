@@ -62,9 +62,11 @@ def server():
             if path.endswith("/command/7"):
                 return self.reply(200, b'{"id":7,"status":"completed"}')
             if path.endswith("/system/backup"):
+                # Listed only once a Backup command was sent, as a real app's new backup is (#304's guard).
+                commanded = any(r[0] == "POST" and r[1].endswith("/command") for r in state["requests"])
                 return self.reply(200, json.dumps([{
                     "id": 8, "type": "manual", "path": "/backup/manual/current.zip",
-                }]).encode())
+                }] if commanded else []).encode())
             mode = state["mode"]
             if path == "/arr/":  # the web UI's front page, behind the same login as /backup/
                 if mode == "forms":
@@ -133,16 +135,30 @@ def sent_credentials(state):
     return [r for r in state["requests"] if "Authorization" in r[2] or "Cookie" in r[2]]
 
 
-def test_api_key_downloads_zip_and_cleans_up_server_backup(server, tmp_path):
+def test_api_key_downloads_zip_and_notes_the_copy_left_in_the_app(server, tmp_path):
     instance = driver(server)
     assert instance.test_connection() == "radarr fixture reachable"
     assert not any(r[0] == "POST" for r in server[1]["requests"])
     dest = instance.backup(tmp_path)
     assert zipfile.is_zipfile(dest)
-    assert len(server[1]["deleted"]) == 1
+    # The backup run deletes the copy once Backuparr's own is confirmed good (#304).
+    assert not server[1]["deleted"]
+    assert instance.made_copy == {"name": "current.zip", "id": 8, "path": "/backup/manual/current.zip"}
     assert all(r[2].get("X-Api-Key") == "test-api-key" for r in server[1]["requests"])
     assert not any(r[1] == "/arr/login" for r in server[1]["requests"])
     assert not list(tmp_path.glob(".backup-*"))
+
+
+def test_the_copy_is_found_by_every_detail_and_deleted_by_its_id(server, tmp_path):
+    instance = driver(server)
+    instance.backup(tmp_path)
+    copy = instance.made_copy
+    assert instance.copy_present(copy)
+    assert not instance.copy_present({**copy, "id": 9})
+    assert not instance.copy_present({**copy, "size": 123})
+    assert instance.copy_place() == server[0]
+    instance.delete_copy(copy)
+    assert server[1]["deleted"] == ["/arr/api/v3/system/backup/8"]
 
 
 def test_local_file_redirect_preserves_api_key(server, tmp_path):
@@ -228,7 +244,7 @@ def test_signs_in_with_the_apps_login_and_backs_up(server, tmp_path, mode):
     instance = driver(server, username="admin", password="s3cret")  # a fresh run
     dest = instance.backup(tmp_path)
     assert zipfile.is_zipfile(dest)
-    assert len(server[1]["deleted"]) == 1
+    assert instance.made_copy["id"] == 8 and not server[1]["deleted"]
     requests_ = server[1]["requests"]
     if mode == "forms":
         assert len(logins(server[1])) == 2  # one per run
@@ -289,3 +305,77 @@ def test_a_saved_login_is_only_used_when_the_app_itself_asks(server, tmp_path, m
         assert mode != "plain"
     assert not logins(server[1]) and not sent_credentials(server[1])
     assert not instance.signed_in
+
+
+def test_a_backup_still_running_when_backuparr_stops_waiting_is_noted_as_late(server, tmp_path, monkeypatch):
+    from apps.servarr import StillRunningError
+    instance = driver(server)
+
+    def still_running(**kwargs):
+        instance.backup_started = True  # the app took the command
+        raise StillRunningError("radarr: backup command timed out after 300s")
+
+    monkeypatch.setattr(instance, "trigger_backup", still_running)
+    with pytest.raises(StillRunningError):
+        instance.backup(tmp_path)
+    assert instance.late_copy == {"before": []}  # nothing was there before
+    assert getattr(instance, "made_copy", None) is None
+
+
+def test_a_newest_backup_that_was_there_before_is_never_taken_as_this_runs(server, tmp_path, monkeypatch):
+    from apps.servarr import ServarrError
+    instance = driver(server)
+    server[1]["requests"].append(("POST", "/arr/api/v3/command", {}, b""))  # the user's own manual backup exists
+    monkeypatch.setattr(instance, "trigger_backup", lambda **kwargs: None)  # folded into a running command
+    with pytest.raises(ServarrError, match="the app didn't make a new backup - see its log"):
+        instance.backup(tmp_path)
+    assert getattr(instance, "made_copy", None) is None and not server[1]["deleted"]
+
+
+def test_an_older_backup_with_a_later_time_isnt_taken_over_the_new_one(server, tmp_path, monkeypatch):
+    instance = driver(server)
+    old = {"id": 1, "type": "manual", "path": "/backup/manual/copied-in.zip", "time": "2099-01-01T00:00:00Z"}
+    new = {"id": 8, "type": "manual", "path": "/backup/manual/current.zip", "time": "2026-12-02T03:00:00Z"}
+    lists = iter([[old], [old, new]])
+    monkeypatch.setattr(instance, "list_backups", lambda: next(lists))
+    monkeypatch.setattr(instance, "trigger_backup", lambda **kwargs: None)
+    assert instance.backup(tmp_path).endswith("current.zip")
+    assert instance.made_copy["id"] == 8
+
+
+@pytest.mark.parametrize("failure, late", [
+    ("post-read-timeout", True), ("poll-dropped", True), ("list-fails", True),
+    ("command-failed", False), ("post-refused", False),
+])
+def test_a_backup_this_run_cant_identify_is_noted_as_late_only_when_the_app_may_have_made_it(server, tmp_path,
+                                                                                             monkeypatch, failure, late):
+    import requests
+    from urllib3.exceptions import MaxRetryError, NewConnectionError, ProtocolError
+    from apps.servarr import CommandFailedError
+    instance = driver(server)
+    real_list = instance.list_backups
+
+    def trigger(**kwargs):
+        if failure == "post-read-timeout":
+            raise requests.ReadTimeout("read timed out")
+        if failure == "post-refused":
+            raise requests.ConnectionError(MaxRetryError(None, "/", reason=NewConnectionError(None, "refused")))
+        instance.backup_started = True
+        if failure == "poll-dropped":
+            raise requests.ConnectionError(ProtocolError("Connection aborted.", ConnectionResetError()))
+        if failure == "command-failed":
+            raise CommandFailedError("radarr: backup command failed")
+
+    calls = []
+
+    def listing():
+        calls.append(1)
+        if failure == "list-fails" and len(calls) > 1:
+            raise requests.ReadTimeout("read timed out")
+        return real_list()
+
+    monkeypatch.setattr(instance, "trigger_backup", trigger)
+    monkeypatch.setattr(instance, "list_backups", listing)
+    with pytest.raises(Exception):
+        instance.backup(tmp_path)
+    assert (getattr(instance, "late_copy", None) is not None) == late

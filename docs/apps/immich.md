@@ -7,8 +7,8 @@ nav_order: 5
 # Immich
 
 Immich 2.5.0 or newer is backed up over its API: Backuparr has Immich make a
-database dump, downloads it, then deletes that dump from Immich. No folder is
-mounted.
+database dump, downloads it, then deletes that dump from Immich once its own
+backup is confirmed good ([The app's own copy](../backups.md#the-apps-own-copy)). No folder is mounted.
 
 The backup is **the database only** - users, albums, people and faces, shared
 links, settings and API keys. Photos and videos are files in Immich's upload
@@ -34,10 +34,20 @@ Immich release.
 ## What a backup does
 
 Backuparr starts Immich's **Create Database Dump** job, waits for it, and
-downloads the `.sql.gz` it writes. It then deletes that dump, so Backuparr's
-backups don't push Immich's own nightly dumps out of its **keep last** count
-(**Administration > Settings > Database Dump Settings**). Immich's own dumps
-are left alone.
+downloads the `.sql.gz` it writes. Once Backuparr's own backup is confirmed
+good, it deletes that dump. Backuparr never deletes Immich's own dumps.
+
+Immich keeps only its newest dumps, up to its **keep last** count
+(**Administration > Settings > Database Dump Settings**), and the dumps
+Backuparr asks for count too:
+
+- **When Immich already holds that many,** making Backuparr's dump deletes
+  Immich's oldest one straight away. Backuparr then deletes its own, so
+  Immich holds one fewer until its next nightly dump.
+- **After a failed run,** the dump Backuparr keeps counts as well, until a
+  backup works.
+- **To keep a number of Immich's own dumps,** set **keep last** two higher
+  than that number.
 
 The backup is encrypted when **Encrypt backup** is on (the default). It holds
 your users' details and face data, so leave it on.

@@ -89,7 +89,7 @@ There's no email recovery. There are two ways back in:
 |---|---|---|
 | **How** | Delete `auth.json` from Backuparr's config folder (`/config/backuparr`), then open Backuparr. The setup screen asks for a new username and password, and your [encryption key](#your-encryption-key). | Click **Reset Backuparr** on the login screen. After two confirmations it returns to the setup screen of a new install. |
 | **Kept** | Your settings, cloud connections, backups and run logs | Backups already in a cloud destination |
-| **Gone** | Every other browser's sign-in | Every app's settings and API key, every cloud connection, the admin account, Backuparr's backups in Local Storage (its own included; other files in that folder are left alone), the backup record and run logs |
+| **Gone** | Every other browser's sign-in | Every app's settings and API key, every cloud connection, the admin account, Backuparr's backups in Local Storage (its own included; other files in that folder are left alone), the backup record and run logs, and which [copies kept in apps](backups.md#the-apps-own-copy) Backuparr still had to delete (they stay in the apps) |
 
 Good to know:
 
@@ -222,7 +222,7 @@ be read or changed without it.
 
 | In it | Not in it |
 |---|---|
-| Its settings and destinations, the cloud connections, the admin login, the backup record, the run logs and its own [HTTPS certificate](#https) | The key itself, the session key, `rclone.pass`, and your own certificate from `BACKUPARR_TLS_CERT` |
+| Its settings and destinations, the cloud connections, the admin login, the backup record, the run logs, the copies apps keep that it still has to delete, and its own [HTTPS certificate](#https) | The key itself, the session key, `rclone.pass`, and your own certificate from `BACKUPARR_TLS_CERT` |
 
 - **Its card:** it has its own **Backuparr** card under **Server** on the
   Settings tab. Switch it off there.

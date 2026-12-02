@@ -50,7 +50,10 @@ Up to Unraid 7.3, Unraid makes the zip on the server before it's downloaded,
 and needs free space for it - about 1.5 times what the boot device uses - in
 memory or on a share such as `system`. With the array stopped and little
 memory free, that fails, as Unraid's own button does; Backuparr says so.
-From 7.4 the zip is streamed and needs no space on the server.
+Backuparr deletes that copy straight after the download, even if it fails,
+rather than once its own backup is confirmed good as for other apps
+([The app's own copy](../backups.md#the-apps-own-copy)), so it doesn't hold that memory. From 7.4 the
+zip is streamed and needs no space on the server.
 
 Backuparr itself needs room for the zip and its encrypted copy while a
 backup runs - about 2.5 GB in its container's temporary folder - and each

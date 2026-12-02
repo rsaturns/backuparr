@@ -41,11 +41,13 @@ def lidarr():
             if path == "/api/v1/command/12":
                 return self.reply(200, b'{"id":12,"status":"completed"}')
             if path == "/api/v1/system/backup":
+                # Listed only once a Backup command was sent, as a real app's new backup is (#304's guard).
+                commanded = any(r[0] == "POST" and r[1].endswith("/command") for r in state["requests"])
                 return self.reply(200, json.dumps([
                     {"id": 3, "type": "scheduled", "path": "/backup/scheduled/old.zip", "time": "2026-11-01T00:00:00Z"},
                     {"id": 4, "type": "manual", "path": "/backup/manual/lidarr_backup_v3.1.6.5079_2026.11.03_08.00.00.zip",
                      "time": "2026-11-03T08:00:00Z"},
-                ]).encode())
+                ][:2 if commanded else 1]).encode())
             if path == "/backup/manual/lidarr_backup_v3.1.6.5079_2026.11.03_08.00.00.zip":
                 return self.reply(200, state["archive"])
             return self.reply(404)
@@ -94,12 +96,15 @@ def test_backup_downloads_the_new_manual_backup_and_removes_it(lidarr, tmp_path)
     app = backup.build_app("lidarr", {"url": url, "api_key": "lidarr-key"})
     assert app.test_connection() == "lidarr 3.1.6.5079 reachable"
     path = app.backup(str(tmp_path))
+    # The backup run deletes it once Backuparr's own is confirmed good (#304).
+    app.delete_copy(app.made_copy)
     with zipfile.ZipFile(path) as archive:
         assert sorted(archive.namelist()) == ["config.xml", "lidarr.db"]
     calls = [(method, path) for method, path, _key, _body in state["requests"]]
     assert calls == [
         ("GET", "/api/v1/system/status"),
         ("GET", "/"),  # Test connection: does the web UI (and so /backup/) want a login?
+        ("GET", "/api/v1/system/backup"),  # what's there before, for a backup that finishes late (#304)
         ("POST", "/api/v1/command"),
         ("GET", "/api/v1/command/12"),
         ("GET", "/api/v1/system/backup"),
@@ -107,7 +112,7 @@ def test_backup_downloads_the_new_manual_backup_and_removes_it(lidarr, tmp_path)
         ("DELETE", "/api/v1/system/backup/4"),
     ]
     assert all(key == "lidarr-key" for _method, _path, key, _body in state["requests"])
-    assert json.loads(state["requests"][2][3]) == {"name": "Backup"}
+    assert json.loads(state["requests"][3][3]) == {"name": "Backup"}
 
 
 def test_restore_uploads_the_archive_and_restarts_lidarr(lidarr, tmp_path):

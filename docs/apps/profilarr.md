@@ -27,6 +27,9 @@ and sync settings), notification services, accounts and sessions, API keys,
 linked database credentials, and AI and TMDB keys. Re-add them after a
 restore.
 
+Profilarr's copy of each backup is deleted once Backuparr's own is confirmed
+good: see [The app's own copy](../backups.md#the-apps-own-copy).
+
 ## Restoring
 
 Profilarr's restore is a button on its own **Settings > Backups** page,

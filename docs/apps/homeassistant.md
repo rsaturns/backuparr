@@ -7,11 +7,20 @@ nav_order: 4
 # Home Assistant
 
 Home Assistant 2025.5 or newer is backed up over its own backup API: Backuparr
-has Home Assistant make a backup, downloads it, then deletes that copy from
-Home Assistant. No folder is mounted, and Home Assistant's own backups and
-schedule are left alone. If another of Home Assistant's backup locations, such
-as Home Assistant Cloud or a Synology NAS, can't be reached, the backup's log
-says so; Backuparr's copy is still deleted.
+has Home Assistant make a backup and downloads it. No folder is mounted, and
+Home Assistant's own backups and schedule are left alone.
+
+Backuparr deletes its copy from Home Assistant once its own backup is
+confirmed good ([The app's own copy](../backups.md#the-apps-own-copy)). If
+another of Home Assistant's backup locations, such as Home Assistant Cloud or
+a Synology NAS, can't be reached, the backup's log says so; Backuparr's copy
+is still deleted.
+
+After a failed run, one copy stays in Home Assistant's backups folder until a
+backup works. It's as large as a backup, so leave room for it: while the next
+backup is made there can be two, the kept copy and the new one. Home
+Assistant's own **keep** count only counts its automatic backups, so a kept
+copy never pushes one of those out.
 
 ## Setting it up
 
