@@ -2,10 +2,9 @@
 paragraph or list item is over 80 words, and every callout is one the site
 configures.
 
-Tables, headings, code and includes aren't counted, and each list item is
-counted on its own. PENDING holds the pages #317 hasn't rewritten yet; it
-shrinks to nothing as they're done, and a page on it that already passes has
-to come off it. EXCEPTIONS is for a block that truly can't be shorter:
+Tables, headings, code, images and includes aren't counted (an image's alt
+text is for screen readers, like a screenshot include's), and each list item
+is counted on its own. EXCEPTIONS is for a block that truly can't be shorter:
 (page, its first words)."""
 import os
 import re
@@ -14,10 +13,6 @@ from test_architecture_diagram import DOCS
 
 LIMIT = 80
 
-PENDING = {
-    "architecture.md",
-    "backups.md",
-}
 EXCEPTIONS = set()
 
 CALLOUTS = ("highlight", "important", "new", "note", "warning")
@@ -25,7 +20,7 @@ _FRONT_MATTER = re.compile(r"\A---\n.*?\n---\n", re.S)
 _FENCE = re.compile(r"^(```|~~~)")
 _ITEM = re.compile(r"^\s*(?:[-*+]|\d+\.)\s")
 _LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
-_SKIP = re.compile(r"^\s*(?:#|\||\{%|\{:|<)")
+_SKIP = re.compile(r"^\s*(?:#|\||\{%|\{:|<|!\[)")
 _IAL_CLASS = re.compile(r"^\{:\s*([^}]*)\}\s*$")
 
 
@@ -83,21 +78,15 @@ def _too_long(page, text):
 
 def test_blocks_measure_paragraphs_and_list_items_on_their_own():
     text = ("---\ntitle: x\n---\n\n# Heading\n\none two three\nfour\n\n- a [linked](x.md) item\n  goes on\n"
-            "- b\n\n| a | b |\n|---|---|\n\n```\ncode code\n```\n\n{: .warning }\n> five six\n")
+            "- b\n\n| a | b |\n|---|---|\n\n```\ncode code\n```\n\n{: .warning }\n> five six\n\n"
+            "![a long alt text](x.png){: .light-only }\n![the same alt text](x-dark.png){: .dark-only }\n")
     assert [(line, words) for line, words, _ in blocks(text)] == [(7, 4), (10, 5), (12, 1), (22, 2)]
 
 
 def test_no_paragraph_or_list_item_is_over_80_words():
-    long = {page: _too_long(page, text) for page, text in _pages() if page not in PENDING}
+    long = {page: _too_long(page, text) for page, text in _pages()}
     assert not {page: found for page, found in long.items() if found}, (
         f"Split these into shorter paragraphs, a list or a table (CONTRIBUTING.md, \"Writing docs\"): {long}")
-
-
-def test_pages_still_to_rewrite_are_on_the_list_only_while_they_need_it():
-    pages = dict(_pages())
-    assert PENDING <= set(pages), f"not a docs page any more: {PENDING - set(pages)}"
-    passing = sorted(page for page in PENDING if not _too_long(page, pages[page]))
-    assert not passing, f"no block here is over {LIMIT} words now: take these off PENDING: {passing}"
 
 
 def test_every_callout_is_one_the_site_configures():
