@@ -401,15 +401,24 @@ def test_something_that_isnt_home_assistant_is_refused(ha, monkeypatch):
 
 # ---------------------------------------------------------------- backup --
 def test_a_container_backup_is_made_downloaded_and_deleted_in_home_assistant(ha, tmp_path):
-    path = make().backup(str(tmp_path / "work"))
+    app = make()
+    path = app.backup(str(tmp_path / "work"))
     assert open(path, "rb").read() == ha.tar and path.endswith("homeassistant.tar")
     generated = ha.generated
     assert re.fullmatch(r"Backuparr [0-9a-f]{8}", generated["name"])
     assert {k: v for k, v in generated.items() if k not in ("id", "type", "name")} == {
         "agent_ids": ["backup.local"], "include_homeassistant": True, "include_database": True}
     assert "password" not in generated
+    # The copy stays until the backup run deletes it (#304).
+    assert not commands(ha, "backup/delete") and "new12345" in ha.backups
+    copy = app.made_copy
+    assert copy["id"] == "new12345" and copy["name"] == generated["name"]
+    assert app.copy_place() == app.url
+    assert app.copy_present(copy) and not app.copy_present({**copy, "name": "Backuparr 00000000"})
+    app.delete_copy(copy)
     assert [m["backup_id"] for m in commands(ha, "backup/delete")] == ["new12345"]
     assert set(ha.backups) == {"user0001"}  # the user's own backup stays
+    assert not app.copy_present(copy)
     downloads = [r for r in ha.http if "/download/" in r.path_url]
     assert downloads[0].headers["Authorization"] == f"Bearer {TOKEN}" and TOKEN not in downloads[0].url
 
@@ -448,18 +457,20 @@ def test_a_failed_or_refused_backup_says_why(ha, tmp_path):
         make().backup(str(tmp_path))
 
 
-def test_the_copy_is_deleted_even_when_the_download_fails(ha, tmp_path):
+def test_the_copy_stays_and_is_named_when_the_download_fails(ha, tmp_path):
+    app = make()
     ha.download_status = 500
     with pytest.raises(requests.HTTPError):
-        make().backup(str(tmp_path))
-    assert "new12345" not in ha.backups
+        app.backup(str(tmp_path))
+    assert "new12345" in ha.backups and app.made_copy["id"] == "new12345"
 
 
-def test_a_copy_home_assistant_wont_delete_is_logged_not_failed(ha, tmp_path, caplog):
+def test_a_copy_home_assistant_wont_delete_raises_for_the_backup_run(ha, tmp_path):
+    app = make()
+    app.backup(str(tmp_path))
     ha.delete_errors = {"backup.local": "disk is read-only"}
-    with caplog.at_level(logging.WARNING):
-        make().backup(str(tmp_path))
-    assert "couldn't delete Backuparr's copy (new12345)" in caplog.text and "Settings > System > Backups" in caplog.text
+    with pytest.raises(HomeAssistantError, match="disk is read-only"):
+        app.delete_copy(app.made_copy)
 
 
 @pytest.mark.parametrize("install", ["core", "supervisor"])
@@ -470,11 +481,11 @@ def test_another_locations_error_doesnt_fail_the_delete(ha, tmp_path, caplog, in
     ha.install = install
     ha.other_agents = ["cloud.cloud", "synology_dsm.nas"]
     ha.delete_errors = {"cloud.cloud": "Failed to list backups", "synology_dsm.nas": "Failed to list backups"}
+    app = make()
     with caplog.at_level(logging.INFO, logger="backuparr.apps.homeassistant"):
-        make().backup(str(tmp_path))
+        app.backup(str(tmp_path))
+        app.delete_copy(app.made_copy)
     assert "new12345" not in ha.backups
-    assert "couldn't delete" not in caplog.text
-    assert "deleted Backuparr's copy (new12345)" in caplog.text
     notes = [r for r in caplog.records if "answered" in r.getMessage()]
     assert [r.levelno for r in notes] == [logging.INFO, logging.INFO]
     assert 'backup location cloud.cloud answered "Failed to list backups"' in notes[0].getMessage()
@@ -483,9 +494,10 @@ def test_another_locations_error_doesnt_fail_the_delete(ha, tmp_path, caplog, in
 def test_the_local_locations_error_still_fails_the_delete_with_others_answering(ha, tmp_path, caplog):
     ha.other_agents = ["cloud.cloud"]
     ha.delete_errors = {"cloud.cloud": "Failed to list backups", "backup.local": "disk is read-only"}
-    with caplog.at_level(logging.WARNING):
-        make().backup(str(tmp_path))
-    assert "couldn't delete Backuparr's copy (new12345) from Home Assistant (disk is read-only)" in caplog.text
+    app = make()
+    app.backup(str(tmp_path))
+    with pytest.raises(HomeAssistantError, match="disk is read-only"):
+        app.delete_copy(app.made_copy)
 
 
 def test_after_a_restore_another_locations_error_doesnt_fail_the_cleanup(ha, tmp_path, caplog):

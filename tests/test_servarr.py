@@ -133,16 +133,30 @@ def sent_credentials(state):
     return [r for r in state["requests"] if "Authorization" in r[2] or "Cookie" in r[2]]
 
 
-def test_api_key_downloads_zip_and_cleans_up_server_backup(server, tmp_path):
+def test_api_key_downloads_zip_and_notes_the_copy_left_in_the_app(server, tmp_path):
     instance = driver(server)
     assert instance.test_connection() == "radarr fixture reachable"
     assert not any(r[0] == "POST" for r in server[1]["requests"])
     dest = instance.backup(tmp_path)
     assert zipfile.is_zipfile(dest)
-    assert len(server[1]["deleted"]) == 1
+    # The backup run deletes the copy once Backuparr's own is confirmed good (#304).
+    assert not server[1]["deleted"]
+    assert instance.made_copy == {"name": "current.zip", "id": 8, "path": "/backup/manual/current.zip"}
     assert all(r[2].get("X-Api-Key") == "test-api-key" for r in server[1]["requests"])
     assert not any(r[1] == "/arr/login" for r in server[1]["requests"])
     assert not list(tmp_path.glob(".backup-*"))
+
+
+def test_the_copy_is_found_by_every_detail_and_deleted_by_its_id(server, tmp_path):
+    instance = driver(server)
+    instance.backup(tmp_path)
+    copy = instance.made_copy
+    assert instance.copy_present(copy)
+    assert not instance.copy_present({**copy, "id": 9})
+    assert not instance.copy_present({**copy, "size": 123})
+    assert instance.copy_place() == server[0]
+    instance.delete_copy(copy)
+    assert server[1]["deleted"] == ["/arr/api/v3/system/backup/8"]
 
 
 def test_local_file_redirect_preserves_api_key(server, tmp_path):
@@ -228,7 +242,7 @@ def test_signs_in_with_the_apps_login_and_backs_up(server, tmp_path, mode):
     instance = driver(server, username="admin", password="s3cret")  # a fresh run
     dest = instance.backup(tmp_path)
     assert zipfile.is_zipfile(dest)
-    assert len(server[1]["deleted"]) == 1
+    assert instance.made_copy["id"] == 8 and not server[1]["deleted"]
     requests_ = server[1]["requests"]
     if mode == "forms":
         assert len(logins(server[1])) == 2  # one per run

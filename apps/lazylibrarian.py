@@ -9,8 +9,10 @@ and the linuxserver.io image, which upstream lists as its Docker package:
   logintemplate.*.text, written as `api_<asctime>.tgz` into its data folder
   (/config in the linuxserver.io image). The API answers with that path
   inside LazyLibrarian's container, never the file, so the data folder is
-  mounted into Backuparr as data_dir to collect it. The .tgz is kept as is
-  and removed from the data folder afterwards (when the mount is writable).
+  mounted into Backuparr as data_dir to collect it. The .tgz is kept as is.
+  The backup run removes it from the data folder once Backuparr's own
+  backup is confirmed good (#304, backups.app_copies), when the mount is
+  writable.
 - Every API answer is HTTP 200 JSON with "Success" and an "Error" code, a
   bad key included. The key travels in the query string, so error messages
   are built without the request URL.
@@ -28,13 +30,14 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
 import tarfile
 import tempfile
 
 import requests
 
 from apps import mounted, sqlite_snapshot
-from apps.base import AppError
+from apps.base import AppError, note_copy
 from apps.servarr import SameHostSession, UnsafeRedirectError
 
 logger = logging.getLogger(f"backuparr.{__name__}")
@@ -158,16 +161,46 @@ class LazyLibrarianApp:
             raise LazyLibrarianError(
                 f"lazylibrarian: LazyLibrarian wrote {made}, but {name} isn't in {self.data_dir} - "
                 "mount the folder LazyLibrarian has at /config")
+        if os.access(self.data_dir, os.W_OK):
+            try:
+                details = self._file_details(name)
+            except OSError:
+                details = {}
+            note_copy(self, "lazylibrarian", name, **details)
+        else:
+            logger.warning("lazylibrarian: %s stays in the data folder, as it's mounted read-only here - "
+                           "mount it read-write so backups don't pile up there", name)
         dest = os.path.join(dest_dir, name)
         shutil.copyfile(source, dest)
         members = archive_members(dest)
-        try:
-            os.remove(source)
-        except OSError as exc:
-            logger.warning("lazylibrarian: couldn't remove %s from the data folder (%s) - "
-                           "mount it read-write so backups don't pile up there", name, exc.strerror or exc)
         logger.info("lazylibrarian: backed up %s from LazyLibrarian %s", ", ".join(members), version or "?")
         return dest
+
+    def _copy_path(self, name):
+        if not _API_ARCHIVE.fullmatch(str(name)):
+            raise LazyLibrarianError("lazylibrarian: unexpected backup file name")
+        return self._path(name)
+
+    def _file_details(self, name):
+        """The archive's size and time in the data folder, or {} when it
+        isn't a regular file there (a link is never followed)."""
+        info = os.lstat(self._copy_path(name))
+        if not stat.S_ISREG(info.st_mode):
+            return {}
+        return {"size": info.st_size, "time": int(info.st_mtime)}
+
+    def copy_place(self):
+        return [self.url, os.path.normpath(self.data_dir or "")]
+
+    def copy_present(self, copy):
+        try:
+            details = self._file_details(copy["name"])
+        except FileNotFoundError:
+            return False
+        return bool(details) and all(details.get(k) == v for k, v in copy.items() if k != "name")
+
+    def delete_copy(self, copy):
+        os.remove(self._copy_path(copy["name"]))
 
     def _check_stopped(self):
         try:

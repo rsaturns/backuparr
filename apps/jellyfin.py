@@ -23,10 +23,11 @@ backups, all with an administrator API key (Dashboard > API Keys):
 
 There is no endpoint to download an archive or upload one. So Jellyfin's
 backups folder is mounted into Backuparr (backup_dir): backup() copies the
-new archive out of it and removes Jellyfin's copy, and restore_from_file()
-writes the archive into it - under any name, Jellyfin doesn't care - before
-calling the restore endpoint. A read-only mount still allows backups; the
-copy then stays in Jellyfin's folder.
+new archive out of it, and the backup run removes Jellyfin's copy once
+Backuparr's own backup is confirmed good (#304, backups.app_copies).
+restore_from_file() writes the archive into it - under any name, Jellyfin
+doesn't care - before calling the restore endpoint. A read-only mount still
+allows backups; the copy then stays in Jellyfin's folder.
 
 Auth: only `Authorization: MediaBrowser Token="<key>"` is accepted by
 current versions. The legacy X-Emby-Token header and api_key query
@@ -36,11 +37,12 @@ import logging
 import os
 import re
 import shutil
+import stat
 
 import requests
 
 from apps import mounted
-from apps.base import AppError, poll_until
+from apps.base import AppError, note_copy, poll_until
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
@@ -177,21 +179,48 @@ class JellyfinApp:
                 f"{self.backup_dir} - mount that folder of Jellyfin's container there"
             )
 
+        if os.access(self.backup_dir, os.W_OK):
+            try:
+                details = self._file_details(filename)
+            except OSError:
+                details = {}
+            note_copy(self, "jellyfin", filename, **details)
+        else:
+            logger.warning("jellyfin: %s stays in Jellyfin's backups folder, as it's mounted read-only here",
+                           filename)
         os.makedirs(dest_dir, exist_ok=True)
         dest = os.path.join(dest_dir, filename)
         shutil.copyfile(source, dest)
         if not is_jellyfin_backup(dest):
             raise JellyfinError(f"jellyfin: {filename} isn't a valid Jellyfin backup archive")
         logger.info("jellyfin: backup %s created (Jellyfin %s)", filename, manifest.get("ServerVersion", "?"))
-
-        try:
-            os.remove(source)
-        except OSError as exc:
-            logger.warning(
-                "jellyfin: couldn't remove %s from Jellyfin's backups folder (%s) - Jellyfin keeps that copy",
-                filename, exc.strerror or type(exc).__name__,
-            )
         return dest
+
+    def _copy_path(self, name):
+        if not _SAFE_NAME.fullmatch(str(name)):
+            raise JellyfinError("jellyfin: unexpected backup file name")
+        return os.path.join(self.backup_dir, name)
+
+    def _file_details(self, name):
+        """The archive's size and time in the mounted folder, or {} when it
+        isn't a regular file there (a link is never followed)."""
+        info = os.lstat(self._copy_path(name))
+        if not stat.S_ISREG(info.st_mode):
+            return {}
+        return {"size": info.st_size, "time": int(info.st_mtime)}
+
+    def copy_place(self):
+        return [self.url, os.path.normpath(self.backup_dir or "")]
+
+    def copy_present(self, copy):
+        try:
+            details = self._file_details(copy["name"])
+        except FileNotFoundError:
+            return False
+        return bool(details) and all(details.get(k) == v for k, v in copy.items() if k != "name")
+
+    def delete_copy(self, copy):
+        os.remove(self._copy_path(copy["name"]))
 
     def restore_from_file(self, local_zip_path):
         """Writes the archive into Jellyfin's backups folder and starts the

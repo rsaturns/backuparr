@@ -96,6 +96,8 @@ def test_backup_downloads_the_new_manual_backup_and_removes_it(whisparr, tmp_pat
     app = backup.build_app("whisparr", {"url": url, "api_key": "whisparr-key"})
     assert app.test_connection() == "whisparr 2.2.0.404 reachable"
     path = app.backup(str(tmp_path))
+    # The backup run deletes it once Backuparr's own is confirmed good (#304).
+    app.delete_copy(app.made_copy)
     with zipfile.ZipFile(path) as archive:
         assert sorted(archive.namelist()) == ["config.xml", "whisparr2.db"]
     calls = [(method, path) for method, path, _key, _body in state["requests"]]

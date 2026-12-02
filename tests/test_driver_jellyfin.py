@@ -130,7 +130,14 @@ def test_backup_asks_for_the_database_only_and_moves_the_archive_out(app, server
     server.routes["POST /Backup/Create"] = (200, created(folder))
     result = app.backup(str(tmp_path / "work"))
     assert result == str(tmp_path / "work" / "jellyfin-backup-20261028.zip")
-    assert jellyfin.is_jellyfin_backup(result) and list(folder.iterdir()) == []  # Jellyfin's copy removed
+    assert jellyfin.is_jellyfin_backup(result)
+    # Jellyfin's copy stays until the backup run deletes it (#304).
+    copy = app.made_copy
+    info = (folder / "jellyfin-backup-20261028.zip").stat()
+    assert copy == {"name": "jellyfin-backup-20261028.zip", "size": info.st_size, "time": int(info.st_mtime)}
+    assert app.copy_present(copy) and not app.copy_present({**copy, "size": info.st_size + 1})
+    app.delete_copy(copy)
+    assert list(folder.iterdir()) == [] and not app.copy_present(copy)
     create = server.sent[-1]
     assert json.loads(create.body) == BACKUP_OPTIONS == {"Database": True, "Metadata": False, "Trickplay": False, "Subtitles": False}
 
@@ -141,15 +148,19 @@ def test_an_archive_jellyfin_wrote_elsewhere_points_at_the_mount(app, server, fa
         app.backup(str(tmp_path / "work"))
 
 
-def test_a_copy_jellyfin_keeps_is_only_a_warning(app, server, folder, tmp_path, monkeypatch, caplog):
+def test_a_read_only_folder_keeps_the_copy_and_says_so(app, server, folder, tmp_path, monkeypatch, caplog):
     server.routes["POST /Backup/Create"] = (200, created(folder))
-
-    def read_only(path):
-        raise PermissionError(13, "Permission denied", path)
-
-    monkeypatch.setattr(jellyfin.os, "remove", read_only)
+    real_access = os.access
+    monkeypatch.setattr(jellyfin.os, "access", lambda path, mode: mode != os.W_OK and real_access(path, mode))
     assert os.path.isfile(app.backup(str(tmp_path / "work")))
-    assert "couldn't remove jellyfin-backup-20261028.zip from Jellyfin's backups folder (Permission denied)" in caplog.text
+    assert getattr(app, "made_copy", None) is None  # nothing for the backup run to delete
+    assert "jellyfin-backup-20261028.zip stays in Jellyfin's backups folder, as it's mounted read-only" in caplog.text
+
+
+@pytest.mark.parametrize("name", ["../x.zip", ".hidden.zip", "a/b.zip"])
+def test_a_copy_with_an_unexpected_name_is_never_touched(app, folder, name):
+    with pytest.raises(JellyfinError, match="unexpected backup file name"):
+        app.delete_copy({"name": name})
 
 
 def test_an_archive_without_a_manifest_is_refused(app, server, folder, tmp_path):

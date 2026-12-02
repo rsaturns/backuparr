@@ -31,10 +31,8 @@ def test_bazarr_backup_sanitizes_malicious_filename(tmp_path):
     fake_response.raise_for_status = MagicMock()
 
     with patch.object(app, "trigger_backup", return_value=None), patch.object(
-        app, "list_backups", side_effect=[[], [{"filename": malicious_name}]]
-    ), patch.object(app.session, "get", return_value=fake_response), patch.object(
-        app, "delete_backup", return_value=None
-    ):
+        app, "list_backups", side_effect=[[], [{"filename": malicious_name}], [{"filename": malicious_name}]]
+    ), patch.object(app.session, "get", return_value=fake_response):
         dest = app.backup(str(tmp_path))
 
     # os.path.basename() must strip the traversal - the file lands squarely
@@ -43,6 +41,7 @@ def test_bazarr_backup_sanitizes_malicious_filename(tmp_path):
     assert os.path.basename(dest) == "evil.zip"
     assert os.path.exists(dest)
     assert not (tmp_path.parent / "evil.zip").exists()
+    assert app.made_copy == {"name": "evil.zip"}  # what a later delete names
 
 
 def test_profilarr_download_latest_sanitizes_malicious_filename(tmp_path):

@@ -19,9 +19,7 @@ import os
 import tarfile
 import zipfile
 
-import requests
-
-from apps.base import AppError, poll_until, save_stream
+from apps.base import AppError, listed, note_copy, poll_until, save_stream
 from apps.servarr import SameHostSession
 
 logger = logging.getLogger(f"backuparr.{__name__}")
@@ -77,11 +75,18 @@ class ProfilarrApp:
         res.raise_for_status()
         return res.json()
 
+    @staticmethod
+    def _copy_of(backup):
+        """A listed backup in apps.base.note_copy()'s form."""
+        return {"name": os.path.basename(str(backup.get("filename") or "")), "size": backup.get("size"),
+                "time": backup.get("created")}
+
     def download_latest(self, dest_dir):
         backups = self.list_backups()
         if not backups:
             raise ProfilarrError("profilarr: no backup found after trigger")
         filename = os.path.basename(backups[0]["filename"])  # API returns newest first
+        note_copy(self, "profilarr", filename, size=backups[0].get("size"), time=backups[0].get("created"))
 
         dest = os.path.join(dest_dir, filename)
         with self.session.get(self._api(f"/backups/{filename}"), timeout=self.timeout, stream=True) as res:
@@ -95,11 +100,17 @@ class ProfilarrApp:
         res = self.session.delete(self._api(f"/backups/{filename}"), timeout=self.timeout)
         res.raise_for_status()
 
+    def copy_place(self):
+        return self.url
+
+    def copy_present(self, copy):
+        return listed(copy, [self._copy_of(b) for b in self.list_backups() if isinstance(b, dict)])
+
+    def delete_copy(self, copy):
+        self.delete_backup(copy["name"])
+
     def backup(self, dest_dir):
+        """Makes a backup and downloads it. The copy stays in Profilarr until
+        the backup run deletes it (#304)."""
         self.trigger_backup()
-        path, filename = self.download_latest(dest_dir)
-        try:
-            self.delete_backup(filename)
-        except requests.RequestException:
-            logger.warning("profilarr: failed to delete server-side backup %s", filename)
-        return path
+        return self.download_latest(dest_dir)[0]

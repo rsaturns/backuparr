@@ -82,7 +82,8 @@ class FakeBazarr:
         res = reply(200)
         if url.endswith("/api/system/backups"):
             self.listed += 1
-            files = [] if self.listed == 1 else [{"filename": "bazarr_backup_v1.zip"}]
+            files = [] if self.listed == 1 else [{"type": "backup", "filename": "bazarr_backup_v1.zip",
+                                                  "size": "1.2 KB", "date": "Nov 30 2026"}]
             res._content = requests.compat.json.dumps({"data": files}).encode()
         else:
             assert kwargs.get("stream") is True  # never the whole archive in memory
@@ -101,6 +102,7 @@ class FakeBazarr:
 def run_backup(tmp_path, downloads, timeout_s=180):
     app = BazarrApp("http://bazarr.example", "fake-api-key")
     fake = FakeBazarr(downloads)
+    fake.app = app
     with patch.object(app, "session", fake):
         return app.backup(str(tmp_path), poll_interval=0, timeout_s=timeout_s), fake
 
@@ -110,7 +112,27 @@ def test_a_download_with_a_bad_crc_is_fetched_again(tmp_path):
     with patch("apps.base.time.sleep"):
         path, fake = run_backup(tmp_path, [zip_bytes(corrupt=True), good])
     assert open(path, "rb").read() == good and fake.downloads == []
+    # The backup run deletes it once Backuparr's own is confirmed good (#304),
+    # matching the size and date Bazarr lists once the file is whole.
+    assert fake.deleted == []
+    copy = fake.app.made_copy
+    assert copy == {"name": "bazarr_backup_v1.zip", "size": "1.2 KB", "date": "Nov 30 2026"}
+    with patch.object(fake.app, "session", fake):
+        assert fake.app.copy_present(copy)
+        assert not fake.app.copy_present({**copy, "size": "1.3 KB"})
+        fake.app.delete_copy(copy)
     assert fake.deleted == ["bazarr_backup_v1.zip"]
+
+
+def test_a_download_that_fails_still_names_the_copy(tmp_path):
+    from apps.bazarr import BazarrError
+    app = BazarrApp("http://bazarr.example", "fake-api-key")
+    fake = FakeBazarr([])
+    fake.get = lambda url, **kwargs: (FakeBazarr.get(fake, url, **kwargs) if url.endswith("/backups")
+                                      else (_ for _ in ()).throw(BazarrError("bazarr: download failed")))
+    with patch.object(app, "session", fake), pytest.raises(BazarrError):
+        app.backup(str(tmp_path), poll_interval=0)
+    assert app.made_copy == {"name": "bazarr_backup_v1.zip"} and fake.deleted == []
 
 
 def test_a_download_that_never_reads_back_fails_and_keeps_the_server_copy(tmp_path):

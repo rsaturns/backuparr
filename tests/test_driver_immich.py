@@ -225,15 +225,22 @@ def test_a_wrong_key_is_refused(server):
 def test_backup_runs_the_job_downloads_the_new_dump_and_deletes_it(app, server, tmp_path):
     path = app.backup(str(tmp_path))
     assert open(path, "rb").read() == DUMP and backup.archive_suffix(path) == ".sql.gz"
-    assert server.queued == 1 and server.files == {NIGHTLY}  # Immich's own dump is left alone
     assert f"GET /api/admin/database-backups/{NEW}" in paths(server)
     assert app.app_version() == "3.4.0"
+    # The backup run deletes the dump once Backuparr's own is confirmed good (#304).
+    assert server.files == {NIGHTLY, NEW}
+    assert app.made_copy == {"name": NEW, "size": 1}
+    assert app.copy_present(app.made_copy) and not app.copy_present({"name": NEW, "size": 2})
+    app.delete_copy(app.made_copy)
+    assert server.queued == 1 and server.files == {NIGHTLY}  # Immich's own dump is left alone
 
 
-def test_a_backup_that_cant_delete_its_dump_still_succeeds(app, server, tmp_path, caplog):
+def test_a_dump_immich_wont_delete_raises_for_the_backup_run(app, server, tmp_path):
     server.permissions.discard("backup.delete")
     assert open(app.backup(str(tmp_path)), "rb").read() == DUMP
-    assert NEW in server.files and f"couldn't delete {NEW}" in caplog.text
+    with pytest.raises(ImmichError):
+        app.delete_copy(app.made_copy)
+    assert NEW in server.files
 
 
 @pytest.mark.parametrize("change, fragment", [

@@ -11,7 +11,7 @@ import time
 
 from flask import Blueprint, current_app, jsonify, redirect, render_template, request, session
 
-from backups import manifest, runlog, self_restore
+from backups import app_copies, manifest, runlog, self_restore
 from core import atomic_file, auth_store, config_store, secrets_crypto, session_store
 from destinations import destination_util
 from core.config_store import CONFIG_PATH, load_config
@@ -418,6 +418,7 @@ def _reset():
             pass
     manifest.clear()
     runlog.clear()
+    app_copies.clear()
     session_store.forget()
     secrets_crypto.forget_key()
     config_store.forget_secrets_key_acknowledged()

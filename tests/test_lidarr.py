@@ -94,6 +94,8 @@ def test_backup_downloads_the_new_manual_backup_and_removes_it(lidarr, tmp_path)
     app = backup.build_app("lidarr", {"url": url, "api_key": "lidarr-key"})
     assert app.test_connection() == "lidarr 3.1.6.5079 reachable"
     path = app.backup(str(tmp_path))
+    # The backup run deletes it once Backuparr's own is confirmed good (#304).
+    app.delete_copy(app.made_copy)
     with zipfile.ZipFile(path) as archive:
         assert sorted(archive.namelist()) == ["config.xml", "lidarr.db"]
     calls = [(method, path) for method, path, _key, _body in state["requests"]]

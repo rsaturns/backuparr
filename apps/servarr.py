@@ -5,9 +5,10 @@ All five share the same .NET backend (the "Servarr" family), so they expose
 identical system/backup endpoints - only the API version prefix differs
 (Lidarr and Prowlarr are on v1, the rest on v3). This drives the app's own
 official backup mechanism end to end via HTTP: trigger a backup command,
-wait for it to finish, download the resulting zip, delete it from the server,
-and (for restore) upload a zip straight back in. No filesystem/volume access
-at all.
+wait for it to finish, download the resulting zip, and (for restore) upload
+a zip straight back in. No filesystem/volume access at all. The backup run
+deletes the app's copy once Backuparr's own backup is confirmed good
+(#304, backups.app_copies).
 """
 import logging
 import os
@@ -17,7 +18,7 @@ import zipfile
 
 import requests
 
-from apps.base import AppError, poll_until
+from apps.base import AppError, listed, note_copy, poll_until
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
@@ -328,6 +329,13 @@ class ServarrApp:
                 f"{self.name}: could not connect while downloading the backup. "
                 "Check the app URL and reverse proxy access to /backup/.") from None
 
+    @staticmethod
+    def _copy_of(backup):
+        """A listed backup in apps.base.note_copy()'s form: its id comes from
+        its name, so its size and time say it's the same file."""
+        return {"name": os.path.basename(str(backup.get("path") or "")), "id": backup.get("id"),
+                "path": backup.get("path"), "size": backup.get("size"), "time": backup.get("time")}
+
     def download_latest_manual(self, dest_dir):
         manual = [b for b in self.list_backups() if b.get("type") == "manual"]
         if not manual:
@@ -335,6 +343,9 @@ class ServarrApp:
         latest = max(manual, key=lambda b: b.get("time", ""))
 
         filename = os.path.basename(latest["path"])
+        if latest.get("id") is not None:
+            note_copy(self, self.name, filename, id=latest["id"], path=latest["path"], size=latest.get("size"),
+                      time=latest.get("time"))
         dest = os.path.join(dest_dir, filename)
         self.download_backup(latest["path"], dest)
         return dest, latest.get("id")
@@ -343,15 +354,20 @@ class ServarrApp:
         res = self.session.delete(self._api(f"/system/backup/{backup_id}"), timeout=self.timeout)
         res.raise_for_status()
 
+    def copy_place(self):
+        return self.url
+
+    def copy_present(self, copy):
+        return listed(copy, [self._copy_of(b) for b in self.list_backups() if isinstance(b, dict)])
+
+    def delete_copy(self, copy):
+        self.delete_backup(copy["id"])
+
     def backup(self, dest_dir):
+        """Makes a manual backup and downloads it. The copy stays in the app
+        until the backup run deletes it (#304)."""
         self.trigger_backup()
-        path, backup_id = self.download_latest_manual(dest_dir)
-        if backup_id is not None:
-            try:
-                self.delete_backup(backup_id)
-            except requests.RequestException:
-                logger.warning("%s: failed to delete server-side backup id %s", self.name, backup_id)
-        return path
+        return self.download_latest_manual(dest_dir)[0]
 
     def restore_upload(self, file_path):
         """Uploads the zip to /system/backup/restore/upload. That only stages

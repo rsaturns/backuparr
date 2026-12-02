@@ -179,6 +179,7 @@ def test_cookie_auth_survives_set_cookie_during_backup_restore_and_redirects(tmp
         app = new_app()
         local_zip = app.backup(tmp_path)
         assert Path(local_zip).read_bytes() == zip_bytes
+        app.delete_copy(app.made_copy)  # as the backup run does once it's confirmed good (#304)
         assert any(method == "DELETE" for method, *_ in sent)
         app.session.get(app.url + "/redirect").raise_for_status()
         new_app().restore_upload(local_zip)

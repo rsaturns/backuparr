@@ -15,6 +15,11 @@ header. Its quirks:
   backup folder, named bazarr_backup_v<anything>.zip (anything else is a
   500). restore_from_file() copies the archive into that mounted folder
   under such a name, then calls the restore API.
+
+The backup run deletes Bazarr's copy once Backuparr's own backup is
+confirmed good (#304, backups.app_copies). Bazarr lists a backup's size and
+date only as text (such as "1.2 MB" and "Nov 30 2026"); they're saved once
+the download reads back whole, as the size grows while it's written.
 """
 import logging
 import os
@@ -24,7 +29,7 @@ import zipfile
 import requests
 
 from apps import mounted
-from apps.base import AppError, poll_until, save_stream
+from apps.base import AppError, listed, note_copy, poll_until, save_stream
 from apps.servarr import SameHostSession
 
 logger = logging.getLogger(f"backuparr.{__name__}")
@@ -80,6 +85,24 @@ class BazarrApp:
         )
         res.raise_for_status()
 
+    @staticmethod
+    def _copy_of(backup):
+        """A listed backup in apps.base.note_copy()'s form."""
+        return {"name": os.path.basename(str(backup.get("filename") or "")), "size": backup.get("size"),
+                "date": backup.get("date")}
+
+    def _listed_copies(self):
+        return [self._copy_of(b) for b in self.list_backups() if isinstance(b, dict)]
+
+    def copy_place(self):
+        return self.url
+
+    def copy_present(self, copy):
+        return listed(copy, self._listed_copies())
+
+    def delete_copy(self, copy):
+        self.delete_backup(copy["name"])
+
     def backup(self, dest_dir, poll_interval=2, timeout_s=180):
         before = {b["filename"] for b in self.list_backups()}
         self.trigger_backup()
@@ -95,6 +118,7 @@ class BazarrApp:
                                   lambda waited: logger.info("bazarr: still waiting on the backup file (%ds)...", waited))
         if not new_filename:
             raise BazarrError("bazarr: backup job did not produce a new file in time")
+        note_copy(self, "bazarr", new_filename)
 
         dest = os.path.join(dest_dir, new_filename)
         download_url = f"{self.url}/system/backup/download/{new_filename}"
@@ -118,11 +142,14 @@ class BazarrApp:
         if not poll_until(complete_download, deadline - time.monotonic(), poll_interval):
             raise BazarrError(f"bazarr: {new_filename} never finished writing on the server in time")
 
+        # Its size and date, now it's whole. Without them, a copy kept after
+        # a failed run is matched by its name alone.
         try:
-            self.delete_backup(new_filename)
-        except requests.RequestException:
-            logger.warning("bazarr: failed to delete server-side backup copy %s", new_filename)
-
+            for copy in self._listed_copies():
+                if copy["name"] == new_filename:
+                    self.made_copy.update({k: v for k, v in copy.items() if v is not None})
+        except (requests.RequestException, ValueError, AttributeError):
+            pass
         return dest
 
     def restore_from_file(self, local_zip_path, bazarr_backup_dir):

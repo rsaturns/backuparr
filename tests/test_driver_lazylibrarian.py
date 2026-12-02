@@ -195,17 +195,25 @@ def test_backup_collects_lazylibrarians_own_archive_and_tidies_it_away(app, serv
     assert os.path.basename(path) == ARCHIVE and backup.archive_suffix(path) == ".tgz"
     with tarfile.open(path) as tar:
         assert sorted(tar.getnames()) == ["config.ini", "dicts.json", "lazylibrarian.db"]
+    # The archive stays until the backup run deletes it (#304).
+    copy = app.made_copy
+    info = (folder / ARCHIVE).stat()
+    assert copy == {"name": ARCHIVE, "size": info.st_size, "time": int(info.st_mtime)}
+    assert app.copy_present(copy) and not app.copy_present({**copy, "time": copy["time"] + 1})
+    app.delete_copy(copy)
     assert not (folder / ARCHIVE).exists(), "the API's archive must not pile up in LazyLibrarian's folder"
     assert (folder / "scheduled_Mon_Nov__2_03_00_00_2026.tgz").exists(), "LazyLibrarian's own backups are left alone"
+    with pytest.raises(LazyLibrarianError, match="unexpected backup file name"):
+        app.delete_copy({"name": "scheduled_Mon_Nov__2_03_00_00_2026.tgz"})
 
 
 def test_a_read_only_folder_keeps_the_archive_and_says_so(app, server, folder, tmp_path, monkeypatch, caplog):
-    def refuse(path):
-        raise PermissionError(13, "Read-only file system")
-    monkeypatch.setattr(os, "remove", refuse)
+    real_access = os.access
+    monkeypatch.setattr(os, "access", lambda path, mode: mode != os.W_OK and real_access(path, mode))
     with caplog.at_level(logging.WARNING):
         path = make_backup(app, tmp_path)
     assert os.path.exists(path) and (folder / ARCHIVE).exists()
+    assert getattr(app, "made_copy", None) is None  # nothing for the backup run to delete
     assert "mount it read-write so backups don't pile up there" in caplog.text
 
 
