@@ -12,74 +12,76 @@ preload_screenshot: restore
    first, and install the version the backup came from.
 2. On the **Restore** tab, pick the source (a destination), the app and a
    backup file.
-3. Backuparr checks the backup against the installed app (below). Once it
-   passes, confirm the restore.
+3. Backuparr checks the backup against the installed app
+   ([below](#the-version-check)). Once it passes, confirm the restore.
 
 The restore shows live progress and a log.
 
 {% include screenshot.html name="restore" alt="Restore tab: Radarr and a backup picked, with the check saying the backup is from the installed Radarr version" %}
 
-An app Backuparr can't restore itself (Profilarr, OPNsense, pfSense, UniFi, Unraid, Synology DSM, QNAP QuTS hero, Bitwarden) is listed too: picking it
-shows a **Download** button (decrypted, like History's), the steps for
-restoring it by hand and a link to its page here, in place of **Restore**.
+**Apps Backuparr can't restore itself** are listed too: Profilarr, OPNsense,
+pfSense, UniFi, Unraid, Synology DSM, QNAP QuTS hero and Bitwarden. Picking
+one shows these in place of **Restore**:
 
-**Restore to a different target** overrides the app's URL, key and other
-fields for that restore only, without changing Settings. Use it for a rebuilt
-or renamed instance, or for a trial restore on a throwaway copy. With a
-different URL, enter that app's key too: the saved key, login and passwords
-only go to the app's own URL. Its [Service Authentication](settings.md#service-authentication-headers)
-headers aren't sent to a different scheme, host or port either.
+- a **Download** button (decrypted, like History's)
+- the steps for restoring it by hand
+- a link to its page here
+
+### Restore to a different target
+
+Tick **Restore to a different target** on the Restore tab to override the
+app's URL, key and other fields for that restore only, without changing
+Settings. Use it for a rebuilt or renamed instance, or for a trial restore on
+a throwaway copy.
+
+{: .important }
+With a different URL, enter that app's key too. The saved key, login and
+passwords only go to the app's own URL, and its
+[Service Authentication](settings.md#service-authentication-headers) headers
+aren't sent to a different scheme, host or port either.
 
 ## The version check
 
+{: .important }
 A backup is only restored onto the **exact** app version it came from, so a
 restore never leaves an app half-migrated.
 
-- When you pick a backup, Backuparr asks the running app for its version. If
-  the versions differ, the restore is refused, and the message names the
-  version to install. Install it, restore, then update the app as usual.
-- LazyLibrarian has no release numbers, so the message names the commit that
-  its Docker image tag starts with.
-- Pi-hole's version is its FTL version, shown at the bottom of Pi-hole's web
-  page (for example `FTL v6.8`).
-- Bazarr, SABnzbd and Tdarr backups made before 2.5.0 don't record a version.
-  They restore with a warning.
-- Emby, Plex, Seerr, LazyLibrarian and Vaultwarden must be stopped to restore. Pick the
-  backup while the app is still running, then stop it and restore within
-  6 hours.
-- Each download is also checked against the checksum recorded when the backup
-  was made.
-- An [encrypted backup](security.md#encrypted-backups) is decrypted after
-  that check. One made with another encryption key asks for that key on the
-  Restore tab: enter it and restore again.
+When you pick a backup, Backuparr asks the running app for its version. If the
+versions differ, the restore is refused, and the message names the version to
+install. Install it, restore, then update the app as usual.
+
+| Apps | How the check works for them |
+|---|---|
+| LazyLibrarian | It has no release numbers, so the message names the commit that its Docker image tag starts with. |
+| Pi-hole | The version is its FTL version, shown at the bottom of Pi-hole's web page (for example `FTL v6.8`). |
+| Bazarr, SABnzbd and Tdarr | Backups made before 2.5.0 don't record a version. They restore with a warning. |
+| Emby, Plex, Seerr, LazyLibrarian and Vaultwarden | They must be stopped to restore. Pick the backup while the app is still running, then stop it and restore within 6 hours. |
+
+Every restore also checks the file itself:
+
+- **Checksum:** each download is checked against the checksum recorded when
+  the backup was made.
+- **Encryption:** an [encrypted backup](security.md#encrypted-backups) is
+  decrypted after that check. One made with another encryption key asks for
+  that key on the Restore tab: enter it and restore again.
 
 ## What each restore does
 
 **Restored from the web UI:**
 
-- **Radarr, Sonarr, Lidarr, Whisparr and Prowlarr:** the app restarts.
-- **Bazarr:** needs Bazarr's config/backup folder mounted into Backuparr.
-  Enter it under **Bazarr backup folder** unless it's set in Settings. See
-  the [Bazarr note](apps/bazarr.md).
-- **Tdarr:** wipes each database collection before refilling it; you're
-  asked to confirm.
-- **SABnzbd:** asks for each Usenet server's password. Leave any blank and
-  set it in SABnzbd later. See the [SABnzbd note](apps/sabnzbd.md).
-- **NZBGet:** NZBGet reloads. See the [NZBGet note](apps/nzbget.md).
-- **Tautulli:** the config only - see the [Tautulli note](apps/tautulli.md).
-- **Jellyfin:** Jellyfin restarts. Read the [Jellyfin note](apps/jellyfin.md)
-  before restoring onto a new install.
-- **Immich:** Immich restores in maintenance mode and restarts, also onto a
-  new install - see the [Immich note](apps/immich.md).
-- **Home Assistant:** Home Assistant restarts, and a token made after the
-  backup stops working - see the [Home Assistant note](apps/homeassistant.md).
-- **Pi-hole:** Pi-hole restarts, and the backup's passwords come back too -
-  see the [Pi-hole note](apps/pihole.md).
-- **Emby, Plex, Seerr, LazyLibrarian and Vaultwarden:** stop the app,
-  restore, then start it again. See the [Emby](apps/emby.md),
-  [Plex](apps/plex.md), [Seerr](apps/seerr.md),
-  [LazyLibrarian](apps/lazylibrarian.md) and
-  [Vaultwarden](apps/vaultwarden.md) notes.
+| App | What happens |
+|---|---|
+| Radarr, Sonarr, Lidarr, Whisparr and Prowlarr | The app restarts. |
+| Bazarr | Needs Bazarr's config/backup folder mounted into Backuparr. Enter it under **Bazarr backup folder** unless it's set in Settings. See the [Bazarr note](apps/bazarr.md). |
+| Tdarr | Wipes each database collection before refilling it; you're asked to confirm. |
+| SABnzbd | Asks for each Usenet server's password. Leave any blank and set it in SABnzbd later. See the [SABnzbd note](apps/sabnzbd.md). |
+| NZBGet | NZBGet reloads. See the [NZBGet note](apps/nzbget.md). |
+| Tautulli | The config only. See the [Tautulli note](apps/tautulli.md). |
+| Jellyfin | Jellyfin restarts. Read the [Jellyfin note](apps/jellyfin.md) before restoring onto a new install. |
+| Immich | Immich restores in maintenance mode and restarts, also onto a new install. See the [Immich note](apps/immich.md). |
+| Home Assistant | Home Assistant restarts, and a token made after the backup stops working. See the [Home Assistant note](apps/homeassistant.md). |
+| Pi-hole | Pi-hole restarts, and the backup's passwords come back too. See the [Pi-hole note](apps/pihole.md). |
+| Emby, Plex, Seerr, LazyLibrarian and Vaultwarden | Stop the app, restore, then start it again. See the [Emby](apps/emby.md), [Plex](apps/plex.md), [Seerr](apps/seerr.md), [LazyLibrarian](apps/lazylibrarian.md) and [Vaultwarden](apps/vaultwarden.md) notes. |
 
 **Restored by hand:** [Profilarr](apps/profilarr.md),
 [OPNsense](apps/opnsense.md), [pfSense](apps/pfsense.md),
@@ -92,28 +94,27 @@ steps, and each app's page here has them too.
 
 Backuparr's own backup brings back its settings, destinations, cloud
 connections and login. It's `backuparr/backuparr_<date>_<time>.enc` on each
-destination, and you can also download it from History. You need the
-[encryption key](security.md#your-encryption-key) you saved.
+destination, and you can also download it from History.
+
+{: .important }
+You need the [encryption key](security.md#your-encryption-key) you saved.
 
 {% include screenshot.html name="setup-restore" width="360" height="400" alt="Setup screen of a new install: Restore Backuparr, with the backup file and the encryption key" %}
 
-- **On a new install:** the setup screen asks "Do you wish to restore your
-  Backuparr configuration?" Choose **Yes, restore**, pick the file and enter
-  the key. Then sign in with your old username and password. This is only
-  offered until an account exists.
-- **On a running install:** use **Restore Backuparr** at the bottom of the
-  Settings tab. It needs the file, the key, the admin password and a
-  confirmation. It replaces the settings and login, and signs everyone out.
+| Where | How |
+|---|---|
+| A new install | The setup screen asks "Do you wish to restore your Backuparr configuration?" Choose **Yes, restore**, pick the file and enter the key. Then sign in with your old username and password. This is only offered until an account exists. |
+| A running install | Use **Restore Backuparr** at the bottom of the Settings tab. It needs the file, the key, the admin password and a confirmation. It replaces the settings and login, and signs everyone out. |
 
 Good to know:
 
-- The restored key becomes this install's key. If `BACKUPARR_SECRETS_KEY` is
-  set to a different key, set it to the restored key (or remove it) and
+- **The restored key becomes this install's key.** If `BACKUPARR_SECRETS_KEY`
+  is set to a different key, set it to the restored key (or remove it) and
   recreate the container. Until then, the restored passwords, API keys and
   cloud logins read as blank.
-- A backup from a newer Backuparr isn't restored; update Backuparr first.
-- A backup from before 3.0 isn't restored either: restore it with
+- **A backup from a newer Backuparr** isn't restored; update Backuparr first.
+- **A backup from before 3.0** isn't restored either: restore it with
   Backuparr 2.5.7 (`rsaturns/backuparr:2.5.7`), then update.
-- A wrong key or a damaged file is refused before anything changes.
+- **A wrong key or a damaged file** is refused before anything changes.
 
 Then restore your apps from the Restore tab as usual.
