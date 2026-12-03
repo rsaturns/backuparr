@@ -530,6 +530,10 @@ class ServarrApp:
         return result
 
     def restart(self):
+        """Asks the app to restart. restart_unanswered says whether its answer
+        never came: the app may be restarting, or hung with the restore
+        staged until it next starts."""
+        self.restart_unanswered = False
         try:
             res = self.session.post(self._api("/system/restart"), timeout=RESTART_TIMEOUT_S)
             res.raise_for_status()
@@ -544,5 +548,6 @@ class ServarrApp:
             # not a failure.
             logger.info("%s: restart request sent (connection dropped as expected)", self.name)
         except requests.exceptions.Timeout:
-            logger.info("%s: restart request sent (no answer within %d s, as the app restarts)", self.name,
-                        RESTART_TIMEOUT_S)
+            self.restart_unanswered = True
+            logger.warning("%s: %s didn't answer its restart request within %d s", self.name, self.label,
+                           RESTART_TIMEOUT_S)

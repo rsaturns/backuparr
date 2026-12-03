@@ -126,7 +126,8 @@ included. Anything added since the backup is gone.
    its key.
 
 The backup also brings back the old install's port and URL base: if the new
-install's differ, update the URL on the card afterwards.
+install's differ, update the URL on the card afterwards. Backuparr says so when
+the URL base changed.
 
 At the card's URL, Backuparr then checks the card's key, and says if it no
 longer works. At a different URL it doesn't, as the card's key only goes to

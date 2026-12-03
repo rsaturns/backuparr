@@ -40,6 +40,9 @@ BACK_UP_S = 5 * 60
 _POLL_S = 3
 # Then how long the card's own key gets to be answered.
 _KEY_CHECK_S = 60
+# A restarted Bookshelf redirecting the URL to a URL base it lacks: the
+# backup's config.xml brought another one back.
+_MOVED = "moved"
 
 
 class BookshelfError(ServarrError):
@@ -118,31 +121,46 @@ class BookshelfApp(ServarrApp):
 
         Returns {"back": it restarted within BACK_UP_S, "staged": it didn't,
         but kept answering as before: the restore is staged until it next
-        starts, "key_ok": the card's key works (None: not checked),
-        "key_changed": the key this restore used stopped working}."""
+        starts, "moved": it came back on another URL base, "key_ok": the
+        card's key works (None: not checked), "key_changed": the key this
+        restore used stopped working}."""
         status = self._ready(for_restore=True)
+        # A URL already redirected to a URL base it lacks says nothing new
+        # after the restart: then the checks follow it, as before.
+        follow = self._redirected()
         super().restore_upload(file_path)
         logger.info("bookshelf: waiting for Bookshelf to restart...")
-        answer, staged = self._restarted(status.get("startTime"))
+        answer, staged = self._restarted(status.get("startTime"), follow)
         if answer is None:
-            return {"back": False, "staged": staged, "key_ok": None, "key_changed": None}
+            return {"back": False, "staged": staged, "moved": False, "key_ok": None, "key_changed": None}
         if status.get("isDocker"):
             # Seen after every restart in the lab (lsio-based image, s6).
             logger.warning('bookshelf: restart Bookshelf\'s container when you can: after its own restart, the '
                            'container relaunches a second copy every few seconds ("address already in use") until then')
+        moved = answer == _MOVED
         if card_key is None:
             key_ok = None
         elif card_key == self.session.headers["X-Api-Key"]:
-            key_ok = answer == 200
+            key_ok = answer in (200, _MOVED)  # it redirects only a key it takes; 401 for any other
         else:
-            key_ok = self._key_works(card_key)
-        return {"back": True, "staged": False, "key_ok": key_ok, "key_changed": answer == 401}
+            key_ok = self._key_works(card_key, follow)
+            if key_ok == _MOVED:
+                moved, key_ok = True, True
+        return {"back": True, "staged": False, "moved": moved, "key_ok": key_ok, "key_changed": answer == 401}
 
-    def _restarted(self, started):
-        """(200 once Bookshelf answers with a new startTime, or 401 once it
-        refuses the key this restore used - only the restarted one can - or
-        None if neither happens within BACK_UP_S; whether its last answer
-        was still the old one: it never restarted)."""
+    def _redirected(self):
+        """Whether the URL's /system/status answers with a redirect."""
+        try:
+            return self.session.get(self._api("/system/status"), timeout=10, allow_redirects=False).is_redirect
+        except requests.RequestException:
+            return False
+
+    def _restarted(self, started, follow):
+        """(200 once Bookshelf answers with a new startTime, 401 once it
+        refuses the key this restore used - only the restarted one can -,
+        _MOVED once it redirects (unless follow), or None if none of those
+        happens within BACK_UP_S; whether its last answer was still the old
+        one: it never restarted)."""
         seen_down = False
         old = False
 
@@ -150,13 +168,15 @@ class BookshelfApp(ServarrApp):
             nonlocal seen_down, old
             old = False
             try:
-                res = self.session.get(self._api("/system/status"), timeout=10)
+                res = self.session.get(self._api("/system/status"), timeout=10, allow_redirects=follow)
                 body = res.json() if res.status_code == 200 else None
             except (requests.RequestException, ValueError):
                 seen_down = True
                 return None
             if res.status_code == 401:
                 return 401
+            if res.is_redirect:
+                return _MOVED  # the old one answered here, so it's the restarted one
             start = body.get("startTime") if isinstance(body, dict) else None
             if res.status_code == 200 and (start != started or (started is None and seen_down)):
                 return 200
@@ -169,14 +189,18 @@ class BookshelfApp(ServarrApp):
         result = poll_until(answer, BACK_UP_S, _POLL_S, on_wait=waiting)
         return result, result is None and old
 
-    def _key_works(self, key):
-        """Whether the restarted Bookshelf takes key, or None if it doesn't
-        answer within _KEY_CHECK_S."""
+    def _key_works(self, key, follow):
+        """Whether the restarted Bookshelf takes key, _MOVED when it
+        redirects the URL (unless follow), or None if it doesn't answer
+        within _KEY_CHECK_S."""
         def answer():
             try:
-                res = self.session.get(self._api("/system/status"), headers={"X-Api-Key": key}, timeout=10)
+                res = self.session.get(self._api("/system/status"), headers={"X-Api-Key": key}, timeout=10,
+                                       allow_redirects=follow)
             except requests.RequestException:
                 return None
+            if res.is_redirect:
+                return _MOVED
             return {200: True, 401: False}.get(res.status_code)
 
         return poll_until(answer, _KEY_CHECK_S, _POLL_S)

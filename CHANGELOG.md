@@ -11,6 +11,7 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A run cancelled between two uploads records the backup on the destinations it reached. Before, it had no record until Backuparr restarted, so a restore couldn't check its checksum and app version (#304).
 - Radarr, Sonarr, Lidarr, Whisparr and Prowlarr: each run uploads the one backup the app made during it, and a backup the app was already making when Backuparr asked stays in the app. A run that finds no new backup, or more than one, fails, and the wait for the app's backup is up to 15 minutes instead of 5 (#302).
 - Back up Bookshelf, the revival of Readarr, 0.4.19.39 or newer (#286). Its backups are always encrypted, and after a restore Backuparr checks that the API key in Settings still works. Readarr itself and Bookshelf with PostgreSQL aren't supported. See https://docs.backuparr.com/apps/bookshelf/
+- Restore to a different target: leave the URL blank to keep the app's own, such as for a new install's key.
 - New contributors: @sschadwick made their first contribution in #295.
 
 ## [3.0.3] - 2026-12-01

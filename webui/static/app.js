@@ -4166,6 +4166,13 @@ function initRestoreEvents() {
   document.getElementById("r-override-toggle").addEventListener("change", updateRestoreOverrideVisibility);
   // The check runs against the restore's target, so a new target needs a new check.
   document.getElementById("r-override-toggle").addEventListener("change", renderRestoreExtra);
+  // An edited target too, unless its check passed (#286): a new install's key
+  // replaces the card's, which it refused. A passed check isn't redone, as
+  // that would clear what's typed below it (SABnzbd's passwords); the restore
+  // checks the version again against the target it's sent.
+  document.getElementById("r-override").addEventListener("change", () => {
+    if (!document.querySelector("#r-extra .restore-version.ok, #r-extra .restore-version.warn")) renderRestoreExtra();
+  });
   document.getElementById("restore-btn").addEventListener("click", doRestore);
 }
 

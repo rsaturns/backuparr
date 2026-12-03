@@ -67,18 +67,25 @@ def server(monkeypatch):
                         self.close_connection = True
                         return None
                     else:
-                        state.update(restarting=False, start=NEW_START, keys=state["restored_keys"])
+                        state.update(restarting=False, start=NEW_START, keys=state["restored_keys"],
+                                     base=state.get("restored_base", state.get("base", "")))
             if self.headers.get("X-Api-Key") == state.get("unavailable_to"):
                 return self.reply(503)
             if "status_raw" in state:
                 return self.reply(200, state["status_raw"])
             if self.headers.get("X-Api-Key") not in state["keys"]:
                 return self.reply(401)
+            if state.get("base") and not self.under_base:
+                return self.reply(307, Location=state["base"] + "/api/v1/system/status")
             return self.reply(200, json.dumps({**state["status"], "startTime": state["start"]}).encode())
 
         def do_GET(self):
             self.record()
             path = urlsplit(self.path).path
+            base = state.get("base", "")
+            self.under_base = bool(base) and path.startswith(base + "/")
+            if self.under_base:
+                path = path[len(base):]
             if path == "/api/v1/system/status":
                 return self.status()
             if self.headers.get("X-Api-Key") not in state["keys"]:
@@ -251,13 +258,14 @@ def test_a_restore_waits_for_the_restart_and_finds_the_card_key_still_works(serv
     url, state = server
     state["restored_keys"] = {"card-key"}  # the backup has the key the card has
     result, message = restore(url, tmp_path, state)
-    assert result == {"kind": "bookshelf", "back": True, "staged": False, "key_ok": True, "key_changed": False,
-                      "elsewhere": False, "attention": False}
+    assert result == {"kind": "bookshelf", "back": True, "staged": False, "moved": False, "key_ok": True,
+                      "key_changed": False, "elsewhere": False, "attention": False}
     assert message == "bookshelf-audio restore complete, Bookshelf restarted with the restored backup"
     assert state["start"] == NEW_START  # it waited past the old process's answer and the restart
-    assert calls(state)[:3] == [("GET", "/api/v1/system/status"), ("POST", "/api/v1/system/backup/restore/upload"),
-                                ("POST", "/api/v1/system/restart")]
-    assert b'filename="bookshelf_20261203_152723.zip"' in state["requests"][1][3]
+    # Its checks, then whether the URL is already redirected (no: so a redirect after it means it moved).
+    assert calls(state)[:4] == [("GET", "/api/v1/system/status"), ("GET", "/api/v1/system/status"),
+                                ("POST", "/api/v1/system/backup/restore/upload"), ("POST", "/api/v1/system/restart")]
+    assert b'filename="bookshelf_20261203_152723.zip"' in state["requests"][2][3]
 
 
 def test_a_restore_that_brings_back_another_key_says_to_enter_it(server, tmp_path):
@@ -339,10 +347,17 @@ def test_a_restart_request_answered_late_doesnt_fail_the_restore(server, tmp_pat
     archive.write_bytes(state["archive"])
     made = make(url, "card-key")
     if make is BookshelfApp:
-        assert made.restore_upload(str(archive), card_key="card-key") == {"back": True, "staged": False,
+        assert made.restore_upload(str(archive), card_key="card-key") == {"back": True, "staged": False, "moved": False,
                                                                           "key_ok": True, "key_changed": False}
     else:
         assert made.restore_upload(str(archive)) == {"restartRequired": True}
+        # The other Servarr apps don't check afterwards: the restore says so (review round 3).
+        result = restore_actions.restore_app("lidarr-flac", {"url": url, "api_key": "card-key"}, str(tmp_path),
+                                             str(archive))
+        assert result == {"kind": "upload", "restart_unanswered": True, "attention": True}
+        assert restore_actions.restore_message("lidarr-flac", result) == (
+            "lidarr-flac restore uploaded, but the app didn't answer its restart request in time: if it doesn't "
+            "restart by itself, restart it to finish the restore")
 
 
 @pytest.mark.version_check
@@ -406,3 +421,31 @@ def test_a_restore_in_docker_says_to_restart_the_container(server, tmp_path, cap
     warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
     assert warned == (['bookshelf: restart Bookshelf\'s container when you can: after its own restart, the container '
                        'relaunches a second copy every few seconds ("address already in use") until then'] if docker else [])
+
+
+@pytest.mark.parametrize("key, keys", [
+    ("card-key", {"card-key"}),  # the card's key, still the one
+    ("new-install-key", {"new-install-key"}),  # a new install's one-off key: the card's is checked after
+])
+def test_a_restore_that_moves_bookshelf_to_another_url_base_says_so(server, tmp_path, key, keys):
+    """The backup's config.xml brought a URL base back: Test connection
+    would follow the redirect, but a backup's download doesn't (reproduced
+    on 0.4.21.182: "restore complete", then "redirected (HTTP 307) outside
+    the app's /backup/ route")."""
+    url, state = server
+    state.update(keys=keys, restored_keys={"card-key"}, restored_base="/bookshelf")
+    result, message = restore(url, tmp_path, state, key=key, card_key="card-key")
+    assert (result["back"], result["moved"], result["key_ok"], result["attention"]) == (True, True, True, True)
+    assert message == ("bookshelf-audio restore complete, but the backup gave Bookshelf another URL base: use its "
+                       "new URL from now on")
+
+
+def test_a_url_already_redirected_before_the_restore_is_followed_as_before(server, tmp_path):
+    """Its redirect then says nothing new, so the wait follows it to the
+    new startTime instead of taking the old one's redirect for a restart."""
+    url, state = server
+    state.update(base="/bookshelf", restored_keys={"card-key"})
+    result, message = restore(url, tmp_path, state)
+    assert (result["back"], result["moved"], result["key_ok"], result["attention"]) == (True, False, True, False)
+    assert state["start"] == NEW_START
+    assert message == "bookshelf-audio restore complete, Bookshelf restarted with the restored backup"
