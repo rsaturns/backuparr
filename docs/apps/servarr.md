@@ -10,9 +10,6 @@ Backuparr asks the app to make a backup over its API, then downloads the file
 from the app's web UI, which doesn't accept the API key. Restores go through
 the API.
 
-The app's copy of each backup is deleted once Backuparr's own is confirmed
-good: see [The app's own copy](../backups.md#the-apps-own-copy).
-
 ## Setting it up
 
 1. On the app's card, enter its URL, for example `http://radarr:7878`.
@@ -56,6 +53,28 @@ The app's own backup, a `.zip`, as the app makes it:
 | The logs database | No |
 
 It holds the app's API key, so leave **Encrypt backup** on (the default).
+
+## Each backup run
+
+Each run asks the app for a manual backup, waits up to 15 minutes for it, and
+downloads the one backup that wasn't in the app's list before. The app's own
+cleanup skips manual backups, so Backuparr deletes its copy once its own
+backup is confirmed good: see
+[The app's own copy](../backups.md#the-apps-own-copy).
+
+Good to know:
+
+- **A backup you start in the app** while Backuparr's is running is the same
+  backup: the app makes one for both. It's deleted from the app with
+  Backuparr's copy, and kept on Backuparr's destinations.
+- **A backup the app was already making** when Backuparr asked is the one
+  Backuparr uploads, and it stays in the app.
+- **More than one new backup:** Backuparr can't tell which is its own, so the
+  run fails, and uploads and deletes none of them. Delete the extras in the
+  app, then run it again.
+- **No new backup:** the run fails, and the app's log says why. Check the
+  **Folder** under **Backups** in the app's **Settings > General** (shown with
+  **Show Advanced**): the app has to be able to write to it.
 
 ## Option 1: enter the app's login
 

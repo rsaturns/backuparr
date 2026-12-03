@@ -36,8 +36,27 @@ Whisparr's own backup, a `.zip`, as Whisparr makes it:
 
 It holds Whisparr's API key, so leave **Encrypt backup** on (the default).
 
-**Whisparr's copy** of each backup is deleted once Backuparr's own is
-confirmed good: see [The app's own copy](../backups.md#the-apps-own-copy).
+## Each backup run
+
+Each run asks Whisparr for a manual backup, waits up to 15 minutes for it, and
+downloads the one backup that wasn't in Whisparr's list before. Whisparr's own
+cleanup skips manual backups, so Backuparr deletes its copy once its own
+backup is confirmed good: see
+[The app's own copy](../backups.md#the-apps-own-copy).
+
+Good to know:
+
+- **A backup you start in Whisparr** while Backuparr's is running is the same
+  backup: Whisparr makes one for both. It's deleted from Whisparr with
+  Backuparr's copy, and kept on Backuparr's destinations.
+- **A backup Whisparr was already making** when Backuparr asked is the one
+  Backuparr uploads, and it stays in Whisparr.
+- **More than one new backup:** Backuparr can't tell which is its own, so the
+  run fails, and uploads and deletes none of them. Delete the extras in
+  Whisparr, then run it again.
+- **No new backup:** the run fails, and Whisparr's log says why. Check the
+  **Folder** under **Backups** in Whisparr's **Settings > General** (shown
+  with **Show Advanced**): Whisparr has to be able to write to it.
 
 ## Good to know
 
