@@ -39,7 +39,9 @@ def lidarr():
             if path == "/api/v1/system/status":
                 return self.reply(200, b'{"version":"3.1.6.5079"}')
             if path == "/api/v1/command/12":
-                return self.reply(200, b'{"id":12,"status":"completed"}')
+                # Who started it, from the UserAgent header, as the app records it (#302).
+                return self.reply(200, json.dumps({"id": 12, "status": "completed",
+                                                   "body": {"clientUserAgent": state.get("agent")}}).encode())
             if path == "/api/v1/system/backup":
                 # Listed only once a Backup command was sent, as a real app's new backup is (#304's guard).
                 commanded = any(r[0] == "POST" and r[1].endswith("/command") for r in state["requests"])
@@ -57,6 +59,7 @@ def lidarr():
             self.record(body)
             path = urlsplit(self.path).path
             if path == "/api/v1/command":
+                state["agent"] = self.headers.get("UserAgent")
                 return self.reply(201, b'{"id":12}')
             if path == "/api/v1/system/backup/restore/upload":
                 return self.reply(200, b'{"RestartRequired":true}')

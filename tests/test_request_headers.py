@@ -128,7 +128,7 @@ def test_cookie_auth_survives_set_cookie_during_backup_restore_and_redirects(tmp
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w") as output:
         output.writestr("config.xml", "<Config />")
-    zip_bytes, sent = archive.getvalue(), []
+    zip_bytes, sent, agent = archive.getvalue(), [], []
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -149,8 +149,9 @@ def test_cookie_auth_survives_set_cookie_during_backup_restore_and_redirects(tmp
                 data = {"version": "fixture"}
             elif self.path == "/api/v3/command":
                 data = {"id": 1}
+                agent.append(self.headers.get("UserAgent"))
             elif self.path == "/api/v3/command/1":
-                data = {"status": "completed"}
+                data = {"status": "completed", "body": {"clientUserAgent": agent[-1]}}  # who started it (#302)
             elif self.path == "/api/v3/system/backup":
                 # Listed only once a Backup command was sent, as a real app's new backup is (#304's guard).
                 commanded = any(c == "POST" and p.endswith("/command") for c, p, *_ in sent)
@@ -419,7 +420,9 @@ def test_scheduled_backup_and_web_restore_send_headers_at_every_phase(authed_cli
         if path == "/api/v3/command":
             return reply(request, {"id": 1})
         if path == "/api/v3/command/1":
-            return reply(request, {"status": "completed"})
+            # Who started it, as the app records it from the UserAgent header (#302).
+            started = [r.headers.get("UserAgent") for r in sent if r.method == "POST" and r.url.endswith("/command")]
+            return reply(request, {"status": "completed", "body": {"clientUserAgent": started[-1]}})
         if path == "/api/v3/system/backup":
             # Listed only once a Backup command was sent, as a real app's new backup is (#304's guard).
             commanded = any(r.method == "POST" and r.url.endswith("/command") for r in sent)

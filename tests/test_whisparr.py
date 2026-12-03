@@ -41,7 +41,9 @@ def whisparr():
             if path == "/api/v3/system/status":
                 return self.reply(200, b'{"version":"2.2.0.404"}')
             if path == "/api/v3/command/12":
-                return self.reply(200, b'{"id":12,"status":"completed"}')
+                # Who started it, from the UserAgent header, as the app records it (#302).
+                return self.reply(200, json.dumps({"id": 12, "status": "completed",
+                                                   "body": {"clientUserAgent": state.get("agent")}}).encode())
             if path == "/api/v3/system/backup":
                 # Listed only once a Backup command was sent, as a real app's new backup is (#304's guard).
                 commanded = any(r[0] == "POST" and r[1].endswith("/command") for r in state["requests"])
@@ -59,6 +61,7 @@ def whisparr():
             self.record(body)
             path = urlsplit(self.path).path
             if path == "/api/v3/command":
+                state["agent"] = self.headers.get("UserAgent")
                 return self.reply(201, b'{"id":12}')
             if path == "/api/v3/system/backup/restore/upload":
                 return self.reply(200, b'{"RestartRequired":true}')
