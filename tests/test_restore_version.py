@@ -114,6 +114,19 @@ def test_an_app_that_cannot_be_asked_stops_the_check(installed):
         rv.check("plex", "plex_1.zip", {"url": "http://plex:32400"})
 
 
+@pytest.mark.parametrize("failure, says", [
+    (requests.exceptions.Timeout(), "is the app overloaded, or a firewall dropping the traffic? Plex must be"),
+    (requests.exceptions.ConnectionError("down"), "reachable from this container. Plex must be"),
+])
+def test_the_reason_keeps_its_own_ending(installed, failure, says):
+    """One full stop after a reason without one, and none after a question."""
+    record("plex", "plex_1.zip", "1.43")
+    installed["plex"] = failure
+    with pytest.raises(rv.RestoreVersionError) as refused:
+        rv.check("plex", "plex_1.zip", {"url": "http://plex:32400"})
+    assert says in str(refused.value) and "?." not in str(refused.value)
+
+
 def test_the_checksum_is_verified(tmp_path):
     archive = tmp_path / "radarr_1.zip"
     archive.write_bytes(b"backup")

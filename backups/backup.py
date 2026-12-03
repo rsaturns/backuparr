@@ -35,6 +35,7 @@ from backups import app_copies, archive_check, archive_crypto, manifest, manifes
 from destinations import destination_util, rclone_util
 from apps.base import AppError
 from apps.bazarr import BazarrApp
+from apps.bookshelf import BookshelfApp
 from apps.emby import EmbyApp
 from apps.homeassistant import HomeAssistantApp
 from apps.http_headers import RequestHeadersError, app_connection_config, configure_app_headers, note_refusals, refusal_hint
@@ -282,6 +283,7 @@ DRIVERS = {
     "unraid": UnraidApp,
     "synology": SynologyApp,
     "qnap": QnapApp,
+    "bookshelf": BookshelfApp,
 }
 
 

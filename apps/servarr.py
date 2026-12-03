@@ -1,9 +1,9 @@
-"""Shared backup/restore driver for Radarr, Sonarr, Lidarr, Whisparr and
-Prowlarr.
+"""Shared backup/restore driver for Radarr, Sonarr, Lidarr, Whisparr,
+Prowlarr and Bookshelf (Readarr's revival, apps/bookshelf.py).
 
-All five share the same .NET backend (the "Servarr" family), so they expose
+All six share the same .NET backend (the "Servarr" family), so they expose
 identical system/backup endpoints - only the API version prefix differs
-(Lidarr and Prowlarr are on v1, the rest on v3). This drives the app's own
+(Lidarr, Prowlarr and Bookshelf are on v1, the rest on v3). This drives the app's own
 official backup mechanism end to end via HTTP: trigger a backup command,
 wait for it to finish, download the resulting zip, and (for restore) upload
 a zip straight back in. No filesystem/volume access at all. The backup run
@@ -24,7 +24,7 @@ all of them:
   one (CommandQueueManager), so a backup the user started can be the one
   this run waits for. The app records who started a command from a request
   header - UserAgent on Radarr, Sonarr, Lidarr and Whisparr, User-Agent on
-  Prowlarr - and returns it in body.clientUserAgent. Each run sends its own
+  Prowlarr and Bookshelf - and returns it in body.clientUserAgent. Each run sends its own
   marker in both, and the backup is left in the app unless that marker
   comes back.
 """
@@ -72,6 +72,10 @@ BACKUP_WAIT_S = 15 * 60
 _ENDED = {"failed": "failed: see its log, and check its backup folder setting",
           "aborted": "was stopped: see its log"}
 
+
+# How long the restart request waits for its answer. A slow one means the app
+# is busy restarting, not that the restore failed: it was already staged.
+RESTART_TIMEOUT_S = 10
 
 _PROXY_HINT = "if a proxy is in front, let it pass the UserAgent and User-Agent headers unchanged"
 
@@ -184,7 +188,10 @@ class SameHostSession(requests.Session):
 
 
 class ServarrApp:
-    api_version = "v3"  # Lidarr and Prowlarr override it with v1
+    api_version = "v3"  # Lidarr, Prowlarr and Bookshelf override it with v1
+    # What to do about a login method Backuparr can't use (sign_in()).
+    other_login_fix = ("In the app, set Settings > General > Security > Authentication Required to Disabled for "
+                       "Local Addresses.")
 
     def __init__(self, name, url, api_key, timeout=30, strict_redirects=False, username=None, password=None):
         self.name = name
@@ -288,9 +295,7 @@ class ServarrApp:
             raise self._login_error()
         method = self._login_method(response)
         if method not in _LOGIN_METHODS:
-            raise ServarrError(
-                f"{self.name}: its {method} login can't be used by Backuparr. In the app, set "
-                "Settings > General > Security > Authentication Required to Disabled for Local Addresses.")
+            raise ServarrError(f"{self.name}: its {method} login can't be used by Backuparr. {self.other_login_fix}")
         self.signed_in = True
         if method == "basic":
             self._web_auth = (self.username, self.password)
@@ -525,11 +530,24 @@ class ServarrApp:
         return result
 
     def restart(self):
+        """Asks the app to restart. restart_unanswered says whether its answer
+        never came: the app may be restarting, or hung with the restore
+        staged until it next starts."""
+        self.restart_unanswered = False
         try:
-            res = self.session.post(self._api("/system/restart"), timeout=10)
+            res = self.session.post(self._api("/system/restart"), timeout=RESTART_TIMEOUT_S)
             res.raise_for_status()
-        except requests.exceptions.ConnectionError:
+        except requests.exceptions.ConnectionError as exc:
+            if not reached_app(exc):
+                # Refused, or never connected: the backup is staged and the
+                # app swaps it in at its next start, whenever that is.
+                raise ServarrError(f"{self.name}: the backup was uploaded, but the restart request didn't reach "
+                                   f"{self.label}: restart it to finish the restore") from None
             # The app tears its connections down as it restarts - seeing
             # that happen right after a 200 here is the expected outcome,
             # not a failure.
             logger.info("%s: restart request sent (connection dropped as expected)", self.name)
+        except requests.exceptions.Timeout:
+            self.restart_unanswered = True
+            logger.warning("%s: %s didn't answer its restart request within %d s", self.name, self.label,
+                           RESTART_TIMEOUT_S)

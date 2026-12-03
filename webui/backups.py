@@ -562,7 +562,7 @@ def _version_gate(app_name, file, app_cfg):
     return result
 
 
-def _restore_work(app_name, root, app_cfg, data, bazarr_backup_dir):
+def _restore_work(app_name, root, app_cfg, data, bazarr_backup_dir, card_key=None):
     tmp_dir = None
     try:
         filename = data.get("file") or ra.latest_backup(root, app_name)
@@ -585,7 +585,7 @@ def _restore_work(app_name, root, app_cfg, data, bazarr_backup_dir):
 
         log.info("restore: %s...", ra.restore_step(app_name))
         result = ra.restore_app(app_name, app_cfg, tmp_dir, local_zip, bazarr_backup_dir=bazarr_backup_dir,
-                                sabnzbd_password_prompt=password_prompt)
+                                sabnzbd_password_prompt=password_prompt, card_key=card_key)
         RESTORE_RUN_STATE["summary"] = result.get("summary")
         RESTORE_RUN_STATE["message"] = branded(ra.restore_message(app_name, result), app_cfg)
         RESTORE_RUN_STATE["warning"] = bool(result.get("attention"))
@@ -609,7 +609,7 @@ def _key(data):
     return key.strip() if isinstance(key, str) and key.strip() else None
 
 
-def _start_restore_run(app_name, root, app_cfg, data, bazarr_backup_dir):
+def _start_restore_run(app_name, root, app_cfg, data, bazarr_backup_dir, card_key=None):
     """Starts a restore run unless one's already in progress. Returns
     whether it started."""
     return _start_tracked_run(
@@ -632,6 +632,7 @@ def _start_restore_run(app_name, root, app_cfg, data, bazarr_backup_dir):
         app_cfg,
         data,
         bazarr_backup_dir,
+        card_key,
         blocked_by=RUN_STATE,
     )
 
@@ -697,7 +698,7 @@ def api_restore(dest_id, app_name):
         if not bazarr_backup_dir:
             return jsonify({"error": "bazarr_backup_dir is not configured"}), 400
 
-    if not _start_restore_run(app_name, root, app_cfg, data, bazarr_backup_dir):
+    if not _start_restore_run(app_name, root, app_cfg, data, bazarr_backup_dir, _card_key(cfg, app_name, app_cfg)):
         if RUN_STATE["running"]:
             return jsonify({"error": "a backup is running - restore when it finishes"}), 409
         return jsonify({"error": "a restore is already running"}), 409
@@ -733,6 +734,15 @@ def _saved_secrets(app_name):
     meta = app_meta(app_name) or {}
     return ({"api_key"} | set(SECRET_EXTRA_FIELDS.get(instance_type(app_name), ()))
             | {f["name"] for f in meta.get("extra_fields", []) if f.get("login_only") or f.get("type") == "password"})
+
+
+def _card_key(cfg, app_name, app_cfg):
+    """The card's own API key when the restore's target (app_cfg, any
+    override applied) is the card's own URL, else None: a saved key never
+    goes to a different URL, so steps that use it after a restore are
+    skipped there. The same comparison as _restore_target's."""
+    saved = cfg["apps"][app_name]
+    return (saved.get("api_key") or None) if app_cfg.get("url") == saved.get("url") else None
 
 
 def _restore_target(dest_id, app_name, data):

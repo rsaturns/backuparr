@@ -19,7 +19,7 @@ adds a way in, such as a new app, destination or API route.
 | Cloud tokens | `rclone.conf`, encrypted | Your backups in the cloud, and for OneDrive and Dropbox more of the account |
 | Cloud Storage access keys | `config.json` and `rclone.conf`, encrypted | Read and write access to the bucket, subject to the key's permissions |
 | The encryption key | `secrets.key`, or `BACKUPARR_SECRETS_KEY` | Opens the stored credentials and every encrypted backup |
-| Backups | Your destinations | A full copy of each app: password vaults, firewall configs, your smart home |
+| Backups | Your destinations | A full copy of each app: password vaults, firewall configs, your smart home, and the keys and logins apps such as Bookshelf keep for their indexers and download clients |
 | The admin login | `auth.json` (an Argon2id hash) and server-side sessions | Everything above, through the web UI |
 | Apps' mounted folders | Mounted into the container, read-write for restores | A restore writes there |
 
@@ -66,7 +66,7 @@ Each table's last column is the risk that's left, if any.
 
 | Threat | What stops it | What's left |
 |---|---|---|
-| Reading or changing traffic to an app | Certificates are verified; a self-signed one is pinned by its fingerprint and checked before a byte of the request is sent. Keys and logins go only to the app's own address: Backuparr refuses redirects to another host, and **Restore to a different target** needs that target's own key. | An app you connect over plain HTTP receives its key unencrypted across your network. |
+| Reading or changing traffic to an app | Certificates are verified; a self-signed one is pinned by its fingerprint and checked before a byte of the request is sent. Keys and logins go only to the app's own address: Backuparr refuses redirects to another host, and **Restore to a different target** needs that target's own key. | An app you connect over plain HTTP receives its key unencrypted across your network, and the login on its card too, such as Bookshelf's. |
 | A compromised app | Each backup is checked to be whole before it's uploaded. A restore is checked against the backup's recorded checksum and the app's version, and unpacked with guards against paths outside its folder. It stops if a symbolic link in the app's folder would send a write elsewhere (GHSA-r2gf-f7v8-j7g2). Error messages never repeat an app's address or key. | - |
 
 ### Your backups

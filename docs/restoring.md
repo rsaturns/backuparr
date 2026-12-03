@@ -32,7 +32,8 @@ one shows these in place of **Restore**:
 Tick **Restore to a different target** on the Restore tab to override the
 app's URL, key and other fields for that restore only, without changing
 Settings. Use it for a rebuilt or renamed instance, or for a trial restore on
-a throwaway copy.
+a throwaway copy. Leave the URL blank to keep the app's own, such as for a new
+install's key at the same address.
 
 {: .important }
 With a different URL, enter that app's key too. The saved key, login and
@@ -72,6 +73,7 @@ Every restore also checks the file itself:
 | App | What happens |
 |---|---|
 | Radarr, Sonarr, Lidarr, Whisparr and Prowlarr | The app restarts. |
+| Bookshelf | Bookshelf restarts, then Backuparr checks the API key on the card. Restore onto the same image type. See the [Bookshelf note](apps/bookshelf.md#restoring). |
 | Bazarr | Needs Bazarr's config/backup folder mounted into Backuparr. Enter it under **Bazarr backup folder** unless it's set in Settings. See the [Bazarr note](apps/bazarr.md). |
 | Tdarr | Wipes each database collection before refilling it; you're asked to confirm. |
 | SABnzbd | Asks for each Usenet server's password. Leave any blank and set it in SABnzbd later. See the [SABnzbd note](apps/sabnzbd.md). |

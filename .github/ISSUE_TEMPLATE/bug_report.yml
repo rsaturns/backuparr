@@ -20,6 +20,7 @@ body:
         - Sonarr
         - Lidarr
         - Whisparr
+        - Bookshelf
         - Prowlarr
         - Profilarr
         - Bazarr

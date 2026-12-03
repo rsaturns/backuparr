@@ -3728,8 +3728,11 @@ function renderRestoreOverride() {
   const block = document.createElement("div");
   block.className = "extra-field-block";
 
-  block.appendChild(overrideField("URL", "the saved key, passwords and headers only go to the app's own URL",
-    { type: "text", id: "r-ovr-url", placeholder: meta.url_placeholder || "" }));
+  // Blank keeps the app's own URL (#286): a new install's key at the same
+  // address. Its placeholder is that URL, as on the app's card.
+  const ownUrl = appCard(appId)?.querySelector(".f-url")?.value.trim();
+  block.appendChild(overrideField("URL", "blank keeps the app's own; the saved key, passwords and headers only go there",
+    { type: "text", id: "r-ovr-url", placeholder: ownUrl || meta.url_placeholder || "" }));
   if (!meta.no_api_key) {
     const hint = meta.key_required ? meta.key_help : `optional${meta.key_help ? ` \u2014 ${meta.key_help}` : ""}`;
     block.appendChild(overrideField(meta.key_label || "API key", hint, { type: "password", id: "r-ovr-api_key" }));
@@ -4046,8 +4049,8 @@ async function doRestore() {
   if (restoreKey()) payload.key = restoreKey();
   const override = readRestoreOverride();
   if (override) {
-    if (!override.url) {
-      resultEl.textContent = "Enter a target URL for the override.";
+    if (!Object.values(override).some(Boolean)) {
+      resultEl.textContent = "Enter a URL or key for the different target.";
       resultEl.className = "save-result fail";
       return;
     }
@@ -4163,6 +4166,13 @@ function initRestoreEvents() {
   document.getElementById("r-override-toggle").addEventListener("change", updateRestoreOverrideVisibility);
   // The check runs against the restore's target, so a new target needs a new check.
   document.getElementById("r-override-toggle").addEventListener("change", renderRestoreExtra);
+  // An edited target too, unless its check passed (#286): a new install's key
+  // replaces the card's, which it refused. A passed check isn't redone, as
+  // that would clear what's typed below it (SABnzbd's passwords); the restore
+  // checks the version again against the target it's sent.
+  document.getElementById("r-override").addEventListener("change", () => {
+    if (!document.querySelector("#r-extra .restore-version.ok, #r-extra .restore-version.warn")) renderRestoreExtra();
+  });
   document.getElementById("restore-btn").addEventListener("click", doRestore);
 }
 

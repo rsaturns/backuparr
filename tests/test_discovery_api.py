@@ -193,7 +193,8 @@ def test_prowlarr_and_discovered_apps_lead_their_category(webui):
     html = client_for(webui).get("/").get_data(as_text=True)
     cards = [line for line in html.splitlines() if 'class="app-card' in line and "data-app=" in line]
     assert [c.split('data-app="')[1].split('"')[0] for c in cards] == [
-        "prowlarr", "radarr", "sonarr", "lidarr", "whisparr", "lazylibrarian", "profilarr", "bazarr", "tdarr",
+        "prowlarr", "radarr", "sonarr", "lidarr", "whisparr", "lazylibrarian", "bookshelf", "profilarr", "bazarr",
+        "tdarr",
         "sabnzbd", "nzbget",
         "tautulli", "jellyfin", "emby", "plex", "seerr", "immich",
         "pihole", "opnsense", "pfsense", "unifi",

@@ -68,9 +68,9 @@ this:
   derived from your encryption key and a random salt. A changed, cut or
   extended file fails to decrypt rather than restoring something else.
 - **On by default for every app**, and always on - with no switch - for apps
-  whose backups hold secrets that must never sit readable anywhere: Pi-hole,
-  Bitwarden, Vaultwarden, OPNsense, pfSense, UniFi, Home Assistant, Unraid, Synology DSM, QNAP QuTS hero
-  and Backuparr's own backup.
+  whose backups hold secrets that must never sit readable anywhere: Bookshelf,
+  Pi-hole, Bitwarden, Vaultwarden, OPNsense, pfSense, UniFi, Home Assistant,
+  Unraid, Synology DSM, QNAP QuTS hero and Backuparr's own backup.
 - **Checked before upload.** Each backup is checked to be whole before it's
   encrypted, and the encrypted file is checked to decrypt back to it before
   it's uploaded. See [The check before upload](backups.md#the-check-before-upload).

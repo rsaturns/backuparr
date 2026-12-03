@@ -540,6 +540,23 @@ def test_an_override_url_on_another_host_never_gets_the_headers(restore, authed_
     assert app_cfg["request_headers"] == headers
 
 
+@pytest.mark.parametrize("override, key, card_key", [
+    (None, "card-key", "card-key"),
+    ({"api_key": "new-install-key"}, "new-install-key", "card-key"),  # a new install at the card's URL
+    ({"url": "http://bookshelf:8787", "api_key": "new-install-key"}, "new-install-key", "card-key"),
+    ({"url": "http://other:8787", "api_key": "other-key"}, "other-key", None),
+    ({"url": "http://BOOKSHELF:8787/", "api_key": "other-key"}, "other-key", None),  # as the saved secrets are kept
+])
+def test_a_restore_gets_the_cards_key_only_at_the_cards_url(restore, authed_client, override, key, card_key):
+    """Bookshelf checks the card's key after its restore (#286), never at
+    another URL."""
+    authed_client.post("/api/config", json={"apps": {"bookshelf": {"enabled": True, "url": "http://bookshelf:8787",
+                                                                     "api_key": "card-key"}}})
+    assert start(authed_client, "bookshelf", **({"override": override} if override else {})).status_code == 200
+    _, _, app_cfg, kwargs = restore["calls"][-1]
+    assert (app_cfg["api_key"], kwargs["card_key"]) == (key, card_key)
+
+
 def test_override_may_set_an_apps_own_extra_fields(restore, authed_client):
     start(authed_client, "bazarr", override={"username": "u", "password": "p", "enabled": False})
     _, _, app_cfg, _ = restore["calls"][-1]

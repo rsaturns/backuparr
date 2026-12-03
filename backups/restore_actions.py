@@ -13,6 +13,7 @@ from typing import Callable
 
 from backups import archive_crypto
 from destinations import rclone_util
+from apps.bookshelf import BACK_UP_S as BOOKSHELF_BACK_UP_S
 from apps.sabnzbd import MASKED
 from backups.backup import build_app
 from core.config_store import instance_type
@@ -103,6 +104,17 @@ def sabnzbd_server_summary(config):
 
 def _upload(app, tmp_dir, local_zip, options):
     app.restore_upload(local_zip)
+    # No answer to the restart request: restarting, or hung with the restore staged.
+    if getattr(app, "restart_unanswered", False):
+        return {"restart_unanswered": True, "attention": True}
+    return None
+
+
+def _upload_done(result):
+    if result.get("restart_unanswered"):
+        return ("{name} restore uploaded, but the app didn't answer its restart request in time: if it doesn't "
+                "restart by itself, restart it to finish the restore")
+    return "{name} restore uploaded, app is restarting"
 
 
 def _from_file(app, tmp_dir, local_zip, options):
@@ -165,6 +177,41 @@ def _homeassistant_done(result):
     return "homeassistant restore complete, Home Assistant restarted with the restored settings"
 
 
+def _bookshelf(app, tmp_dir, local_zip, options):
+    # card_key: the card's own API key, None when the restore went to another
+    # URL (webui.backups._card_key).
+    elsewhere = options.get("card_key") is None
+    result = app.restore_upload(local_zip, card_key=options.get("card_key"))
+    unchecked = result["key_ok"] is None and not elsewhere
+    return {**result, "elsewhere": elsewhere,
+            "attention": not result["back"] or result["moved"] or result["key_ok"] is False or unchecked}
+
+
+def _bookshelf_done(result):
+    # {name}: the instance, as restore_message() fills it in.
+    if result.get("staged"):
+        # It kept answering as before: it swaps the backup in at its next start.
+        return "{name} restore staged, but Bookshelf didn't restart: restart it to finish the restore"
+    if not result.get("back"):
+        return (f"{{name}} restore uploaded, but Bookshelf didn't come back from its restart within "
+                f"{BOOKSHELF_BACK_UP_S // 60} minutes - check it's running, and whether the backup moved it to "
+                "another port or URL base")
+    if result.get("moved"):
+        # First: Test connection follows the redirect, but a backup's download doesn't.
+        return "{name} restore complete, but the backup gave Bookshelf another URL base: use its new URL from now on"
+    if result.get("key_ok") is False:
+        return ("{name} restore complete, but the API key in Settings no longer works, as the backup brought back the "
+                "API key it was made with: enter that one in Settings")
+    if result.get("elsewhere"):
+        if result.get("key_changed"):
+            return "{name} restore complete, Bookshelf restarted with the API key from the backup"
+        return "{name} restore complete, Bookshelf restarted with the restored backup"
+    if result.get("key_ok") is None:
+        return ("{name} restore complete, but Bookshelf didn't answer when Backuparr checked the API key in "
+                "Settings - test the connection there")
+    return "{name} restore complete, Bookshelf restarted with the restored backup"
+
+
 def _tautulli(app, tmp_dir, local_zip, options):
     return {"summary": _extracted(app, tmp_dir, local_zip, options)}
 
@@ -183,13 +230,13 @@ class Restore:
     """How one app restores. run(app, tmp_dir, local_zip, options) returns
     None or extra result fields ("attention": True shows the finished
     message as a warning); done is the finished message, or a function of
-    the result. {name} is the app or instance id."""
+    the result. {name} in either is the app or instance id."""
     doing: str
     run: Callable
     done: str | Callable
 
 
-_UPLOAD = Restore("uploading backup to {name}, it will restart", _upload, "{name} restore uploaded, app is restarting")
+_UPLOAD = Restore("uploading backup to {name}, it will restart", _upload, _upload_done)
 
 
 def _mounted(label):
@@ -221,6 +268,7 @@ RESTORES = {
     "immich": Restore("restoring {name}'s database, Immich is in maintenance mode", _immich, _immich_done),
     "homeassistant": Restore("restoring {name}, Home Assistant restarts to finish it", _homeassistant,
                              _homeassistant_done),
+    "bookshelf": Restore("uploading backup to {name}, it will restart", _bookshelf, _bookshelf_done),
 }
 
 
@@ -239,14 +287,16 @@ def restore_step(app_name):
 def restore_message(app_name, result):
     """The finished message for a restore_app() result."""
     done = _restore_for(app_name).done
-    return done(result) if callable(done) else done.format(name=app_name)
+    # Only the literal {name} in a function's message: it isn't a format string.
+    return done(result).replace("{name}", app_name) if callable(done) else done.format(name=app_name)
 
 
 def restore_app(app_name, app_cfg, tmp_dir, local_zip, **options):
     """Runs an app or instance id's restore. The caller owns the UX around
     it (confirmation, progress reporting). options: bazarr_backup_dir for
     Bazarr; sabnzbd_password_prompt (and optionally a pre-loaded
-    sabnzbd_config) for SABnzbd.
+    sabnzbd_config) for SABnzbd; card_key for Bookshelf, the card's own API
+    key when the restore goes to the card's URL, to check after it.
 
     Returns {"kind": "upload" or the app type, **whatever the restore adds}."""
     restore = _restore_for(app_name)
