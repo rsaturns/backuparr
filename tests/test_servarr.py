@@ -501,26 +501,26 @@ def test_a_failed_command_points_to_the_apps_log(server, tmp_path, status, says)
     assert getattr(instance, "late_copy", None) is None
 
 
-def test_a_backup_over_15_minutes_points_to_the_apps_log_and_logs_every_20_seconds(server, tmp_path, monkeypatch,
-                                                                                   caplog):
+def test_a_backup_over_15_minutes_points_to_the_apps_log_and_logs_while_it_waits(server, tmp_path, monkeypatch,
+                                                                                caplog):
     import apps.servarr
     from apps.servarr import StillRunningError
     server[1]["status"] = "started"
     waits = []
 
-    def poll_until(check, timeout_s, interval, on_wait=None, every=10):
-        waits.append((timeout_s, every))
+    def poll_until(check, timeout_s, interval, on_wait=None):
+        waits.append(timeout_s)
         assert check() is None  # still running
-        on_wait(20)
+        on_wait(10)
         return None
 
     monkeypatch.setattr(apps.servarr, "poll_until", poll_until)
     instance = driver(server)
     with caplog.at_level("INFO"), pytest.raises(StillRunningError) as error:
         instance.backup(tmp_path)
-    assert waits == [(15 * 60, 20)]
+    assert waits == [15 * 60]
     assert str(error.value) == "radarr: Radarr was still making its backup after 15 minutes: see its log"
-    assert "radarr: waiting for Radarr's backup (20s)..." in caplog.text
+    assert "radarr: waiting for Radarr's backup (10s)..." in caplog.text
     assert instance.late_copy == {"before": []}
 
 
