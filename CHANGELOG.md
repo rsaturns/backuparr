@@ -9,6 +9,7 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The logo menu in the bottom-right corner of the web UI opens the report forms on https://backuparr.com, which need no GitHub account, and adds Report security issue, which stays private.
 - An app's own copy of each backup Backuparr asks it to make (Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Profilarr, Bazarr, Immich, Jellyfin, LazyLibrarian and Home Assistant) is deleted only once Backuparr's own backup has passed its check and reached a destination. After a failed run, one copy stays in the app until a backup works (#304).
 - A run cancelled between two uploads records the backup on the destinations it reached. Before, it had no record until Backuparr restarted, so a restore couldn't check its checksum and app version (#304).
+- Radarr, Sonarr, Lidarr, Whisparr and Prowlarr: each run uploads the one backup the app made during it, and a backup the app was already making when Backuparr asked stays in the app. A run that finds no new backup, or more than one, fails, and the wait for the app's backup is up to 15 minutes instead of 5 (#302).
 - New contributors: @sschadwick made their first contribution in #295.
 
 ## [3.0.3] - 2026-12-01

@@ -9,9 +9,28 @@ wait for it to finish, download the resulting zip, and (for restore) upload
 a zip straight back in. No filesystem/volume access at all. The backup run
 deletes the app's copy once Backuparr's own backup is confirmed good
 (#304, backups.app_copies).
+
+A backup run (#302) lists the app's manual backups, asks for one, lists them
+again and downloads the one new backup. Checked against the apps' source
+(Radarr v7.0.3.10918 and the others at the tags in #302) and in the lab on
+all of them:
+- A backup's name holds the second it started; one started in the same
+  second takes the other's place. So a backup counts as new when its name
+  wasn't listed before, or its time or size changed under the same name.
+  One that replaced a listed backup is never deleted from the app.
+- The app's cleanup skips manual backups, the kind Backuparr makes, so it
+  deletes them itself (#304).
+- A Backup command already queued or running is returned instead of a new
+  one (CommandQueueManager), so a backup the user started can be the one
+  this run waits for. The app records who started a command from a request
+  header - UserAgent on Radarr, Sonarr, Lidarr and Whisparr, User-Agent on
+  Prowlarr - and returns it in body.clientUserAgent. Each run sends its own
+  marker in both, and the backup is left in the app unless that marker
+  comes back.
 """
 import logging
 import os
+import secrets
 import tempfile
 from urllib.parse import urljoin, urlsplit
 import zipfile
@@ -44,6 +63,18 @@ _ASKS_FOR_LOGIN = "the app asks for a login to download backups. Enter its usern
 _WRONG_LOGIN = "wrong username or password. Check them in Settings."
 _LOGIN_METHODS = ("forms", "basic")
 
+# How long a backup run waits for the app's backup (#302): these backups
+# aren't that big.
+BACKUP_WAIT_S = 15 * 60
+# A Backup command that ends without a backup. A folder the app can't write
+# to fails the command (checked in the lab on all of them), so a failure
+# names the folder setting too.
+_ENDED = {"failed": "failed: see its log, and check its backup folder setting",
+          "aborted": "was stopped: see its log"}
+
+
+_PROXY_HINT = "if a proxy is in front, let it pass the UserAgent and User-Agent headers unchanged"
+
 
 class ServarrError(AppError):
     pass
@@ -60,6 +91,18 @@ class CommandFailedError(ServarrError):
 class NoNewBackupError(ServarrError):
     """The command finished, but no backup this run could have made is
     listed: nothing to look for later."""
+
+
+class MoreThanOneBackupError(ServarrError):
+    """More than one new manual backup appeared during the run. Backuparr
+    can't tell which is its own, so it uploads and deletes none (#302)."""
+
+
+def _started_by(command):
+    """Who the app says started a finished command (body.clientUserAgent),
+    or None."""
+    body = command.get("body") if isinstance(command, dict) else None
+    return body.get("clientUserAgent") if isinstance(body, dict) else None
 
 
 class LoginRequiredError(ServarrError):
@@ -157,6 +200,11 @@ class ServarrApp:
 
     def _api(self, path):
         return f"{self.url}/api/{self.api_version}{path}"
+
+    @property
+    def label(self):
+        """The app's name as people know it: Radarr, Whisparr."""
+        return self.name.capitalize()
 
     def _status(self):
         res = self.session.get(self._api("/system/status"), timeout=10)
@@ -259,19 +307,35 @@ class ServarrApp:
         res.raise_for_status()
         command_id = res.json()["id"]
         self.backup_started = True  # the app took it: it may make a backup now, whatever happens next
+        # What the last check said: its status, and who the app says started
+        # the command (backup() leaves no late note for someone else's).
+        last = self.command_seen = {}
 
         def finished():
             res = self.session.get(self._api(f"/command/{command_id}"), timeout=self.timeout)
             res.raise_for_status()
             command = res.json()
-            status = command.get("status")
-            if status in ("failed", "aborted"):
-                raise CommandFailedError(f"{self.name}: backup command {status}")
+            status = last["status"] = command.get("status")
+            last["started_by"] = _started_by(command)
+            if isinstance(status, str) and status in _ENDED:
+                raise CommandFailedError(f"{self.name}: {self.label}'s backup {_ENDED[status]}")
             return command if status == "completed" else None
 
-        command = poll_until(finished, timeout_s, poll_interval)
+        def waiting(seconds):
+            logger.info("%s: waiting for %s's backup (%ds)...", self.name, self.label, seconds)
+
+        command = poll_until(finished, timeout_s, poll_interval, on_wait=waiting)
         if command is None:
-            raise StillRunningError(f"{self.name}: backup command timed out after {timeout_s}s")
+            if last.get("status") == "queued":
+                # The app's command threads were busy the whole time, or the
+                # command was cancelled in System > Tasks: cancelling only
+                # takes it off the app's queue, and it's still listed as
+                # queued (Radarr's, Sonarr's and Prowlarr's
+                # CommandQueueManager.Cancel; reproduced on Radarr).
+                raise StillRunningError(f"{self.name}: {self.label} didn't start its backup in {timeout_s // 60} "
+                                        "minutes - it may have been cancelled: see System > Tasks")
+            raise StillRunningError(f"{self.name}: {self.label} was still making its backup after "
+                                    f"{timeout_s // 60} minutes: see its log")
         return command
 
     def list_backups(self):
@@ -350,29 +414,58 @@ class ServarrApp:
         return {"name": os.path.basename(str(backup.get("path") or "")), "id": backup.get("id"),
                 "path": backup.get("path"), "size": backup.get("size"), "time": backup.get("time")}
 
-    def download_latest_manual(self, dest_dir, before=None):
-        """Downloads the newest manual backup. before: the names listed before
-        the command; a newest one among them isn't this run's, so the run
-        fails and leaves it alone (#304; #302 compares the lists in full)."""
-        manual = [b for b in self.list_backups() if b.get("type") == "manual"]
-        if not manual:
-            raise NoNewBackupError(f"{self.name}: no manual backup found after trigger")
-        if before is not None:
-            # Only a backup that wasn't there before can be this run's, even
-            # if an older one has a later time (a clock moved back).
-            manual = [b for b in manual if os.path.basename(str(b.get("path") or "")) not in before]
-            if not manual:
-                raise NoNewBackupError(f"{self.name}: the app didn't make a new backup - see its log, and check "
-                                       "its backup folder setting")
-        latest = max(manual, key=lambda b: b.get("time", ""))
+    @staticmethod
+    def _key(copy):
+        return copy["name"], copy.get("time"), copy.get("size")
 
-        filename = os.path.basename(latest["path"])
-        if latest.get("id") is not None:
-            note_copy(self, self.name, filename, id=latest["id"], path=latest["path"], size=latest.get("size"),
-                      time=latest.get("time"))
-        dest = os.path.join(dest_dir, filename)
-        self.download_backup(latest["path"], dest)
-        return dest, latest.get("id")
+    def new_backup(self, before, ours=True):
+        """The one manual backup the app lists now that it didn't in before
+        (copies_now() from before the command): a new name, or a listed name
+        with a different time or size. Never chosen by its time, which a
+        clock moved back can make older. None or more than one fails.
+        ours: whether this run started the command. When it didn't, the
+        backup it waited for can finish just before the first list, which
+        then holds it already."""
+        listed_before = {self._key(copy) for copy in before}
+        new = [copy for copy in self.copies_now() if self._key(copy) not in listed_before]
+        if not new and not ours:
+            raise NoNewBackupError(f"{self.name}: {self.label} finished a backup that was already running just as "
+                                   "Backuparr asked for one: run it again")
+        if not new:
+            raise NoNewBackupError(f"{self.name}: {self.label} didn't make a backup: see its log, and check its "
+                                   "backup folder setting")
+        if len(new) > 1:
+            logger.warning("%s: new backups in %s: %s", self.name, self.label,
+                           ", ".join(sorted(copy["name"] for copy in new)))
+            raise MoreThanOneBackupError(f"{self.name}: {self.label} made more than one backup during this run: "
+                                         "run it again")
+        return new[0]
+
+    def download_new(self, copy, dest_dir, before, started_by, ours):
+        """Downloads the new backup (new_backup()). It's noted as the copy
+        to delete (#304) only when this run started it (ours: the app
+        returned this run's marker as started_by) and it didn't take the
+        place of a backup listed before."""
+        # Not this run's marker: a backup the app was already making, or a
+        # proxy that drops or changes the headers - on every run, then, and
+        # each backup would stay in the app.
+        if not ours and not started_by:
+            logger.warning("%s: %s didn't say who started this backup, so it stays in %s: %s", self.name,
+                           self.label, self.label, _PROXY_HINT)
+        elif not ours:
+            shown = str(started_by)
+            shown = shown if len(shown) <= 80 else shown[:80] + "..."
+            logger.warning('%s: %s says this backup was started by "%s", not by this run, so it stays in %s: %s',
+                           self.name, self.label, shown, self.label, _PROXY_HINT)
+        elif copy["name"] in {listed["name"] for listed in before}:
+            logger.info("%s: %s saved this backup in place of one with the same name, so Backuparr leaves it "
+                        "there", self.name, self.label)
+        elif copy.get("id") is not None:
+            note_copy(self, self.name, copy["name"], id=copy["id"], path=copy["path"], size=copy.get("size"),
+                      time=copy.get("time"))
+        dest = os.path.join(dest_dir, copy["name"])
+        self.download_backup(copy["path"], dest)
+        return dest
 
     def delete_backup(self, backup_id):
         res = self.session.delete(self._api(f"/system/backup/{backup_id}"), timeout=self.timeout)
@@ -392,22 +485,32 @@ class ServarrApp:
         self.delete_backup(copy["id"])
 
     def backup(self, dest_dir):
-        """Makes a manual backup and downloads it. The copy stays in the app
-        until the backup run deletes it (#304)."""
-        before = [copy["name"] for copy in self.copies_now()]
+        """Makes a manual backup and downloads it (#302): lists the manual
+        backups, asks for one with this run's marker in both headers the apps
+        read, waits up to BACKUP_WAIT_S, and downloads the one new backup.
+        Backuparr's copy stays in the app until the backup run deletes it
+        (#304)."""
+        before = self.copies_now()
         self.backup_started = False
+        self.command_seen = {}
+        marker = "Backuparr/" + secrets.token_urlsafe(24)
         try:
-            self.trigger_backup()
-            return self.download_latest_manual(dest_dir, before)[0]
-        except (CommandFailedError, NoNewBackupError):
+            command = self.trigger_backup(timeout_s=BACKUP_WAIT_S,
+                                          request_headers={"UserAgent": marker, "User-Agent": marker})
+            started_by = _started_by(command)
+            copy = self.new_backup(before, ours=started_by == marker)
+        except (CommandFailedError, NoNewBackupError, MoreThanOneBackupError):
             raise
         except Exception as exc:
             # The app took the command (or the request reached it), but this
             # run doesn't know the backup it made: the wait ended, or the list
-            # or a poll failed. Names only.
-            if (self.backup_started or reached_app(exc)) and getattr(self, "made_copy", None) is None:
-                note_late(self, self.name, before=before)
+            # or a poll failed. Names only. Not for a command the app says
+            # someone else started: what it makes isn't Backuparr's.
+            others = getattr(self, "command_seen", {}).get("started_by")
+            if (self.backup_started or reached_app(exc)) and not (others and others != marker):
+                note_late(self, self.name, before=[copy["name"] for copy in before])
             raise
+        return self.download_new(copy, dest_dir, before, started_by, started_by == marker)
 
     def restore_upload(self, file_path):
         """Uploads the zip to /system/backup/restore/upload. That only stages

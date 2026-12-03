@@ -321,7 +321,9 @@ def _current(driver, app, label, entry, copy, where, why):
         return entry
     # Backups new since then, other than this run's copy. This run's copy may
     # itself be the late one: an app can hand a new request the backup it's
-    # still making (Servarr apps return the running command).
+    # still making. (The Servarr apps return the running command, but it
+    # carries the earlier run's marker, so they don't note it as this run's
+    # copy (#302): it's named below instead.)
     new = [] if "name" in late else sorted(
         str(c.get("name")) for c in now
         if c.get("name") not in late["before"] and not (copy is not None and _same(c, copy)))
