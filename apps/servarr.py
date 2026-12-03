@@ -73,6 +73,9 @@ _ENDED = {"failed": "failed: see its log, and check its backup folder setting",
           "aborted": "was stopped: see its log"}
 
 
+_PROXY_HINT = "if a proxy is in front, let it pass the UserAgent and User-Agent headers unchanged"
+
+
 class ServarrError(AppError):
     pass
 
@@ -304,14 +307,17 @@ class ServarrApp:
         res.raise_for_status()
         command_id = res.json()["id"]
         self.backup_started = True  # the app took it: it may make a backup now, whatever happens next
-        last = {}
+        # What the last check said: its status, and who the app says started
+        # the command (backup() leaves no late note for someone else's).
+        last = self.command_seen = {}
 
         def finished():
             res = self.session.get(self._api(f"/command/{command_id}"), timeout=self.timeout)
             res.raise_for_status()
             command = res.json()
             status = last["status"] = command.get("status")
-            if status in _ENDED:
+            last["started_by"] = _started_by(command)
+            if isinstance(status, str) and status in _ENDED:
                 raise CommandFailedError(f"{self.name}: {self.label}'s backup {_ENDED[status]}")
             return command if status == "completed" else None
 
@@ -440,15 +446,17 @@ class ServarrApp:
         to delete (#304) only when this run started it (ours: the app
         returned this run's marker as started_by) and it didn't take the
         place of a backup listed before."""
+        # Not this run's marker: a backup the app was already making, or a
+        # proxy that drops or changes the headers - on every run, then, and
+        # each backup would stay in the app.
         if not ours and not started_by:
-            # No starter at all: a proxy that drops the UserAgent header does
-            # it on every run, and each backup would stay in the app.
-            logger.warning("%s: %s didn't say who started this backup, so it stays in %s: if a proxy is in "
-                           "front, let it pass the UserAgent and User-Agent headers", self.name, self.label,
-                           self.label)
+            logger.warning("%s: %s didn't say who started this backup, so it stays in %s: %s", self.name,
+                           self.label, self.label, _PROXY_HINT)
         elif not ours:
-            logger.info("%s: %s was already making a backup when Backuparr asked for one, so it stays in %s",
-                        self.name, self.label, self.label)
+            shown = str(started_by)
+            shown = shown if len(shown) <= 80 else shown[:80] + "..."
+            logger.warning('%s: %s says this backup was started by "%s", not by this run, so it stays in %s: %s',
+                           self.name, self.label, shown, self.label, _PROXY_HINT)
         elif copy["name"] in {listed["name"] for listed in before}:
             logger.info("%s: %s saved this backup in place of one with the same name, so Backuparr leaves it "
                         "there", self.name, self.label)
@@ -484,6 +492,7 @@ class ServarrApp:
         (#304)."""
         before = self.copies_now()
         self.backup_started = False
+        self.command_seen = {}
         marker = "Backuparr/" + secrets.token_urlsafe(24)
         try:
             command = self.trigger_backup(timeout_s=BACKUP_WAIT_S,
@@ -495,8 +504,10 @@ class ServarrApp:
         except Exception as exc:
             # The app took the command (or the request reached it), but this
             # run doesn't know the backup it made: the wait ended, or the list
-            # or a poll failed. Names only.
-            if self.backup_started or reached_app(exc):
+            # or a poll failed. Names only. Not for a command the app says
+            # someone else started: what it makes isn't Backuparr's.
+            others = getattr(self, "command_seen", {}).get("started_by")
+            if (self.backup_started or reached_app(exc)) and not (others and others != marker):
                 note_late(self, self.name, before=[copy["name"] for copy in before])
             raise
         return self.download_new(copy, dest_dir, before, started_by, started_by == marker)

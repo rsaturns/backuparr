@@ -396,14 +396,19 @@ def test_each_run_has_its_own_marker_and_waits_up_to_15_minutes(server, tmp_path
     assert markers[0] != markers[1]
 
 
-NO_STARTER = ("Radarr didn't say who started this backup, so it stays in Radarr: if a proxy is in front, "
-              "let it pass the UserAgent and User-Agent headers")
-ALREADY_RUNNING = "Radarr was already making a backup when Backuparr asked for one, so it stays in Radarr"
+HINT = "if a proxy is in front, let it pass the UserAgent and User-Agent headers unchanged"
+NO_STARTER = f"Radarr didn't say who started this backup, so it stays in Radarr: {HINT}"
+
+
+def started_by_other(starter):
+    return f'Radarr says this backup was started by "{starter}", not by this run, so it stays in Radarr: {HINT}'
 
 
 @pytest.mark.parametrize("started_by, says, level", [
-    ("Mozilla/5.0 (X11; Linux x86_64)", ALREADY_RUNNING, "INFO"),  # e.g. Prowlarr's own UI
-    ("Backuparr/another-run", ALREADY_RUNNING, "INFO"),
+    # e.g. Prowlarr's own UI, or a proxy that sets its own User-Agent on every run.
+    ("Mozilla/5.0 (X11; Linux x86_64)", started_by_other("Mozilla/5.0 (X11; Linux x86_64)"), "WARNING"),
+    ("SomeProxy/1.0", started_by_other("SomeProxy/1.0"), "WARNING"),
+    ("x" * 200, started_by_other("x" * 80 + "..."), "WARNING"),
     # Radarr's own UI sends no UserAgent header; a proxy may drop it on every run.
     ("", NO_STARTER, "WARNING"),
 ])
@@ -540,6 +545,8 @@ def test_a_failed_command_points_to_the_apps_log(server, tmp_path, status, says)
 
 @pytest.mark.parametrize("status, says", [
     ("started", "Radarr was still making its backup after 15 minutes: see its log"),
+    # A status that isn't text (a broken proxy's answer) is just not finished.
+    ({"x": 1}, "Radarr was still making its backup after 15 minutes: see its log"),
     # Still queued: busy command threads, or cancelled in System > Tasks, which
     # leaves it listed as queued (Radarr, reproduced).
     ("queued", "Radarr didn't start its backup in 15 minutes - it may have been cancelled: see System > Tasks"),
@@ -565,6 +572,28 @@ def test_a_backup_over_15_minutes_says_why_and_logs_while_it_waits(server, tmp_p
     assert str(error.value) == f"radarr: {says}"
     assert "radarr: waiting for Radarr's backup (10s)..." in caplog.text
     assert instance.late_copy == {"before": []}
+
+
+@pytest.mark.parametrize("started_by, late", [
+    ("LabUser/1", False),  # someone else's command: what it makes isn't Backuparr's
+    ("", True),  # no starter named: it could be Backuparr's
+    (None, True),  # this run's own (the fake records the marker)
+])
+def test_a_timeout_on_someone_elses_command_leaves_no_late_note(server, tmp_path, monkeypatch, started_by, late):
+    import apps.servarr
+    from apps.servarr import StillRunningError
+    server[1]["status"] = "started"
+    server[1]["started_by"] = started_by
+
+    def poll_until(check, timeout_s, interval, on_wait=None):
+        assert check() is None
+        return None
+
+    monkeypatch.setattr(apps.servarr, "poll_until", poll_until)
+    instance = driver(server)
+    with pytest.raises(StillRunningError):
+        instance.backup(tmp_path)
+    assert (getattr(instance, "late_copy", None) is not None) == late
 
 
 @pytest.mark.parametrize("failure, late", [

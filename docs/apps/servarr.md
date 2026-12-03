@@ -79,8 +79,8 @@ Good to know:
   **Settings > General** (shown with **Show Advanced**): the app has to be able
   to write to it.
 - **Through a proxy:** it has to pass the `UserAgent` and `User-Agent`
-  headers, which tell Backuparr's backup apart. Without them, each backup stays
-  in the app and the run's log warns.
+  headers unchanged, as they tell Backuparr's backup apart. If it drops or
+  changes them, each backup stays in the app and the run's log warns.
 
 ## Option 1: enter the app's login
 
