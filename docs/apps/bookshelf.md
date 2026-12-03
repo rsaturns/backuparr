@@ -107,17 +107,21 @@ included. Anything added since the backup is gone.
 - **The API key:** the restored `config.xml` brings back the key the backup
   was made with. If that isn't the key on the card, Backuparr says so: put it
   on the card.
+- **If Bookshelf doesn't restart,** Backuparr says the restore is staged:
+  restart Bookshelf to finish it. It swaps in the backup's database only when
+  it starts, so until then it runs as before.
 - **After the restart,** the container logs `address already in use` every
   few seconds and can use a lot of CPU, as after any restart from Bookshelf
-  itself. Bookshelf keeps working; restart the container to stop it.
+  itself. Bookshelf keeps working; restart the container to stop it. The
+  restore's log reminds you.
 
 ### Onto a new install
 
 1. Install the Bookshelf version the backup came from, with the same image
    type, and set up its login.
 2. On the Restore tab, tick **Restore to a different target** and enter the
-   new install's API key, for this restore only. Change the URL only if the
-   new install has a different one.
+   new install's API key, for this restore only. Leave the URL blank if the
+   new install has the card's URL; otherwise enter its URL.
 3. Restore. Bookshelf then has the backup's API key again, so the card keeps
    its key.
 

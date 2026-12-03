@@ -43,7 +43,9 @@ _KEY_CHECK_S = 60
 
 
 class BookshelfError(ServarrError):
-    pass
+    # Bookshelf answered, and it's one Backuparr can't use: the Restore tab's
+    # version check shows the reason as it is (restore_version).
+    refusal = True
 
 
 def _version_tuple(version):
@@ -69,13 +71,15 @@ class BookshelfApp(ServarrApp):
     def _check_app(status):
         """Refuses another app at the URL, a Bookshelf before MIN_VERSION
         and Readarr, from its /system/status."""
+        if not isinstance(status, dict):
+            raise BookshelfError("bookshelf: this URL is another app, not Bookshelf - check it")
         app_name = str(status.get("appName") or "")
         if app_name.lower() not in _APP_NAMES:
             raise BookshelfError(f"bookshelf: this URL is {_shown(app_name) or 'another app'}, not Bookshelf - check it")
         version = _version_tuple(status.get("version"))
         if (version is None or version < MIN_VERSION
                 or (version[:3] == (0, 4, 19) and len(version) > 3 and version[3] >= _READARR_BUILDS)):
-            raise BookshelfError("bookshelf: update to Bookshelf 0.4.19.39 or newer. Readarr itself isn't supported.")
+            raise BookshelfError("bookshelf: update to Bookshelf 0.4.19.39 or newer, as Readarr itself isn't supported.")
 
     def _ready(self, for_restore=False):
         """Refuses anything but a Bookshelf Backuparr can back up and
@@ -112,31 +116,39 @@ class BookshelfApp(ServarrApp):
         card's own key, None when this restore went to another URL: a saved
         key only goes to the card's own URL.
 
-        Returns {"back": it restarted within BACK_UP_S, "key_ok": the card's
-        key works (None: not checked), "key_changed": the key this restore
-        used stopped working}."""
-        started = self._ready(for_restore=True).get("startTime")
+        Returns {"back": it restarted within BACK_UP_S, "staged": it didn't,
+        but kept answering as before: the restore is staged until it next
+        starts, "key_ok": the card's key works (None: not checked),
+        "key_changed": the key this restore used stopped working}."""
+        status = self._ready(for_restore=True)
         super().restore_upload(file_path)
         logger.info("bookshelf: waiting for Bookshelf to restart...")
-        answer = self._restarted(started)
+        answer, staged = self._restarted(status.get("startTime"))
         if answer is None:
-            return {"back": False, "key_ok": None, "key_changed": None}
+            return {"back": False, "staged": staged, "key_ok": None, "key_changed": None}
+        if status.get("isDocker"):
+            # Seen after every restart in the lab (lsio-based image, s6).
+            logger.warning('bookshelf: restart Bookshelf\'s container when you can: after its own restart, the '
+                           'container relaunches a second copy every few seconds ("address already in use") until then')
         if card_key is None:
             key_ok = None
         elif card_key == self.session.headers["X-Api-Key"]:
             key_ok = answer == 200
         else:
             key_ok = self._key_works(card_key)
-        return {"back": True, "key_ok": key_ok, "key_changed": answer == 401}
+        return {"back": True, "staged": False, "key_ok": key_ok, "key_changed": answer == 401}
 
     def _restarted(self, started):
-        """200 once Bookshelf answers with a new startTime, 401 once it
-        refuses the key this restore used (only the restarted one can), or
-        None if neither happens within BACK_UP_S."""
+        """(200 once Bookshelf answers with a new startTime, or 401 once it
+        refuses the key this restore used - only the restarted one can - or
+        None if neither happens within BACK_UP_S; whether its last answer
+        was still the old one: it never restarted)."""
         seen_down = False
+        old = False
 
         def answer():
-            nonlocal seen_down
+            nonlocal seen_down, old
+            old = False
             try:
                 res = self.session.get(self._api("/system/status"), timeout=10)
                 body = res.json() if res.status_code == 200 else None
@@ -148,12 +160,14 @@ class BookshelfApp(ServarrApp):
             start = body.get("startTime") if isinstance(body, dict) else None
             if res.status_code == 200 and (start != started or (started is None and seen_down)):
                 return 200
+            old = res.status_code == 200 and start is not None
             return None
 
         def waiting(seconds):
             logger.info("bookshelf: waiting for Bookshelf to restart (%ds)...", seconds)
 
-        return poll_until(answer, BACK_UP_S, _POLL_S, on_wait=waiting)
+        result = poll_until(answer, BACK_UP_S, _POLL_S, on_wait=waiting)
+        return result, result is None and old
 
     def _key_works(self, key):
         """Whether the restarted Bookshelf takes key, or None if it doesn't

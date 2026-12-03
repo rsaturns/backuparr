@@ -3728,8 +3728,11 @@ function renderRestoreOverride() {
   const block = document.createElement("div");
   block.className = "extra-field-block";
 
-  block.appendChild(overrideField("URL", "the saved key, passwords and headers only go to the app's own URL",
-    { type: "text", id: "r-ovr-url", placeholder: meta.url_placeholder || "" }));
+  // Blank keeps the app's own URL (#286): a new install's key at the same
+  // address. Its placeholder is that URL, as on the app's card.
+  const ownUrl = appCard(appId)?.querySelector(".f-url")?.value.trim();
+  block.appendChild(overrideField("URL", "blank keeps the app's own; the saved key, passwords and headers only go there",
+    { type: "text", id: "r-ovr-url", placeholder: ownUrl || meta.url_placeholder || "" }));
   if (!meta.no_api_key) {
     const hint = meta.key_required ? meta.key_help : `optional${meta.key_help ? ` \u2014 ${meta.key_help}` : ""}`;
     block.appendChild(overrideField(meta.key_label || "API key", hint, { type: "password", id: "r-ovr-api_key" }));
@@ -4046,8 +4049,8 @@ async function doRestore() {
   if (restoreKey()) payload.key = restoreKey();
   const override = readRestoreOverride();
   if (override) {
-    if (!override.url) {
-      resultEl.textContent = "Enter a target URL for the override.";
+    if (!Object.values(override).some(Boolean)) {
+      resultEl.textContent = "Enter a URL or key for the different target.";
       resultEl.className = "save-result fail";
       return;
     }

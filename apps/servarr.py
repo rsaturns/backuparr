@@ -1,9 +1,9 @@
-"""Shared backup/restore driver for Radarr, Sonarr, Lidarr, Whisparr and
-Prowlarr.
+"""Shared backup/restore driver for Radarr, Sonarr, Lidarr, Whisparr,
+Prowlarr and Bookshelf (Readarr's revival, apps/bookshelf.py).
 
-All five share the same .NET backend (the "Servarr" family), so they expose
+All six share the same .NET backend (the "Servarr" family), so they expose
 identical system/backup endpoints - only the API version prefix differs
-(Lidarr and Prowlarr are on v1, the rest on v3). This drives the app's own
+(Lidarr, Prowlarr and Bookshelf are on v1, the rest on v3). This drives the app's own
 official backup mechanism end to end via HTTP: trigger a backup command,
 wait for it to finish, download the resulting zip, and (for restore) upload
 a zip straight back in. No filesystem/volume access at all. The backup run
@@ -24,7 +24,7 @@ all of them:
   one (CommandQueueManager), so a backup the user started can be the one
   this run waits for. The app records who started a command from a request
   header - UserAgent on Radarr, Sonarr, Lidarr and Whisparr, User-Agent on
-  Prowlarr - and returns it in body.clientUserAgent. Each run sends its own
+  Prowlarr and Bookshelf - and returns it in body.clientUserAgent. Each run sends its own
   marker in both, and the backup is left in the app unless that marker
   comes back.
 """
@@ -188,7 +188,7 @@ class SameHostSession(requests.Session):
 
 
 class ServarrApp:
-    api_version = "v3"  # Lidarr and Prowlarr override it with v1
+    api_version = "v3"  # Lidarr, Prowlarr and Bookshelf override it with v1
     # What to do about a login method Backuparr can't use (sign_in()).
     other_login_fix = ("In the app, set Settings > General > Security > Authentication Required to Disabled for "
                        "Local Addresses.")
@@ -533,7 +533,12 @@ class ServarrApp:
         try:
             res = self.session.post(self._api("/system/restart"), timeout=RESTART_TIMEOUT_S)
             res.raise_for_status()
-        except requests.exceptions.ConnectionError:
+        except requests.exceptions.ConnectionError as exc:
+            if not reached_app(exc):
+                # Refused, or never connected: the backup is staged and the
+                # app swaps it in at its next start, whenever that is.
+                raise ServarrError(f"{self.name}: the backup was uploaded, but the restart request didn't reach "
+                                   f"{self.label}: restart it to finish the restore") from None
             # The app tears its connections down as it restarts - seeing
             # that happen right after a 200 here is the expected outcome,
             # not a failure.

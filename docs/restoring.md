@@ -32,7 +32,8 @@ one shows these in place of **Restore**:
 Tick **Restore to a different target** on the Restore tab to override the
 app's URL, key and other fields for that restore only, without changing
 Settings. Use it for a rebuilt or renamed instance, or for a trial restore on
-a throwaway copy.
+a throwaway copy. Leave the URL blank to keep the app's own, such as for a new
+install's key at the same address.
 
 {: .important }
 With a different URL, enter that app's key too. The saved key, login and

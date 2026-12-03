@@ -178,9 +178,13 @@ def _bookshelf(app, tmp_dir, local_zip, options):
 
 def _bookshelf_done(result):
     # {name}: the instance, as restore_message() fills it in.
+    if result.get("staged"):
+        # It kept answering as before: it swaps the backup in at its next start.
+        return "{name} restore staged, but Bookshelf didn't restart: restart it to finish the restore"
     if not result.get("back"):
         return (f"{{name}} restore uploaded, but Bookshelf didn't come back from its restart within "
-                f"{BOOKSHELF_BACK_UP_S // 60} minutes - check it's running")
+                f"{BOOKSHELF_BACK_UP_S // 60} minutes - check it's running, and whether the backup moved it to "
+                "another port or URL base")
     if result.get("key_ok") is False:
         return ("{name} restore complete, but the API key in Settings no longer works, as the backup brought back the "
                 "API key it was made with: enter that one in Settings")
