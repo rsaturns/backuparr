@@ -48,7 +48,7 @@ def installed_version(app, app_cfg):
     except Exception as exc:
         raise RestoreVersionError(
             f"{app}: couldn't ask {label} for its version, so the backup can't be checked against it - "
-            f"{humanize_error(exc, app_cfg.get('url'), app=app)}. {label} must be running for the check."
+            f"{humanize_error(exc, app_cfg.get('url'), app=app).rstrip('.')}. {label} must be running for the check."
         ) from None
     normalised = manifest.normalise_version(instance_type(app), version)
     if not normalised:

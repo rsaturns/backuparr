@@ -73,6 +73,10 @@ _ENDED = {"failed": "failed: see its log, and check its backup folder setting",
           "aborted": "was stopped: see its log"}
 
 
+# How long the restart request waits for its answer. A slow one means the app
+# is busy restarting, not that the restore failed: it was already staged.
+RESTART_TIMEOUT_S = 10
+
 _PROXY_HINT = "if a proxy is in front, let it pass the UserAgent and User-Agent headers unchanged"
 
 
@@ -527,10 +531,13 @@ class ServarrApp:
 
     def restart(self):
         try:
-            res = self.session.post(self._api("/system/restart"), timeout=10)
+            res = self.session.post(self._api("/system/restart"), timeout=RESTART_TIMEOUT_S)
             res.raise_for_status()
         except requests.exceptions.ConnectionError:
             # The app tears its connections down as it restarts - seeing
             # that happen right after a 200 here is the expected outcome,
             # not a failure.
             logger.info("%s: restart request sent (connection dropped as expected)", self.name)
+        except requests.exceptions.Timeout:
+            logger.info("%s: restart request sent (no answer within %d s, as the app restarts)", self.name,
+                        RESTART_TIMEOUT_S)

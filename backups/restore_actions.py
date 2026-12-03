@@ -177,20 +177,21 @@ def _bookshelf(app, tmp_dir, local_zip, options):
 
 
 def _bookshelf_done(result):
+    # {name}: the instance, as restore_message() fills it in.
     if not result.get("back"):
-        return (f"bookshelf restore uploaded, but Bookshelf didn't come back from its restart within "
+        return (f"{{name}} restore uploaded, but Bookshelf didn't come back from its restart within "
                 f"{BOOKSHELF_BACK_UP_S // 60} minutes - check it's running")
     if result.get("key_ok") is False:
-        return ("bookshelf restore complete, but the API key in Settings no longer works: the backup brought back the "
-                "API key it was made with. Enter that one in Settings")
+        return ("{name} restore complete, but the API key in Settings no longer works, as the backup brought back the "
+                "API key it was made with: enter that one in Settings")
     if result.get("elsewhere"):
         if result.get("key_changed"):
-            return "bookshelf restore complete, Bookshelf restarted. It now has the API key from the backup"
-        return "bookshelf restore complete, Bookshelf restarted with the restored backup"
+            return "{name} restore complete, Bookshelf restarted with the API key from the backup"
+        return "{name} restore complete, Bookshelf restarted with the restored backup"
     if result.get("key_ok") is None:
-        return ("bookshelf restore complete, but Bookshelf didn't answer when Backuparr checked the API key in "
+        return ("{name} restore complete, but Bookshelf didn't answer when Backuparr checked the API key in "
                 "Settings - test the connection there")
-    return "bookshelf restore complete, Bookshelf restarted with the restored backup"
+    return "{name} restore complete, Bookshelf restarted with the restored backup"
 
 
 def _tautulli(app, tmp_dir, local_zip, options):
@@ -211,7 +212,7 @@ class Restore:
     """How one app restores. run(app, tmp_dir, local_zip, options) returns
     None or extra result fields ("attention": True shows the finished
     message as a warning); done is the finished message, or a function of
-    the result. {name} is the app or instance id."""
+    the result. {name} in either is the app or instance id."""
     doing: str
     run: Callable
     done: str | Callable
@@ -268,7 +269,8 @@ def restore_step(app_name):
 def restore_message(app_name, result):
     """The finished message for a restore_app() result."""
     done = _restore_for(app_name).done
-    return done(result) if callable(done) else done.format(name=app_name)
+    # Only the literal {name} in a function's message: it isn't a format string.
+    return done(result).replace("{name}", app_name) if callable(done) else done.format(name=app_name)
 
 
 def restore_app(app_name, app_cfg, tmp_dir, local_zip, **options):

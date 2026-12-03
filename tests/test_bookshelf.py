@@ -9,10 +9,13 @@ import zipfile
 
 import pytest
 
-from apps import bookshelf
+import time
+
+from apps import bookshelf, servarr
 from apps.bookshelf import BookshelfApp, BookshelfError
+from apps.lidarr import LidarrApp
 from apps.servarr import ServarrError
-from backups import backup, manifest_backfill, restore_actions
+from backups import backup, manifest_backfill, restore_actions, restore_version
 from core import config_store
 
 BACKUP = "/backup/manual/readarr_backup_v0.4.21.182_2026.12.03_15.27.23.zip"
@@ -109,6 +112,7 @@ def server(monkeypatch):
                 return self.reply(200, b'{"restartRequired":true}')
             if path == "/api/v1/system/restart":
                 state["restarting"] = True
+                time.sleep(state.get("restart_reply_s", 0))  # a busy host answering late
                 return self.reply(200, b'{"restarting":true}')
             return self.reply(404)
 
@@ -154,7 +158,7 @@ def test_build_app_makes_a_bookshelf_for_each_instance():
         assert made.label == "Bookshelf"
 
 
-@pytest.mark.parametrize("version", ["0.4.19.39", "0.4.21.182", "0.5.0.1", "1.0"])
+@pytest.mark.parametrize("version", ["0.4.19.39", "0.4.19.85", "0.4.21.182", "0.5.0.1", "1.0", "0.4.20.1999"])
 def test_connection_accepts_bookshelf_from_0_4_19_39(server, version):
     url, state = server
     state["status"]["version"] = version
@@ -164,16 +168,26 @@ def test_connection_accepts_bookshelf_from_0_4_19_39(server, version):
 @pytest.mark.parametrize("status, says", [
     ({"version": "0.4.19.30"}, "update to Bookshelf 0.4.19.39 or newer. Readarr itself isn't supported."),
     ({"version": "0.4.18.2805"}, "update to Bookshelf 0.4.19.39 or newer. Readarr itself isn't supported."),
+    # Readarr's last nightlies (linuxserver/readarr:nightly-0.4.19.2811-ls400 reports "Readarr" too).
+    ({"version": "0.4.19.2811"}, "update to Bookshelf 0.4.19.39 or newer. Readarr itself isn't supported."),
+    ({"version": "0.4.19.2000"}, "update to Bookshelf 0.4.19.39"),
     ({"version": "0.4.21.182-beta"}, "update to Bookshelf 0.4.19.39"),
+    ({"version": "0.4.21.\u00b2"}, "update to Bookshelf 0.4.19.39"),  # a digit int() can't read
+    ({"version": "0.4.21.182 "}, None),
     ({"version": None}, "update to Bookshelf 0.4.19.39"),
     ({"databaseType": "postgreSQL"},
      "Bookshelf's backup leaves out a PostgreSQL database, so Backuparr can't back it up."),
     ({"appName": "Lidarr", "version": "3.1.6.5079"}, "this URL is Lidarr, not Bookshelf - check it"),
     ({"appName": None}, "this URL is another app, not Bookshelf"),
+    ({"appName": "Lidarr\n2026-12-03 ERROR fake line" + "x" * 200},
+     "this URL is Lidarr20261203 ERROR fake linexxxxxxxxxx, not Bookshelf - check it"),
 ])
 def test_test_connection_and_each_run_refuse_what_it_cant_back_up(server, tmp_path, status, says):
     url, state = server
     state["status"].update(status)
+    if says is None:  # surrounding spaces are fine
+        assert app(url).test_connection().startswith("bookshelf 0.4.21.182")
+        return
     with pytest.raises(BookshelfError, match=f"^bookshelf: {says}".replace(".", r"\.").replace("?", r"\?")):
         app(url).test_connection()
     with pytest.raises(BookshelfError, match=says.replace(".", r"\.")):
@@ -237,7 +251,7 @@ def test_a_restore_waits_for_the_restart_and_finds_the_card_key_still_works(serv
     result, message = restore(url, tmp_path, state)
     assert result == {"kind": "bookshelf", "back": True, "key_ok": True, "key_changed": False,
                       "elsewhere": False, "attention": False}
-    assert message == "bookshelf restore complete, Bookshelf restarted with the restored backup"
+    assert message == "bookshelf-audio restore complete, Bookshelf restarted with the restored backup"
     assert state["start"] == NEW_START  # it waited past the old process's answer and the restart
     assert calls(state)[:3] == [("GET", "/api/v1/system/status"), ("POST", "/api/v1/system/backup/restore/upload"),
                                 ("POST", "/api/v1/system/restart")]
@@ -248,8 +262,8 @@ def test_a_restore_that_brings_back_another_key_says_to_enter_it(server, tmp_pat
     url, state = server
     result, message = restore(url, tmp_path, state)
     assert (result["back"], result["key_ok"], result["attention"]) == (True, False, True)
-    assert message == ("bookshelf restore complete, but the API key in Settings no longer works: the backup brought "
-                       "back the API key it was made with. Enter that one in Settings")
+    assert message == ("bookshelf-audio restore complete, but the API key in Settings no longer works, as the backup "
+                       "brought back the API key it was made with: enter that one in Settings")
 
 
 @pytest.mark.parametrize("restored, works", [({"backup-key"}, False), ({"backup-key", "card-key"}, True)])
@@ -266,8 +280,8 @@ def test_a_one_off_key_at_the_cards_url_checks_the_cards_own_key(server, tmp_pat
 
 
 @pytest.mark.parametrize("restored, says", [
-    ({"backup-key"}, "bookshelf restore complete, Bookshelf restarted. It now has the API key from the backup"),
-    ({"other-url-key"}, "bookshelf restore complete, Bookshelf restarted with the restored backup"),
+    ({"backup-key"}, "bookshelf-audio restore complete, Bookshelf restarted with the API key from the backup"),
+    ({"other-url-key"}, "bookshelf-audio restore complete, Bookshelf restarted with the restored backup"),
 ])
 def test_a_restore_to_another_url_never_checks_the_cards_key(server, tmp_path, restored, says):
     url, state = server
@@ -284,7 +298,7 @@ def test_a_restore_that_doesnt_come_back_says_to_check_it_is_running(server, tmp
     state["down"] = None
     result, message = restore(url, tmp_path, state)
     assert (result["back"], result["key_ok"], result["attention"]) == (False, None, True)
-    assert message == ("bookshelf restore uploaded, but Bookshelf didn't come back from its restart within 5 minutes "
+    assert message == ("bookshelf-audio restore uploaded, but Bookshelf didn't come back from its restart within 5 minutes "
                        "- check it's running")
 
 
@@ -294,13 +308,14 @@ def test_a_card_key_check_that_gets_no_answer_says_so(server, tmp_path, monkeypa
     state.update(keys={"new-install-key"}, restored_keys={"new-install-key"}, unavailable_to="card-key")
     result, message = restore(url, tmp_path, state, key="new-install-key", card_key="card-key")
     assert (result["back"], result["key_ok"], result["attention"]) == (True, None, True)
-    assert message == ("bookshelf restore complete, but Bookshelf didn't answer when Backuparr checked the API key in "
+    assert message == ("bookshelf-audio restore complete, but Bookshelf didn't answer when Backuparr checked the API key in "
                        "Settings - test the connection there")
 
 
 @pytest.mark.parametrize("status, says", [
     ({"databaseType": "postgreSQL"}, "this Bookshelf keeps its data in PostgreSQL, so Backuparr can't restore into it."),
     ({"version": "0.4.18.2805"}, "update to Bookshelf 0.4.19.39 or newer. Readarr itself isn't supported."),
+    ({"version": "0.4.19.2811"}, "update to Bookshelf 0.4.19.39 or newer. Readarr itself isn't supported."),
 ])
 def test_a_restore_refuses_postgresql_and_old_versions_before_uploading(server, tmp_path, status, says):
     url, state = server
@@ -308,3 +323,36 @@ def test_a_restore_refuses_postgresql_and_old_versions_before_uploading(server, 
     with pytest.raises(BookshelfError, match=says.replace(".", r"\.")):
         restore(url, tmp_path, state)
     assert calls(state) == [("GET", "/api/v1/system/status")]
+
+
+@pytest.mark.parametrize("make", [BookshelfApp, LidarrApp])
+def test_a_restart_request_answered_late_doesnt_fail_the_restore(server, tmp_path, monkeypatch, make):
+    """The app had the backup staged when it was asked to restart: a late
+    answer means it's busy restarting (shared by every Servarr app)."""
+    url, state = server
+    monkeypatch.setattr(servarr, "RESTART_TIMEOUT_S", 0.2)
+    state.update(restart_reply_s=1, restored_keys={"card-key"})
+    archive = tmp_path / "bookshelf_20261203_152723.zip"
+    archive.write_bytes(state["archive"])
+    made = make(url, "card-key")
+    if make is BookshelfApp:
+        assert made.restore_upload(str(archive), card_key="card-key") == {"back": True, "key_ok": True,
+                                                                          "key_changed": False}
+    else:
+        assert made.restore_upload(str(archive)) == {"restartRequired": True}
+
+
+@pytest.mark.version_check
+@pytest.mark.parametrize("status, says", [
+    ({"appName": "Lidarr", "version": "3.1.6.5079"}, "this URL is Lidarr, not Bookshelf - check it"),
+    ({"version": "0.4.19.2811"}, "update to Bookshelf 0.4.19.39 or newer. Readarr itself isn't supported"),
+])
+def test_the_restore_tabs_version_check_names_the_wrong_app(server, monkeypatch, status, says):
+    url, state = server
+    state["status"].update(status)
+    monkeypatch.setattr(restore_version.manifest, "get", lambda app, file: {"app_version": "0.4.21.182"})
+    with pytest.raises(restore_version.RestoreVersionError) as refused:
+        restore_version.check("bookshelf-audio", "bookshelf-audio_20261203_152723.zip.enc",
+                              {"url": url, "api_key": "card-key"})
+    assert str(refused.value) == ("bookshelf-audio: couldn't ask Bookshelf for its version, so the backup can't be "
+                                  f"checked against it - {says}. Bookshelf must be running for the check.")

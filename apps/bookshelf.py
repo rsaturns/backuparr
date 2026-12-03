@@ -6,9 +6,11 @@ What it adds to the shared driver:
 - Test connection, each run and each restore first read /system/status
   and refuse a version before 0.4.19.39, the first that restores onto a new
   install (0.4.19.30 answered HTTP 500 there until it had made a backup).
-  That refuses Readarr too: its last release is 0.4.18.2805. They also
-  refuse a PostgreSQL database, which Bookshelf's backup leaves out
-  (BackupService.BackupDatabase), and another app's API v1 (Lidarr,
+  That refuses Readarr too: its last release is 0.4.18.2805, and its last
+  nightlies, 0.4.19.2806 to 0.4.19.2811 (linuxserver/readarr:nightly), are
+  refused by their build number: Bookshelf's 0.4.19 builds were .30 to .85.
+  They also refuse a PostgreSQL database, which Bookshelf's backup leaves
+  out (BackupService.BackupDatabase), and another app's API v1 (Lidarr,
   Prowlarr) at the URL. Bookshelf still calls itself "Readarr" there.
 - After a restore, it waits for Bookshelf to restart and checks the card's
   API key: the restored config.xml brings back the key the backup was made
@@ -17,6 +19,7 @@ What it adds to the shared driver:
   the key that worked a moment before being refused.
 """
 import logging
+import re
 
 import requests
 
@@ -26,6 +29,8 @@ from apps.servarr import ServarrApp, ServarrError
 logger = logging.getLogger(f"backuparr.{__name__}")
 
 MIN_VERSION = (0, 4, 19, 39)
+# Readarr's own numbering: its builds were past 2800 when it moved to 0.4.19.
+_READARR_BUILDS = 2000
 # Its /system/status appName: still Readarr's, and Bookshelf's in case it
 # renames itself.
 _APP_NAMES = {"readarr", "bookshelf"}
@@ -42,8 +47,13 @@ class BookshelfError(ServarrError):
 
 
 def _version_tuple(version):
-    parts = str(version or "").strip().split(".")
-    return tuple(int(part) for part in parts) if all(part.isdigit() for part in parts) else None
+    text = str(version or "").strip()
+    return tuple(int(part) for part in text.split(".")) if re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", text) else None
+
+
+def _shown(name):
+    """An app's name as its server sent it, safe to show and log."""
+    return re.sub(r"[^A-Za-z0-9 ]", "", name)[:40].strip()
 
 
 class BookshelfApp(ServarrApp):
@@ -55,16 +65,23 @@ class BookshelfApp(ServarrApp):
     def __init__(self, url, api_key, **kwargs):
         super().__init__("bookshelf", url, api_key, **kwargs)
 
+    @staticmethod
+    def _check_app(status):
+        """Refuses another app at the URL, a Bookshelf before MIN_VERSION
+        and Readarr, from its /system/status."""
+        app_name = str(status.get("appName") or "")
+        if app_name.lower() not in _APP_NAMES:
+            raise BookshelfError(f"bookshelf: this URL is {_shown(app_name) or 'another app'}, not Bookshelf - check it")
+        version = _version_tuple(status.get("version"))
+        if (version is None or version < MIN_VERSION
+                or (version[:3] == (0, 4, 19) and len(version) > 3 and version[3] >= _READARR_BUILDS)):
+            raise BookshelfError("bookshelf: update to Bookshelf 0.4.19.39 or newer. Readarr itself isn't supported.")
+
     def _ready(self, for_restore=False):
         """Refuses anything but a Bookshelf Backuparr can back up and
         restore. Returns its /system/status."""
         status = self._status()
-        app_name = str(status.get("appName") or "")
-        if app_name.lower() not in _APP_NAMES:
-            raise BookshelfError(f"bookshelf: this URL is {app_name or 'another app'}, not Bookshelf - check it")
-        version = _version_tuple(status.get("version"))
-        if version is None or version < MIN_VERSION:
-            raise BookshelfError("bookshelf: update to Bookshelf 0.4.19.39 or newer. Readarr itself isn't supported.")
+        self._check_app(status)
         if str(status.get("databaseType") or "").lower() == "postgresql":
             if for_restore:
                 raise BookshelfError("bookshelf: this Bookshelf keeps its data in PostgreSQL, so Backuparr can't "
@@ -76,6 +93,14 @@ class BookshelfApp(ServarrApp):
     def test_connection(self):
         self._ready()
         return super().test_connection()
+
+    def app_version(self):
+        """Bookshelf's version, once it's sure the URL is Bookshelf: the
+        Restore tab's version check asks this before the restore's own
+        checks."""
+        status = self._status()
+        self._check_app(status)
+        return status.get("version")
 
     def backup(self, dest_dir):
         self._ready()
