@@ -12,6 +12,9 @@ def test_poll_until_returns_the_first_result_and_reports_progress(monkeypatch):
     assert base.poll_until(lambda: next(answers), 60, 2, reports.append) == "done"
     assert reports == [10, 20]
     assert base.poll_until(lambda: None, 5, 2) is None and now[0] == 30
+    answers, reports = iter([None] * 22 + ["done"]), []
+    assert base.poll_until(lambda: next(answers), 60, 2, reports.append, every=20) == "done"
+    assert reports == [20, 40]
 
 
 def test_note_copy_keeps_the_details_the_app_gave_and_logs_the_name(caplog):

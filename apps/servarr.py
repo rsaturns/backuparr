@@ -66,6 +66,8 @@ _LOGIN_METHODS = ("forms", "basic")
 # How long a backup run waits for the app's backup (#302): these backups
 # aren't that big.
 BACKUP_WAIT_S = 15 * 60
+# Seconds between its "waiting" log lines: a long wait doesn't fill the log.
+_WAIT_LOG_EVERY = 20
 # A Backup command that ends without a backup. A folder the app can't write
 # to fails the command (checked in the lab on all of them), so a failure
 # names the folder setting too.
@@ -317,7 +319,7 @@ class ServarrApp:
         def waiting(seconds):
             logger.info("%s: waiting for %s's backup (%ds)...", self.name, self.label, seconds)
 
-        command = poll_until(finished, timeout_s, poll_interval, on_wait=waiting)
+        command = poll_until(finished, timeout_s, poll_interval, on_wait=waiting, every=_WAIT_LOG_EVERY)
         if command is None:
             raise StillRunningError(f"{self.name}: {self.label} was still making its backup after "
                                     f"{timeout_s // 60} minutes: see its log")

@@ -68,13 +68,13 @@ def save_stream(response, path):
             f.write(chunk)
 
 
-def poll_until(check, timeout_s, interval, on_wait=None):
+def poll_until(check, timeout_s, interval, on_wait=None, every=_PROGRESS_EVERY):
     """Calls check() until it returns something other than None and returns
     that, or None once timeout_s has passed. check() always runs at least
-    once. on_wait(seconds), if given, is called about every 10 s of waiting,
-    for a progress log line."""
+    once. on_wait(seconds), if given, is called about every `every` seconds
+    of waiting, for a progress log line."""
     start = time.monotonic()
-    next_report = _PROGRESS_EVERY
+    next_report = every
     while True:
         result = check()
         if result is not None:
@@ -86,4 +86,4 @@ def poll_until(check, timeout_s, interval, on_wait=None):
         waited = time.monotonic() - start
         if on_wait and waited >= next_report:
             on_wait(int(waited))
-            next_report += _PROGRESS_EVERY
+            next_report += every
