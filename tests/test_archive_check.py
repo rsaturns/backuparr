@@ -62,6 +62,9 @@ def sound_archives(tmp_path):
         "whisparr-v3": make_zip(tmp_path / "w3.zip", {"config.xml": "<Config/>", "whisparr3.db": db,
                                                        "whisparr3.db-journal": b"\0" * 512, "INFO": "v3.6\n"}),
         "prowlarr": make_zip(tmp_path / "prowlarr.zip", {"config.xml": "<Config/>"}),  # PostgreSQL: no database
+        # As Bookshelf 0.4.21.182 lays it out (checked against a real one).
+        "bookshelf-audio": make_zip(tmp_path / "bookshelf.zip", {"config.xml": "<Config/>", "readarr.db": db,
+                                                                 "INFO": "v0.4.21.182\n2026-12-03 15:27:23\n"}),
         "profilarr": make_tar(tmp_path / "p.tar.gz", {"data/profilarr.db": db, "data/INFO.json": j({"appVersion": "2.3.1"})}),
         "bazarr": make_zip(tmp_path / "bazarr.zip", {"bazarr.db": db, "config.yaml": "general: {}"}),
         "tdarr": make_zip(tmp_path / "tdarr.zip", {"LibrarySettingsJSONDB.json": j([{"_id": "a"}]), "FlowsJSONDB.json": j([])}),
@@ -167,6 +170,8 @@ def test_a_sound_backup_of_every_app_passes(tmp_path):
 
 @pytest.mark.parametrize("app, members, missing", [
     ("radarr", {"radarr.db": b""}, "config.xml is missing"),
+    # Bookshelf is refused with PostgreSQL, so a backup without its database is broken.
+    ("bookshelf", {"config.xml": b"<Config/>", "INFO": b"v0.4.21.182\n"}, "readarr.db is missing"),
     ("bazarr", {"bazarr.db": b""}, "config.yaml or config.ini is missing"),
     ("tdarr", {"notes.txt": b""}, "LibrarySettingsJSONDB.json or SettingsGlobalJSONDB.json ... is missing"),
     ("plex", {"backuparr-plex.json": b"{}", "Preferences.xml": b""}, "com.plexapp.plugins.library.db is missing"),

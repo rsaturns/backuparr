@@ -72,6 +72,7 @@ Every restore also checks the file itself:
 | App | What happens |
 |---|---|
 | Radarr, Sonarr, Lidarr, Whisparr and Prowlarr | The app restarts. |
+| Bookshelf | Bookshelf restarts, then Backuparr checks the API key on the card. Restore onto the same image type. See the [Bookshelf note](apps/bookshelf.md#restoring). |
 | Bazarr | Needs Bazarr's config/backup folder mounted into Backuparr. Enter it under **Bazarr backup folder** unless it's set in Settings. See the [Bazarr note](apps/bazarr.md). |
 | Tdarr | Wipes each database collection before refilling it; you're asked to confirm. |
 | SABnzbd | Asks for each Usenet server's password. Leave any blank and set it in SABnzbd later. See the [SABnzbd note](apps/sabnzbd.md). |

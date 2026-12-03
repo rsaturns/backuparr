@@ -6,7 +6,8 @@ not when it's needed.
 
 What each app needs comes from its restore. The *arrs and Bazarr can keep
 their data in PostgreSQL, which their backups don't hold, so only their
-config file is required; a database is checked whenever one is there."""
+config file is required; a database is checked whenever one is there.
+Bookshelf is the exception: Backuparr refuses it with PostgreSQL."""
 import json
 import os
 import re
@@ -41,6 +42,9 @@ _REQUIRED = {
     "lazylibrarian": [["lazylibrarian.db"], ["config.ini"]],
     "pihole": [["etc/pihole/pihole.toml"], ["etc/pihole/gravity.db"]],
     "vaultwarden": [["backuparr-vaultwarden.json"], ["db.sqlite3"]],
+    # Bookshelf with PostgreSQL is refused (apps/bookshelf.py), so its
+    # database is always in the backup.
+    "bookshelf": [["config.xml"], ["readarr.db"]],
 }
 _SQLITE_SUFFIXES = (".db", ".sqlite", ".sqlite3")
 _CHUNK = 1024 * 1024

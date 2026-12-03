@@ -13,6 +13,7 @@ from typing import Callable
 
 from backups import archive_crypto
 from destinations import rclone_util
+from apps.bookshelf import BACK_UP_S as BOOKSHELF_BACK_UP_S
 from apps.sabnzbd import MASKED
 from backups.backup import build_app
 from core.config_store import instance_type
@@ -165,6 +166,33 @@ def _homeassistant_done(result):
     return "homeassistant restore complete, Home Assistant restarted with the restored settings"
 
 
+def _bookshelf(app, tmp_dir, local_zip, options):
+    # card_key: the card's own API key, None when the restore went to another
+    # URL (webui.backups._card_key).
+    elsewhere = options.get("card_key") is None
+    result = app.restore_upload(local_zip, card_key=options.get("card_key"))
+    unchecked = result["key_ok"] is None and not elsewhere
+    return {**result, "elsewhere": elsewhere,
+            "attention": not result["back"] or result["key_ok"] is False or unchecked}
+
+
+def _bookshelf_done(result):
+    if not result.get("back"):
+        return (f"bookshelf restore uploaded, but Bookshelf didn't come back from its restart within "
+                f"{BOOKSHELF_BACK_UP_S // 60} minutes - check it's running")
+    if result.get("key_ok") is False:
+        return ("bookshelf restore complete, but the API key in Settings no longer works: the backup brought back the "
+                "API key it was made with. Enter that one in Settings")
+    if result.get("elsewhere"):
+        if result.get("key_changed"):
+            return "bookshelf restore complete, Bookshelf restarted. It now has the API key from the backup"
+        return "bookshelf restore complete, Bookshelf restarted with the restored backup"
+    if result.get("key_ok") is None:
+        return ("bookshelf restore complete, but Bookshelf didn't answer when Backuparr checked the API key in "
+                "Settings - test the connection there")
+    return "bookshelf restore complete, Bookshelf restarted with the restored backup"
+
+
 def _tautulli(app, tmp_dir, local_zip, options):
     return {"summary": _extracted(app, tmp_dir, local_zip, options)}
 
@@ -221,6 +249,7 @@ RESTORES = {
     "immich": Restore("restoring {name}'s database, Immich is in maintenance mode", _immich, _immich_done),
     "homeassistant": Restore("restoring {name}, Home Assistant restarts to finish it", _homeassistant,
                              _homeassistant_done),
+    "bookshelf": Restore("uploading backup to {name}, it will restart", _bookshelf, _bookshelf_done),
 }
 
 
@@ -246,7 +275,8 @@ def restore_app(app_name, app_cfg, tmp_dir, local_zip, **options):
     """Runs an app or instance id's restore. The caller owns the UX around
     it (confirmation, progress reporting). options: bazarr_backup_dir for
     Bazarr; sabnzbd_password_prompt (and optionally a pre-loaded
-    sabnzbd_config) for SABnzbd.
+    sabnzbd_config) for SABnzbd; card_key for Bookshelf, the card's own API
+    key when the restore goes to the card's URL, to check after it.
 
     Returns {"kind": "upload" or the app type, **whatever the restore adds}."""
     restore = _restore_for(app_name)

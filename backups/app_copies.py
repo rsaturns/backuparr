@@ -1,7 +1,7 @@
 """The copy an app keeps of each backup Backuparr asks it to make (#304).
 
-Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Profilarr, Bazarr, Immich,
-Jellyfin, LazyLibrarian and Home Assistant leave the backup they make in
+Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf, Profilarr, Bazarr,
+Immich, Jellyfin, LazyLibrarian and Home Assistant leave the backup they make in
 their own backups. Backuparr deletes that copy only once its own backup is
 confirmed good: it passed the full check (and the encryption check, when
 it's encrypted) and is on at least one destination. A run cancelled after

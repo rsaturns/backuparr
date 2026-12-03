@@ -1,0 +1,310 @@
+"""Bookshelf (#286) on the shared Servarr driver, against API v1: what it
+refuses, its backup run, and its restore's key check."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
+import json
+import threading
+from urllib.parse import urlsplit
+import zipfile
+
+import pytest
+
+from apps import bookshelf
+from apps.bookshelf import BookshelfApp, BookshelfError
+from apps.servarr import ServarrError
+from backups import backup, manifest_backfill, restore_actions
+from core import config_store
+
+BACKUP = "/backup/manual/readarr_backup_v0.4.21.182_2026.12.03_15.27.23.zip"
+OLD_START, NEW_START = "2026-12-03T15:26:34Z", "2026-12-03T15:28:03Z"
+
+
+@pytest.fixture
+def server(monkeypatch):
+    """A Bookshelf that, like 0.4.21.182 in the lab, keeps the key it started
+    with until it restarts: the restored config.xml's key ("backup-key")
+    takes over only then. old_answers: status replies the old process still
+    gives after the restart request; down: replies the restart takes (None
+    = never back)."""
+    monkeypatch.setattr(bookshelf, "_POLL_S", 0)
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as output:
+        output.writestr("config.xml", "<Config><ApiKey>backup-key</ApiKey></Config>")
+        output.writestr("readarr.db", b"SQLite format 3\x00")
+        output.writestr("INFO", "v0.4.21.182\n2026-12-03 15:27:23\n")
+    state = {"requests": [], "archive": archive.getvalue(), "keys": {"card-key"}, "restored_keys": {"backup-key"},
+             "status": {"appName": "Readarr", "version": "0.4.21.182", "databaseType": "sqLite"},
+             "start": OLD_START, "restarting": False, "old_answers": 1, "down": 2, "host_method": "forms",
+             "login": False}
+    lock = threading.Lock()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def reply(self, status, body=b"", **headers):
+            self.send_response(status)
+            for key, value in headers.items():
+                self.send_header(key.replace("_", "-"), value)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def record(self, body=b""):
+            state["requests"].append((self.command, urlsplit(self.path).path, self.headers.get("X-Api-Key"), body,
+                                      self.headers.get("User-Agent")))
+
+        def status(self):
+            with lock:
+                if state["restarting"]:
+                    if state["old_answers"]:
+                        state["old_answers"] -= 1
+                    elif state["down"] is None or state["down"] > 0:
+                        if state["down"]:
+                            state["down"] -= 1
+                        self.close_connection = True
+                        return None
+                    else:
+                        state.update(restarting=False, start=NEW_START, keys=state["restored_keys"])
+            if self.headers.get("X-Api-Key") == state.get("unavailable_to"):
+                return self.reply(503)
+            if self.headers.get("X-Api-Key") not in state["keys"]:
+                return self.reply(401)
+            return self.reply(200, json.dumps({**state["status"], "startTime": state["start"]}).encode())
+
+        def do_GET(self):
+            self.record()
+            path = urlsplit(self.path).path
+            if path == "/api/v1/system/status":
+                return self.status()
+            if self.headers.get("X-Api-Key") not in state["keys"]:
+                return self.reply(401)
+            if path == "/":
+                return self.reply(302, Location="/login") if state["login"] else self.reply(200, b"<html/>")
+            if path == "/api/v1/config/host":
+                return self.reply(200, json.dumps({"authenticationMethod": state["host_method"]}).encode())
+            if path == "/api/v1/command/12":
+                return self.reply(200, json.dumps({"id": 12, "status": "completed",
+                                                   "body": {"clientUserAgent": state.get("agent")}}).encode())
+            if path == "/api/v1/system/backup":
+                commanded = any(r[0] == "POST" and r[1] == "/api/v1/command" for r in state["requests"])
+                return self.reply(200, json.dumps([
+                    {"id": 3, "type": "scheduled", "path": "/backup/scheduled/old.zip", "time": "2026-11-01T00:00:00Z"},
+                    {"id": 4, "type": "manual", "path": BACKUP, "time": "2026-12-03T15:27:23Z", "size": 10168},
+                ][:2 if commanded else 1]).encode())
+            if path == BACKUP:
+                return self.reply(302, Location="/login") if state["login"] else self.reply(200, state["archive"])
+            return self.reply(404)
+
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            self.record(body)
+            path = urlsplit(self.path).path
+            if self.headers.get("X-Api-Key") not in state["keys"]:
+                return self.reply(401)
+            if path == "/api/v1/command":
+                # Bookshelf records who started a command from User-Agent, like Prowlarr.
+                state["agent"] = self.headers.get("User-Agent")
+                return self.reply(201, b'{"id":12}')
+            if path == "/api/v1/system/backup/restore/upload":
+                return self.reply(200, b'{"restartRequired":true}')
+            if path == "/api/v1/system/restart":
+                state["restarting"] = True
+                return self.reply(200, b'{"restarting":true}')
+            return self.reply(404)
+
+        def do_DELETE(self):
+            self.record()
+            return self.reply(200 if urlsplit(self.path).path == "/api/v1/system/backup/4" else 404, b"{}")
+
+    http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=http.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{http.server_port}", state
+    http.shutdown()
+    http.server_close()
+    thread.join()
+
+
+def calls(state):
+    return [(method, path) for method, path, *_rest in state["requests"]]
+
+
+def app(url, key="card-key", **login):
+    return backup.build_app("bookshelf", {"url": url, "api_key": key, **login})
+
+
+def test_bookshelf_is_an_always_encrypted_multi_instance_app_with_its_own_restore():
+    meta = config_store.app_meta("bookshelf-audio")
+    assert meta["id"] == "bookshelf" and meta["multi_instance"] is True and meta["category"] == "media-management"
+    assert meta["always_encrypted"] is True and meta["discoverable"] is False
+    assert config_store.key_required("bookshelf") is True
+    assert config_store.encrypts({"apps": {"bookshelf": {"encrypt": False}}}, "bookshelf") is True
+    assert "bookshelf" in config_store.PASSWORD_APPS
+    assert config_store.restore_supported("bookshelf-audio") is True and "manual_restore" not in meta
+    assert "bookshelf" not in restore_actions.UPLOAD_RESTORE_APPS and "bookshelf" in restore_actions.RESTORES
+    warning = meta["restore_warning"]
+    assert "softcover or hardcover" in warning["text"] and warning["text"].count(". ") == 0
+    assert config_store.docs_page("bookshelf") == "bookshelf"
+
+
+def test_build_app_makes_a_bookshelf_for_each_instance():
+    for name in ("bookshelf", "bookshelf-audio"):
+        made = backup.build_app(name, {"url": "http://bookshelf:8787/", "api_key": "k"})
+        assert isinstance(made, BookshelfApp) and made.name == "bookshelf" and made.url == "http://bookshelf:8787"
+        assert made.label == "Bookshelf"
+
+
+@pytest.mark.parametrize("version", ["0.4.19.39", "0.4.21.182", "0.5.0.1", "1.0"])
+def test_connection_accepts_bookshelf_from_0_4_19_39(server, version):
+    url, state = server
+    state["status"]["version"] = version
+    assert app(url).test_connection() == f"bookshelf {version} reachable"
+
+
+@pytest.mark.parametrize("status, says", [
+    ({"version": "0.4.19.30"}, "update to Bookshelf 0.4.19.39 or newer. Readarr itself isn't supported."),
+    ({"version": "0.4.18.2805"}, "update to Bookshelf 0.4.19.39 or newer. Readarr itself isn't supported."),
+    ({"version": "0.4.21.182-beta"}, "update to Bookshelf 0.4.19.39"),
+    ({"version": None}, "update to Bookshelf 0.4.19.39"),
+    ({"databaseType": "postgreSQL"},
+     "Bookshelf's backup leaves out a PostgreSQL database, so Backuparr can't back it up."),
+    ({"appName": "Lidarr", "version": "3.1.6.5079"}, "this URL is Lidarr, not Bookshelf - check it"),
+    ({"appName": None}, "this URL is another app, not Bookshelf"),
+])
+def test_test_connection_and_each_run_refuse_what_it_cant_back_up(server, tmp_path, status, says):
+    url, state = server
+    state["status"].update(status)
+    with pytest.raises(BookshelfError, match=f"^bookshelf: {says}".replace(".", r"\.").replace("?", r"\?")):
+        app(url).test_connection()
+    with pytest.raises(BookshelfError, match=says.replace(".", r"\.")):
+        app(url).backup(str(tmp_path))
+    assert calls(state) == [("GET", "/api/v1/system/status")] * 2  # nothing asked of it after that
+    assert not list(tmp_path.iterdir())
+
+
+def test_a_run_makes_a_backup_downloads_it_and_notes_its_copy(server, tmp_path):
+    url, state = server
+    made = app(url)
+    path = made.backup(str(tmp_path))
+    with zipfile.ZipFile(path) as archive:
+        assert sorted(archive.namelist()) == ["INFO", "config.xml", "readarr.db"]
+    # Bookshelf reads who started the command from User-Agent: the run's own marker (#302).
+    post = next(r for r in state["requests"] if r[:2] == ("POST", "/api/v1/command"))
+    assert post[4].startswith("Backuparr/") and json.loads(post[3]) == {"name": "Backup"}
+    assert made.made_copy["name"] == BACKUP.rsplit("/", 1)[1] and made.made_copy["id"] == 4
+    made.delete_copy(made.made_copy)  # once Backuparr's own backup is confirmed good (#304)
+    assert calls(state) == [
+        ("GET", "/api/v1/system/status"),
+        ("GET", "/api/v1/system/backup"),
+        ("POST", "/api/v1/command"),
+        ("GET", "/api/v1/command/12"),
+        ("GET", "/api/v1/system/backup"),
+        ("GET", BACKUP),
+        ("DELETE", "/api/v1/system/backup/4"),
+    ]
+    assert all(key == "card-key" for _method, _path, key, *_rest in state["requests"])
+
+
+def test_the_version_recorded_comes_from_the_api_and_old_backups_from_info(server, tmp_path):
+    url, state = server
+    assert app(url).app_version() == "0.4.21.182"
+    archive = tmp_path / "bookshelf.zip"
+    archive.write_bytes(state["archive"])
+    assert manifest_backfill.read_version("bookshelf", str(archive)) == "v0.4.21.182"
+
+
+def test_a_login_it_cant_use_points_to_forms_or_basic_not_local_addresses(server, tmp_path):
+    url, state = server
+    state.update(login=True, host_method="external")
+    with pytest.raises(ServarrError, match="its external login can't be used by Backuparr") as error:
+        app(url, username="admin", password="s3cret").backup(str(tmp_path))
+    assert "set Settings > General > Security > Authentication to Forms or Basic" in str(error.value)
+    assert "Local Addresses" not in str(error.value)
+
+
+def restore(url, tmp_path, state, key="card-key", card_key="card-key"):
+    archive = tmp_path / "bookshelf_20261203_152723.zip"
+    archive.write_bytes(state["archive"])
+    options = {} if card_key is None else {"card_key": card_key}
+    result = restore_actions.restore_app("bookshelf-audio", {"url": url, "api_key": key}, str(tmp_path),
+                                         str(archive), **options)
+    return result, restore_actions.restore_message("bookshelf-audio", result)
+
+
+def test_a_restore_waits_for_the_restart_and_finds_the_card_key_still_works(server, tmp_path):
+    url, state = server
+    state["restored_keys"] = {"card-key"}  # the backup has the key the card has
+    result, message = restore(url, tmp_path, state)
+    assert result == {"kind": "bookshelf", "back": True, "key_ok": True, "key_changed": False,
+                      "elsewhere": False, "attention": False}
+    assert message == "bookshelf restore complete, Bookshelf restarted with the restored backup"
+    assert state["start"] == NEW_START  # it waited past the old process's answer and the restart
+    assert calls(state)[:3] == [("GET", "/api/v1/system/status"), ("POST", "/api/v1/system/backup/restore/upload"),
+                                ("POST", "/api/v1/system/restart")]
+    assert b'filename="bookshelf_20261203_152723.zip"' in state["requests"][1][3]
+
+
+def test_a_restore_that_brings_back_another_key_says_to_enter_it(server, tmp_path):
+    url, state = server
+    result, message = restore(url, tmp_path, state)
+    assert (result["back"], result["key_ok"], result["attention"]) == (True, False, True)
+    assert message == ("bookshelf restore complete, but the API key in Settings no longer works: the backup brought "
+                       "back the API key it was made with. Enter that one in Settings")
+
+
+@pytest.mark.parametrize("restored, works", [({"backup-key"}, False), ({"backup-key", "card-key"}, True)])
+def test_a_one_off_key_at_the_cards_url_checks_the_cards_own_key(server, tmp_path, restored, works):
+    """Restoring onto a new install at the same URL: its key for this
+    restore only, and the card's key is the one checked."""
+    url, state = server
+    state.update(keys={"new-install-key"}, restored_keys=restored)
+    result, message = restore(url, tmp_path, state, key="new-install-key", card_key="card-key")
+    assert (result["back"], result["key_ok"], result["key_changed"]) == (True, works, True)
+    assert result["attention"] is not works
+    sent = [key for _method, path, key, *_rest in state["requests"] if path == "/api/v1/system/status"]
+    assert sent[-1] == "card-key" and "card-key" not in sent[:-1]  # only once Bookshelf restarted
+
+
+@pytest.mark.parametrize("restored, says", [
+    ({"backup-key"}, "bookshelf restore complete, Bookshelf restarted. It now has the API key from the backup"),
+    ({"other-url-key"}, "bookshelf restore complete, Bookshelf restarted with the restored backup"),
+])
+def test_a_restore_to_another_url_never_checks_the_cards_key(server, tmp_path, restored, says):
+    url, state = server
+    state.update(keys={"other-url-key"}, restored_keys=restored)
+    result, message = restore(url, tmp_path, state, key="other-url-key", card_key=None)
+    assert (result["back"], result["key_ok"], result["elsewhere"], result["attention"]) == (True, None, True, False)
+    assert message == says
+    assert {key for _method, _path, key, *_rest in state["requests"]} == {"other-url-key"}
+
+
+def test_a_restore_that_doesnt_come_back_says_to_check_it_is_running(server, tmp_path, monkeypatch):
+    url, state = server
+    monkeypatch.setattr(bookshelf, "BACK_UP_S", 0.3)
+    state["down"] = None
+    result, message = restore(url, tmp_path, state)
+    assert (result["back"], result["key_ok"], result["attention"]) == (False, None, True)
+    assert message == ("bookshelf restore uploaded, but Bookshelf didn't come back from its restart within 5 minutes "
+                       "- check it's running")
+
+
+def test_a_card_key_check_that_gets_no_answer_says_so(server, tmp_path, monkeypatch):
+    url, state = server
+    monkeypatch.setattr(bookshelf, "_KEY_CHECK_S", 0.3)
+    state.update(keys={"new-install-key"}, restored_keys={"new-install-key"}, unavailable_to="card-key")
+    result, message = restore(url, tmp_path, state, key="new-install-key", card_key="card-key")
+    assert (result["back"], result["key_ok"], result["attention"]) == (True, None, True)
+    assert message == ("bookshelf restore complete, but Bookshelf didn't answer when Backuparr checked the API key in "
+                       "Settings - test the connection there")
+
+
+@pytest.mark.parametrize("status, says", [
+    ({"databaseType": "postgreSQL"}, "this Bookshelf keeps its data in PostgreSQL, so Backuparr can't restore into it."),
+    ({"version": "0.4.18.2805"}, "update to Bookshelf 0.4.19.39 or newer. Readarr itself isn't supported."),
+])
+def test_a_restore_refuses_postgresql_and_old_versions_before_uploading(server, tmp_path, status, says):
+    url, state = server
+    state["status"].update(status)
+    with pytest.raises(BookshelfError, match=says.replace(".", r"\.")):
+        restore(url, tmp_path, state)
+    assert calls(state) == [("GET", "/api/v1/system/status")]

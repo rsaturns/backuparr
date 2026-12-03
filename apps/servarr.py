@@ -185,6 +185,9 @@ class SameHostSession(requests.Session):
 
 class ServarrApp:
     api_version = "v3"  # Lidarr and Prowlarr override it with v1
+    # What to do about a login method Backuparr can't use (sign_in()).
+    other_login_fix = ("In the app, set Settings > General > Security > Authentication Required to Disabled for "
+                       "Local Addresses.")
 
     def __init__(self, name, url, api_key, timeout=30, strict_redirects=False, username=None, password=None):
         self.name = name
@@ -288,9 +291,7 @@ class ServarrApp:
             raise self._login_error()
         method = self._login_method(response)
         if method not in _LOGIN_METHODS:
-            raise ServarrError(
-                f"{self.name}: its {method} login can't be used by Backuparr. In the app, set "
-                "Settings > General > Security > Authentication Required to Disabled for Local Addresses.")
+            raise ServarrError(f"{self.name}: its {method} login can't be used by Backuparr. {self.other_login_fix}")
         self.signed_in = True
         if method == "basic":
             self._web_auth = (self.username, self.password)
