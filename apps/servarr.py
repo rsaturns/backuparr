@@ -66,7 +66,11 @@ _LOGIN_METHODS = ("forms", "basic")
 # How long a backup run waits for the app's backup (#302): these backups
 # aren't that big.
 BACKUP_WAIT_S = 15 * 60
-_ENDED = {"failed": "failed", "aborted": "was stopped"}
+# A Backup command that ends without a backup. A folder the app can't write
+# to fails the command (checked in the lab on all of them), so a failure
+# names the folder setting too.
+_ENDED = {"failed": "failed: see its log, and check its backup folder setting",
+          "aborted": "was stopped: see its log"}
 
 
 class ServarrError(AppError):
@@ -307,7 +311,7 @@ class ServarrApp:
             command = res.json()
             status = command.get("status")
             if status in _ENDED:
-                raise CommandFailedError(f"{self.name}: {self.label}'s backup {_ENDED[status]}: see its log")
+                raise CommandFailedError(f"{self.name}: {self.label}'s backup {_ENDED[status]}")
             return command if status == "completed" else None
 
         def waiting(seconds):

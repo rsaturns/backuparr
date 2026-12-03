@@ -72,9 +72,10 @@ Good to know:
 - **More than one new backup:** Backuparr can't tell which is its own, so the
   run fails, and uploads and deletes none of them. Delete the extras in the
   app, then run it again.
-- **No new backup:** the run fails, and the app's log says why. Check the
-  **Folder** under **Backups** in the app's **Settings > General** (shown with
-  **Show Advanced**): the app has to be able to write to it.
+- **No new backup, or the backup failed in the app:** the run fails, and the
+  app's log says why. Check the **Folder** under **Backups** in the app's
+  **Settings > General** (shown with **Show Advanced**): the app has to be able
+  to write to it.
 
 ## Option 1: enter the app's login
 

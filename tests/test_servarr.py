@@ -486,8 +486,11 @@ def test_a_backup_that_took_the_place_of_one_with_the_same_name(server, tmp_path
     assert getattr(instance, "made_copy", None) is None and not server[1]["deleted"]
 
 
-@pytest.mark.parametrize("status, says", [("failed", "Radarr's backup failed: see its log"),
-                                          ("aborted", "Radarr's backup was stopped: see its log")])
+@pytest.mark.parametrize("status, says", [
+    # A backup folder the app can't write to fails the command (the lab, all five apps).
+    ("failed", "Radarr's backup failed: see its log, and check its backup folder setting"),
+    ("aborted", "Radarr's backup was stopped: see its log"),
+])
 def test_a_failed_command_points_to_the_apps_log(server, tmp_path, status, says):
     from apps.servarr import CommandFailedError
     server[1]["status"] = status
