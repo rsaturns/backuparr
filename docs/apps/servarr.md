@@ -64,9 +64,11 @@ backup is confirmed good: see
 
 Good to know:
 
-- **A backup you start in the app** while Backuparr's is running is the same
-  backup: the app makes one for both. It's deleted from the app with
-  Backuparr's copy, and kept on Backuparr's destinations.
+- **A backup you start in the app** while the app is still making Backuparr's
+  (usually a few seconds) is the same backup: the app makes one for both. It's
+  deleted from the app with Backuparr's copy, and kept on Backuparr's
+  destinations. One you start later in the run is separate, and stays in the
+  app.
 - **A backup the app was already making** when Backuparr asked is the one
   Backuparr uploads, and it stays in the app.
 - **More than one new backup:** Backuparr can't tell which is its own, so the
@@ -76,6 +78,9 @@ Good to know:
   app's log says why. Check the **Folder** under **Backups** in the app's
   **Settings > General** (shown with **Show Advanced**): the app has to be able
   to write to it.
+- **Through a proxy:** it has to pass the `UserAgent` and `User-Agent`
+  headers, which tell Backuparr's backup apart. Without them, each backup stays
+  in the app and the run's log warns.
 
 ## Option 1: enter the app's login
 

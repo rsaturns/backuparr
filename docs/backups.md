@@ -108,6 +108,10 @@ What happens to the copy otherwise:
   can't read is left out, and the restore's warnings say so.
 - A kept copy counts toward the app's own limit on backups, where it has one,
   such as Immich's **keep last** count.
+- **Radarr, Sonarr, Lidarr, Whisparr and Prowlarr** keep a backup Backuparr
+  can't tell is only its own: one the app was already making when Backuparr
+  asked, or one that took the place of a backup with the same name. See
+  [Each backup run](apps/servarr.md#each-backup-run).
 - **Exceptions:** on Unraid before 7.4, Backuparr deletes the copy straight
   after the download, even if that fails, as it can take about 1.2 GB of the
   server's memory. Jellyfin's and LazyLibrarian's copies always stay when their

@@ -46,9 +46,11 @@ backup is confirmed good: see
 
 Good to know:
 
-- **A backup you start in Whisparr** while Backuparr's is running is the same
-  backup: Whisparr makes one for both. It's deleted from Whisparr with
-  Backuparr's copy, and kept on Backuparr's destinations.
+- **A backup you start in Whisparr** while Whisparr is still making
+  Backuparr's (usually a few seconds) is the same backup: Whisparr makes one
+  for both. It's deleted from Whisparr with Backuparr's copy, and kept on
+  Backuparr's destinations. One you start later in the run is separate, and
+  stays in Whisparr.
 - **A backup Whisparr was already making** when Backuparr asked is the one
   Backuparr uploads, and it stays in Whisparr.
 - **More than one new backup:** Backuparr can't tell which is its own, so the
@@ -58,6 +60,9 @@ Good to know:
   Whisparr's log says why. Check the **Folder** under **Backups** in
   Whisparr's **Settings > General** (shown with **Show Advanced**): Whisparr
   has to be able to write to it.
+- **Through a proxy:** it has to pass the `UserAgent` and `User-Agent`
+  headers, which tell Backuparr's backup apart. Without them, each backup stays
+  in Whisparr and the run's log warns.
 
 ## Good to know
 

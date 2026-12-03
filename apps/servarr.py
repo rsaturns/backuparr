@@ -304,12 +304,13 @@ class ServarrApp:
         res.raise_for_status()
         command_id = res.json()["id"]
         self.backup_started = True  # the app took it: it may make a backup now, whatever happens next
+        last = {}
 
         def finished():
             res = self.session.get(self._api(f"/command/{command_id}"), timeout=self.timeout)
             res.raise_for_status()
             command = res.json()
-            status = command.get("status")
+            status = last["status"] = command.get("status")
             if status in _ENDED:
                 raise CommandFailedError(f"{self.name}: {self.label}'s backup {_ENDED[status]}")
             return command if status == "completed" else None
@@ -319,6 +320,14 @@ class ServarrApp:
 
         command = poll_until(finished, timeout_s, poll_interval, on_wait=waiting)
         if command is None:
+            if last.get("status") == "queued":
+                # The app's command threads were busy the whole time, or the
+                # command was cancelled in System > Tasks: cancelling only
+                # takes it off the app's queue, and it's still listed as
+                # queued (Radarr's, Sonarr's and Prowlarr's
+                # CommandQueueManager.Cancel; reproduced on Radarr).
+                raise StillRunningError(f"{self.name}: {self.label} didn't start its backup in {timeout_s // 60} "
+                                        "minutes - it may have been cancelled: see System > Tasks")
             raise StillRunningError(f"{self.name}: {self.label} was still making its backup after "
                                     f"{timeout_s // 60} minutes: see its log")
         return command
@@ -403,13 +412,19 @@ class ServarrApp:
     def _key(copy):
         return copy["name"], copy.get("time"), copy.get("size")
 
-    def new_backup(self, before):
+    def new_backup(self, before, ours=True):
         """The one manual backup the app lists now that it didn't in before
         (copies_now() from before the command): a new name, or a listed name
         with a different time or size. Never chosen by its time, which a
-        clock moved back can make older. None or more than one fails."""
+        clock moved back can make older. None or more than one fails.
+        ours: whether this run started the command. When it didn't, the
+        backup it waited for can finish just before the first list, which
+        then holds it already."""
         listed_before = {self._key(copy) for copy in before}
         new = [copy for copy in self.copies_now() if self._key(copy) not in listed_before]
+        if not new and not ours:
+            raise NoNewBackupError(f"{self.name}: {self.label} finished a backup that was already running just as "
+                                   "Backuparr asked for one: run it again")
         if not new:
             raise NoNewBackupError(f"{self.name}: {self.label} didn't make a backup: see its log, and check its "
                                    "backup folder setting")
@@ -420,13 +435,20 @@ class ServarrApp:
                                          "run it again")
         return new[0]
 
-    def download_new(self, copy, dest_dir, ours, before):
+    def download_new(self, copy, dest_dir, before, started_by, ours):
         """Downloads the new backup (new_backup()). It's noted as the copy
-        to delete (#304) only when this run started it (ours) and it didn't
-        take the place of a backup listed before."""
-        if not ours:
-            logger.info("%s: %s was already making a backup when Backuparr asked for one, so Backuparr uploads "
-                        "that one and leaves it in %s", self.name, self.label, self.label)
+        to delete (#304) only when this run started it (ours: the app
+        returned this run's marker as started_by) and it didn't take the
+        place of a backup listed before."""
+        if not ours and not started_by:
+            # No starter at all: a proxy that drops the UserAgent header does
+            # it on every run, and each backup would stay in the app.
+            logger.warning("%s: %s didn't say who started this backup, so it stays in %s: if a proxy is in "
+                           "front, let it pass the UserAgent and User-Agent headers", self.name, self.label,
+                           self.label)
+        elif not ours:
+            logger.info("%s: %s was already making a backup when Backuparr asked for one, so it stays in %s",
+                        self.name, self.label, self.label)
         elif copy["name"] in {listed["name"] for listed in before}:
             logger.info("%s: %s saved this backup in place of one with the same name, so Backuparr leaves it "
                         "there", self.name, self.label)
@@ -466,7 +488,8 @@ class ServarrApp:
         try:
             command = self.trigger_backup(timeout_s=BACKUP_WAIT_S,
                                           request_headers={"UserAgent": marker, "User-Agent": marker})
-            copy = self.new_backup(before)
+            started_by = _started_by(command)
+            copy = self.new_backup(before, ours=started_by == marker)
         except (CommandFailedError, NoNewBackupError, MoreThanOneBackupError):
             raise
         except Exception as exc:
@@ -476,7 +499,7 @@ class ServarrApp:
             if self.backup_started or reached_app(exc):
                 note_late(self, self.name, before=[copy["name"] for copy in before])
             raise
-        return self.download_new(copy, dest_dir, _started_by(command) == marker, before)
+        return self.download_new(copy, dest_dir, before, started_by, started_by == marker)
 
     def restore_upload(self, file_path):
         """Uploads the zip to /system/backup/restore/upload. That only stages

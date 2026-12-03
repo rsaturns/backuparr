@@ -333,7 +333,7 @@ def test_a_newest_backup_that_was_there_before_is_never_taken_as_this_runs(serve
     from apps.servarr import ServarrError
     instance = driver(server)
     server[1]["requests"].append(("POST", "/arr/api/v3/command", {}, b""))  # the user's own manual backup exists
-    monkeypatch.setattr(instance, "trigger_backup", lambda **kwargs: None)  # folded into a running command
+    monkeypatch.setattr(instance, "trigger_backup", ours(instance))  # this run's command, but no new backup
     with pytest.raises(ServarrError, match="Radarr didn't make a backup: see its log"):
         instance.backup(tmp_path)
     assert getattr(instance, "made_copy", None) is None and not server[1]["deleted"]
@@ -396,20 +396,33 @@ def test_each_run_has_its_own_marker_and_waits_up_to_15_minutes(server, tmp_path
     assert markers[0] != markers[1]
 
 
-@pytest.mark.parametrize("started_by", ["Mozilla/5.0 (X11; Linux x86_64)", "Backuparr/another-run", ""])
-def test_a_backup_someone_else_started_is_uploaded_and_left_in_the_app(server, tmp_path, started_by, caplog):
+NO_STARTER = ("Radarr didn't say who started this backup, so it stays in Radarr: if a proxy is in front, "
+              "let it pass the UserAgent and User-Agent headers")
+ALREADY_RUNNING = "Radarr was already making a backup when Backuparr asked for one, so it stays in Radarr"
+
+
+@pytest.mark.parametrize("started_by, says, level", [
+    ("Mozilla/5.0 (X11; Linux x86_64)", ALREADY_RUNNING, "INFO"),  # e.g. Prowlarr's own UI
+    ("Backuparr/another-run", ALREADY_RUNNING, "INFO"),
+    # Radarr's own UI sends no UserAgent header; a proxy may drop it on every run.
+    ("", NO_STARTER, "WARNING"),
+])
+def test_a_backup_someone_else_started_is_uploaded_and_left_in_the_app(server, tmp_path, started_by, says, level,
+                                                                       caplog):
     server[1]["started_by"] = started_by  # the app returned that command instead of a new one
     instance = driver(server)
     with caplog.at_level("INFO"):
         assert zipfile.is_zipfile(instance.backup(tmp_path))
     assert getattr(instance, "made_copy", None) is None
     assert getattr(instance, "late_copy", None) is None
-    assert "Radarr was already making a backup when Backuparr asked for one" in caplog.text
+    assert [r.levelname for r in caplog.records if r.getMessage() == f"radarr: {says}"] == [level]
+    # Said before the download, so it claims nothing about the upload.
+    assert "uploads" not in caplog.text
 
 
 @pytest.mark.parametrize("command", [None, {}, {"body": None}, {"body": "x"}, {"body": {}},
                                      {"body": {"clientUserAgent": None}}])
-def test_a_command_that_doesnt_say_who_started_it_isnt_this_runs(server, tmp_path, monkeypatch, command):
+def test_a_command_that_doesnt_say_who_started_it_isnt_this_runs(server, tmp_path, monkeypatch, command, caplog):
     instance = driver(server)
 
     def trigger(**kwargs):
@@ -417,8 +430,32 @@ def test_a_command_that_doesnt_say_who_started_it_isnt_this_runs(server, tmp_pat
         return command
 
     monkeypatch.setattr(instance, "trigger_backup", trigger)
-    assert zipfile.is_zipfile(instance.backup(tmp_path))
+    with caplog.at_level("INFO"):
+        assert zipfile.is_zipfile(instance.backup(tmp_path))
     assert getattr(instance, "made_copy", None) is None
+    assert f"radarr: {NO_STARTER}" in caplog.text
+
+
+@pytest.mark.parametrize("started_by", ["Mozilla/5.0 (X11; Linux x86_64)", None])
+def test_nothing_new_from_a_backup_that_was_already_running_says_to_run_it_again(server, tmp_path, monkeypatch,
+                                                                                 started_by):
+    """The backup the app was already making finished just before the
+    first list, which holds it already, and Backuparr's request joined it."""
+    instance = driver(server)
+    users = {"id": 1, "type": "manual", "path": "/backup/manual/users.zip", "time": "2026-12-01T03:00:00Z", "size": 9}
+    monkeypatch.setattr(instance, "list_backups", lambda: [dict(users)])
+
+    def trigger(**kwargs):
+        instance.backup_started = True
+        return {"id": 7, "status": "completed", "body": {"clientUserAgent": started_by}}
+
+    monkeypatch.setattr(instance, "trigger_backup", trigger)
+    with pytest.raises(ServarrError) as error:
+        instance.backup(tmp_path)
+    assert str(error.value) == ("radarr: Radarr finished a backup that was already running just as Backuparr asked "
+                                "for one: run it again")
+    assert getattr(instance, "made_copy", None) is None and getattr(instance, "late_copy", None) is None
+    assert not server[1]["deleted"] and not list(tmp_path.iterdir())
 
 
 def test_no_new_backup_fails_and_points_to_the_log(server, tmp_path, monkeypatch):
@@ -501,11 +538,17 @@ def test_a_failed_command_points_to_the_apps_log(server, tmp_path, status, says)
     assert getattr(instance, "late_copy", None) is None
 
 
-def test_a_backup_over_15_minutes_points_to_the_apps_log_and_logs_while_it_waits(server, tmp_path, monkeypatch,
-                                                                                caplog):
+@pytest.mark.parametrize("status, says", [
+    ("started", "Radarr was still making its backup after 15 minutes: see its log"),
+    # Still queued: busy command threads, or cancelled in System > Tasks, which
+    # leaves it listed as queued (Radarr, reproduced).
+    ("queued", "Radarr didn't start its backup in 15 minutes - it may have been cancelled: see System > Tasks"),
+])
+def test_a_backup_over_15_minutes_says_why_and_logs_while_it_waits(server, tmp_path, monkeypatch, caplog, status,
+                                                                   says):
     import apps.servarr
     from apps.servarr import StillRunningError
-    server[1]["status"] = "started"
+    server[1]["status"] = status
     waits = []
 
     def poll_until(check, timeout_s, interval, on_wait=None):
@@ -519,7 +562,7 @@ def test_a_backup_over_15_minutes_points_to_the_apps_log_and_logs_while_it_waits
     with caplog.at_level("INFO"), pytest.raises(StillRunningError) as error:
         instance.backup(tmp_path)
     assert waits == [15 * 60]
-    assert str(error.value) == "radarr: Radarr was still making its backup after 15 minutes: see its log"
+    assert str(error.value) == f"radarr: {says}"
     assert "radarr: waiting for Radarr's backup (10s)..." in caplog.text
     assert instance.late_copy == {"before": []}
 
