@@ -300,3 +300,85 @@ def test_a_backup_that_fails_the_check_is_not_uploaded_or_recorded(monkeypatch, 
     assert ok == [] and uploads == [] and manifest.backups() == {}
     assert failed == ["radarr: the backup failed its check, so it wasn't uploaded - config.xml is missing from it"]
     assert "Traceback" not in caplog.text  # one clean line, not a stack
+
+
+# A backup of an app on PostgreSQL (#301): the app's own zip, the dump and
+# backuparr-postgresql.json. Reading the dump needs PostgreSQL's client, so
+# check_dump is stood in for here; tests/test_postgres_server.py runs it.
+def own_zip(tmp_path, members=None):
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as z:
+        for name, value in (members or {"config.xml": "<Config/>", "INFO": "6.4.4.10685\n"}).items():
+            z.writestr(name, value)
+    return data.getvalue()
+
+
+def postgres_backup(tmp_path, members=None, info=None, name="radarr_backup_v6.4.4.10685_2026.12.04_05.34.53.zip",
+                    extra=None):
+    contents = {name: own_zip(tmp_path, members), "postgresql.dump": b"PGDMP fake",
+                "backuparr-postgresql.json": json.dumps(info or {"server_version": "16.16", "client_version": "16.16"})}
+    contents.update(extra or {})
+    return make_zip(tmp_path / "radarr_20261204_053453.zip", {k: v for k, v in contents.items() if v is not None})
+
+
+@pytest.fixture
+def dumps(monkeypatch):
+    """check_dump's calls, and what it raises."""
+    calls = []
+    state = {"raise": None}
+
+    def check_dump(label, settings, major, path):
+        with open(path, "rb") as f:
+            calls.append((label, settings, major, f.read()))
+        if state["raise"]:
+            raise state["raise"]
+
+    monkeypatch.setattr(archive_check.postgres, "check_dump", check_dump)
+    return calls, state
+
+
+def test_a_sound_postgresql_backup_passes(tmp_path, dumps):
+    archive_check.check("radarr-4k", postgres_backup(tmp_path))
+    assert dumps[0] == [("radarr", None, 16, b"PGDMP fake")]
+
+
+def test_bookshelf_on_postgresql_needs_only_its_settings_beside_the_dump(tmp_path, dumps):
+    archive_check.check("bookshelf", postgres_backup(tmp_path, info={"server_version": "18.7", "client_version": "18.7"}))
+    assert dumps[0][0][2] == 18
+
+
+@pytest.mark.parametrize("make, problem", [
+    (lambda p: postgres_backup(p, extra={"postgresql.dump": None}), "postgresql.dump is missing from it"),
+    (lambda p: postgres_backup(p, extra={"other.txt": "x"}), "and nothing else"),
+    (lambda p: postgres_backup(p, extra={"backuparr-postgresql.json": "{"}), "isn't valid JSON"),
+    (lambda p: postgres_backup(p, info={"server_version": "15.10"}), "PostgreSQL 15, which this Backuparr has no client for"),
+    (lambda p: postgres_backup(p, members={"INFO": "6.4\n"}), "the app's own backup in it: config.xml is missing from it"),
+])
+def test_a_postgresql_backup_that_isnt_whole_is_refused(tmp_path, dumps, make, problem):
+    with pytest.raises(archive_check.ArchiveCheckError) as exc:
+        archive_check.check("radarr", make(tmp_path))
+    assert problem in str(exc.value)
+    assert str(exc.value).startswith("radarr: the backup failed its check, so it wasn't uploaded - ")
+
+
+def test_a_damaged_dump_is_refused_with_postgresqls_reason(tmp_path, dumps):
+    dumps[1]["raise"] = archive_check.postgres.PostgresError("radarr: PostgreSQL said: could not read from input file: end of file.")
+    with pytest.raises(archive_check.ArchiveCheckError) as exc:
+        archive_check.check("radarr", postgres_backup(tmp_path))
+    assert str(exc.value).endswith("postgresql.dump in it failed PostgreSQL's check "
+                                   "(PostgreSQL said: could not read from input file: end of file)")
+
+
+def test_only_apps_that_can_use_postgresql_may_carry_a_dump(tmp_path, dumps):
+    with pytest.raises(archive_check.ArchiveCheckError, match="holds a PostgreSQL database"):
+        archive_check.check("tautulli", postgres_backup(tmp_path))
+    assert dumps[0] == []
+
+
+def test_the_backfill_reads_the_version_from_the_apps_own_zip(tmp_path):
+    from backups import manifest_backfill
+    path = postgres_backup(tmp_path, members={"config.xml": "<Config/>", "INFO": "6.4.4.10685\n"})
+    assert manifest_backfill.read_version("radarr", path) == "6.4.4.10685"
+    # Not two zips beside the dump: nothing to read.
+    other = postgres_backup(tmp_path, extra={"second.zip": own_zip(tmp_path)})
+    assert manifest_backfill.read_version("radarr", other) is None

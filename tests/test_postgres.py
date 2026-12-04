@@ -594,3 +594,12 @@ def test_the_restore_is_all_or_nothing_and_gives_up_on_a_lock(fake):
                                     "/work/radarr/postgresql.dump"]
     assert call["conninfo"]["options"] == "-c lock_timeout=30s"
     assert call["timeout"] == 3600
+
+
+def test_a_dump_is_read_without_any_settings(fake):
+    fake.returncode, fake.stderr = 1, "pg_restore: error: could not read from input file: end of file"
+    with pytest.raises(postgres.PostgresError, match=r"^radarr: PostgreSQL said: could not read from input file: end of file\.$"):
+        postgres.check_dump("radarr", None, 18, "/work/x.dump")
+    assert fake.calls[0]["command"][:2] == ["/usr/libexec/postgresql18/pg_restore", "--no-password"]
+    with pytest.raises(ValueError):
+        postgres.run("radarr", None, 18, "psql", [], timeout=5)

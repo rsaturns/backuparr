@@ -5,7 +5,8 @@ already recorded is skipped next time, so an interrupted pass picks up where
 it stopped.
 
 Where each app's archive keeps its version (checked against real backups):
-the *arrs' INFO file; Profilarr's data/INFO.json; Jellyfin's manifest.json;
+the *arrs' INFO file (in the app's own zip, for a backup with a PostgreSQL
+dump, #301); Profilarr's data/INFO.json; Jellyfin's manifest.json;
 Tautulli's version_info table; LazyLibrarian's config.ini (a commit);
 Pi-hole's pihole.toml header (FTL's version, as apps/pihole.py records it); and
 for Plex, Emby, Seerr, NZBGet, Vaultwarden and a standard Bitwarden the
@@ -17,6 +18,7 @@ the app's metadata (#196): Jellyfin's manifest.json lists its options, and
 Backuparr's own manifest says it for the other two. An encrypted archive (#147) is decrypted with this install's key to
 read it; one made with another key is recorded with its version unknown."""
 import configparser
+import io
 import json
 import logging
 import os
@@ -31,7 +33,7 @@ import zipfile
 
 from backups import archive_crypto, manifest
 from destinations import destination_util, rclone_util
-from apps import bitwarden, homeassistant, synology, unifi, unraid
+from apps import bitwarden, homeassistant, postgres, synology, unifi, unraid
 from apps.base import AppError
 from core.config_store import enabled_destinations, has_metadata_option, instance_type, load_config
 
@@ -66,6 +68,20 @@ def _zip_text(archive, name):
         if info.file_size > _MAX_MEMBER:
             return None
         return z.read(info).decode("utf-8", "replace")
+
+
+def _servarr_info(archive):
+    """The *arrs' INFO text: in the archive, or for a backup with a
+    PostgreSQL dump (#301) in the app's own zip inside it."""
+    with zipfile.ZipFile(archive) as z:
+        names = z.namelist()
+        if postgres.INFO_NAME not in names:
+            return _zip_text(archive, "INFO")
+        inner = [n for n in names if n.endswith(".zip") and "/" not in n]
+        if len(inner) != 1 or z.getinfo(inner[0]).file_size > 64 * _MAX_MEMBER:
+            return None
+        with z.open(inner[0]) as f:
+            return _zip_text(io.BytesIO(f.read()), "INFO")
 
 
 def _tar_text(archive, name):
@@ -124,7 +140,7 @@ def read_version(app_type, archive):
     or None when it has none (or it can't be read)."""
     try:
         if app_type in _SERVARR:
-            text = _zip_text(archive, "INFO")
+            text = _servarr_info(archive)
             return text.splitlines()[0] if text and text.strip() else None
         if app_type == "profilarr":
             text = _tar_text(archive, "data/INFO.json")

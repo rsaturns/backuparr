@@ -248,7 +248,9 @@ _QUOTED_AT = re.compile(r"(server at|server on socket|user|host) \"[^\"]*\"")
 def _redact(text, settings):
     """text without the host, username or password, or any address. The
     host and username only as whole words: a login named "ro" leaves
-    "row-level" alone."""
+    "row-level" alone. settings is None for a command that didn't connect."""
+    if settings is None:
+        return _IPV6.sub("...", _IPV4.sub("...", text))
     if settings.password:
         text = text.replace(settings.password, "...")
     for name in (settings.host.strip("[]"), settings.username):
@@ -362,10 +364,12 @@ class _Private:
 
     def __enter__(self):
         self.folder = tempfile.mkdtemp(prefix="backuparr-pg-")  # 0700
-        self.passfile = os.path.join(self.folder, "pgpass")
-        fd = os.open(self.passfile, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(_passfile_line(self.settings.password))
+        self.passfile = None
+        if self.settings is not None:
+            self.passfile = os.path.join(self.folder, "pgpass")
+            fd = os.open(self.passfile, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(_passfile_line(self.settings.password))
         self.rootcert = None
         if self.rootcert_pem:
             self.rootcert = os.path.join(self.folder, "root.crt")
@@ -384,7 +388,9 @@ def run(label, settings, major, tool, args, *, timeout, options=(), connect=True
     (DatabaseCertificateUntrusted for a certificate it can't trust). args
     come after the connection; connect=False runs it without one
     (pg_restore reading a dump). what names the work in a timeout's
-    message."""
+    message. settings may be None when it doesn't connect."""
+    if connect and settings is None:
+        raise ValueError("a connection needs settings")
     path = client(major, tool)
     rootcert_pem = pinned_certificate(label, settings) if connect else None
     with _Private(settings, rootcert_pem) as private:
@@ -401,7 +407,7 @@ def run(label, settings, major, tool, args, *, timeout, options=(), connect=True
             raise PostgresError(f"{label}: this image has no PostgreSQL {major} client.") from None
     if result.returncode != 0:
         logger.debug("%s: %s exited with %d", label, tool, result.returncode)
-        if settings.tls and _CERTIFICATE_FAILED.search(result.stderr or ""):
+        if settings is not None and settings.tls and _CERTIFICATE_FAILED.search(result.stderr or ""):
             raise DatabaseCertificateUntrusted(label, _presented(label, settings),
                                                settings.trusted_cert if settings.trusted_cert else None)
         raise PostgresError(f"{label}: {describe_error(result.stderr, settings)}.")
@@ -520,7 +526,8 @@ def dump(label, settings, major, path):
 
 def check_dump(label, settings, major, path):
     """Reads the whole dump at path, without connecting: pg_restore --list
-    alone passes dumps with half their data missing (#301's tests)."""
+    alone passes dumps with half their data missing (#301's tests). settings
+    (or None) only names what errors leave out."""
     run(label, settings, major, "pg_restore", ["--file", os.devnull, path], timeout=CHECK_DUMP_TIMEOUT_S,
         connect=False, what="the check of the database's dump")
 
@@ -547,7 +554,8 @@ class DumpContents:
 
 def dump_contents(label, settings, major, path):
     """What pg_restore --list says of a dump: the versions it was made from
-    and with, its tables, the roles owning its objects and its extensions."""
+    and with, its tables, the roles owning its objects and its extensions.
+    settings may be None: it doesn't connect."""
     listing = run(label, settings, major, "pg_restore", ["--list", path], timeout=QUERY_TIMEOUT_S, connect=False,
                   what="reading the database's dump")
     versions = {kind: value for kind, value in _TOC_HEADER.findall(listing)}
@@ -671,3 +679,22 @@ def restore(label, settings, major, path):
     run(label, settings, major, "pg_restore",
         ["--clean", "--if-exists", "--single-transaction", "--exit-on-error", path],
         timeout=RESTORE_TIMEOUT_S, options=(f"lock_timeout={RESTORE_LOCK_TIMEOUT}",), what="the database's restore")
+
+
+# A backup of an app on PostgreSQL (#301) is a zip of the app's own backup,
+# unchanged, with the dump and this file beside it.
+DUMP_NAME = "postgresql.dump"
+INFO_NAME = "backuparr-postgresql.json"
+
+
+def archive_info(contents):
+    """INFO_NAME's content for a dump: the versions of the server it came
+    from and of the client that made it."""
+    return {"server_version": contents.server_version, "client_version": contents.client_version}
+
+
+def info_major(info):
+    """The server's major version from INFO_NAME's content, or None."""
+    version = info.get("server_version") if isinstance(info, dict) else None
+    head = str(version or "").split(".")[0]
+    return int(head) if head.isdigit() else None
