@@ -21,8 +21,13 @@ How every connection is made:
 - TLS off: used if the server offers it, without checking its certificate
   (sslmode=prefer, PostgreSQL's default). TLS on: required, with a publicly
   trusted certificate matching the host name (verify-full with the system's
-  CAs), or the self-signed certificate the user trusted, pinned (verify-ca
-  with only that certificate trusted).
+  CAs), or the self-signed certificate the user trusted, pinned: while the
+  server presents it (its fingerprint, read first), libpq is given only that
+  certificate to trust (verify-ca), so a different one is refused during the
+  handshake. Any other certificate is checked as usual, and one that fails
+  is refused as untrusted, or changed, with its details for Trust - the same
+  rules as an app's own HTTPS (apps/cert_pin.py). The host name doesn't
+  have to match a pinned certificate.
 - PG* variables in Backuparr's own environment are left out, and HOME is the
   private folder, so nothing outside these settings (a PGPASSWORD, a
   ~/.pgpass, a client certificate) changes how it connects.
@@ -31,14 +36,20 @@ How every connection is made:
 
 Errors never show the host, username or password.
 """
+import hashlib
+import ipaddress
 import logging
 import os
 import re
 import shutil
+import socket
+import ssl
+import struct
 import subprocess
 import tempfile
 from dataclasses import dataclass, field
 
+from apps import cert_pin
 from apps.base import AppError
 
 logger = logging.getLogger(f"backuparr.{__name__}")
@@ -261,6 +272,82 @@ def describe_error(stderr, settings):
     return f"PostgreSQL said: {useful}" if useful else "PostgreSQL failed without saying why"
 
 
+class DatabaseCertificateUntrusted(cert_pin.CertificateUntrusted):
+    """The database's certificate failed normal verification and isn't the
+    one the card trusts (apps.cert_pin.CertificateUntrusted's details).
+    field: the card's setting Trust saves it to."""
+    field = "db_trusted_cert"
+
+    def __init__(self, label, certificate, trusted=None):
+        super().__init__(label, certificate, trusted)
+        text = cert_pin.CHANGED_TEXT if self.changed else cert_pin.UNTRUSTED_TEXT
+        self.args = (f"{label}: " + text.format(whose="the database's"),)
+
+
+# PostgreSQL's SSLRequest: a length of 8 and the code 1234 5679. The server
+# answers S and starts TLS, or N without it
+# (https://www.postgresql.org/docs/18/protocol-flow.html#PROTOCOL-FLOW-SSL).
+_SSL_REQUEST = struct.pack("!ii", 8, 80877103)
+
+
+def _is_ip(host):
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return False
+
+
+def fetch_certificate(host, port, timeout=CONNECT_TIMEOUT_S):
+    """The certificate (DER) a PostgreSQL server presents, read without
+    verifying it and without logging in. Raises PostgresError (as a bare
+    reason) when the server doesn't offer TLS, OSError when it can't be
+    reached."""
+    host = host.strip("[]")
+    with socket.create_connection((host, port), timeout=timeout) as sock:
+        sock.sendall(_SSL_REQUEST)
+        answer = sock.recv(1)
+        if answer != b"S":
+            raise PostgresError("PostgreSQL doesn't offer TLS: turn TLS on in PostgreSQL, or off in Backuparr's settings")
+        context = ssl.create_default_context()
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        with context.wrap_socket(sock, server_hostname=None if _is_ip(host) else host) as tls:
+            return tls.getpeercert(binary_form=True)
+
+
+def _presented(label, settings):
+    """The certificate the server presents, described, or None if it can't
+    be read."""
+    try:
+        return cert_pin.describe(fetch_certificate(settings.host, settings.port))
+    except (OSError, ValueError, PostgresError):
+        return None
+
+
+def pinned_certificate(label, settings):
+    """The PEM of the card's trusted certificate while the server presents
+    it, for run()'s rootcert_pem; None when TLS is off, nothing is pinned,
+    or the server presents another certificate, which then has to pass
+    normal verification."""
+    trusted = settings.trusted_cert
+    if not settings.tls or not trusted or not cert_pin.valid_trusted_cert(trusted):
+        return None
+    try:
+        der = fetch_certificate(settings.host, settings.port)
+    except PostgresError as exc:
+        raise PostgresError(f"{label}: {exc}.") from None
+    except OSError:
+        return None  # unreachable: the connection itself says why
+    if hashlib.sha256(der).hexdigest() != trusted["sha256"]:
+        return None
+    return ssl.DER_cert_to_PEM_cert(der)
+
+
+_CERTIFICATE_FAILED = re.compile(r"certificate verify failed|certificate does not match|server certificate for ")
+
+
 class _Private:
     """A private folder with the password file (and the trusted certificate,
     if any), deleted when the command ends."""
@@ -287,14 +374,15 @@ class _Private:
         shutil.rmtree(self.folder, ignore_errors=True)
 
 
-def run(label, settings, major, tool, args, *, timeout, options=(), rootcert_pem=None, connect=True,
-        what="PostgreSQL"):
+def run(label, settings, major, tool, args, *, timeout, options=(), connect=True, what="PostgreSQL"):
     """Runs a client tool of this major version for settings and returns its
-    output, or raises PostgresError with a message for the user. args come
-    after the connection; connect=False runs it without one (pg_restore
-    reading a dump). rootcert_pem: the pinned certificate, for TLS on. what
-    names the work in a timeout's message."""
+    output, or raises PostgresError with a message for the user
+    (DatabaseCertificateUntrusted for a certificate it can't trust). args
+    come after the connection; connect=False runs it without one
+    (pg_restore reading a dump). what names the work in a timeout's
+    message."""
     path = client(major, tool)
+    rootcert_pem = pinned_certificate(label, settings) if connect else None
     with _Private(settings, rootcert_pem) as private:
         command = [path, "--no-password"]
         if connect:
@@ -309,6 +397,9 @@ def run(label, settings, major, tool, args, *, timeout, options=(), rootcert_pem
             raise PostgresError(f"{label}: this image has no PostgreSQL {major} client.") from None
     if result.returncode != 0:
         logger.debug("%s: %s exited with %d", label, tool, result.returncode)
+        if settings.tls and _CERTIFICATE_FAILED.search(result.stderr or ""):
+            raise DatabaseCertificateUntrusted(label, _presented(label, settings),
+                                               settings.trusted_cert if settings.trusted_cert else None)
         raise PostgresError(f"{label}: {describe_error(result.stderr, settings)}.")
     return result.stdout
 
@@ -324,7 +415,7 @@ _FIELD = "\x1f"
 _NULL = "\x1dNULL\x1d"
 
 
-def query(label, settings, sql, *, major=NEWEST, read_only=True, timeout=QUERY_TIMEOUT_S, rootcert_pem=None):
+def query(label, settings, sql, *, major=NEWEST, read_only=True, timeout=QUERY_TIMEOUT_S):
     """Rows of sql's result, each a list of text values (None for NULL),
     through psql of this major version. Read-only unless read_only=False."""
     options = ("default_transaction_read_only=on",) if read_only else ()
@@ -332,7 +423,7 @@ def query(label, settings, sql, *, major=NEWEST, read_only=True, timeout=QUERY_T
                  ["--no-psqlrc", "--no-align", "--tuples-only", "--quiet", "--set", "ON_ERROR_STOP=1",
                   "--field-separator", _FIELD, "--record-separator-zero", "--pset", f"null={_NULL}",
                   "--command", sql],
-                 timeout=timeout, options=options, rootcert_pem=rootcert_pem)
+                 timeout=timeout, options=options)
     rows = []
     for record in output.split("\0"):
         record = record.rstrip("\n")
@@ -342,10 +433,10 @@ def query(label, settings, sql, *, major=NEWEST, read_only=True, timeout=QUERY_T
     return rows
 
 
-def server_major(label, settings, rootcert_pem=None):
+def server_major(label, settings):
     """The server's major version, asked with the newest client (which
     connects to every supported version)."""
-    rows = query(label, settings, "SHOW server_version_num", rootcert_pem=rootcert_pem)
+    rows = query(label, settings, "SHOW server_version_num")
     try:
         return int(rows[0][0]) // 10000
     except (IndexError, TypeError, ValueError):

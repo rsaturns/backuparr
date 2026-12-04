@@ -1,12 +1,22 @@
 """apps/postgres.py (#301) without a server: the commands it runs, the
 connection string, the password file, TLS, versions and error messages.
 tests/test_postgres_server.py runs it against real PostgreSQL servers."""
+import datetime
+import hashlib
 import os
 import re
+import socket
+import ssl
 import stat
+import struct
 import subprocess
+import threading
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 
 from apps import postgres
 
@@ -152,13 +162,123 @@ def test_tls_on_needs_a_public_certificate_for_the_host(fake):
     assert (info["sslmode"], info["sslrootcert"]) == ("verify-full", "system")
 
 
-def test_tls_on_with_a_pinned_certificate_trusts_only_it(fake):
-    pem = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
-    postgres.run("radarr", settings(tls=True), 18, "psql", [], timeout=5, rootcert_pem=pem)
+def self_signed(name):
+    """A self-signed certificate: (PEM, private key PEM, DER)."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(key.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1))
+            .not_valid_after(now + datetime.timedelta(days=365)).sign(key, hashes.SHA256()))
+    return (cert.public_bytes(serialization.Encoding.PEM).decode(),
+            key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                              serialization.NoEncryption()).decode(),
+            cert.public_bytes(serialization.Encoding.DER))
+
+
+class TLSServer:
+    """Answers PostgreSQL's SSLRequest with S (or answer) and a TLS handshake
+    with its certificate, then hangs up: all fetch_certificate() needs."""
+
+    def __init__(self, tmp_path, answer=b"S"):
+        pem, key, self.der = self_signed("db.lan")
+        (tmp_path / "c.pem").write_text(pem)
+        (tmp_path / "k.pem").write_text(key)
+        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.context.load_cert_chain(tmp_path / "c.pem", tmp_path / "k.pem")
+        self.answer, self.requests = answer, []
+        self.sock = socket.create_server(("127.0.0.1", 0))
+        self.port = self.sock.getsockname()[1]
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        while True:
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            with conn:
+                self.requests.append(conn.recv(8))
+                conn.sendall(self.answer)
+                if self.answer == b"S":
+                    try:
+                        with self.context.wrap_socket(conn, server_side=True):
+                            pass
+                    except (ssl.SSLError, OSError):
+                        pass
+
+    def details(self):
+        return {"sha256": hashlib.sha256(self.der).hexdigest(), "subject": "db.lan", "not_after": "2099-01-01T00:00:00+00:00"}
+
+    def close(self):
+        self.sock.close()
+
+
+@pytest.fixture
+def tls_server(tmp_path):
+    server = TLSServer(tmp_path)
+    yield server
+    server.close()
+
+
+def at(server, **changes):
+    return settings(host="127.0.0.1", port=server.port, **changes)
+
+
+def test_the_certificate_is_read_after_an_ssl_request(tls_server):
+    assert postgres.fetch_certificate("127.0.0.1", tls_server.port) == tls_server.der
+    assert tls_server.requests == [struct.pack("!ii", 8, 80877103)]
+
+
+def test_a_server_without_tls_says_so(tmp_path):
+    server = TLSServer(tmp_path, answer=b"N")
+    try:
+        with pytest.raises(postgres.PostgresError, match="doesn't offer TLS"):
+            postgres.fetch_certificate("127.0.0.1", server.port)
+    finally:
+        server.close()
+
+
+def test_tls_on_with_the_pinned_certificate_trusts_only_it(fake, tls_server):
+    postgres.run("radarr", at(tls_server, tls=True, trusted_cert=tls_server.details()), 18, "psql", [], timeout=5)
     call = fake.calls[0]
     assert call["conninfo"]["sslmode"] == "verify-ca"
-    assert call["rootcert"] == pem
+    assert call["rootcert"] == ssl.DER_cert_to_PEM_cert(tls_server.der)
     assert os.path.dirname(call["conninfo"]["sslrootcert"]) == os.path.dirname(call["conninfo"]["passfile"])
+
+
+def test_another_certificate_than_the_pinned_one_must_pass_normal_checks(fake, tls_server):
+    other = {**tls_server.details(), "sha256": "0" * 64}
+    postgres.run("radarr", at(tls_server, tls=True, trusted_cert=other), 18, "psql", [], timeout=5)
+    info = fake.calls[0]["conninfo"]
+    assert (info["sslmode"], info["sslrootcert"]) == ("verify-full", "system")
+
+
+def test_with_tls_off_the_pin_is_never_fetched(fake, tls_server):
+    postgres.run("radarr", at(tls_server, tls=False, trusted_cert=tls_server.details()), 18, "psql", [], timeout=5)
+    assert fake.calls[0]["conninfo"]["sslmode"] == "prefer"
+    assert tls_server.requests == []
+
+
+def test_an_untrusted_certificate_comes_back_with_its_details(fake, tls_server):
+    fake.returncode = 2
+    fake.stderr = ('psql: error: connection to server at "127.0.0.1", port 5432 failed: SSL error: certificate '
+                   'verify failed')
+    with pytest.raises(postgres.DatabaseCertificateUntrusted) as exc:
+        postgres.run("radarr", at(tls_server, tls=True), 18, "psql", [], timeout=5)
+    assert str(exc.value) == "radarr: the database's certificate isn't trusted. Check it and trust it in Settings to back it up."
+    assert exc.value.certificate["sha256"] == hashlib.sha256(tls_server.der).hexdigest()
+    assert exc.value.field == "db_trusted_cert" and not exc.value.changed
+
+
+def test_a_changed_certificate_says_so(fake, tls_server):
+    fake.returncode = 2
+    fake.stderr = 'psql: error: server certificate for "db.lan" does not match host name "127.0.0.1"'
+    pinned = {**tls_server.details(), "sha256": "1" * 64}
+    with pytest.raises(postgres.DatabaseCertificateUntrusted) as exc:
+        postgres.run("radarr", at(tls_server, tls=True, trusted_cert=pinned), 18, "psql", [], timeout=5)
+    assert exc.value.changed and exc.value.trusted == pinned
+    assert str(exc.value).startswith("radarr: the database's certificate changed.")
 
 
 def test_queries_only_read_unless_asked(fake):
