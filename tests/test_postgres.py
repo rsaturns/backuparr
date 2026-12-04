@@ -405,3 +405,105 @@ def test_the_image_installs_a_client_for_each_supported_version():
     for text in (dockerfile, test_image):
         installed = {int(m) for m in re.findall(r"postgresql(\d+)-client", text)}
         assert installed == set(postgres.SUPPORTED_MAJORS)
+
+
+# The start of a real contents list (Bookshelf's database, PostgreSQL 18.7,
+# from #301's lab trial), with an extension and its comment added, and an
+# owner changed.
+LISTING = """;
+; Archive created at 2026-12-04 05:35:03 UTC
+;     dbname: readarr-main
+;     TOC Entries: 318
+;     Compression: gzip
+;     Dump Version: 1.16-0
+;     Format: CUSTOM
+;     Integer: 4 bytes
+;     Offset: 8 bytes
+;     Dumped from database version: 18.7
+;     Dumped by pg_dump version: 18.7
+;
+;
+; Selected TOC Entries:
+;
+2; 3079 16385 EXTENSION - pg_trgm<sp>
+4235; 0 0 COMMENT - EXTENSION pg_trgm<sp>
+233; 1259 17142 TABLE public AuthorMetadata bookshelf
+232; 1259 17141 SEQUENCE public AuthorMetadata_Id_seq bookshelf
+3957; 0 0 SEQUENCE OWNED BY public AuthorMetadata_Id_seq bookshelf
+225; 1259 17024 TABLE public Authors bookshelf
+3888; 0 17142 TABLE DATA public AuthorMetadata bookshelf
+3880; 0 17024 TABLE DATA public Authors bookshelf
+3725; 2606 17136 FK CONSTRAINT public SeriesBookLink FK_SeriesBookLink_BookId_Books_Id other_owner
+3631; 1259 17158 INDEX public IX_AuthorMetadata_ForeignAuthorId bookshelf
+""".replace("<sp>", " ")  # pg_restore ends these lines with a space
+
+
+def test_dump_contents_from_a_real_listing(fake):
+    fake.stdout = LISTING
+    contents = postgres.dump_contents("bookshelf", settings(), 18, "/work/x.dump")
+    assert (contents.server_version, contents.client_version, contents.major) == ("18.7", "18.7", 18)
+    assert contents.tables == {("public", "AuthorMetadata"), ("public", "Authors")}
+    assert contents.owners == {"bookshelf", "other_owner"}
+    assert contents.extensions == {"pg_trgm"}
+    assert fake.calls[0]["command"][-2:] == ["--list", "/work/x.dump"]
+    assert "--dbname" not in fake.calls[0]["command"]
+
+
+def test_the_dump_is_custom_format_read_only_and_waits_for_locks_at_most_5_minutes(fake):
+    postgres.dump("radarr", settings(), 16, "/work/radarr/postgresql.dump")
+    call = fake.calls[0]
+    assert call["command"][0] == "/usr/libexec/postgresql16/pg_dump"
+    assert call["command"][-4:] == ["--format=custom", "--lock-wait-timeout=300000", "--file",
+                                    "/work/radarr/postgresql.dump"]
+    assert call["conninfo"]["options"] == "-c default_transaction_read_only=on"
+    assert call["timeout"] == 3600
+
+
+def test_the_dump_check_reads_all_of_it_without_connecting(fake):
+    postgres.check_dump("radarr", settings(), 17, "/work/radarr/postgresql.dump")
+    call = fake.calls[0]
+    assert call["command"] == ["/usr/libexec/postgresql17/pg_restore", "--no-password", "--file", os.devnull,
+                               "/work/radarr/postgresql.dump"]
+    assert call["timeout"] == 3600
+
+
+@pytest.mark.parametrize("answer, message", [
+    ("3\x1f0\x1f0", "radarr: the database login can't read 3 of its tables: give it pg_read_all_data, or use the "
+                    "app's own login."),
+    ("0\x1f2\x1f0", "radarr: the database has large objects this login can't read, so use the app's own login."),
+    ("0\x1f0\x1f1", "radarr: the database has tables with row-level security this login can't read in full, so use "
+                    "the app's own login."),
+])
+def test_what_the_backup_login_cant_read_is_refused(monkeypatch, answer, message):
+    answers = iter(["170012\0", answer + "\0"])
+    run = FakeRun()
+    monkeypatch.setattr(postgres.subprocess, "run", lambda command, **kw: (
+        setattr(run, "stdout", next(answers)), run(command, **kw))[1])
+    with pytest.raises(postgres.PostgresError) as exc:
+        postgres.check_readable("radarr", settings())
+    assert str(exc.value) == message
+    # Both read-only, the second with the server's own client.
+    assert [call["command"][0] for call in run.calls] == ["/usr/libexec/postgresql18/psql",
+                                                          "/usr/libexec/postgresql17/psql"]
+    assert all(call["conninfo"]["options"] == "-c default_transaction_read_only=on" for call in run.calls)
+
+
+def test_a_readable_database_gives_its_major(monkeypatch):
+    answers = iter(["160016\0", "0\x1f0\x1f0\0"])
+    run = FakeRun()
+    monkeypatch.setattr(postgres.subprocess, "run", lambda command, **kw: (
+        setattr(run, "stdout", next(answers)), run(command, **kw))[1])
+    assert postgres.check_readable("radarr", settings()) == 16
+
+
+def test_an_old_server_is_refused_before_the_read_check(fake):
+    fake.stdout = "140019\0"
+    with pytest.raises(postgres.PostgresError, match="past its end of life"):
+        postgres.check_readable("radarr", settings())
+    assert len(fake.calls) == 1
+
+
+def test_a_short_username_is_only_removed_as_a_word():
+    message = postgres.describe_error('pg_dump: error: query failed: ERROR:  query would be affected by row-level '
+                                      'security policy for table "Movies" (user ro)', settings(username="ro"))
+    assert message == 'PostgreSQL said: query would be affected by row-level security policy for table "Movies" (user ...)'

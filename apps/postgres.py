@@ -246,10 +246,14 @@ _QUOTED_AT = re.compile(r"(server at|server on socket|user|host) \"[^\"]*\"")
 
 
 def _redact(text, settings):
-    """text without the host, username or password, or any address."""
-    for secret in (settings.password, settings.host.strip("[]"), settings.username):
-        if secret:
-            text = text.replace(secret, "...")
+    """text without the host, username or password, or any address. The
+    host and username only as whole words: a login named "ro" leaves
+    "row-level" alone."""
+    if settings.password:
+        text = text.replace(settings.password, "...")
+    for name in (settings.host.strip("[]"), settings.username):
+        if name:
+            text = re.sub(rf"(?<![\w.-]){re.escape(name)}(?![\w-])", "...", text)
     text = _QUOTED_AT.sub(lambda m: m.group(1), text)
     text = _IPV4.sub("...", text)
     return _IPV6.sub("...", text)
@@ -441,3 +445,124 @@ def server_major(label, settings):
         return int(rows[0][0]) // 10000
     except (IndexError, TypeError, ValueError):
         raise PostgresError(f"{label}: PostgreSQL didn't say its version.") from None
+
+
+# A dump and a restore each get at most an hour (#301's waits), padded for a
+# large database on a slow disk; pg_dump waits at most 5 minutes for a lock
+# another session holds.
+DUMP_TIMEOUT_S = 60 * 60
+RESTORE_TIMEOUT_S = 60 * 60
+CHECK_DUMP_TIMEOUT_S = 60 * 60
+DUMP_LOCK_WAIT_MS = 5 * 60 * 1000
+
+_OWN_LOGIN = "use the app's own login"
+# Relations outside PostgreSQL's own schemas: tables, views, materialized
+# views and sequences (what pg_dump reads).
+_USER_RELATIONS = """
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relkind IN ('r', 'p', 'v', 'm', 'S')
+  AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%'
+  AND n.nspname NOT LIKE 'pg_temp%'
+"""
+_READ_CHECK = f"""
+SELECT
+  (SELECT count(*) {_USER_RELATIONS} AND NOT has_table_privilege(c.oid, 'SELECT')),
+  (SELECT count(*) FROM pg_largeobject_metadata
+    WHERE NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) AND NOT pg_has_role(lomowner, 'USAGE')),
+  (SELECT count(*) {_USER_RELATIONS} AND c.relrowsecurity
+    AND NOT (SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user)
+    AND NOT pg_has_role(c.relowner, 'USAGE'))
+"""
+
+
+def check_readable(label, settings):
+    """Checks the server's version, and that this login can read everything
+    pg_dump will: every table, view and sequence; no large object or table
+    with row-level security it can't read in full (pg_read_all_data covers
+    neither). Changes nothing. Returns the server's major version."""
+    major = server_major(label, settings)
+    check_supported(label, major)
+    rows = query(label, settings, _READ_CHECK, major=major)
+    try:
+        unreadable, objects, secured = (int(value) for value in rows[0])
+    except (IndexError, TypeError, ValueError):
+        raise PostgresError(f"{label}: PostgreSQL didn't answer the read check.") from None
+    if unreadable:
+        raise PostgresError(f"{label}: the database login can't read {unreadable} of its tables: give it "
+                            f"pg_read_all_data, or {_OWN_LOGIN}.")
+    if objects:
+        raise PostgresError(f"{label}: the database has large objects this login can't read, so {_OWN_LOGIN}.")
+    if secured:
+        raise PostgresError(f"{label}: the database has tables with row-level security this login can't read in full, "
+                            f"so {_OWN_LOGIN}.")
+    return major
+
+
+def table_names(label, settings, major=NEWEST, schema="public"):
+    """The names of the tables in one schema."""
+    rows = query(label, settings, "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                                  f"WHERE c.relkind IN ('r', 'p') AND n.nspname = {_literal(schema)}", major=major)
+    return {row[0] for row in rows}
+
+
+def _literal(value):
+    """A SQL string literal (standard_conforming_strings, the default since 9.1)."""
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def dump(label, settings, major, path):
+    """pg_dump -Fc of the settings' database into path, with this server's
+    own client, only reading. Raises PostgresError."""
+    run(label, settings, major, "pg_dump",
+        ["--format=custom", f"--lock-wait-timeout={DUMP_LOCK_WAIT_MS}", "--file", path],
+        timeout=DUMP_TIMEOUT_S, options=("default_transaction_read_only=on",), what="the database's dump")
+
+
+def check_dump(label, settings, major, path):
+    """Reads the whole dump at path, without connecting: pg_restore --list
+    alone passes dumps with half their data missing (#301's tests)."""
+    run(label, settings, major, "pg_restore", ["--file", os.devnull, path], timeout=CHECK_DUMP_TIMEOUT_S,
+        connect=False, what="the check of the database's dump")
+
+
+_TOC_HEADER = re.compile(r"^;\s+Dumped (from database|by pg_dump) version:\s*(\S+)", re.M)
+_TOC_TABLE = re.compile(r"^\d+; \d+ \d+ TABLE (?!DATA )(\S+) (.+) (\S+)$")
+_TOC_ENTRY = re.compile(r"^\d+; \d+ \d+ .* (\S+)$")
+_TOC_EXTENSION = re.compile(r"^\d+; \d+ \d+ EXTENSION - (\S+) *$")
+
+
+@dataclass(frozen=True)
+class DumpContents:
+    server_version: str | None
+    client_version: str | None
+    tables: frozenset  # (schema, name)
+    owners: frozenset
+    extensions: frozenset
+
+    @property
+    def major(self):
+        version = self.server_version or ""
+        return int(version.split(".")[0]) if version.split(".")[0].isdigit() else None
+
+
+def dump_contents(label, settings, major, path):
+    """What pg_restore --list says of a dump: the versions it was made from
+    and with, its tables, the roles owning its objects and its extensions."""
+    listing = run(label, settings, major, "pg_restore", ["--list", path], timeout=QUERY_TIMEOUT_S, connect=False,
+                  what="reading the database's dump")
+    versions = {kind: value for kind, value in _TOC_HEADER.findall(listing)}
+    tables, owners, extensions = set(), set(), set()
+    for line in listing.splitlines():
+        if not line or line.startswith(";"):
+            continue
+        table = _TOC_TABLE.match(line)
+        if table:
+            tables.add((table.group(1), table.group(2)))
+        extension = _TOC_EXTENSION.match(line)
+        if extension:
+            extensions.add(extension.group(1))
+        entry = _TOC_ENTRY.match(line)
+        if entry and not extension:
+            owners.add(entry.group(1))
+    return DumpContents(versions.get("from database"), versions.get("by pg_dump"), frozenset(tables),
+                        frozenset(owners), frozenset(extensions))
