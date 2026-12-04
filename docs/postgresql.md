@@ -31,7 +31,7 @@ backup.
 
 {: .important }
 After updating to 3.5.0, backups of an app on PostgreSQL fail until its
-database login is added: "Radarr uses PostgreSQL. Add its database login."
+database login is added: "Radarr uses PostgreSQL: add its database login."
 
 ## Networking
 
@@ -144,7 +144,8 @@ Before changing anything, Backuparr refuses another PostgreSQL version than
 the backup's, any other session on the database, a login that can't replace
 all of it, and a database with a table the backup doesn't have, such as
 another app's. It says why. It then replaces the database in one
-transaction, so a failure changes nothing.
+transaction, so a failure changes nothing, and so does a session that holds
+a lock on it for 30 seconds during the restore.
 
 {: .warning }
 Only backups recorded when they were made, and still matching their

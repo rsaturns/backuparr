@@ -812,9 +812,14 @@ def _restore_target(dest_id, app_name, data):
             # or port (#225); a different path on the same one keeps them.
             if not same_origin(override["url"], app_cfg.get("url")):
                 app_cfg["request_headers"] = []
+        # A switch applies as given, off too: Require TLS off for another
+        # database (#326's review). The Restore tab starts it at the saved value.
+        switches = {f["name"] for f in (app_meta(app_name) or {}).get("extra_fields", []) if f.get("type") == "switch"}
         for field in allowed:
             value = override.get(field)
-            if value:
+            if field in switches and isinstance(value, bool):
+                app_cfg[field] = value
+            elif value:
                 app_cfg[field] = value
         # The saved database certificate goes only to the saved host (#301).
         if (app_meta(app_name) or {}).get("postgres") and _other_database(cfg["apps"][app_name], app_cfg):

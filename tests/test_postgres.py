@@ -11,6 +11,7 @@ import stat
 import struct
 import subprocess
 import threading
+import time
 
 import pytest
 from cryptography import x509
@@ -589,14 +590,73 @@ def test_names_in_the_checks_are_quoted(monkeypatch):
     assert "pg_has_role('o''wner', 'SET')" in sql[4] and "('public', 'it''s')" in sql[5]
 
 
-def test_the_restore_is_all_or_nothing_and_gives_up_on_a_lock(fake):
+def test_the_restore_is_all_or_nothing_under_a_name_of_its_own(fake, monkeypatch):
+    monkeypatch.setattr(postgres, "query", lambda *args, **kwargs: [])
     postgres.restore("radarr", settings(), 17, "/work/radarr/postgresql.dump")
     call = fake.calls[0]
     assert call["command"][0] == "/usr/libexec/postgresql17/pg_restore"
     assert call["command"][-5:] == ["--clean", "--if-exists", "--single-transaction", "--exit-on-error",
                                     "/work/radarr/postgresql.dump"]
-    assert call["conninfo"]["options"] == "-c lock_timeout=30s"
+    # The dump's own script sets lock_timeout to 0, so none is passed (#326's review).
+    assert "options" not in call["conninfo"]
+    assert re.fullmatch(r"backuparr-restore-[0-9a-f]{12}", call["conninfo"]["application_name"])
     assert call["timeout"] == 3600
+
+
+def test_a_restore_waiting_on_a_lock_is_cancelled_and_says_so(monkeypatch):
+    """The watcher cancels the restore's own session once it has waited
+    RESTORE_LOCK_WAIT_S on a lock; the single transaction changes nothing."""
+    monkeypatch.setattr(postgres, "_WATCH_EVERY_S", 0.01)
+    watched, names = [], []
+
+    def query(label, settings, sql, **kwargs):
+        watched.append(sql)
+        return [["t"]]  # pg_cancel_backend() cancelled it
+
+    def run(label, settings, major, tool, args, **kwargs):
+        names.append(kwargs["application_name"])
+        for _ in range(500):
+            if watched:
+                break
+            time.sleep(0.01)
+        raise postgres.PostgresError("radarr: PostgreSQL said: canceling statement due to user request.")
+
+    monkeypatch.setattr(postgres, "query", query)
+    monkeypatch.setattr(postgres, "run", run)
+    with pytest.raises(postgres.PostgresError) as exc:
+        postgres.restore("radarr", settings(), 17, "/work/x.dump")
+    assert str(exc.value) == ("radarr: another session held a lock on the database for over 30 s, so the restore "
+                              "stopped and nothing was changed: stop the app, and anything else using it, then "
+                              "restore again.")
+    assert f"application_name = '{names[0]}'" in watched[0]
+    assert "NOT l.granted" in watched[0] and "interval '30 seconds'" in watched[0]
+
+
+def test_a_restore_that_fails_on_its_own_keeps_its_reason(monkeypatch):
+    monkeypatch.setattr(postgres, "_WATCH_EVERY_S", 0.01)
+    monkeypatch.setattr(postgres, "query", lambda *args, **kwargs: [])
+
+    def run(*args, **kwargs):
+        time.sleep(0.05)
+        raise postgres.PostgresError("radarr: PostgreSQL said: something else.")
+
+    monkeypatch.setattr(postgres, "run", run)
+    with pytest.raises(postgres.PostgresError, match=r"^radarr: PostgreSQL said: something else\.$"):
+        postgres.restore("radarr", settings(), 17, "/work/x.dump")
+
+
+def test_permissions_and_comments_name_no_owner_to_check(fake):
+    """A public schema granted to the app lists pg_database_owner on its ACL
+    entry; pg_restore sets no owner from it (#326's review)."""
+    fake.stdout = """;
+;     Dumped from database version: 17.12
+;     Dumped by pg_dump version: 17.12
+;
+218; 1259 16390 TABLE public Series app
+3459; 0 0 ACL - SCHEMA public pg_database_owner
+3460; 0 0 COMMENT - SCHEMA public pg_database_owner
+"""
+    assert postgres.dump_contents("sonarr", None, 17, "/work/x.dump").owners == {"app"}
 
 
 def test_a_dump_is_read_without_any_settings(fake):

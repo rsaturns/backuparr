@@ -17,7 +17,7 @@ from apps import postgres
 from apps.bookshelf import BACK_UP_S as BOOKSHELF_BACK_UP_S
 from apps.sabnzbd import MASKED
 from apps.servarr import START_WAIT_S, ServarrError
-from backups.backup import build_app
+from backups.backup import build_app, humanize_error
 from core.config_store import instance_type
 from destinations.destination_util import is_backup_name
 
@@ -147,6 +147,9 @@ def _with_database(app, tmp_dir, local_zip, options):
         # Only the saved database's certificate can be trusted (#326's review).
         raise ServarrError(f"{app.name}: a restore to a different target can't trust that database's self-signed "
                            "certificate: turn off Require TLS for this restore.") from None
+    if "upload_error" in result:
+        reason = humanize_error(result.pop("upload_error"), app_cfg.get("url"), app=app.name)
+        result["upload_error"] = reason.rstrip(".")
     return {**result, "attention": result["settings"] != "restored" or result["restart_unanswered"]
             or result["key_changed"]}
 
@@ -157,6 +160,9 @@ def _database_done(result):
     if settings == "not_started":
         return (f"{{name}} database restored, but the app didn't start within {START_WAIT_S // 60} minutes, so its "
                 "settings were left as they were")
+    if settings == "upload_failed":
+        return (f"{{name}} database restored, but its settings couldn't be uploaded ({result.get('upload_error')}), so "
+                "they were left as they were")
     if settings == "names_database":
         return ("{name} database restored; its settings were left as they were, as the backup's would point it at the "
                 "original database")

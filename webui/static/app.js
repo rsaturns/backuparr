@@ -3741,13 +3741,14 @@ function overrideField(caption, hint, inputProps) {
   return label;
 }
 
-// A switch for Restore to a different target, such as the database's TLS (#301).
-function overrideSwitch(caption, hint) {
+// A switch for Restore to a different target, such as the database's TLS
+// (#301), starting at the saved value: it's sent whether on or off.
+function overrideSwitch(caption, hint, checked) {
   const label = document.createElement("label");
   label.className = "field toggle-field";
   const toggle = document.createElement("span");
   toggle.className = "switch";
-  const input = Object.assign(document.createElement("input"), { type: "checkbox", className: "r-ovr-extra" });
+  const input = Object.assign(document.createElement("input"), { type: "checkbox", className: "r-ovr-extra", checked: !!checked });
   const slider = document.createElement("span");
   slider.className = "slider";
   toggle.append(input, slider);
@@ -3786,7 +3787,7 @@ function renderRestoreOverride() {
   // database's backup login (#301): it asks for its own.
   (meta.extra_fields || []).filter((f) => !f.login_only && !f.option && !f.database_login).forEach((f) => {
     const field = f.type === "switch"
-      ? overrideSwitch(f.label, f.help)
+      ? overrideSwitch(f.label, f.help, appCard(appId)?.querySelector(`.f-extra[data-field="${f.name}"]`)?.checked)
       : overrideField(f.label, f.help, { type: f.type, className: "r-ovr-extra", placeholder: f.placeholder || "" });
     field.querySelector("input").dataset.field = f.name;
     block.appendChild(field);

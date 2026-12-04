@@ -41,12 +41,14 @@ import ipaddress
 import logging
 import os
 import re
+import secrets
 import shutil
 import socket
 import ssl
 import struct
 import subprocess
 import tempfile
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -148,10 +150,11 @@ def _passfile_line(password):
     return "*:*:*:*:" + password.replace("\\", "\\\\").replace(":", "\\:") + "\n"
 
 
-def conninfo(settings, passfile, *, rootcert=None, options=()):
+def conninfo(settings, passfile, *, rootcert=None, options=(), application_name=APPLICATION_NAME):
     """The connection string for settings. rootcert: the file holding the
     trusted certificate, for TLS on with one pinned. options: server
-    settings for the session, such as "default_transaction_read_only=on"."""
+    settings for the session, such as "default_transaction_read_only=on".
+    application_name: the session's name in pg_stat_activity."""
     pairs = [
         ("host", settings.host.strip("[]")),
         ("port", settings.port),
@@ -159,7 +162,7 @@ def conninfo(settings, passfile, *, rootcert=None, options=()):
         ("user", settings.username),
         ("passfile", passfile),
         ("require_auth", "scram-sha-256"),
-        ("application_name", APPLICATION_NAME),
+        ("application_name", application_name),
         ("connect_timeout", CONNECT_TIMEOUT_S),
     ]
     if not settings.tls:
@@ -429,7 +432,8 @@ class _Private:
         shutil.rmtree(self.folder, ignore_errors=True)
 
 
-def run(label, settings, major, tool, args, *, timeout, options=(), connect=True, what="PostgreSQL", messages=()):
+def run(label, settings, major, tool, args, *, timeout, options=(), connect=True, what="PostgreSQL", messages=(),
+        application_name=APPLICATION_NAME):
     """Runs a client tool of this major version for settings and returns its
     output, or raises PostgresError with a message for the user
     (DatabaseCertificateUntrusted for a certificate it can't trust). args
@@ -444,7 +448,8 @@ def run(label, settings, major, tool, args, *, timeout, options=(), connect=True
     with _Private(settings, rootcert_pem) as private:
         command = [path, "--no-password"]
         if connect:
-            command += ["--dbname", conninfo(settings, private.passfile, rootcert=private.rootcert, options=options)]
+            command += ["--dbname", conninfo(settings, private.passfile, rootcert=private.rootcert, options=options,
+                                             application_name=application_name)]
         command += list(args)
         try:
             result = subprocess.run(command, capture_output=True, text=True, timeout=timeout,
@@ -591,6 +596,10 @@ _TOC_HEADER = re.compile(r"^;\s+Dumped (from database|by pg_dump) version:\s*(\S
 _TOC_TABLE = re.compile(r"^\d+; \d+ \d+ TABLE (?!DATA )(\S+) (.+) (\S+)$")
 _TOC_ENTRY = re.compile(r"^\d+; \d+ \d+ .* (\S+)$")
 _TOC_EXTENSION = re.compile(r"^\d+; \d+ \d+ EXTENSION - (\S+) *$")
+# Entries whose last column isn't an owner pg_restore sets: a permission's
+# or a comment's (a public schema granted to the app lists pg_database_owner
+# there, #326's review).
+_TOC_NOT_OWNED = re.compile(r"^\d+; \d+ \d+ (?:ACL|COMMENT) ")
 
 
 @dataclass(frozen=True)
@@ -624,15 +633,18 @@ def dump_contents(label, settings, major, path):
         if extension:
             extensions.add(extension.group(1))
         entry = _TOC_ENTRY.match(line)
-        if entry and not extension:
+        if entry and not extension and not _TOC_NOT_OWNED.match(line):
             owners.add(entry.group(1))
     return DumpContents(versions.get("from database"), versions.get("by pg_dump"), frozenset(tables),
                         frozenset(owners), frozenset(extensions))
 
 
 # How long a restore waits for a lock: a session that turns up after the
-# check makes it fail, changing nothing, instead of waiting.
-RESTORE_LOCK_TIMEOUT = "30s"
+# check makes it fail, changing nothing, instead of waiting. A lock_timeout
+# setting can't do it: the dump's own script sets it to 0 (#326's review),
+# so a watcher cancels the restore's session instead.
+RESTORE_LOCK_WAIT_S = 30
+_WATCH_EVERY_S = 2
 
 _NOT_SUPERUSER = "NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)"
 # Objects a restore with --clean can drop or replace: relations, types,
@@ -732,11 +744,41 @@ def check_restore(label, settings, contents):
 def restore(label, settings, major, path):
     """Replaces the settings' database with the dump at path, all or
     nothing: pg_restore --clean --if-exists --single-transaction with the
-    server's own client. A lock it waits for over RESTORE_LOCK_TIMEOUT
-    fails it, changing nothing. Run check_restore() first."""
-    run(label, settings, major, "pg_restore",
-        ["--clean", "--if-exists", "--single-transaction", "--exit-on-error", path],
-        timeout=RESTORE_TIMEOUT_S, options=(f"lock_timeout={RESTORE_LOCK_TIMEOUT}",), what="the database's restore")
+    server's own client. Once it has waited RESTORE_LOCK_WAIT_S for a lock
+    another session holds, a watcher cancels it (pg_cancel_backend on its
+    own session, found by a name of its own), and the single transaction
+    changes nothing. Run check_restore() first."""
+    name = f"{APPLICATION_NAME}-restore-{secrets.token_hex(6)}"
+    stop, cancelled = threading.Event(), threading.Event()
+    watch_sql = (f"SELECT pg_cancel_backend(a.pid) FROM pg_stat_activity a WHERE a.application_name = {literal(name)} "
+                 "AND EXISTS (SELECT 1 FROM pg_locks l WHERE l.pid = a.pid AND NOT l.granted "
+                 f"AND l.waitstart < now() - interval '{int(RESTORE_LOCK_WAIT_S)} seconds')")
+
+    def watch():
+        while not stop.wait(_WATCH_EVERY_S):
+            try:
+                rows = query(label, settings, watch_sql, major=major)
+            except PostgresError:
+                continue  # it tries again; the restore goes on meanwhile
+            if any(row and row[0] == "t" for row in rows):
+                cancelled.set()
+                return
+
+    watcher = threading.Thread(target=watch, name="backuparr-restore-watch", daemon=True)
+    watcher.start()
+    try:
+        run(label, settings, major, "pg_restore",
+            ["--clean", "--if-exists", "--single-transaction", "--exit-on-error", path],
+            timeout=RESTORE_TIMEOUT_S, what="the database's restore", application_name=name)
+    except PostgresError:
+        if cancelled.is_set():
+            raise PostgresError(f"{label}: another session held a lock on the database for over {RESTORE_LOCK_WAIT_S} "
+                                "s, so the restore stopped and nothing was changed: stop the app, and anything else "
+                                "using it, then restore again.") from None
+        raise
+    finally:
+        stop.set()
+        watcher.join(QUERY_TIMEOUT_S)
 
 
 # A backup of an app on PostgreSQL (#301) is a zip of the app's own backup,

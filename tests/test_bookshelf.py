@@ -456,5 +456,5 @@ def test_on_postgresql_test_connection_and_each_run_ask_for_the_database_login(s
     for attempt in (lambda: app(url).test_connection(), lambda: app(url).backup(str(tmp_path))):
         with pytest.raises(DatabaseLoginRequiredError) as exc:
             attempt()
-        assert str(exc.value) == "bookshelf: Bookshelf uses PostgreSQL. Add its database login."
+        assert str(exc.value) == "bookshelf: Bookshelf uses PostgreSQL: add its database login."
         assert exc.value.needs_database

@@ -306,7 +306,7 @@ class ServarrApp:
             return None
         settings = self._database_settings()
         if settings is None:
-            raise DatabaseLoginRequiredError(f"{self.name}: {self.label} uses PostgreSQL. Add its database login.")
+            raise DatabaseLoginRequiredError(f"{self.name}: {self.label} uses PostgreSQL: add its database login.")
         return settings
 
     def _check_database(self, settings):
@@ -723,7 +723,8 @@ class ServarrApp:
         backup's settings bring back another one, key_changed says so.
 
         Returns {"database": True, "settings": "restored" | "restart_container"
-        | "not_started" | "names_database", "restart_unanswered": bool,
+        | "not_started" | "names_database" | "upload_failed" (with
+        "upload_error", the exception), "restart_unanswered": bool,
         "key_changed": bool}."""
         own, dump, info = _unpack_database_backup(archive, work_dir)
         if self._answering() is not None:
@@ -747,9 +748,14 @@ class ServarrApp:
             return {**result, "settings": "not_started"}
         if elsewhere and _names_database(own):
             return {**result, "settings": "names_database"}
+        try:
+            self.upload_restore(own)
+        except (requests.RequestException, AppError) as exc:
+            # The database is restored: say so, with why its settings aren't.
+            logger.warning("%s: the database is restored, but uploading %s's settings failed", self.name, self.label)
+            return {**result, "settings": "upload_failed", "upload_error": exc}
         backup_key = _api_key_in(own)
         result["key_changed"] = bool(card_key and backup_key and backup_key != card_key)
-        self.upload_restore(own)
         if status.get("isDocker"):
             return {**result, "settings": "restart_container"}
         self.restart()

@@ -840,3 +840,17 @@ def test_another_database_at_the_apps_own_url_is_a_different_target(restore, aut
     assert kwargs["elsewhere"] is elsewhere
     # The saved certificate goes only to the saved database.
     assert bool(cfg.get("db_trusted_cert")) is (not elsewhere)
+
+
+
+def test_the_override_can_turn_require_tls_off(restore, authed_client):
+    """A switch applies as given, off too (#326's review)."""
+    authed_client.post("/api/config", json={"apps": {"radarr": {"url": "http://radarr:7878", "api_key": "k",
+                       "db_host": "db1", "db_name": "radarr-main", "db_tls": True}}})
+    login = {"username": "u", "password": "p"}
+    start(authed_client, override={"url": "", "db_host": "test-db", "db_tls": False}, db_login=login)
+    assert restore["calls"][-1][2]["db_tls"] is False
+    start(authed_client, override={"url": "", "db_host": "test-db", "db_tls": True}, db_login=login)
+    assert restore["calls"][-1][2]["db_tls"] is True
+    start(authed_client, override={"url": "", "db_host": "test-db"}, db_login=login)  # not sent: the saved value
+    assert restore["calls"][-1][2]["db_tls"] is True

@@ -388,3 +388,18 @@ def test_a_one_off_targets_self_signed_certificate_says_what_to_do(radarr, pg, t
                               "certificate: turn off Require TLS for this restore.")
     with pytest.raises(postgres.DatabaseCertificateUntrusted):  # the saved database: trust it in Settings
         restore(url, tmp_path, database_backup(tmp_path))
+
+
+def test_settings_that_cant_be_uploaded_after_the_database_say_so(radarr, pg, tmp_path, monkeypatch):
+    """The database is already restored then (#326's review)."""
+    url, state = radarr
+
+    def refused(self, path):
+        raise servarr.ServarrError("radarr: Radarr answered HTTP 500 to the upload")
+
+    monkeypatch.setattr(servarr.ServarrApp, "upload_restore", refused)
+    result = restore(url, tmp_path, database_backup(tmp_path))
+    assert state["restored"] and result["settings"] == "upload_failed" and result["attention"]
+    assert restore_actions.restore_message("radarr", result) == (
+        "radarr database restored, but its settings couldn't be uploaded (Radarr answered HTTP 500 to the upload), so "
+        "they were left as they were")

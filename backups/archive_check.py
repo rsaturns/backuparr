@@ -48,8 +48,8 @@ _REQUIRED = {
     "lazylibrarian": [["lazylibrarian.db"], ["config.ini"]],
     "pihole": [["etc/pihole/pihole.toml"], ["etc/pihole/gravity.db"]],
     "vaultwarden": [["backuparr-vaultwarden.json"], ["db.sqlite3"]],
-    # Bookshelf with PostgreSQL is refused (apps/bookshelf.py), so its
-    # database is always in the backup.
+    # Bookshelf's own backup holds its SQLite database. On PostgreSQL its
+    # backup carries a dump instead, checked through _POSTGRES_REQUIRED.
     "bookshelf": [["config.xml"], ["readarr.db"]],
 }
 # Apps whose backup can carry a PostgreSQL dump (#301), and what their own

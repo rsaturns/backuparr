@@ -183,3 +183,52 @@ def test_the_settings_cant_add_connection_options(server):
     major, names = server
     with pytest.raises(postgres.PostgresError, match="there's no database with that name"):
         postgres.server_major("radarr", at(major, f"{names['db']} sslmode=disable", names["app"]))
+
+
+def test_a_restore_waiting_on_a_lock_stops_and_changes_nothing(server, tmp_path, monkeypatch):
+    """The dump's script sets lock_timeout to 0, so a watcher cancels the
+    restore's own session (#326's review). A session that starts after the
+    checks holds a lock past the limit (3 s here)."""
+    major, names = server
+    monkeypatch.setattr(postgres, "RESTORE_LOCK_WAIT_S", 3)
+    monkeypatch.setattr(postgres, "_WATCH_EVERY_S", 0.5)
+    dump = str(tmp_path / "postgresql.dump")
+    postgres.dump("radarr", at(major, names["db"], names["ro"]), major, dump)
+    owner = at(major, names["db"], names["app"])
+    postgres.query("test", owner, 'DELETE FROM "Movies" WHERE id > 100', major=major, read_only=False)
+    env = {**os.environ, "PGPASSWORD": PASSWORD}
+    holder = subprocess.Popen([postgres.client(major, "psql"), "-h", SERVERS[str(major)], "-U", names["app"], "-d",
+                               names["db"], "-c", 'BEGIN; SELECT count(*) FROM "Movies"; SELECT pg_sleep(30); COMMIT;'],
+                              env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(100):
+            if postgres.other_sessions("radarr", owner, major):
+                break
+        with pytest.raises(postgres.PostgresError, match="another session held a lock on the database for over 3 s"):
+            postgres.restore("radarr", owner, major, dump)
+    finally:
+        holder.kill()
+        holder.wait()
+    assert count(major, names) == 100  # nothing changed
+
+
+def test_a_public_schema_granted_to_the_app_restores_with_its_own_login(server, tmp_path):
+    """PostgreSQL 15+: a database owned by the superuser, its public schema
+    granted to the app. The dump's ACL entry names pg_database_owner, which
+    isn't an owner to check (#326's review)."""
+    major, names = server
+    db = f"granted_{names['db']}"
+    su(major, f"CREATE DATABASE {db}")
+    try:
+        su(major, f"GRANT ALL ON SCHEMA public TO {names['app']}", database=db)
+        owner = at(major, db, names["app"])
+        postgres.query("test", owner, 'CREATE TABLE "Series" (id int); INSERT INTO "Series" VALUES (1)', major=major,
+                       read_only=False)
+        dump = str(tmp_path / "granted.dump")
+        postgres.dump("sonarr", owner, major, dump)
+        contents = postgres.dump_contents("sonarr", None, major, dump)
+        assert contents.owners == {names["app"]}
+        assert postgres.check_restore("sonarr", owner, contents) == major
+        postgres.restore("sonarr", owner, major, dump)
+    finally:
+        su(major, f"DROP DATABASE IF EXISTS {db} WITH (FORCE)")

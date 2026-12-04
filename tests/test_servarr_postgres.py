@@ -127,7 +127,7 @@ def test_without_a_database_login_test_connection_and_backups_ask_for_one(lidarr
     for attempt in (lambda: lidarr_app(url).test_connection(), lambda: lidarr_app(url).backup(str(tmp_path))):
         with pytest.raises(servarr.DatabaseLoginRequiredError) as exc:
             attempt()
-        assert str(exc.value) == "lidarr: Lidarr uses PostgreSQL. Add its database login."
+        assert str(exc.value) == "lidarr: Lidarr uses PostgreSQL: add its database login."
     assert pg.calls == []
 
 
