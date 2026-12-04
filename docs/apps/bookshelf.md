@@ -31,8 +31,9 @@ Good to know:
 
 - **Versions:** Bookshelf 0.4.19.39 or newer, tested on 0.4.19.39 and
   0.4.21.182. Test connection refuses older versions, and Readarr itself.
-- **PostgreSQL** isn't supported: Bookshelf's backup leaves that database
-  out, so Test connection refuses it.
+- **PostgreSQL:** Test connection shows the database's fields, and only the
+  main database is backed up, not the log or cache database: see
+  [PostgreSQL databases](../postgresql.md).
 - **Both image types** are backed up the same way: `softcover` (Goodreads
   metadata) and `hardcover` (Hardcover metadata), as described in
   [Bookshelf's README](https://github.com/pennydreadful/bookshelf/blob/3ac41f7e3142/README.md#getting-started).
@@ -54,7 +55,7 @@ Bookshelf's own backup, a `.zip`, as Bookshelf makes it:
 | The book files and any Calibre library | No: Backuparr backs up Bookshelf, not your library |
 | Cover images | No: Bookshelf's backup leaves them out |
 | The logs database | No |
-| A database in PostgreSQL | No: Backuparr doesn't back up a Bookshelf that uses PostgreSQL |
+| A database in PostgreSQL | Yes: Backuparr dumps it beside Bookshelf's own backup, as described in [PostgreSQL databases](../postgresql.md) |
 
 It's always encrypted: it holds Bookshelf's API key, its login's password
 hash, any Calibre login, and your indexers' and download clients' keys and
@@ -101,6 +102,8 @@ included. Anything added since the backup is gone.
 
 - **The same image type:** restore onto the type the backup came from,
   `softcover` or `hardcover`. Backuparr can't tell them apart.
+- **On PostgreSQL,** the database is restored first, with Bookshelf stopped:
+  see [Restoring](../postgresql.md#restoring).
 - **The exact version:** the
   [version check](../restoring.md#the-version-check) needs the Bookshelf
   version the backup came from, so install that version first.

@@ -61,6 +61,11 @@ this:
   it isn't in Backuparr's own backup. See
   [Your encryption key](security.md#your-encryption-key).
 - **Your admin password** is stored only as an Argon2id hash.
+- **PostgreSQL logins** (see [PostgreSQL databases](postgresql.md)): the
+  backup login is encrypted like the others, and reaches PostgreSQL's client
+  through a private file deleted when the command ends, never its command line
+  or environment. A restore's login, which can write, is asked for each time
+  and never saved.
 
 ## Your backups
 
@@ -97,6 +102,12 @@ this:
   sent. A different one stops backups until you trust it. See
   [Trusting a certificate](settings.md#trusting-a-certificate).
 - **No redirects to another host** while a key or login is being sent.
+- **PostgreSQL** gets SCRAM logins only. With TLS off (the default),
+  Backuparr uses TLS if the server offers it, without checking its
+  certificate; with TLS on, the certificate must be publicly trusted or the
+  one you pinned. As restoring a dump can run code from it, only backups
+  recorded when they were made, and still matching their checksum, are
+  restored.
 - **Restores are checked first**: against the backup's recorded checksum and
   the app's version. A backup is unpacked with guards against paths that
   point outside its folder.

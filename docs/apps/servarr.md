@@ -26,6 +26,8 @@ the API.
 3. Click **Test connection**. If the app asks every address to log in, it says
    so and shows **Username** and **Password** on the card: pick one of the
    two options below. Restores work either way.
+4. If the app keeps its data in PostgreSQL, Test connection says so and shows
+   the database's fields: see [PostgreSQL databases](../postgresql.md).
 
 Good to know:
 
@@ -49,7 +51,7 @@ The app's own backup, a `.zip`, as the app makes it:
 |---|---|
 | The app's database, for example `radarr.db`: what you've added and set up in the app | Yes, when it's SQLite (the default) |
 | `config.xml`: the app's startup settings, its API key included | Yes |
-| A database in PostgreSQL | No: the apps back up only a SQLite database |
+| A database in PostgreSQL | Yes: Backuparr dumps it beside the app's own backup, as described in [PostgreSQL databases](../postgresql.md) |
 | The logs database | No |
 
 It holds the app's API key, so leave **Encrypt backup** on (the default).

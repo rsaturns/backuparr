@@ -67,6 +67,8 @@ Each table's last column is the risk that's left, if any.
 | Threat | What stops it | What's left |
 |---|---|---|
 | Reading or changing traffic to an app | Certificates are verified; a self-signed one is pinned by its fingerprint and checked before a byte of the request is sent. Keys and logins go only to the app's own address: Backuparr refuses redirects to another host, and **Restore to a different target** needs that target's own key. | An app you connect over plain HTTP receives its key unencrypted across your network, and the login on its card too, such as Bookshelf's. |
+| Reading or changing traffic to a PostgreSQL database | SCRAM logins only, so the password itself is never sent. With TLS on, the certificate must be publicly trusted or the pinned one. The database's settings never go to a different target's restore. | With TLS off (the default), traffic is unencrypted unless the server offers TLS, and its certificate isn't checked. A published PostgreSQL port can be reached by anything on that network. |
+| A forged database dump | A restore can run code from a dump, so only backups recorded when they were made, and matching that checksum, are restored. A restore's login is asked for each time and never saved. | If Backuparr's records are lost, those backups can't be restored here. |
 | A compromised app | Each backup is checked to be whole before it's uploaded. A restore is checked against the backup's recorded checksum and the app's version, and unpacked with guards against paths outside its folder. It stops if a symbolic link in the app's folder would send a write elsewhere (GHSA-r2gf-f7v8-j7g2). Error messages never repeat an app's address or key. | - |
 
 ### Your backups
