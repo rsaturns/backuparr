@@ -141,11 +141,12 @@ def verify_checksum(app, file, local_path):
 
 def require_recorded(app, file, checksum_matched):
     """Refuses a backup with a PostgreSQL dump that wasn't recorded when it
-    was made, or whose download didn't match that record's checksum (#301):
-    restoring a dump can run code of its maker's choosing. One found on a
-    destination at startup is recorded without Backuparr's version, and its
-    checksum taken from the file itself."""
+    was made, with the mark of one Backuparr made itself, or whose download
+    didn't match that record's checksum (#301): restoring a dump can run
+    code of its maker's choosing. One found on a destination at startup is
+    recorded without Backuparr's version, and its checksum taken from the
+    file itself; an app's own file is never marked (#326's review)."""
     entry = manifest.get(app, file)
-    if not (entry and entry.get("backuparr_version") and checksum_matched):
+    if not (entry and entry.get("backuparr_version") and entry.get("postgresql") and checksum_matched):
         raise RestoreVersionError(f"{app}: this backup holds a PostgreSQL database and wasn't recorded when it was "
                                   "made, so it isn't restored, as a restore can run code from it.")

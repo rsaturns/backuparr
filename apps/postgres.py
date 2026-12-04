@@ -33,6 +33,15 @@ How every connection is made:
   ~/.pgpass, a client certificate) changes how it connects.
 - Sessions are named "backuparr" in pg_stat_activity, and checks and
   backups only read (default_transaction_read_only).
+- Every session looks names up in PostgreSQL's own catalog only
+  (search_path) and quotes strings the standard way, whatever the
+  database's own settings say: its owner, the app's login, could otherwise
+  have Backuparr's queries call functions of its own, or read a quoted name
+  as SQL (#326's review). Settings sent when connecting override those the
+  database or a role sets (ALTER DATABASE/ROLE ... SET). The app's tables
+  are named with their schema.
+- A restore runs as the role owning the backup's objects, so nothing in it
+  runs with more rights than the app's own login (#326's review).
 
 Errors never show the host, username or password.
 """
@@ -68,6 +77,8 @@ TOOLS = ("psql", "pg_dump", "pg_restore")
 
 DEFAULT_PORT = 5432
 APPLICATION_NAME = "backuparr"
+# Every session's own settings (the module's docstring): not the database's.
+SESSION_SETTINGS = ("search_path=pg_catalog,pg_temp", "standard_conforming_strings=on")
 CONNECT_TIMEOUT_S = 10
 # A check's queries; a dump or restore gets its own wait (at most 1 hour).
 QUERY_TIMEOUT_S = 60
@@ -154,7 +165,8 @@ def conninfo(settings, passfile, *, rootcert=None, options=(), application_name=
     """The connection string for settings. rootcert: the file holding the
     trusted certificate, for TLS on with one pinned. options: server
     settings for the session, such as "default_transaction_read_only=on".
-    application_name: the session's name in pg_stat_activity."""
+    application_name: the session's name in pg_stat_activity. Every
+    session gets SESSION_SETTINGS first."""
     pairs = [
         ("host", settings.host.strip("[]")),
         ("port", settings.port),
@@ -171,8 +183,7 @@ def conninfo(settings, passfile, *, rootcert=None, options=(), application_name=
         pairs += [("sslmode", "verify-ca"), ("sslrootcert", rootcert)]
     else:
         pairs += [("sslmode", "verify-full"), ("sslrootcert", "system")]
-    if options:
-        pairs.append(("options", " ".join(f"-c {option}" for option in options)))
+    pairs.append(("options", " ".join(f"-c {option}" for option in (*SESSION_SETTINGS, *options))))
     return " ".join(f"{key}={_quote(value)}" for key, value in pairs)
 
 
@@ -568,7 +579,8 @@ def table_names(label, settings, major=NEWEST, schema="public"):
 
 
 def literal(value):
-    """A SQL string literal (standard_conforming_strings, the default since 9.1)."""
+    """A SQL string literal (standard_conforming_strings, which every session
+    sets: SESSION_SETTINGS)."""
     return "'" + str(value).replace("'", "''") + "'"
 
 
@@ -617,6 +629,11 @@ class DumpContents:
     def major(self):
         return _leading_number(self.server_version)
 
+    @property
+    def owner(self):
+        """The one role owning the dump's objects, or None."""
+        return next(iter(self.owners)) if len(self.owners) == 1 else None
+
 
 def dump_contents(label, settings, major, path):
     """What pg_restore --list says of a dump: the versions it was made from
@@ -649,10 +666,6 @@ def dump_contents(label, settings, major, path):
 RESTORE_LOCK_WAIT_S = 30
 _WATCH_EVERY_S = 2
 
-_NOT_SUPERUSER = "NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)"
-# Objects a restore with --clean can drop or replace: relations, types,
-# functions and schemas outside PostgreSQL's own, whose owner the login
-# can't act as.
 def _not_extension_member(catalog, oid):
     """SQL: the object isn't part of an extension, which the extension check
     covers as one (#326's review: citext's 48 objects)."""
@@ -660,7 +673,11 @@ def _not_extension_member(catalog, oid):
             f"AND d.objid = {oid} AND d.deptype = 'e')")
 
 
-_UNREPLACEABLE = f"""
+def _unreplaceable(role):
+    """SQL counting the objects a restore with --clean can drop or replace -
+    relations, types, functions and schemas outside PostgreSQL's own -
+    whose owner role (SQL naming a role) can't act as."""
+    return f"""
 SELECT count(*) FROM (
   SELECT c.relowner AS owner FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%'
@@ -673,7 +690,7 @@ SELECT count(*) FROM (
   UNION ALL SELECT n.nspowner FROM pg_namespace n
    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'public') AND n.nspname NOT LIKE 'pg_toast%'
      AND n.nspname NOT LIKE 'pg_temp%' AND {_not_extension_member('pg_namespace', 'n.oid')}
-) o WHERE {_NOT_SUPERUSER} AND NOT pg_has_role(o.owner, 'USAGE')
+) o WHERE NOT pg_has_role({role}, o.owner, 'USAGE')
 """
 
 
@@ -698,12 +715,12 @@ def other_sessions(label, settings, major=NEWEST):
 
 def check_restore(label, settings, contents):
     """The checks before a restore, which change nothing: the server runs
-    the dump's major version, no other session is on the database, and the
-    login can replace everything the dump does - every object it would drop,
-    every role owning the dump's objects, its extensions - and the database
-    has no table the dump doesn't: it's the one the backup came from, or an
-    empty one. Raises PostgresError saying why, else returns the server's
-    major version."""
+    the dump's major version, no other session is on the database, the
+    login can act as every role owning the dump's objects, what the restore
+    runs as (the dump's owner, restore()) can replace every object it would
+    drop and its extensions, and the database has no table the dump
+    doesn't: it's the one the backup came from, or an empty one. Raises
+    PostgresError saying why, else returns the server's major version."""
     major = server_major(label, settings)
     check_supported(label, major)
     if contents.major != major:
@@ -713,24 +730,36 @@ def check_restore(label, settings, contents):
     if sessions:
         raise PostgresError(f"{label}: {sessions} other session{'s are' if sessions > 1 else ' is'} using the "
                             "database: stop the app, and anything else using it, then restore again.")
-    superuser = query(label, settings, "SELECT rolsuper FROM pg_roles WHERE rolname = current_user", major=major)
-    if not (superuser and superuser[0][0] == "t"):
-        unreplaceable = _count(label, settings, _UNREPLACEABLE, major)
+    # A superuser's too: the restore runs as the dump's owner (restore()).
+    for owner in sorted(contents.owners):
+        rows = query(label, settings, f"SELECT pg_has_role({literal(owner)}, 'SET') "
+                                      f"FROM pg_roles WHERE rolname = {literal(owner)}", major=major)
+        if not rows:
+            raise PostgresError(f"{label}: the role {owner}, which owns the backup's tables, doesn't exist on "
+                                "this server: create it, then restore again.")
+        if rows[0][0] != "t":
+            raise PostgresError(f"{label}: the restore login can't act as {owner}, which owns the backup's "
+                                f"tables: use {owner}'s login, or one that's a member of its role.")
+    # What the restore runs as: the dump's one owner, else the login.
+    owner = contents.owner
+    role = f"{literal(owner)}::name" if owner else "current_user"
+    rows = query(label, settings, f"SELECT rolsuper FROM pg_roles WHERE rolname = {role}", major=major)
+    if not (rows and rows[0][0] == "t"):
+        unreplaceable = _count(label, settings, _unreplaceable(role), major)
+        if unreplaceable and owner:
+            raise PostgresError(f"{label}: {owner}, which owns the backup's tables, can't replace {unreplaceable} of "
+                                "the database's objects: restore into the database the backup came from, or an empty "
+                                "one.")
         if unreplaceable:
             raise PostgresError(f"{label}: the restore login can't replace {unreplaceable} of the database's "
                                 "objects: use the app's own login, or one that's a member of its role.")
-        for owner in sorted(contents.owners):
-            rows = query(label, settings, f"SELECT pg_has_role({literal(owner)}, 'SET') "
-                                          f"FROM pg_roles WHERE rolname = {literal(owner)}", major=major)
-            if not rows:
-                raise PostgresError(f"{label}: the role {owner}, which owns the backup's tables, doesn't exist on "
-                                    "this server: create it, then restore again.")
-            if rows[0][0] != "t":
-                raise PostgresError(f"{label}: the restore login can't act as {owner}, which owns the backup's "
-                                    f"tables: use {owner}'s login, or one that's a member of its role.")
         for extension in sorted(contents.extensions):
-            rows = query(label, settings, "SELECT pg_has_role(extowner, 'USAGE') FROM pg_extension "
+            rows = query(label, settings, f"SELECT pg_has_role({role}, extowner, 'USAGE') FROM pg_extension "
                                           f"WHERE extname = {literal(extension)}", major=major)
+            if rows and rows[0][0] != "t" and owner:
+                raise PostgresError(f"{label}: the extension {extension} belongs to another role than {owner}, which "
+                                    "owns the backup's tables, so the restore can't replace it: restore into an empty "
+                                    "database.")
             if rows and rows[0][0] != "t":
                 raise PostgresError(f"{label}: the extension {extension} belongs to another role, so this login "
                                     "can't replace it: restore with that role's login.")
@@ -755,10 +784,13 @@ def check_restore(label, settings, contents):
     return major
 
 
-def restore(label, settings, major, path):
+def restore(label, settings, major, path, role=None):
     """Replaces the settings' database with the dump at path, all or
     nothing: pg_restore --clean --if-exists --single-transaction with the
-    server's own client. Once it has waited RESTORE_LOCK_WAIT_S for a lock
+    server's own client. role: the dump's owner (DumpContents.owner), which
+    the restore runs as (--role), so a function the app's login put in its
+    database never runs with the restore login's rights, a superuser's say
+    (#326's review). Once it has waited RESTORE_LOCK_WAIT_S for a lock
     another session holds, a watcher cancels it (pg_cancel_backend on its
     own session, found by a name of its own), and the single transaction
     changes nothing. Run check_restore() first."""
@@ -783,7 +815,8 @@ def restore(label, settings, major, path):
     watcher.start()
     try:
         run(label, settings, major, "pg_restore",
-            ["--clean", "--if-exists", "--single-transaction", "--exit-on-error", path],
+            ["--clean", "--if-exists", "--single-transaction", "--exit-on-error",
+             *([f"--role={role}"] if role else []), path],
             timeout=RESTORE_TIMEOUT_S, what="the database's restore", application_name=name)
     except PostgresError:
         # pg_restore can fail before the watcher's own query has returned

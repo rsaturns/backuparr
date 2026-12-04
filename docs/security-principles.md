@@ -105,9 +105,13 @@ this:
 - **PostgreSQL** gets SCRAM logins only. With TLS off (the default),
   Backuparr uses TLS if the server offers it, without checking its
   certificate; with TLS on, the certificate must be publicly trusted or the
-  one you pinned. As restoring a dump can run code from it, only backups
-  recorded when they were made, and still matching their checksum, are
-  restored.
+  one you pinned. Backuparr's own queries ignore the database's settings
+  and name the app's tables in full, so nothing the app puts in its
+  database changes what they do.
+- **PostgreSQL restores** can run code from the dump, so only backups
+  Backuparr made itself, recorded when they were made and still matching
+  their checksum, are restored, and a restore runs as the role that owns
+  the app's tables.
 - **Restores are checked first**: against the backup's recorded checksum and
   the app's version. A backup is unpacked with guards against paths that
   point outside its folder.

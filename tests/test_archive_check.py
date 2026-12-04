@@ -369,6 +369,14 @@ def test_a_damaged_dump_is_refused_with_postgresqls_reason(tmp_path, dumps):
                                    "(PostgreSQL said: could not read from input file: end of file)")
 
 
+def test_an_apps_own_file_never_passes_as_one_backuparr_made(tmp_path, dumps):
+    """Only Backuparr makes a backup with a PostgreSQL dump: one the app (or
+    whatever answers at its URL) hands over is refused (#326's review)."""
+    with pytest.raises(archive_check.ArchiveCheckError, match="holds backuparr-postgresql.json, which only Backuparr's own"):
+        archive_check.check("radarr", postgres_backup(tmp_path), own_file=True)
+    assert dumps[0] == []
+
+
 def test_only_apps_that_can_use_postgresql_may_carry_a_dump(tmp_path, dumps):
     with pytest.raises(archive_check.ArchiveCheckError, match="holds a PostgreSQL database"):
         archive_check.check("tautulli", postgres_backup(tmp_path))

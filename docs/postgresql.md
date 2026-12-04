@@ -147,6 +147,10 @@ another app's. It says why. It then replaces the database in one
 transaction, so a failure changes nothing, and so does a session that holds
 a lock on it for 30 seconds during the restore.
 
+The restore runs as the role that owns the app's tables, whichever login
+you enter, so nothing in the backup runs with more rights than the app's
+own login.
+
 {: .warning }
 Only backups recorded when they were made, and still matching their
 checksum, are restored, as a restore can run code from the dump. If

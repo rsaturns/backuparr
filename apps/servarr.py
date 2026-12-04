@@ -335,7 +335,7 @@ class ServarrApp:
         api = {task.get("id"): str(task.get("lastExecution") or "")[:19]
                for task in tasks if isinstance(task, dict)} if isinstance(tasks, list) else {}
         rows = postgres.query(self.name, settings, 'SELECT "Id", to_char("LastExecution", '
-                                                   '\'YYYY-MM-DD"T"HH24:MI:SS\') FROM "ScheduledTasks"',
+                                                   '\'YYYY-MM-DD"T"HH24:MI:SS\') FROM public."ScheduledTasks"',
                               major=major, options=("TimeZone=UTC",))
         database = {int(row[0]): row[1] for row in rows if row[0] and row[0].isdigit() and row[1]}
         shared = [task_id for task_id, ran in api.items()
@@ -354,11 +354,11 @@ class ServarrApp:
         except (TypeError, ValueError):
             raise ServarrError(f"{self.name}: {self.label} didn't say which backup command it ran.") from None
         if _started_by(command) == marker:
-            sql = (f'SELECT count(*) FROM "Commands" WHERE "Id" = {command_id} '
+            sql = (f'SELECT count(*) FROM public."Commands" WHERE "Id" = {command_id} '
                    f'AND position({postgres.literal(marker)} in "Body"::text) > 0')
         else:
             queued = str(command.get("queued") or "")[:19]
-            sql = (f'SELECT count(*) FROM "Commands" WHERE "Id" = {command_id} '
+            sql = (f'SELECT count(*) FROM public."Commands" WHERE "Id" = {command_id} '
                    f'AND to_char("QueuedAt", \'YYYY-MM-DD"T"HH24:MI:SS\') = {postgres.literal(queued)}')
         rows = postgres.query(self.name, settings, sql, major=major, options=("TimeZone=UTC",))
         if not rows or rows[0][0] != "1":
@@ -736,7 +736,7 @@ class ServarrApp:
         contents = postgres.dump_contents(self.name, database, major, dump)
         postgres.check_restore(self.name, database, contents)
         logger.info("%s: restoring %s's database (PostgreSQL %d)...", self.name, self.label, major)
-        postgres.restore(self.name, database, major, dump)
+        postgres.restore(self.name, database, major, dump, role=contents.owner)
         logger.info("%s: the database is restored. Start %s now: Backuparr waits up to %d minutes to restore its "
                     "settings", self.name, self.label, START_WAIT_S // 60)
 

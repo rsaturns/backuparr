@@ -91,7 +91,7 @@ def radarr(monkeypatch):
                                                                               app_cfg.get("backup_dir")))
     monkeypatch.setattr(backup, "apply_retention", lambda *args, **kwargs: None)
 
-    def check(app, path):
+    def check(app, path, own_file=False):
         server.events.append(("checked",))
         if server.check_fails:
             raise archive_check.ArchiveCheckError("radarr: config.xml is missing from it")

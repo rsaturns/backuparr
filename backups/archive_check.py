@@ -321,10 +321,17 @@ def _check(app_type, path, required=None):
         archive.close()
 
 
-def check(app, path):
+def check(app, path, own_file=False):
     """Raises ArchiveCheckError, saying what's wrong, unless the archive at
-    path is a sound backup of app (an app or instance id)."""
+    path is a sound backup of app (an app or instance id). own_file: the
+    archive is the app's own file, unchanged, so it never holds a PostgreSQL
+    dump: only Backuparr makes those, and only those it made are restored
+    (#326's review: an app, or whatever answers at its URL, could hand one
+    over)."""
     try:
+        if own_file and holds_postgresql(path):
+            raise ArchiveCheckError(f"it holds {postgres.INFO_NAME}, which only Backuparr's own backups of a "
+                                    "PostgreSQL database do")
         _check(instance_type(app), path)
     except ArchiveCheckError as exc:
         raise ArchiveCheckError(f"{app}: the backup failed its check, so it wasn't uploaded - {exc}") from None

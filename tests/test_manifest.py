@@ -582,6 +582,24 @@ def test_a_run_marks_a_backup_that_holds_a_postgresql_dump(run, tmp_path):
     assert entry["postgresql"] is True and entry["backuparr_version"] == backup.VERSION
 
 
+def test_a_run_doesnt_mark_an_apps_own_file_holding_backuparrs_postgresql_files(run, tmp_path):
+    """The mark says Backuparr made the dump, not that the file holds one
+    (#326's review)."""
+    class HandsOverALayout(FakeApp):
+        def backup(self, dest_dir):
+            path = os.path.join(dest_dir, "radarr_backup_v6.4.4.10685.zip")
+            with zipfile.ZipFile(path, "w") as zf:
+                zf.writestr("radarr_backup.zip", b"x")
+                zf.writestr("postgresql.dump", b"PGDMP")
+                zf.writestr("backuparr-postgresql.json", b"{}")
+            return path
+
+    run.app = HandsOverALayout("6.4.4.10685")
+    run.go()
+    [entry] = manifest.backups().values()
+    assert "postgresql" not in entry
+
+
 def test_a_run_doesnt_mark_a_sqlite_backup(run):
     run.go()
     [entry] = manifest.backups().values()

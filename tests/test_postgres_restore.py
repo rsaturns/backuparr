@@ -81,8 +81,8 @@ class FakePostgres:
         self.calls.append(("check_restore", settings.username, settings.password, settings.host))
         return 17
 
-    def restore(self, label, settings, major, path):
-        self.calls.append(("restore", major))
+    def restore(self, label, settings, major, path, role=None):
+        self.calls.append(("restore", major, role))
         self.state["restored"] = True
 
 
@@ -120,7 +120,8 @@ def test_database_first_then_the_settings_and_a_restart(radarr, pg, tmp_path):
     result = restore(url, tmp_path, database_backup(tmp_path))
     assert result["settings"] == "restored" and not result["attention"]
     # The restore's own login, never the backup's, at the card's database.
-    assert pg.calls == [("dump_contents", 17), ("check_restore", "radarr", "owner-secret", "postgres"), ("restore", 17)]
+    assert pg.calls == [("dump_contents", 17), ("check_restore", "radarr", "owner-secret", "postgres"),
+                        ("restore", 17, "radarr")]  # as the dump's owner (#326's review)
     assert [r for r in state["requests"] if r[0] == "POST"] == [("POST", "/api/v3/system/backup/restore/upload"),
                                                                 ("POST", "/api/v3/system/restart")]
     assert b'filename="radarr_backup_v6.4.4.10685_2026.12.04_05.34.53.zip"' in state["uploaded"]
@@ -237,6 +238,10 @@ def test_only_backups_recorded_when_made_with_a_matching_checksum_are_restored()
         restore_version.require_recorded("radarr", "radarr_2.zip", True)  # found at startup
     with pytest.raises(restore_version.RestoreVersionError):
         restore_version.require_recorded("radarr", "radarr_3.zip", False)  # no record at all
+    # Recorded when made, but not as a dump Backuparr made itself (#326's review).
+    record("radarr_4.zip", postgresql=False)
+    with pytest.raises(restore_version.RestoreVersionError):
+        restore_version.require_recorded("radarr", "radarr_4.zip", True)
 
 
 def test_a_postgresql_backup_is_restored_with_the_app_stopped():

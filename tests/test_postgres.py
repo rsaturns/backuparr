@@ -31,6 +31,11 @@ def settings(**changes):
     return postgres.Settings(**values)
 
 
+# Every session's own search path and quoting (#326's review), then any of its own.
+SESSION = "-c search_path=pg_catalog,pg_temp -c standard_conforming_strings=on"
+READ_ONLY = SESSION + " -c default_transaction_read_only=on"
+
+
 def parse_conninfo(text):
     """A connection string's settings, read as libpq reads them: key=value
     pairs, a value either single-quoted (backslash escapes) or running to
@@ -286,9 +291,9 @@ def test_a_changed_certificate_says_so(fake, tls_server):
 
 def test_queries_only_read_unless_asked(fake):
     postgres.query("radarr", settings(), "SELECT 1")
-    assert fake.calls[0]["conninfo"]["options"] == "-c default_transaction_read_only=on"
+    assert fake.calls[0]["conninfo"]["options"] == READ_ONLY
     postgres.query("radarr", settings(), "SELECT 1", read_only=False)
-    assert "options" not in fake.calls[1]["conninfo"]
+    assert fake.calls[1]["conninfo"]["options"] == SESSION
 
 
 def test_query_rows_and_nulls(fake):
@@ -458,7 +463,7 @@ def test_the_dump_is_custom_format_read_only_and_waits_for_locks_at_most_5_minut
     assert call["command"][0] == "/usr/libexec/postgresql16/pg_dump"
     assert call["command"][-4:] == ["--format=custom", "--lock-wait-timeout=300000", "--file",
                                     "/work/radarr/postgresql.dump"]
-    assert call["conninfo"]["options"] == "-c default_transaction_read_only=on"
+    assert call["conninfo"]["options"] == READ_ONLY
     assert call["timeout"] == 3600
 
 
@@ -488,7 +493,7 @@ def test_what_the_backup_login_cant_read_is_refused(monkeypatch, answer, message
     # Both read-only, the second with the server's own client.
     assert [call["command"][0] for call in run.calls] == ["/usr/libexec/postgresql18/psql",
                                                           "/usr/libexec/postgresql17/psql"]
-    assert all(call["conninfo"]["options"] == "-c default_transaction_read_only=on" for call in run.calls)
+    assert all(call["conninfo"]["options"] == READ_ONLY for call in run.calls)
 
 
 def test_a_readable_database_gives_its_major(monkeypatch):
@@ -536,12 +541,14 @@ def restore_check(monkeypatch, *answers, dumped=None):
 
 
 def test_a_restore_that_can_go_ahead(monkeypatch):
-    major, run = restore_check(monkeypatch, "170012\0", "0\0", "f\0", "0\0", "t\0", "")
+    major, run = restore_check(monkeypatch, "170012\0", "0\0", "t\0", "f\0", "0\0", "")
     assert major == 17
     sql = [call["command"][call["command"].index("--command") + 1] for call in run.calls]
-    assert "pg_has_role('radarr', 'SET')" in sql[4]
+    assert "pg_has_role('radarr', 'SET')" in sql[2]
+    # What the restore runs as, the dump's owner, must replace it all (#326's review).
+    assert "rolname = 'radarr'::name" in sql[3] and "pg_has_role('radarr'::name, o.owner, 'USAGE')" in sql[4]
     assert "('public', 'Movies')" in sql[5]
-    assert all(call["conninfo"]["options"] == "-c default_transaction_read_only=on" for call in run.calls)
+    assert all(call["conninfo"]["options"] == READ_ONLY for call in run.calls)
 
 
 def test_another_major_version_is_refused_first(monkeypatch):
@@ -555,14 +562,15 @@ def test_another_major_version_is_refused_first(monkeypatch):
     (("170012\0", "1\0"), "1 other session is using the database: stop the app, and anything else using it, then "
                           "restore again."),
     (("170012\0", "3\0"), "3 other sessions are using the database"),
-    (("170012\0", "0\0", "f\0", "12\0"), "the restore login can't replace 12 of the database's objects: use the app's "
-                                         "own login, or one that's a member of its role."),
-    (("170012\0", "0\0", "f\0", "0\0", ""), "the role radarr, which owns the backup's tables, doesn't exist on this "
-                                            "server: create it, then restore again."),
-    (("170012\0", "0\0", "f\0", "0\0", "f\0"), "the restore login can't act as radarr, which owns the backup's tables: "
-                                               "use radarr's login, or one that's a member of its role."),
+    (("170012\0", "0\0", "t\0", "f\0", "12\0"), "radarr, which owns the backup's tables, can't replace 12 of the "
+                                                "database's objects: restore into the database the backup came from, "
+                                                "or an empty one."),
+    (("170012\0", "0\0", ""), "the role radarr, which owns the backup's tables, doesn't exist on this server: create "
+                              "it, then restore again."),
+    (("170012\0", "0\0", "f\0"), "the restore login can't act as radarr, which owns the backup's tables: use "
+                                 "radarr's login, or one that's a member of its role."),
     # Another app's database, or a newer table with a foreign key into a restored one (#326's review).
-    (("170012\0", "0\0", "f\0", "0\0", "t\0", "Series\0"),
+    (("170012\0", "0\0", "t\0", "f\0", "0\0", "Series\0"),
      "the database has a table the backup doesn't (Series), so it isn't the one the backup came from: check its "
      "name, or restore into an empty database."),
 ])
@@ -573,21 +581,33 @@ def test_what_stops_a_restore_before_it_changes_anything(monkeypatch, answers, m
 
 
 def test_an_extension_another_role_owns(monkeypatch):
-    with pytest.raises(postgres.PostgresError, match="the extension pg_trgm belongs to another role"):
-        restore_check(monkeypatch, "170012\0", "0\0", "f\0", "0\0", "t\0", "f\0",
+    with pytest.raises(postgres.PostgresError, match="the extension pg_trgm belongs to another role than radarr"):
+        restore_check(monkeypatch, "170012\0", "0\0", "t\0", "f\0", "0\0", "f\0",
                       dumped=contents(extensions=("pg_trgm",)))
 
 
-def test_a_superuser_skips_the_owner_checks(monkeypatch):
-    major, run = restore_check(monkeypatch, "170012\0", "0\0", "t\0", "")
-    assert major == 17 and len(run.calls) == 4
+def test_a_dump_owned_by_a_superuser_skips_the_replace_checks(monkeypatch):
+    major, run = restore_check(monkeypatch, "170012\0", "0\0", "t\0", "t\0", "", dumped=contents(owners=("postgres",)))
+    assert major == 17 and len(run.calls) == 5
+
+
+def test_a_superuser_login_doesnt_skip_what_the_owner_must_replace(monkeypatch):
+    """The restore runs as the dump's owner, whoever signs in (#326's review)."""
+    with pytest.raises(postgres.PostgresError, match="radarr, which owns the backup's tables, can't replace 3"):
+        restore_check(monkeypatch, "170012\0", "0\0", "t\0", "f\0", "3\0")
+
+
+def test_without_one_owner_the_login_must_replace_it_all(monkeypatch):
+    with pytest.raises(postgres.PostgresError, match="the restore login can't replace 4 of the database's objects"):
+        _major, run = restore_check(monkeypatch, "170012\0", "0\0", "t\0", "t\0", "f\0", "4\0",
+                                    dumped=contents(owners=("radarr", "other")))
 
 
 def test_names_in_the_checks_are_quoted(monkeypatch):
-    _major, run = restore_check(monkeypatch, "170012\0", "0\0", "f\0", "0\0", "t\0", "",
+    _major, run = restore_check(monkeypatch, "170012\0", "0\0", "t\0", "f\0", "0\0", "",
                                 dumped=contents(owners=("o'wner",), tables=(("public", "it's"),)))
     sql = [call["command"][call["command"].index("--command") + 1] for call in run.calls]
-    assert "pg_has_role('o''wner', 'SET')" in sql[4] and "('public', 'it''s')" in sql[5]
+    assert "pg_has_role('o''wner', 'SET')" in sql[2] and "'o''wner'::name" in sql[3] and "('public', 'it''s')" in sql[5]
 
 
 def test_the_restore_is_all_or_nothing_under_a_name_of_its_own(fake, monkeypatch):
@@ -598,9 +618,17 @@ def test_the_restore_is_all_or_nothing_under_a_name_of_its_own(fake, monkeypatch
     assert call["command"][-5:] == ["--clean", "--if-exists", "--single-transaction", "--exit-on-error",
                                     "/work/radarr/postgresql.dump"]
     # The dump's own script sets lock_timeout to 0, so none is passed (#326's review).
-    assert "options" not in call["conninfo"]
+    assert call["conninfo"]["options"] == SESSION
     assert re.fullmatch(r"backuparr-restore-[0-9a-f]{12}", call["conninfo"]["application_name"])
     assert call["timeout"] == 3600
+
+
+def test_the_restore_runs_as_the_dumps_owner(fake, monkeypatch):
+    """So nothing in the dump runs with the restore login's rights (#326's review)."""
+    monkeypatch.setattr(postgres, "query", lambda *args, **kwargs: [])
+    postgres.restore("radarr", settings(), 17, "/work/radarr/postgresql.dump", role="radarr")
+    assert fake.calls[0]["command"][-2:] == ["--role=radarr", "/work/radarr/postgresql.dump"]
+    assert contents().owner == "radarr" and contents(owners=("a", "b")).owner is None and contents(owners=()).owner is None
 
 
 def test_a_restore_waiting_on_a_lock_is_cancelled_and_says_so(monkeypatch):

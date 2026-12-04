@@ -188,6 +188,9 @@ def test_a_backup_holds_the_apps_own_backup_the_dump_and_their_versions(lidarr, 
     # The run's own marker proves the database is this Lidarr's, before the dump.
     proof = [call for call in pg.calls if call[0] == "query" and '"Commands"' in call[1]]
     assert len(proof) == 1 and state["agent"] in proof[0][1] and '"Id" = 12' in proof[0][1]
+    # With their schema: never another table a schema named after the login holds (#326's review).
+    assert all('public."Commands"' in call[1] for call in proof)
+    assert all('public."ScheduledTasks"' in call[1] for call in pg.calls if call[0] == "query" and "LastExecution" in call[1])
     assert [call[0] for call in pg.calls][-1] == "dump"
     # backup.py zips the folder; the pre-upload check accepts it.
     archive = str(tmp_path / "lidarr_20261204_053455.zip")
