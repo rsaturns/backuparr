@@ -103,8 +103,31 @@ def test_what_stops_a_restore_changes_nothing(server, tmp_path):
     # A newer table with a foreign key into a restored one.
     owner = at(major, names["db"], names["app"])
     postgres.query("test", owner, 'CREATE TABLE "Extra" (movie int REFERENCES "Movies"(id))', major=major, read_only=False)
-    with pytest.raises(postgres.PostgresError, match="the table Extra, which isn't in the backup, has a foreign key"):
+    with pytest.raises(postgres.PostgresError, match=r"has a table the backup doesn't \(Extra\)"):
         postgres.check_restore("radarr", owner, contents)
+
+
+def test_another_apps_database_is_never_replaced(server, tmp_path):
+    """A Radarr backup aimed at Sonarr's database on the same server, owned by
+    the same login, as the Servarr wiki sets them up (#326's review)."""
+    major, names = server
+    dump = str(tmp_path / "postgresql.dump")
+    postgres.dump("radarr", at(major, names["db"], names["ro"]), major, dump)
+    contents = postgres.dump_contents("radarr", None, major, dump)
+    other = f"other_{names['db']}"
+    su(major, f"CREATE DATABASE {other} OWNER {names['app']}")
+    try:
+        owner = at(major, other, names["app"])
+        postgres.query("test", owner, 'CREATE TABLE "Series" (id int); CREATE TABLE "Movies" (id int)', major=major,
+                       read_only=False)
+        with pytest.raises(postgres.PostgresError, match=r"has a table the backup doesn't \(Series\)"):
+            postgres.check_restore("radarr", owner, contents)
+        # An empty database is fine: a new install's, before the app started.
+        su(major, f"DROP DATABASE {other} WITH (FORCE)")
+        su(major, f"CREATE DATABASE {other} OWNER {names['app']}")
+        assert postgres.check_restore("radarr", at(major, other, names["app"]), contents) == major
+    finally:
+        su(major, f"DROP DATABASE IF EXISTS {other} WITH (FORCE)")
 
 
 def test_another_session_stops_the_restore(server, tmp_path):

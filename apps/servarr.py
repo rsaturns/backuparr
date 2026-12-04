@@ -709,7 +709,7 @@ class ServarrApp:
         except (requests.RequestException, ValueError):
             return None
 
-    def restore_with_database(self, archive, work_dir, database, elsewhere=False):
+    def restore_with_database(self, archive, work_dir, database, elsewhere=False, card_key=None):
         """Restores a backup with a PostgreSQL dump (#301), database first:
         with the app stopped, its database is checked and replaced, all or
         nothing; then, once the user starts the app (within START_WAIT_S),
@@ -717,11 +717,14 @@ class ServarrApp:
         itself, which the images' supervisor can't follow (linuxserver's
         docker-sonarr #300): the user restarts the container. database:
         Settings with the restore's login. elsewhere: the restore goes to
-        another URL than the card's, so settings naming a database are left
-        out - they'd point the app at the original one.
+        another URL or database than the card's, so settings naming a
+        database are left out - they'd point the app at the original one.
+        card_key: the card's API key (None for another URL): when the
+        backup's settings bring back another one, key_changed says so.
 
         Returns {"database": True, "settings": "restored" | "restart_container"
-        | "not_started" | "names_database", "restart_unanswered": bool}."""
+        | "not_started" | "names_database", "restart_unanswered": bool,
+        "key_changed": bool}."""
         own, dump, info = _unpack_database_backup(archive, work_dir)
         if self._answering() is not None:
             raise ServarrError(f"{self.name}: stop {self.label} before restoring its database: it's still answering.")
@@ -739,11 +742,13 @@ class ServarrApp:
             logger.info("%s: waiting for %s to start (%ds)...", self.name, self.label, seconds)
 
         status = poll_until(self._answering, START_WAIT_S, _START_POLL_S, on_wait=waiting)
-        result = {"database": True, "restart_unanswered": False}
+        result = {"database": True, "restart_unanswered": False, "key_changed": False}
         if status is None:
             return {**result, "settings": "not_started"}
         if elsewhere and _names_database(own):
             return {**result, "settings": "names_database"}
+        backup_key = _api_key_in(own)
+        result["key_changed"] = bool(card_key and backup_key and backup_key != card_key)
         self.upload_restore(own)
         if status.get("isDocker"):
             return {**result, "settings": "restart_container"}
@@ -795,13 +800,23 @@ def _unpack_database_backup(archive, work_dir):
     return own, dump, info
 
 
-def _names_database(own_backup):
-    """Whether the app's own backup's config.xml names a PostgreSQL database
-    (the Servarr wiki's setup puts it there)."""
+def _config_xml(own_backup):
+    """The text of config.xml in the app's own backup, or ""."""
     try:
         with zipfile.ZipFile(own_backup) as zf:
             name = next((n for n in zf.namelist() if n.lower() == "config.xml"), None)
-            text = zf.read(name).decode("utf-8", "replace") if name else ""
+            return zf.read(name).decode("utf-8", "replace") if name else ""
     except (OSError, zipfile.BadZipFile):
-        return False
-    return bool(_CONFIG_DATABASE.search(text))
+        return ""
+
+
+def _api_key_in(own_backup):
+    """The API key the app's own backup brings back with its config.xml."""
+    match = re.search(r"<ApiKey>\s*([^<\s]+)\s*</ApiKey>", _config_xml(own_backup))
+    return match.group(1) if match else None
+
+
+def _names_database(own_backup):
+    """Whether the app's own backup's config.xml names a PostgreSQL database
+    (the Servarr wiki's setup puts it there)."""
+    return bool(_CONFIG_DATABASE.search(_config_xml(own_backup)))

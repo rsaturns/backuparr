@@ -137,8 +137,18 @@ def _with_database(app, tmp_dir, local_zip, options):
                                       app_cfg.get("db_trusted_cert"))
     work = os.path.join(tmp_dir, "postgresql")
     os.makedirs(work, exist_ok=True)
-    result = app.restore_with_database(local_zip, work, database, elsewhere=bool(options.get("elsewhere")))
-    return {**result, "attention": result["settings"] != "restored" or result["restart_unanswered"]}
+    elsewhere = bool(options.get("elsewhere"))
+    try:
+        result = app.restore_with_database(local_zip, work, database, elsewhere=elsewhere,
+                                           card_key=options.get("card_key"))
+    except postgres.DatabaseCertificateUntrusted:
+        if not elsewhere:
+            raise
+        # Only the saved database's certificate can be trusted (#326's review).
+        raise ServarrError(f"{app.name}: a restore to a different target can't trust that database's self-signed "
+                           "certificate: turn off Require TLS for this restore.") from None
+    return {**result, "attention": result["settings"] != "restored" or result["restart_unanswered"]
+            or result["key_changed"]}
 
 
 def _database_done(result):
@@ -151,10 +161,16 @@ def _database_done(result):
         return ("{name} database restored; its settings were left as they were, as the backup's would point it at the "
                 "original database")
     if settings == "restart_container":
+        if result.get("key_changed"):
+            return ("{name} database and settings restored: restart its container to finish the restore, then enter "
+                    "the API key the backup was made with in Settings, as its settings bring that one back")
         return "{name} database and settings restored: restart its container to finish the restore"
     if result.get("restart_unanswered"):
         return ("{name} database restored and settings uploaded, but the app didn't answer its restart request in "
                 "time: if it doesn't restart by itself, restart it to finish the restore")
+    if result.get("key_changed"):
+        return ("{name} restore complete, but the API key in Settings no longer works, as the backup brought back the "
+                "API key it was made with: enter that one in Settings")
     return "{name} restore complete, its database restored and the app restarting with the backup's settings"
 
 

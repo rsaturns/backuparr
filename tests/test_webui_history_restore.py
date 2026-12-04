@@ -815,3 +815,28 @@ def test_a_recorded_postgresql_backup_is_restored_with_the_restores_own_login(re
     _restore, app_name, _cfg, kwargs = restore["calls"][-1]
     assert app_name == "radarr" and kwargs["db_login"] == {"username": "radarr", "password": "pw"}
     assert kwargs["elsewhere"] is False and kwargs["check"]["status"] == "match"
+
+
+
+@pytest.mark.parametrize("override, elsewhere", [
+    (None, False),
+    ({"url": "http://radarr:7878", "db_host": "new-db"}, True),
+    ({"url": "http://radarr:7878", "db_name": "radarr-other"}, True),
+    ({"url": "http://radarr:7878", "db_port": "5433"}, True),
+    ({"url": "http://radarr:7878", "db_port": "5432"}, False),
+    ({"url": "http://other:7878", "api_key": "k", "db_host": "db", "db_name": "radarr-main"}, True),
+])
+def test_another_database_at_the_apps_own_url_is_a_different_target(restore, authed_client, override, elsewhere):
+    """So the backup's settings naming the original database are left out
+    (#326's review)."""
+    authed_client.post("/api/config", json={"apps": {"radarr": {"url": "http://radarr:7878", "api_key": "k",
+                       "db_host": "db", "db_name": "radarr-main",
+                       "db_trusted_cert": {"sha256": "a" * 64, "subject": "db", "not_after": "x"}}}})
+    body = {"db_login": {"username": "u", "password": "p"}}
+    if override:
+        body["override"] = override
+    assert start(authed_client, **body).status_code == 200
+    _restore, _app, cfg, kwargs = restore["calls"][-1]
+    assert kwargs["elsewhere"] is elsewhere
+    # The saved certificate goes only to the saved database.
+    assert bool(cfg.get("db_trusted_cert")) is (not elsewhere)

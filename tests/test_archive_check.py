@@ -382,3 +382,7 @@ def test_the_backfill_reads_the_version_from_the_apps_own_zip(tmp_path):
     # Not two zips beside the dump: nothing to read.
     other = postgres_backup(tmp_path, extra={"second.zip": own_zip(tmp_path)})
     assert manifest_backfill.read_version("radarr", other) is None
+    # Nor an app's own backup over 1 MiB, which on PostgreSQL is a few kB.
+    big = postgres_backup(tmp_path, members={"config.xml": "<Config/>", "INFO": "6.4.4.10685\n",
+                                             "padding.bin": os.urandom(1024 * 1024 + 1)})
+    assert manifest_backfill.read_version("radarr", big) is None

@@ -162,14 +162,16 @@ def test_tls_on_needs_a_public_certificate_for_the_host(fake):
     assert (info["sslmode"], info["sslrootcert"]) == ("verify-full", "system")
 
 
-def self_signed(name):
-    """A self-signed certificate: (PEM, private key PEM, DER)."""
+def self_signed(name, days=365, issuer=None):
+    """A certificate: (PEM, private key PEM, DER). Self-signed unless issuer
+    is (name, key) of a CA; days below 0 makes one that's expired."""
     key = ec.generate_private_key(ec.SECP256R1())
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
+    issuer_name, issuer_key = (x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, issuer[0])]), issuer[1]) if issuer else (subject, key)
     now = datetime.datetime.now(datetime.timezone.utc)
-    cert = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(key.public_key())
-            .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1))
-            .not_valid_after(now + datetime.timedelta(days=365)).sign(key, hashes.SHA256()))
+    cert = (x509.CertificateBuilder().subject_name(subject).issuer_name(issuer_name).public_key(key.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=400))
+            .not_valid_after(now + datetime.timedelta(days=days)).sign(issuer_key, hashes.SHA256()))
     return (cert.public_bytes(serialization.Encoding.PEM).decode(),
             key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                               serialization.NoEncryption()).decode(),
@@ -180,8 +182,8 @@ class TLSServer:
     """Answers PostgreSQL's SSLRequest with S (or answer) and a TLS handshake
     with its certificate, then hangs up: all fetch_certificate() needs."""
 
-    def __init__(self, tmp_path, answer=b"S"):
-        pem, key, self.der = self_signed("db.lan")
+    def __init__(self, tmp_path, answer=b"S", **certificate):
+        pem, key, self.der = self_signed("db.lan", **certificate)
         (tmp_path / "c.pem").write_text(pem)
         (tmp_path / "k.pem").write_text(key)
         self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -558,9 +560,10 @@ def test_another_major_version_is_refused_first(monkeypatch):
                                             "server: create it, then restore again."),
     (("170012\0", "0\0", "f\0", "0\0", "f\0"), "the restore login can't act as radarr, which owns the backup's tables: "
                                                "use radarr's login, or one that's a member of its role."),
-    (("170012\0", "0\0", "f\0", "0\0", "t\0", "Extra\x1fMovies\0"),
-     "the table Extra, which isn't in the backup, has a foreign key to Movies, so the restore would fail: remove it, "
-     "then restore again."),
+    # Another app's database, or a newer table with a foreign key into a restored one (#326's review).
+    (("170012\0", "0\0", "f\0", "0\0", "t\0", "Series\0"),
+     "the database has a table the backup doesn't (Series), so it isn't the one the backup came from: check its "
+     "name, or restore into an empty database."),
 ])
 def test_what_stops_a_restore_before_it_changes_anything(monkeypatch, answers, message):
     with pytest.raises(postgres.PostgresError) as exc:
@@ -603,3 +606,93 @@ def test_a_dump_is_read_without_any_settings(fake):
     assert fake.calls[0]["command"][:2] == ["/usr/libexec/postgresql18/pg_restore", "--no-password"]
     with pytest.raises(ValueError):
         postgres.run("radarr", None, 18, "psql", [], timeout=5)
+
+
+
+VERIFY_FAILED = 'psql: error: connection to server at "127.0.0.1", port 5432 failed: SSL error: certificate verify failed'
+
+
+@pytest.mark.parametrize("certificate, says", [
+    ({"days": -30}, "the database's certificate expired on "),
+    ({"issuer": ("private-ca", ec.generate_private_key(ec.SECP256R1()))},
+     "the database's certificate is signed by a private CA, which Backuparr doesn't accept"),
+])
+def test_trust_isnt_offered_for_a_certificate_that_couldnt_be_trusted(fake, tmp_path, certificate, says):
+    """libpq checks a trusted certificate's dates and needs it self-signed, so
+    Trust would never work for these (#326's review)."""
+    server = TLSServer(tmp_path, **certificate)
+    try:
+        fake.returncode, fake.stderr = 2, VERIFY_FAILED
+        for pinned in (None, {"sha256": hashlib.sha256(server.der).hexdigest(), "subject": "db.lan", "not_after": "x"}):
+            with pytest.raises(postgres.PostgresError) as exc:
+                postgres.run("radarr", at(server, tls=True, trusted_cert=pinned), 18, "psql", [], timeout=5)
+            assert not isinstance(exc.value, postgres.DatabaseCertificateUntrusted)
+            assert says in str(exc.value)
+    finally:
+        server.close()
+
+
+def test_a_public_certificate_for_another_name_says_so(fake, tmp_path):
+    server = TLSServer(tmp_path, issuer=("Some Public CA", ec.generate_private_key(ec.SECP256R1())))
+    try:
+        fake.returncode = 2
+        fake.stderr = 'psql: error: server certificate for "db.lan" does not match host name "127.0.0.1"'
+        with pytest.raises(postgres.PostgresError, match="doesn't match its host: enter the name on the certificate"):
+            postgres.run("radarr", at(server, tls=True), 18, "psql", [], timeout=5)
+    finally:
+        server.close()
+
+
+def test_a_trusted_certificate_still_refused_isnt_offered_again(fake, tls_server):
+    fake.returncode, fake.stderr = 2, VERIFY_FAILED
+    with pytest.raises(postgres.PostgresError) as exc:
+        postgres.run("radarr", at(tls_server, tls=True, trusted_cert=tls_server.details()), 18, "psql", [], timeout=5)
+    assert not isinstance(exc.value, postgres.DatabaseCertificateUntrusted)
+    assert "refused the trusted certificate" in str(exc.value)
+
+
+def test_a_role_the_login_lacks_and_one_the_backup_grants_to_are_told_apart():
+    login = 'psql: error: connection to server at "db.lan" (10.0.0.5), port 5432 failed: FATAL:  role "radarr_ro" does not exist'
+    assert postgres.describe_error(login, settings()) == "PostgreSQL refused the username or password"
+    grant = 'pg_restore: error: could not execute query: ERROR:  role "gone" does not exist\nCommand was: GRANT SELECT ON TABLE public."Movies" TO gone;'
+    assert postgres.describe_error(grant, settings()) == (
+        "the backup gives access to the role gone, which doesn't exist on this server: create it, then restore again")
+
+
+def test_a_dump_that_waited_too_long_for_a_lock_says_so(fake):
+    fake.returncode, fake.stderr = 1, "pg_dump: error: query failed: ERROR:  canceling statement due to statement timeout"
+    with pytest.raises(postgres.PostgresError) as exc:
+        postgres.dump("radarr", settings(), 17, "/work/x.dump")
+    assert str(exc.value) == ("radarr: another session held a lock on one of its tables for over 5 minutes, so the "
+                              "dump stopped: try again later.")
+
+
+def test_only_client_sessions_count(fake):
+    fake.stdout = "0\0"
+    postgres.other_sessions("radarr", settings(), 17)
+    sql = fake.calls[0]["command"][fake.calls[0]["command"].index("--command") + 1]
+    assert "backend_type = 'client backend'" in sql
+
+
+@pytest.mark.parametrize("version, major", [("18.7", 18), ("18beta3", 18), ("16.16", 16), ("", None), (None, None), ("x1", None)])
+def test_a_pre_release_servers_major(version, major):
+    assert postgres.info_major({"server_version": version}) == major
+    assert postgres.DumpContents(version, None, frozenset(), frozenset(), frozenset()).major == major
+
+
+def test_a_failed_write_leaves_no_folder_behind(monkeypatch, tmp_path):
+    monkeypatch.setattr(postgres.tempfile, "tempdir", str(tmp_path))
+    real_fdopen, calls = os.fdopen, []
+
+    def fdopen(fd, *args, **kwargs):
+        calls.append(fd)
+        if len(calls) == 2:  # the certificate, after the password file
+            os.close(fd)
+            raise OSError(28, "No space left on device")
+        return real_fdopen(fd, *args, **kwargs)
+
+    monkeypatch.setattr(postgres.os, "fdopen", fdopen)
+    with pytest.raises(OSError):
+        with postgres._Private(settings(), rootcert_pem="PEM"):
+            pass
+    assert os.listdir(tmp_path) == []

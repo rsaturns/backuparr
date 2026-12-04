@@ -713,7 +713,9 @@ def api_restore(dest_id, app_name):
         if not bazarr_backup_dir:
             return jsonify({"error": "bazarr_backup_dir is not configured"}), 400
 
-    elsewhere = app_cfg.get("url") != cfg["apps"][app_name].get("url")
+    saved = cfg["apps"][app_name]
+    # Another URL, or another database at the app's own (#326's review).
+    elsewhere = app_cfg.get("url") != saved.get("url") or _other_database(saved, app_cfg)
     if not _start_restore_run(app_name, root, app_cfg, data, bazarr_backup_dir, _card_key(cfg, app_name, app_cfg),
                               elsewhere):
         if RUN_STATE["running"]:
@@ -766,6 +768,13 @@ def _card_key(cfg, app_name, app_cfg):
 _DATABASE_FIELDS = ("db_host", "db_port", "db_name", "db_username", "db_tls", "db_trusted_cert")
 
 
+def _other_database(saved, app_cfg):
+    """Whether a restore's database (host, port, name) isn't the saved one."""
+    def where(cfg):
+        return (cfg.get("db_host") or "", str(cfg.get("db_port") or 5432), cfg.get("db_name") or "")
+    return where(saved) != where(app_cfg)
+
+
 def _restore_target(dest_id, app_name, data):
     """(cfg, destination root, app connection, None) for a restore or its
     check, with the request's one-off override applied, or
@@ -807,6 +816,9 @@ def _restore_target(dest_id, app_name, data):
             value = override.get(field)
             if value:
                 app_cfg[field] = value
+        # The saved database certificate goes only to the saved host (#301).
+        if (app_meta(app_name) or {}).get("postgres") and _other_database(cfg["apps"][app_name], app_cfg):
+            app_cfg["db_trusted_cert"] = ""
 
     if elsewhere and key_required(app_name) and not app_cfg.get("api_key"):
         label = (app_meta(app_name) or {}).get("key_label") or "API key"

@@ -78,7 +78,8 @@ def _servarr_info(archive):
         if postgres.INFO_NAME not in names:
             return _zip_text(archive, "INFO")
         inner = [n for n in names if n.endswith(".zip") and "/" not in n]
-        if len(inner) != 1 or z.getinfo(inner[0]).file_size > 64 * _MAX_MEMBER:
+        # The app's own backup on PostgreSQL holds only config.xml and INFO.
+        if len(inner) != 1 or z.getinfo(inner[0]).file_size > _MAX_MEMBER:
             return None
         with z.open(inner[0]) as f:
             return _zip_text(io.BytesIO(f.read()), "INFO")

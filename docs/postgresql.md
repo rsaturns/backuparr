@@ -96,7 +96,7 @@ Good to know:
 With TLS on and a self-signed certificate, Test connection shows it with
 **Trust**. Backuparr then accepts only that certificate. If it changes,
 backups stop until you trust the new one. A certificate signed by a private
-CA is refused.
+CA is refused, and so is an expired one: renew it in PostgreSQL.
 
 {: .note }
 With TLS off, someone on the network between Backuparr and PostgreSQL could
@@ -141,8 +141,9 @@ just made. Before it's uploaded, the dump is read whole.
    its settings. Outside Docker, Backuparr restarts the app.
 
 Before changing anything, Backuparr refuses another PostgreSQL version than
-the backup's, any other session on the database, and a login that can't
-replace all of it, and says why. It then replaces the database in one
+the backup's, any other session on the database, a login that can't replace
+all of it, and a database with a table the backup doesn't have, such as
+another app's. It says why. It then replaces the database in one
 transaction, so a failure changes nothing.
 
 {: .warning }
@@ -156,6 +157,8 @@ Good to know:
 
 - **Not started within 15 minutes:** the database is restored, and the app
   keeps the settings it had.
+- **The API key:** if the backup's settings bring back another API key than
+  the one in Settings, the restore says so: enter that one in Settings.
 - **Restore to a different target:** enter the other database's host, port
   and name, as the saved ones are never used. If the backup's `config.xml`
   names a database, the app's settings aren't restored, as they'd point it at

@@ -48,6 +48,7 @@ import struct
 import subprocess
 import tempfile
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 
 from apps import cert_pin
 from apps.base import AppError
@@ -209,7 +210,7 @@ def _environment(home):
 # What libpq and the tools say, and what the user is told instead: never
 # the host, username or password. First match wins.
 _MESSAGES = [
-    (re.compile(r"password authentication failed|role \"[^\"]*\" does not exist"),
+    (re.compile(r"password authentication failed|FATAL:\s+role \"[^\"]*\" does not exist"),
      "PostgreSQL refused the username or password"),
     (re.compile(r"no pg_hba\.conf entry"),
      "PostgreSQL doesn't accept this login from Backuparr's address: check its pg_hba.conf"),
@@ -238,6 +239,9 @@ _MESSAGES = [
     (re.compile(r"server version mismatch"),
      "the server's PostgreSQL version doesn't match the client Backuparr chose: test the connection again"),
 ]
+# A restore's GRANT to a role the server doesn't have (not the login's own,
+# which fails the connection with FATAL instead).
+_MISSING_ROLE = re.compile(r"ERROR:\s+role \"([^\"]{1,128})\" does not exist")
 _PERMISSION = re.compile(r"permission denied for (table|sequence|schema|large object|database|view|function) "
                          r"(\"[^\"]{1,128}\"|\S{1,128})")
 _IPV4 = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
@@ -261,13 +265,18 @@ def _redact(text, settings):
     return _IPV6.sub("...", text)
 
 
-def describe_error(stderr, settings):
+def describe_error(stderr, settings, messages=()):
     """One line for the user from a tool's error output, without the host,
-    username or password."""
+    username or password. messages: (pattern, message) pairs tried first,
+    for what one command's errors mean."""
     text = stderr or ""
-    for pattern, message in _MESSAGES:
+    for pattern, message in (*messages, *_MESSAGES):
         if pattern.search(text):
             return message
+    missing = _MISSING_ROLE.search(text)
+    if missing:
+        return (f"the backup gives access to the role {_redact(missing.group(1), settings)}, which doesn't exist on "
+                "this server: create it, then restore again")
     denied = _PERMISSION.search(text)
     if denied:
         return f"the login can't read {denied.group(1)} {denied.group(2)}: use the app's own login"
@@ -352,6 +361,38 @@ def pinned_certificate(label, settings):
 
 
 _CERTIFICATE_FAILED = re.compile(r"certificate verify failed|certificate does not match|server certificate for ")
+_NAME_MISMATCH = re.compile(r"does not match host name|certificate does not match")
+
+
+def _expired(certificate):
+    try:
+        return datetime.fromisoformat(certificate["not_after"]) < datetime.now(timezone.utc)
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def _certificate_error(label, settings, stderr):
+    """Why the database's certificate was refused. Trust is offered only for
+    a self-signed certificate that hasn't expired: libpq checks a trusted
+    certificate's dates, and accepts one as the only one it trusts only when
+    it's self-signed, so trusting any other could never work."""
+    presented = _presented(label, settings)
+    trusted = settings.trusted_cert or None
+    if presented is None:
+        return DatabaseCertificateUntrusted(label, None, trusted)
+    if _expired(presented):
+        return PostgresError(f"{label}: the database's certificate expired on {presented['not_after'][:10]}: renew it "
+                             "in PostgreSQL, then test the connection again.")
+    if not presented.get("self_signed"):
+        if _NAME_MISMATCH.search(stderr or ""):
+            return PostgresError(f"{label}: the database's certificate doesn't match its host: enter the name on the "
+                                 "certificate as the database's host.")
+        return PostgresError(f"{label}: the database's certificate is signed by a private CA, which Backuparr doesn't "
+                             "accept: use a publicly trusted or self-signed certificate, or turn off Require TLS.")
+    if trusted and presented["sha256"] == trusted.get("sha256"):
+        return PostgresError(f"{label}: PostgreSQL's client refused the trusted certificate: check the certificate in "
+                             "PostgreSQL.")
+    return DatabaseCertificateUntrusted(label, presented, trusted)
 
 
 class _Private:
@@ -364,31 +405,38 @@ class _Private:
 
     def __enter__(self):
         self.folder = tempfile.mkdtemp(prefix="backuparr-pg-")  # 0700
-        self.passfile = None
-        if self.settings is not None:
-            self.passfile = os.path.join(self.folder, "pgpass")
-            fd = os.open(self.passfile, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(_passfile_line(self.settings.password))
-        self.rootcert = None
-        if self.rootcert_pem:
-            self.rootcert = os.path.join(self.folder, "root.crt")
-            fd = os.open(self.rootcert, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "w", encoding="ascii") as f:
-                f.write(self.rootcert_pem)
+        try:
+            self.passfile = None
+            if self.settings is not None:
+                self.passfile = os.path.join(self.folder, "pgpass")
+                fd = os.open(self.passfile, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.write(_passfile_line(self.settings.password))
+            self.rootcert = None
+            if self.rootcert_pem:
+                self.rootcert = os.path.join(self.folder, "root.crt")
+                fd = os.open(self.rootcert, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "w", encoding="ascii") as f:
+                    f.write(self.rootcert_pem)
+        except BaseException:
+            # A full disk, say: the folder (with the password file) goes now,
+            # as __exit__ won't run.
+            shutil.rmtree(self.folder, ignore_errors=True)
+            raise
         return self
 
     def __exit__(self, *exc):
         shutil.rmtree(self.folder, ignore_errors=True)
 
 
-def run(label, settings, major, tool, args, *, timeout, options=(), connect=True, what="PostgreSQL"):
+def run(label, settings, major, tool, args, *, timeout, options=(), connect=True, what="PostgreSQL", messages=()):
     """Runs a client tool of this major version for settings and returns its
     output, or raises PostgresError with a message for the user
     (DatabaseCertificateUntrusted for a certificate it can't trust). args
     come after the connection; connect=False runs it without one
     (pg_restore reading a dump). what names the work in a timeout's
-    message. settings may be None when it doesn't connect."""
+    message. settings may be None when it doesn't connect. messages: what
+    this command's errors mean, tried before the shared ones."""
     if connect and settings is None:
         raise ValueError("a connection needs settings")
     path = client(major, tool)
@@ -408,9 +456,8 @@ def run(label, settings, major, tool, args, *, timeout, options=(), connect=True
     if result.returncode != 0:
         logger.debug("%s: %s exited with %d", label, tool, result.returncode)
         if settings is not None and settings.tls and _CERTIFICATE_FAILED.search(result.stderr or ""):
-            raise DatabaseCertificateUntrusted(label, _presented(label, settings),
-                                               settings.trusted_cert if settings.trusted_cert else None)
-        raise PostgresError(f"{label}: {describe_error(result.stderr, settings)}.")
+            raise _certificate_error(label, settings, result.stderr)
+        raise PostgresError(f"{label}: {describe_error(result.stderr, settings, messages)}.")
     return result.stdout
 
 
@@ -517,12 +564,19 @@ def literal(value):
     return "'" + str(value).replace("'", "''") + "'"
 
 
+# pg_dump's --lock-wait-timeout ends with a statement timeout.
+_DUMP_MESSAGES = ((re.compile(r"statement timeout|lock timeout|could not obtain lock"),
+                   f"another session held a lock on one of its tables for over {DUMP_LOCK_WAIT_MS // 60000} minutes, "
+                   "so the dump stopped: try again later"),)
+
+
 def dump(label, settings, major, path):
     """pg_dump -Fc of the settings' database into path, with this server's
     own client, only reading. Raises PostgresError."""
     run(label, settings, major, "pg_dump",
         ["--format=custom", f"--lock-wait-timeout={DUMP_LOCK_WAIT_MS}", "--file", path],
-        timeout=DUMP_TIMEOUT_S, options=("default_transaction_read_only=on",), what="the database's dump")
+        timeout=DUMP_TIMEOUT_S, options=("default_transaction_read_only=on",), what="the database's dump",
+        messages=_DUMP_MESSAGES)
 
 
 def check_dump(label, settings, major, path):
@@ -549,8 +603,7 @@ class DumpContents:
 
     @property
     def major(self):
-        version = self.server_version or ""
-        return int(version.split(".")[0]) if version.split(".")[0].isdigit() else None
+        return _leading_number(self.server_version)
 
 
 def dump_contents(label, settings, major, path):
@@ -611,19 +664,21 @@ def _count(label, settings, sql, major):
 
 
 def other_sessions(label, settings, major=NEWEST):
-    """How many sessions besides this one are on the settings' database.
-    PostgreSQL shows every session's database to every login."""
+    """How many client sessions besides this one are on the settings'
+    database. PostgreSQL shows every session's database to every login.
+    Autovacuum workers don't count: a restore's locks cancel them."""
     return _count(label, settings, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
-                                   "AND pid <> pg_backend_pid()", major)
+                                   "AND pid <> pg_backend_pid() AND backend_type = 'client backend'", major)
 
 
 def check_restore(label, settings, contents):
     """The checks before a restore, which change nothing: the server runs
     the dump's major version, no other session is on the database, and the
     login can replace everything the dump does - every object it would drop,
-    every role owning the dump's objects, its extensions - and no table left
-    out of the dump has a foreign key into it. Raises PostgresError saying
-    why, else returns the server's major version."""
+    every role owning the dump's objects, its extensions - and the database
+    has no table the dump doesn't: it's the one the backup came from, or an
+    empty one. Raises PostgresError saying why, else returns the server's
+    major version."""
     major = server_major(label, settings)
     check_supported(label, major)
     if contents.major != major:
@@ -654,21 +709,23 @@ def check_restore(label, settings, contents):
             if rows and rows[0][0] != "t":
                 raise PostgresError(f"{label}: the extension {extension} belongs to another role, so this login "
                                     "can't replace it: restore with that role's login.")
-    if contents.tables:
-        tables = ", ".join(f"({literal(schema)}, {literal(name)})" for schema, name in sorted(contents.tables))
-        rows = query(label, settings, f"""
-            WITH dumped(nspname, relname) AS (VALUES {tables})
-            SELECT src.relname, dst.relname
-            FROM pg_constraint k
-            JOIN pg_class src ON src.oid = k.conrelid JOIN pg_namespace sn ON sn.oid = src.relnamespace
-            JOIN pg_class dst ON dst.oid = k.confrelid JOIN pg_namespace dn ON dn.oid = dst.relnamespace
-            WHERE k.contype = 'f'
-              AND (sn.nspname, src.relname) NOT IN (SELECT nspname, relname FROM dumped)
-              AND (dn.nspname, dst.relname) IN (SELECT nspname, relname FROM dumped)
-            ORDER BY 1, 2 LIMIT 1""", major=major)
-        if rows:
-            raise PostgresError(f"{label}: the table {rows[0][0]}, which isn't in the backup, has a foreign key to "
-                                f"{rows[0][1]}, so the restore would fail: remove it, then restore again.")
+    # Only the database the backup came from, or an empty one: any table the
+    # backup doesn't have means another database, such as another app's on
+    # the same server, which a restore would leave half replaced (#326's
+    # review). It also catches a newer table with a foreign key into a
+    # restored one, which would make the restore fail. The version check
+    # already ensures the app's own tables are the backup's.
+    outside = (f"AND (n.nspname, c.relname) NOT IN (VALUES "
+               f"{', '.join(f'({literal(schema)}, {literal(name)})' for schema, name in sorted(contents.tables))})"
+               if contents.tables else "")
+    rows = query(label, settings, f"""
+        SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE c.relkind IN ('r', 'p') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+          AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp%' {outside}
+        ORDER BY 1 LIMIT 1""", major=major)
+    if rows:
+        raise PostgresError(f"{label}: the database has a table the backup doesn't ({rows[0][0]}), so it isn't the one "
+                            "the backup came from: check its name, or restore into an empty database.")
     return major
 
 
@@ -696,6 +753,11 @@ def archive_info(contents):
 
 def info_major(info):
     """The server's major version from INFO_NAME's content, or None."""
-    version = info.get("server_version") if isinstance(info, dict) else None
-    head = str(version or "").split(".")[0]
-    return int(head) if head.isdigit() else None
+    return _leading_number(info.get("server_version") if isinstance(info, dict) else None)
+
+
+def _leading_number(version):
+    """A version's major number: 18 for "18.7" and for a pre-release's
+    "18beta3"."""
+    match = re.match(r"\d+", str(version or ""))
+    return int(match.group(0)) if match else None

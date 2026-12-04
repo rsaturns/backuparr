@@ -324,3 +324,67 @@ def test_trust_pins_the_databases_certificate_as_it_is_now(authed_client, isolat
 def test_the_log_says_the_database_comes_first():
     assert restore_actions.restore_step("radarr-4k", postgresql=True) == "restoring radarr-4k's database first, then its settings"
     assert restore_actions.restore_step("radarr-4k") == "uploading backup to radarr-4k, it will restart"
+
+
+
+OTHER_KEY_CONFIG = "<Config><ApiKey>backup-key</ApiKey></Config>"
+
+
+@pytest.mark.parametrize("docker, says", [
+    (False, "radarr restore complete, but the API key in Settings no longer works, as the backup brought back the API "
+            "key it was made with: enter that one in Settings"),
+    (True, "radarr database and settings restored: restart its container to finish the restore, then enter the API "
+           "key the backup was made with in Settings, as its settings bring that one back"),
+])
+def test_settings_bringing_back_another_api_key_say_so(radarr, pg, tmp_path, docker, says):
+    """For Bookshelf's promise to check the key, and the other apps (#326's review)."""
+    url, state = radarr
+    state["docker"] = docker
+    result = restore(url, tmp_path, database_backup(tmp_path, config=OTHER_KEY_CONFIG), card_key="card-key")
+    assert result["key_changed"] and result["attention"]
+    assert restore_actions.restore_message("radarr", result) == says
+
+
+def test_the_same_api_key_is_no_news(radarr, pg, tmp_path):
+    url, _state = radarr
+    result = restore(url, tmp_path, database_backup(tmp_path), card_key="card-key")
+    assert not result["key_changed"] and result["settings"] == "restored"
+
+
+def test_another_targets_key_isnt_compared(radarr, pg, tmp_path):
+    url, _state = radarr
+    result = restore(url, tmp_path, database_backup(tmp_path, config=OTHER_KEY_CONFIG), card_key=None)
+    assert not result["key_changed"]
+
+
+def test_a_bookshelf_restore_with_a_database_compares_the_key_too(radarr, pg, tmp_path, monkeypatch):
+    url, _state = radarr
+    seen = {}
+    real = servarr.ServarrApp.restore_with_database
+
+    def spy(self, *args, **kwargs):
+        seen.update(kwargs)
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(servarr.ServarrApp, "restore_with_database", spy)
+    app = servarr.ServarrApp("radarr", url, "card-key")
+    restore_actions._bookshelf(app, str(tmp_path), database_backup(tmp_path, config=OTHER_KEY_CONFIG), {
+        "db_login": LOGIN, "check": {"database": "postgresql"}, "card_key": "card-key",
+        "app_cfg": {"url": url, "api_key": "card-key", **DB}})
+    assert seen["card_key"] == "card-key"
+
+
+def test_a_one_off_targets_self_signed_certificate_says_what_to_do(radarr, pg, tmp_path, monkeypatch):
+    url, _state = radarr
+
+    def untrusted(*args, **kwargs):
+        raise postgres.DatabaseCertificateUntrusted("radarr", {"sha256": "a" * 64, "subject": "db",
+                                                               "not_after": "2099-01-01T00:00:00+00:00"})
+
+    monkeypatch.setattr(servarr.postgres, "check_restore", untrusted)
+    with pytest.raises(servarr.ServarrError) as exc:
+        restore(url, tmp_path, database_backup(tmp_path), elsewhere=True)
+    assert str(exc.value) == ("radarr: a restore to a different target can't trust that database's self-signed "
+                              "certificate: turn off Require TLS for this restore.")
+    with pytest.raises(postgres.DatabaseCertificateUntrusted):  # the saved database: trust it in Settings
+        restore(url, tmp_path, database_backup(tmp_path))
