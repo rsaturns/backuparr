@@ -1,0 +1,162 @@
+"""apps/postgres.py against real PostgreSQL servers (#301), with the clients
+the image ships. scripts/test_postgres.sh starts PostgreSQL 16, 17 and 18
+and runs these in the test image (CI's postgres job); anywhere else they're
+skipped. BACKUPARR_TEST_POSTGRES names the servers ("16=host,17=host,...")
+and BACKUPARR_TEST_POSTGRES_PASSWORD is their superuser's password. The
+servers ask for MD5 by pg_hba.conf, so a login stored as SCRAM signs in
+with SCRAM and one stored as MD5 is asked for MD5."""
+import os
+import secrets
+import subprocess
+
+import pytest
+
+from apps import postgres
+
+SERVERS = dict(pair.split("=", 1) for pair in os.environ.get("BACKUPARR_TEST_POSTGRES", "").split(",") if "=" in pair)
+SUPERUSER_PASSWORD = os.environ.get("BACKUPARR_TEST_POSTGRES_PASSWORD", "")
+PASSWORD = secrets.token_hex(12)
+
+pytestmark = pytest.mark.skipif(not SERVERS or not SUPERUSER_PASSWORD,
+                                reason="no PostgreSQL servers (scripts/test_postgres.sh runs these)")
+
+
+def at(major, database="postgres", user="postgres", password=None):
+    return postgres.Settings(SERVERS[str(major)], 5432, database, user,
+                             password or (SUPERUSER_PASSWORD if user == "postgres" else PASSWORD))
+
+
+def su(major, sql, database="postgres"):
+    return postgres.query("test", at(major, database), sql, major=major, read_only=False)
+
+
+@pytest.fixture(params=sorted(int(major) for major in SERVERS) or [postgres.NEWEST])
+def server(request):
+    """A server with an app's login owning appdb (a table, a sequence, a
+    view, data), a read-only login and a login that can't read: all new."""
+    major = request.param
+    tag = secrets.token_hex(4)
+    names = {"app": f"app_{tag}", "ro": f"ro_{tag}", "nobody": f"nobody_{tag}", "db": f"appdb_{tag}"}
+    su(major, f"CREATE ROLE {names['app']} LOGIN PASSWORD {postgres.literal(PASSWORD)}")
+    su(major, f"CREATE ROLE {names['ro']} LOGIN PASSWORD {postgres.literal(PASSWORD)}")
+    su(major, f"GRANT pg_read_all_data TO {names['ro']}")
+    su(major, f"CREATE ROLE {names['nobody']} LOGIN PASSWORD {postgres.literal(PASSWORD)}")
+    su(major, f"CREATE DATABASE {names['db']} OWNER {names['app']}")
+    postgres.query("test", at(major, names["db"], names["app"]), """
+        CREATE TABLE "Movies" (id serial PRIMARY KEY, title text NOT NULL);
+        INSERT INTO "Movies" (title) SELECT 'movie ' || g FROM generate_series(1, 500) g;
+        CREATE VIEW "Titles" AS SELECT title FROM "Movies";
+    """, major=major, read_only=False)
+    yield major, names
+    su(major, f"DROP DATABASE IF EXISTS {names['db']} WITH (FORCE)")
+    for role in ("app", "ro", "nobody"):
+        su(major, f"DROP ROLE IF EXISTS {names[role]}")
+
+
+def count(major, names):
+    rows = postgres.query("test", at(major, names["db"], names["app"]), 'SELECT count(*) FROM "Movies"', major=major)
+    return int(rows[0][0])
+
+
+def test_the_read_check_passes_a_read_only_login_and_refuses_one_that_cant_read(server):
+    major, names = server
+    assert postgres.check_readable("radarr", at(major, names["db"], names["ro"])) == major
+    with pytest.raises(postgres.PostgresError, match="the database login can't read 3 of its tables"):  # the table, its sequence and the view
+        postgres.check_readable("radarr", at(major, names["db"], names["nobody"]))
+
+
+def test_a_dump_by_the_read_only_login_restores_with_the_apps_own(server, tmp_path):
+    major, names = server
+    dump = str(tmp_path / "postgresql.dump")
+    postgres.dump("radarr", at(major, names["db"], names["ro"]), major, dump)
+    postgres.check_dump("radarr", None, major, dump)
+    contents = postgres.dump_contents("radarr", None, major, dump)
+    assert contents.major == major and ("public", "Movies") in contents.tables and contents.owners == {names["app"]}
+    owner = at(major, names["db"], names["app"])
+    postgres.query("test", owner, "DELETE FROM \"Movies\" WHERE id > 100", major=major, read_only=False)
+    assert count(major, names) == 100
+    assert postgres.check_restore("radarr", owner, contents) == major
+    postgres.restore("radarr", owner, major, dump)
+    assert count(major, names) == 500
+
+
+def test_a_damaged_dump_fails_its_check(server, tmp_path):
+    major, names = server
+    dump = tmp_path / "postgresql.dump"
+    postgres.dump("radarr", at(major, names["db"], names["ro"]), major, str(dump))
+    data = dump.read_bytes()
+    dump.write_bytes(data[:len(data) // 2])
+    with pytest.raises(postgres.PostgresError):
+        postgres.check_dump("radarr", None, major, str(dump))
+
+
+def test_what_stops_a_restore_changes_nothing(server, tmp_path):
+    major, names = server
+    dump = str(tmp_path / "postgresql.dump")
+    postgres.dump("radarr", at(major, names["db"], names["ro"]), major, dump)
+    contents = postgres.dump_contents("radarr", None, major, dump)
+    with pytest.raises(postgres.PostgresError, match="can't replace"):
+        postgres.check_restore("radarr", at(major, names["db"], names["ro"]), contents)
+    with pytest.raises(postgres.PostgresError):  # without the check, pg_restore refuses too, all or nothing
+        postgres.restore("radarr", at(major, names["db"], names["ro"]), major, dump)
+    assert count(major, names) == 500
+    # A newer table with a foreign key into a restored one.
+    owner = at(major, names["db"], names["app"])
+    postgres.query("test", owner, 'CREATE TABLE "Extra" (movie int REFERENCES "Movies"(id))', major=major, read_only=False)
+    with pytest.raises(postgres.PostgresError, match="the table Extra, which isn't in the backup, has a foreign key"):
+        postgres.check_restore("radarr", owner, contents)
+
+
+def test_another_session_stops_the_restore(server, tmp_path):
+    major, names = server
+    dump = str(tmp_path / "postgresql.dump")
+    postgres.dump("radarr", at(major, names["db"], names["ro"]), major, dump)
+    contents = postgres.dump_contents("radarr", None, major, dump)
+    env = {**os.environ, "PGPASSWORD": PASSWORD}  # a test's own session, not Backuparr's
+    session = subprocess.Popen([postgres.client(major, "psql"), "-h", SERVERS[str(major)], "-U", names["app"], "-d",
+                                names["db"], "-c", "SELECT pg_sleep(20)"], env=env, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+    try:
+        owner = at(major, names["db"], names["app"])
+        for _ in range(100):
+            if postgres.other_sessions("radarr", owner, major):
+                break
+        with pytest.raises(postgres.PostgresError, match="other session is using the database"):
+            postgres.check_restore("radarr", owner, contents)
+    finally:
+        session.kill()
+        session.wait()
+
+
+def test_a_dump_from_another_major_version_is_refused(server, tmp_path):
+    major, names = server
+    others = [int(m) for m in SERVERS if int(m) != major]
+    if not others:
+        pytest.skip("only one server")
+    other = others[0]
+    su(other, f"CREATE DATABASE other_{names['db']}")
+    try:
+        dump = str(tmp_path / "other.dump")
+        postgres.dump("radarr", at(other, f"other_{names['db']}"), other, dump)
+        contents = postgres.dump_contents("radarr", None, other, dump)
+        with pytest.raises(postgres.PostgresError, match=f"from PostgreSQL {other} and the server runs PostgreSQL {major}"):
+            postgres.check_restore("radarr", at(major, names["db"], names["app"]), contents)
+    finally:
+        su(other, f"DROP DATABASE IF EXISTS other_{names['db']}")
+
+
+def test_a_login_the_server_asks_for_an_md5_password_is_refused(server):
+    major, names = server
+    md5 = f"md5_{names['db']}"
+    su(major, f"SET password_encryption = 'md5'; CREATE ROLE {md5} LOGIN PASSWORD {postgres.literal(PASSWORD)}")
+    try:
+        with pytest.raises(postgres.PostgresError, match="didn't ask for a SCRAM password"):
+            postgres.server_major("radarr", at(major, names["db"], md5))
+    finally:
+        su(major, f"DROP ROLE IF EXISTS {md5}")
+
+
+def test_the_settings_cant_add_connection_options(server):
+    major, names = server
+    with pytest.raises(postgres.PostgresError, match="there's no database with that name"):
+        postgres.server_major("radarr", at(major, f"{names['db']} sslmode=disable", names["app"]))

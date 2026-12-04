@@ -34,8 +34,10 @@ REPO_ROOT_FILES="$(git -C "$ROOT" ls-files 2>/dev/null | grep -v / || true)"
 export REPO_ROOT_FILES
 
 # The checkout is mounted read-only: the tests write only to their own
-# temporary folders.
-docker run --rm -v "$ROOT":/src:ro -w /src -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 -e REPO_ROOT_FILES "$TAG" sh -euc '
+# temporary folders. TEST_IN_IMAGE_DOCKER_ARGS: more docker run arguments,
+# split on spaces (scripts/test_postgres.sh's network and servers).
+# shellcheck disable=SC2086
+docker run --rm ${TEST_IN_IMAGE_DOCKER_ARGS:-} -v "$ROOT":/src:ro -w /src -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 -e REPO_ROOT_FILES "$TAG" sh -euc '
     python -m venv /tmp/venv
     /tmp/venv/bin/pip install -q --disable-pip-version-check --require-hashes \
         -r requirements.txt -r requirements-dev.txt
