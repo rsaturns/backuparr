@@ -578,7 +578,8 @@ def _restore_work(app_name, root, app_cfg, data, bazarr_backup_dir, card_key=Non
         if archive_crypto.is_encrypted(local_zip):
             log.info("restore: decrypting the backup...")
         local_zip = ra.decrypted(tmp_dir, local_zip, _key(data))
-        if archive_check.holds_postgresql(local_zip):
+        postgresql = archive_check.holds_postgresql(local_zip)
+        if postgresql:
             rv.require_recorded(app_name, filename, checksum_matched)
 
         passwords = data.get("passwords", {})
@@ -586,7 +587,7 @@ def _restore_work(app_name, root, app_cfg, data, bazarr_backup_dir, card_key=Non
         def password_prompt(name, _server):
             return passwords.get(name) or None
 
-        log.info("restore: %s...", ra.restore_step(app_name))
+        log.info("restore: %s...", ra.restore_step(app_name, postgresql=postgresql))
         result = ra.restore_app(app_name, app_cfg, tmp_dir, local_zip, bazarr_backup_dir=bazarr_backup_dir,
                                 sabnzbd_password_prompt=password_prompt, card_key=card_key,
                                 db_login=_db_login(data), check=check, elsewhere=elsewhere)

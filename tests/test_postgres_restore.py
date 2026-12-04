@@ -304,3 +304,23 @@ def test_backups_build_a_radarr_with_the_database_settings():
     settings = app._database_settings()
     assert (settings.host, settings.database, settings.username, settings.trusted_cert["subject"]) == (
         "postgres", "radarr-main", "radarr_ro", "db")
+
+
+def test_trust_pins_the_databases_certificate_as_it_is_now(authed_client, isolated_webui, monkeypatch):
+    der = b"0\x82fake-der"
+    monkeypatch.setattr(isolated_webui.settings.postgres, "fetch_certificate", lambda host, port: der)
+    monkeypatch.setattr(isolated_webui.settings.cert_pin, "describe", lambda data: {
+        "sha256": "ab" * 32, "subject": "db", "not_after": "2027-01-01T00:00:00+00:00", "issuer": "db"})
+    trust = lambda **body: authed_client.post("/api/trust-certificate/radarr-4k", json={"field": "db_trusted_cert", **body})  # noqa: E731
+    response = trust(host="postgres", port="5432", sha256="AB" * 32)
+    assert response.status_code == 200
+    assert response.get_json()["trusted_cert"] == {"sha256": "ab" * 32, "subject": "db", "not_after": "2027-01-01T00:00:00+00:00"}
+    assert trust(host="postgres", sha256="cd" * 32).status_code == 409
+    assert trust(host="bad host", sha256="ab" * 32).get_json()["error"] == "the database's host must be a host name or an IP address"
+    assert authed_client.post("/api/trust-certificate/tautulli", json={"field": "db_trusted_cert", "host": "x",
+                                                                         "sha256": "ab" * 32}).status_code == 404
+
+
+def test_the_log_says_the_database_comes_first():
+    assert restore_actions.restore_step("radarr-4k", postgresql=True) == "restoring radarr-4k's database first, then its settings"
+    assert restore_actions.restore_step("radarr-4k") == "uploading backup to radarr-4k, it will restart"

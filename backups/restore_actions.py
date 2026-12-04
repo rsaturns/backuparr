@@ -347,8 +347,11 @@ def _restore_for(app_name):
     return restore
 
 
-def restore_step(app_name):
-    """What the log says while app_name's restore runs."""
+def restore_step(app_name, postgresql=False):
+    """What the log says while app_name's restore runs. postgresql: the
+    backup holds a PostgreSQL dump, restored first (#301)."""
+    if postgresql:
+        return f"restoring {app_name}'s database first, then its settings"
     return _restore_for(app_name).doing.format(name=app_name)
 
 

@@ -1074,8 +1074,10 @@ function fillAppCard(appId, cfg) {
   const encryptInput = card.querySelector(".f-encrypt");
   if (encryptInput) encryptInput.checked = cfg.encrypt !== false; // absent on always-encrypted apps
   if (appMeta(appId)?.pins_certificate) card.dataset.trustedCert = cfg.trusted_cert ? JSON.stringify(cfg.trusted_cert) : "";
+  if (appMeta(appId)?.postgres) card.dataset.dbTrustedCert = cfg.db_trusted_cert ? JSON.stringify(cfg.db_trusted_cert) : "";
   card.querySelector(".cert-trust")?.remove();
   showLoginFields(card, Array.from(card.querySelectorAll(".login-field .f-extra")).some((input) => input.value));
+  showDatabaseFields(card, Array.from(card.querySelectorAll('.database-field input:not([type="checkbox"])')).some((input) => input.value));
   const nameInput = card.querySelector(".f-name");
   if (nameInput) {
     nameInput.value = cfg.name || "";
@@ -1165,6 +1167,18 @@ function showLoginFields(card, show) {
   card.querySelectorAll(".login-field").forEach((field) => field.classList.toggle("hidden", !show));
 }
 
+// The database's settings (#301) stay hidden until a test finds the app
+// uses PostgreSQL, or once they hold a value.
+function showDatabaseFields(card, show) {
+  if (show) card.querySelectorAll(".database-field").forEach((field) => field.classList.remove("hidden"));
+}
+
+function revealDatabaseFields(card) {
+  const hidden = card.querySelector(".database-field.hidden");
+  showDatabaseFields(card, true);
+  if (hidden) card.querySelector('.database-field .f-extra[data-field="db_host"]')?.focus();
+}
+
 function revealLoginFields(card) {
   const hidden = card.querySelector(".login-field.hidden");
   showLoginFields(card, true);
@@ -1209,6 +1223,7 @@ function readAppCard(appId) {
   const nameInput = card.querySelector(".f-name");
   if (nameInput) out.name = nameInput.value.trim();
   if (appMeta(appId)?.pins_certificate) out.trusted_cert = card.dataset.trustedCert ? JSON.parse(card.dataset.trustedCert) : null;
+  if (appMeta(appId)?.postgres) out.db_trusted_cert = card.dataset.dbTrustedCert ? JSON.parse(card.dataset.dbTrustedCert) : null;
   return out;
 }
 
@@ -2497,6 +2512,8 @@ async function testApp(appId) {
       }),
   });
   if (res?.needs_login) revealLoginFields(card);
+  if (res?.needs_database) revealDatabaseFields(card);
+  if (res?.card?.database === "postgresql") showDatabaseFields(card, true);
   if (res?.card) applyCardInfo(card, res.card);
   if (res && "certificate" in res) renderCertTrust(card, appId, res);
 }
@@ -2553,8 +2570,10 @@ function certificateDetails(title, cert) {
 
 // A self-signed certificate (#153): what the app presents now, the one
 // trusted until then if it changed, and Trust. Trust checks it's still the
-// same certificate; the card keeps it, and Save stores it.
+// same certificate; the card keeps it, and Save stores it. The database's
+// (#301, certificate_field db_trusted_cert) is read from its host and port.
 function renderCertTrust(card, appId, res) {
+  const database = res.certificate_field === "db_trusted_cert";
   const block = document.createElement("div");
   block.className = "cert-trust";
   if (!res.certificate) {
@@ -2578,11 +2597,15 @@ function renderCertTrust(card, appId, res) {
     trust.addEventListener("click", async () => {
       trust.disabled = true;
       try {
+        const field = (name) => card.querySelector(`.f-extra[data-field="${name}"]`)?.value.trim() || "";
+        const target = database
+          ? { field: "db_trusted_cert", host: field("db_host"), port: field("db_port") || "5432" }
+          : { url: card.querySelector(".f-url").value.trim() };
         const { trusted_cert: trusted } = await apiFetch(`/api/trust-certificate/${appId}`, {
           method: "POST",
-          body: JSON.stringify({ url: card.querySelector(".f-url").value.trim(), sha256: res.certificate.sha256 }),
+          body: JSON.stringify({ ...target, sha256: res.certificate.sha256 }),
         });
-        card.dataset.trustedCert = JSON.stringify(trusted);
+        card.dataset[database ? "dbTrustedCert" : "trustedCert"] = JSON.stringify(trusted);
         await testApp(appId);
         toast("Certificate trusted. Save to keep it.", "ok");
       } catch (e) {
@@ -3718,6 +3741,28 @@ function overrideField(caption, hint, inputProps) {
   return label;
 }
 
+// A switch for Restore to a different target, such as the database's TLS (#301).
+function overrideSwitch(caption, hint) {
+  const label = document.createElement("label");
+  label.className = "field toggle-field";
+  const toggle = document.createElement("span");
+  toggle.className = "switch";
+  const input = Object.assign(document.createElement("input"), { type: "checkbox", className: "r-ovr-extra" });
+  const slider = document.createElement("span");
+  slider.className = "slider";
+  toggle.append(input, slider);
+  const text = document.createElement("span");
+  text.textContent = caption;
+  if (hint) {
+    const muted = document.createElement("span");
+    muted.className = "muted";
+    muted.textContent = `(${hint})`;
+    text.append(" ", muted);
+  }
+  label.append(toggle, text);
+  return label;
+}
+
 function renderRestoreOverride() {
   const appId = document.getElementById("r-app").value;
   const meta = appMeta(appId);
@@ -3737,9 +3782,12 @@ function renderRestoreOverride() {
     const hint = meta.key_required ? meta.key_help : `optional${meta.key_help ? ` \u2014 ${meta.key_help}` : ""}`;
     block.appendChild(overrideField(meta.key_label || "API key", hint, { type: "password", id: "r-ovr-api_key" }));
   }
-  // A restore never needs the app's web login (login_only fields).
-  (meta.extra_fields || []).filter((f) => !f.login_only && !f.option).forEach((f) => {
-    const field = overrideField(f.label, f.help, { type: f.type, className: "r-ovr-extra", placeholder: f.placeholder || "" });
+  // A restore never needs the app's web login (login_only fields), nor the
+  // database's backup login (#301): it asks for its own.
+  (meta.extra_fields || []).filter((f) => !f.login_only && !f.option && !f.database_login).forEach((f) => {
+    const field = f.type === "switch"
+      ? overrideSwitch(f.label, f.help)
+      : overrideField(f.label, f.help, { type: f.type, className: "r-ovr-extra", placeholder: f.placeholder || "" });
     field.querySelector("input").dataset.field = f.name;
     block.appendChild(field);
   });
@@ -3760,7 +3808,7 @@ function readRestoreOverride() {
     api_key: document.getElementById("r-ovr-api_key")?.value.trim() || "",
   };
   document.querySelectorAll("#r-override .r-ovr-extra").forEach((input) => {
-    override[input.dataset.field] = input.value.trim();
+    override[input.dataset.field] = input.type === "checkbox" ? input.checked : input.value.trim();
   });
   return override;
 }
@@ -3922,8 +3970,24 @@ async function renderRestoreExtra() {
   block.textContent = sentence(result.message);
   block.classList.add(result.status === "match" ? "ok" : "warn");
   if (typeof result.metadata === "boolean") extraRoot.appendChild(restoreMetadataNote(appId, result.metadata));
+  if (result.postgresql) extraRoot.appendChild(restoreDatabaseBlock(appId));
   renderRestoreDetails(appId, extraRoot);
   setRestoreReady(true);
+}
+
+// A backup with a PostgreSQL database (#301): restored with the app stopped,
+// with a login that can write, given for this restore alone.
+function restoreDatabaseBlock(appId) {
+  const block = document.createElement("div");
+  block.className = "extra-field-block";
+  block.id = "r-database";
+  const note = document.createElement("p");
+  note.className = "hint";
+  note.textContent = `Stop ${appLabel(appId)} before restoring: Backuparr restores its database, then waits up to 15 minutes for you to start it again.`;
+  block.append(note,
+    overrideField("Database username", "a login that can write, not saved", { type: "text", id: "r-db-username" }),
+    overrideField("Database password", null, { type: "password", id: "r-db-password" }));
+  return block;
 }
 
 // What a Jellyfin, Emby or Plex backup holds of the app's metadata (#196).
@@ -4055,6 +4119,18 @@ async function doRestore() {
       return;
     }
     payload.override = override;
+  }
+  if (document.getElementById("r-database")) {
+    const login = {
+      username: document.getElementById("r-db-username").value.trim(),
+      password: document.getElementById("r-db-password").value,
+    };
+    if (!login.username || !login.password) {
+      resultEl.textContent = "Enter the database login for this restore.";
+      resultEl.className = "save-result fail";
+      return;
+    }
+    payload.db_login = login;
   }
   if (appId === "bazarr") {
     const dirInput = document.getElementById("r-bazarr-dir");

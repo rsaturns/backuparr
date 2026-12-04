@@ -5,7 +5,7 @@ import re
 from flask import Blueprint, jsonify, request
 
 from destinations import destination_util, s3_storage
-from apps import cert_pin
+from apps import cert_pin, postgres
 from apps.http_headers import headers_for_app, refusal_hint, RequestHeadersError, validate_request_headers
 from backups.backup import branded, build_app, humanize_error, notify
 from core.config_store import acknowledge_encryption_notice, app_meta, APP_NAMES, CONFIG_LOCK, DEFAULT_APP, DEFAULT_INSTANCE, DEST_EDITABLE_FIELDS, DEST_NAMES, instance_ids, instance_type, key_required, load_config, MAX_EXTRA_INSTANCES, MULTI_INSTANCE_APPS, save_config, valid_schedule
@@ -388,15 +388,35 @@ def api_test(app_name):
 @bp.post("/api/trust-certificate/<app_name>")
 def api_trust_certificate(app_name):
     meta = app_meta(app_name) if instance_type(app_name) else None
+    data = json_object()
+    if data.get("field") == "db_trusted_cert":
+        return _trust_database_certificate(meta, data)
     if not meta or not meta.get("pins_certificate"):
         return jsonify({"error": "this app has no certificate to trust"}), 404
-    data = json_object()
     url, sha256 = data.get("url"), data.get("sha256")
     if not isinstance(url, str) or not url.lower().startswith("https://") or not isinstance(sha256, str):
         return jsonify({"error": "an https URL and the certificate's SHA-256 fingerprint are required"}), 400
     try:
         presented = cert_pin.describe(cert_pin.fetch_certificate(url))
     except (OSError, ValueError) as exc:
+        return jsonify({"error": f"couldn't read the certificate: {humanize_error(exc)}"}), 502
+    if presented["sha256"] != sha256.lower():
+        return jsonify({"error": "the certificate changed again since the test - test the connection again"}), 409
+    return jsonify({"ok": True, "trusted_cert": {k: presented[k] for k in ("sha256", "subject", "not_after")}})
+
+
+def _trust_database_certificate(meta, data):
+    """Trust for an app's PostgreSQL database (#301): the certificate its
+    host and port present now must be the one Test connection showed."""
+    if not meta or not meta.get("postgres"):
+        return jsonify({"error": "this app has no database certificate to trust"}), 404
+    host, port, sha256 = data.get("host"), data.get("port") or postgres.DEFAULT_PORT, data.get("sha256")
+    problem = postgres.settings_problem(host, port, "-", "-", "-")
+    if problem or not isinstance(sha256, str):
+        return jsonify({"error": problem or "the certificate's SHA-256 fingerprint is required"}), 400
+    try:
+        presented = cert_pin.describe(postgres.fetch_certificate(host, int(port)))
+    except (OSError, ValueError, postgres.PostgresError) as exc:
         return jsonify({"error": f"couldn't read the certificate: {humanize_error(exc)}"}), 502
     if presented["sha256"] != sha256.lower():
         return jsonify({"error": "the certificate changed again since the test - test the connection again"}), 409
