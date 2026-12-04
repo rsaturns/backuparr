@@ -27,16 +27,34 @@ all of them:
   Prowlarr and Bookshelf - and returns it in body.clientUserAgent. Each run sends its own
   marker in both, and the backup is left in the app unless that marker
   comes back.
+
+On PostgreSQL (#301), the app's own backup holds only config.xml and INFO
+(Radarr's BackupService.BackupDatabase backs up SQLite only), so the run
+also dumps the app's main database with the card's database login
+(apps/postgres.py) and returns a folder holding the app's backup unchanged,
+the dump and backuparr-postgresql.json. Its /system/status says which
+database it uses. Before dumping, the database must be this app's: its log
+database (Logs, UpdateHistory, VersionInfo) and Bookshelf's cache database
+(HttpResponse, VersionInfo) are refused, and so is one whose task history
+shares no run time with the app's. Tables can't tell Sonarr's database from
+Whisparr v2's, or two installs of one app apart, so each run also checks
+the database holds the Backup command it just ran: the app keeps every
+command in its main database's Commands table, with the marker this run
+sent (or, when a proxy dropped the marker, its id and time). Checked in
+#301's lab trial on all six apps.
 """
+import json
 import logging
 import os
 import secrets
+import shutil
 import tempfile
 from urllib.parse import urljoin, urlsplit
 import zipfile
 
 import requests
 
+from apps import postgres
 from apps.base import AppError, listed, note_copy, note_late, poll_until, reached_app
 
 logger = logging.getLogger(f"backuparr.{__name__}")
@@ -82,6 +100,21 @@ _PROXY_HINT = "if a proxy is in front, let it pass the UserAgent and User-Agent 
 
 class ServarrError(AppError):
     pass
+
+
+class DatabaseLoginRequiredError(ServarrError):
+    """The app keeps its data in PostgreSQL and the card has no database
+    login. Test connection then shows the card's database settings."""
+    needs_database = True
+
+
+# The tables of a Servarr app's other databases (#301's lab trial).
+_LOG_TABLES = {"Logs", "UpdateHistory", "VersionInfo"}
+_CACHE_TABLES = {"HttpResponse", "VersionInfo"}
+# Every Servarr app's main database has these.
+_MAIN_TABLES = {"Commands", "ScheduledTasks"}
+# A task that never ran: the same in every install.
+_NEVER = "0001-01-01"
 
 
 class StillRunningError(ServarrError):
@@ -193,7 +226,9 @@ class ServarrApp:
     other_login_fix = ("In the app, set Settings > General > Security > Authentication Required to Disabled for "
                        "Local Addresses.")
 
-    def __init__(self, name, url, api_key, timeout=30, strict_redirects=False, username=None, password=None):
+    def __init__(self, name, url, api_key, timeout=30, strict_redirects=False, username=None, password=None,
+                 db_host=None, db_port=None, db_name=None, db_username=None, db_password=None, db_tls=False,
+                 db_trusted_cert=None):
         self.name = name
         self.url = url.rstrip("/")
         self.timeout = timeout
@@ -204,6 +239,8 @@ class ServarrApp:
         self.password = password or ""
         self._web_auth = None  # (username, password) once Basic is in use
         self.signed_in = False
+        # The card's database settings (#301), used when the app is on PostgreSQL.
+        self._db = (db_host, db_port, db_name, db_username, db_password, bool(db_tls), db_trusted_cert)
 
     def _api(self, path):
         return f"{self.url}/api/{self.api_version}{path}"
@@ -221,7 +258,17 @@ class ServarrApp:
         return res.json()
 
     def test_connection(self):
-        version = self._status().get("version", "?")
+        status = self._status()
+        version = status.get("version", "?")
+        database = self._postgres_for(status)
+        if database is not None:
+            major = self._check_database(database)
+            self.card_info = {"database": "postgresql"}
+            reached = f"{self.name} {version} reachable, its PostgreSQL {major} database readable"
+        elif self._database_settings() is not None:
+            reached = f"{self.name} {version} reachable; it keeps its data in SQLite, so the database settings aren't used"
+        else:
+            reached = f"{self.name} {version} reachable"
         response = self._front_page()
         if response is not None and self._is_login(response):
             if not self.username:
@@ -230,8 +277,99 @@ class ServarrApp:
             response = self._front_page()
             if response is not None and self._is_login(response):
                 raise self._login_error()
-            return f"{self.name} {version} reachable, signed in"
-        return f"{self.name} {version} reachable"
+            return f"{reached}, signed in"
+        return reached
+
+    # PostgreSQL (#301) ------------------------------------------------------
+
+    def _database_settings(self):
+        """The card's database settings, or None when none are filled in."""
+        host, port, name, username, password, tls, trusted = self._db
+        if not any((host, port, name, username, password)):
+            return None
+        return postgres.make_settings(self.name, host, port, name, username, password, tls, trusted)
+
+    def _postgres_for(self, status):
+        """The database settings when the app keeps its data in PostgreSQL
+        (its /system/status says so), None for SQLite. With PostgreSQL and no
+        database login, Test connection and backups fail."""
+        if str(status.get("databaseType") or "").lower() != "postgresql":
+            return None
+        settings = self._database_settings()
+        if settings is None:
+            raise DatabaseLoginRequiredError(f"{self.name}: {self.label} uses PostgreSQL. Add its database login.")
+        return settings
+
+    def _check_database(self, settings):
+        """Checks the login can read the whole database, and that it's this
+        app's main database, changing nothing. Returns the server's major
+        version."""
+        major = postgres.check_readable(self.name, settings)
+        tables = postgres.table_names(self.name, settings, major)
+        if tables and tables <= _LOG_TABLES:
+            raise ServarrError(f"{self.name}: this is {self.label}'s log database: enter its main database.")
+        if tables and tables <= _CACHE_TABLES:
+            raise ServarrError(f"{self.name}: this is {self.label}'s cache database: enter its main database.")
+        if not _MAIN_TABLES <= tables:
+            raise ServarrError(f"{self.name}: this database isn't {self.label}'s: enter its main database.")
+        self._check_task_history(settings, major)
+        return major
+
+    def _check_task_history(self, settings, major):
+        """Refuses a database whose scheduled tasks last ran at none of the
+        times the app says its own did: another install's. Two installs
+        started in the same second can look alike here; each backup checks
+        more closely (_prove_database)."""
+        res = self.session.get(self._api("/system/task"), timeout=self.timeout)
+        res.raise_for_status()
+        tasks = res.json()
+        api = {task.get("id"): str(task.get("lastExecution") or "")[:19]
+               for task in tasks if isinstance(task, dict)} if isinstance(tasks, list) else {}
+        rows = postgres.query(self.name, settings, 'SELECT "Id", to_char("LastExecution", '
+                                                   '\'YYYY-MM-DD"T"HH24:MI:SS\') FROM "ScheduledTasks"',
+                              major=major, options=("TimeZone=UTC",))
+        database = {int(row[0]): row[1] for row in rows if row[0] and row[0].isdigit() and row[1]}
+        shared = [task_id for task_id, ran in api.items()
+                  if task_id in database and ran and not ran.startswith(_NEVER) and not database[task_id].startswith(_NEVER)]
+        if shared and not any(api[task_id] == database[task_id] for task_id in shared):
+            raise ServarrError(f"{self.name}: this database's task history isn't this {self.label}'s: check the "
+                               "database's host and name.")
+
+    def _prove_database(self, settings, major, command, marker):
+        """Refuses a database without a record of the Backup command this run
+        just ran: found by this run's marker in its body, or, when the app
+        didn't return the marker (a proxy dropped the header), by its id and
+        the time it was queued."""
+        try:
+            command_id = int(command.get("id"))
+        except (TypeError, ValueError):
+            raise ServarrError(f"{self.name}: {self.label} didn't say which backup command it ran.") from None
+        if _started_by(command) == marker:
+            sql = (f'SELECT count(*) FROM "Commands" WHERE "Id" = {command_id} '
+                   f'AND position({postgres.literal(marker)} in "Body"::text) > 0')
+        else:
+            queued = str(command.get("queued") or "")[:19]
+            sql = (f'SELECT count(*) FROM "Commands" WHERE "Id" = {command_id} '
+                   f'AND to_char("QueuedAt", \'YYYY-MM-DD"T"HH24:MI:SS\') = {postgres.literal(queued)}')
+        rows = postgres.query(self.name, settings, sql, major=major, options=("TimeZone=UTC",))
+        if not rows or rows[0][0] != "1":
+            raise ServarrError(f"{self.name}: this database has no record of the backup {self.label} just made, so "
+                               "it isn't this one's: check the database's host and name.")
+
+    def _with_dump(self, settings, major, own_backup, dest_dir):
+        """A folder holding the app's own backup, unchanged, the database's
+        dump and backuparr-postgresql.json."""
+        folder = os.path.join(dest_dir, "postgresql-backup")
+        os.makedirs(folder)
+        shutil.move(own_backup, os.path.join(folder, os.path.basename(own_backup)))
+        dump = os.path.join(folder, postgres.DUMP_NAME)
+        logger.info("%s: dumping %s's database (PostgreSQL %d)...", self.name, self.label, major)
+        postgres.dump(self.name, settings, major, dump)
+        contents = postgres.dump_contents(self.name, settings, major, dump)
+        with open(os.path.join(folder, postgres.INFO_NAME), "w", encoding="utf-8") as f:
+            json.dump(postgres.archive_info(contents), f, indent=2)
+        logger.info("%s: dumped the database (%d bytes)", self.name, os.path.getsize(dump))
+        return folder
 
     def _is_login(self, response):
         """Whether a response is the app's own login: a Basic challenge, or
@@ -489,19 +627,32 @@ class ServarrApp:
     def delete_copy(self, copy):
         self.delete_backup(copy["id"])
 
-    def backup(self, dest_dir):
+    def backup(self, dest_dir, status=None):
         """Makes a manual backup and downloads it (#302): lists the manual
         backups, asks for one with this run's marker in both headers the apps
         read, waits up to BACKUP_WAIT_S, and downloads the one new backup.
         Backuparr's copy stays in the app until the backup run deletes it
-        (#304)."""
+        (#304). On PostgreSQL (#301) the database is checked first, then
+        dumped beside the app's backup: a folder is returned. status: the
+        app's /system/status, if the caller just read it."""
+        database = self._postgres_for(status if status is not None else self._status())
+        major = self._check_database(database) if database is not None else None
+        marker = "Backuparr/" + secrets.token_urlsafe(24)
+        path = self._own_backup(dest_dir, marker)
+        if database is None:
+            return path
+        self._prove_database(database, major, self.command_seen.get("command") or {}, marker)
+        return self._with_dump(database, major, path, dest_dir)
+
+    def _own_backup(self, dest_dir, marker):
+        """The app's own backup, downloaded (backup())."""
         before = self.copies_now()
         self.backup_started = False
         self.command_seen = {}
-        marker = "Backuparr/" + secrets.token_urlsafe(24)
         try:
             command = self.trigger_backup(timeout_s=BACKUP_WAIT_S,
                                           request_headers={"UserAgent": marker, "User-Agent": marker})
+            self.command_seen["command"] = command
             started_by = _started_by(command)
             copy = self.new_backup(before, ours=started_by == marker)
         except (CommandFailedError, NoNewBackupError, MoreThanOneBackupError):

@@ -300,6 +300,8 @@ def _build_app(name, app_cfg):
               for field in meta["extra_fields"] if not field.get("locked")}
     if meta.get("pins_certificate"):
         extras["trusted_cert"] = app_cfg.get("trusted_cert") or None
+    if meta.get("postgres"):
+        extras["db_trusted_cert"] = app_cfg.get("db_trusted_cert") or None
     if meta.get("no_api_key"):
         return DRIVERS[name](app_cfg["url"], **extras)
     return DRIVERS[name](app_cfg["url"], app_cfg.get("api_key", ""), **extras)

@@ -184,8 +184,6 @@ def test_connection_accepts_bookshelf_from_0_4_19_39(server, version):
     ({"version": "0.4.21.\u00b2"}, "update to Bookshelf 0.4.19.39"),  # a digit int() can't read
     ({"version": "0.4.21.182 "}, None),
     ({"version": None}, "update to Bookshelf 0.4.19.39"),
-    ({"databaseType": "postgreSQL"},
-     "Bookshelf's backup leaves out a PostgreSQL database, so Backuparr can't back it up."),
     ({"appName": "Lidarr", "version": "3.1.6.5079"}, "this URL is Lidarr, not Bookshelf - check it"),
     ({"appName": None}, "this URL is another app, not Bookshelf"),
     ({"appName": "Lidarr\n2026-12-03 ERROR fake line" + "x" * 200},
@@ -449,3 +447,14 @@ def test_a_url_already_redirected_before_the_restore_is_followed_as_before(serve
     assert (result["back"], result["moved"], result["key_ok"], result["attention"]) == (True, False, True, False)
     assert state["start"] == NEW_START
     assert message == "bookshelf-audio restore complete, Bookshelf restarted with the restored backup"
+
+
+def test_on_postgresql_test_connection_and_each_run_ask_for_the_database_login(server, tmp_path):
+    from apps.servarr import DatabaseLoginRequiredError
+    url, state = server
+    state["status"].update({"databaseType": "postgreSQL"})
+    for attempt in (lambda: app(url).test_connection(), lambda: app(url).backup(str(tmp_path))):
+        with pytest.raises(DatabaseLoginRequiredError) as exc:
+            attempt()
+        assert str(exc.value) == "bookshelf: Bookshelf uses PostgreSQL. Add its database login."
+        assert exc.value.needs_database

@@ -22,9 +22,12 @@ log = logging.getLogger("backuparr.webui")
 # bazarr's basic-auth username/password), but not its web login or backup
 # options. Never lets an override touch anything outside this set.
 def _restore_override_fields(app_name):
+    """What Restore to a different target can give for one restore. Never
+    the app's web login or a backup option, nor the database's backup login
+    (#301): a restore asks for its own."""
     meta = app_meta(app_name) or {}
     return {"url", "api_key"} | {f["name"] for f in meta.get("extra_fields", [])
-                                 if not f.get("login_only") and not f.get("option")}
+                                 if not f.get("login_only") and not f.get("option") and not f.get("database_login")}
 
 
 _APP_SLUG = re.compile(r"[a-z0-9_]{1,64}")
@@ -229,6 +232,8 @@ def _validate_config(data, cfg):
             return error
         if "trusted_cert" in app_data and not (meta.get("pins_certificate") and cert_pin.valid_trusted_cert(app_data["trusted_cert"])):
             return f"{name}: trusted_cert isn't a certificate Backuparr can trust here"
+        if "db_trusted_cert" in app_data and not (meta.get("postgres") and cert_pin.valid_trusted_cert(app_data["db_trusted_cert"])):
+            return f"{name}: db_trusted_cert isn't a certificate Backuparr can trust here"
         if app_data.get("enabled") and not app_data.get("url"):
             return f"{name}: a URL is required to enable it"
         if app_data.get("enabled") and key_required(name) and not app_data.get("api_key"):
@@ -294,6 +299,8 @@ def _apply_config(data, cfg):
             f["name"] for f in app_meta(name).get("extra_fields", []) if not f.get("locked") and not f.get("not_saved")}
         if app_meta(name).get("pins_certificate"):
             fields.add("trusted_cert")
+        if app_meta(name).get("postgres"):
+            fields.add("db_trusted_cert")
         cfg["apps"][name].update({k: v for k, v in incoming.items() if k in fields})
     for name in DEST_NAMES:
         if name in data.get("destinations", {}):
@@ -366,9 +373,13 @@ def api_test(app_name):
         body = {"ok": False, "message": humanize_error(exc) + refusal_hint(instance, exc, headers)}
         if getattr(exc, "needs_login", False):
             body["needs_login"] = True  # the card shows its username and password
+        if getattr(exc, "needs_database", False):
+            body["needs_database"] = True  # the card shows its database settings (#301)
         if isinstance(exc, cert_pin.CertificateUntrusted):
-            # The card shows it (and the one trusted until now) with Trust.
-            body.update(certificate=exc.certificate, trusted_certificate=exc.trusted, certificate_changed=exc.changed)
+            # The card shows it (and the one trusted until now) with Trust;
+            # certificate_field: the setting Trust saves it to (the database's, #301).
+            body.update(certificate=exc.certificate, trusted_certificate=exc.trusted, certificate_changed=exc.changed,
+                        certificate_field=getattr(exc, "field", "trusted_cert"))
         return jsonify(body)
 
 

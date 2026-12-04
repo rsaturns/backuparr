@@ -109,6 +109,7 @@ def test_backup_downloads_the_new_manual_backup_and_removes_it(whisparr, tmp_pat
     assert calls == [
         ("GET", "/api/v3/system/status"),
         ("GET", "/"),  # Test connection: does the web UI (and so /backup/) want a login?
+        ("GET", "/api/v3/system/status"),  # which database it uses (#301)
         ("GET", "/api/v3/system/backup"),  # what's there before, for a backup that finishes late (#304)
         ("POST", "/api/v3/command"),
         ("GET", "/api/v3/command/12"),
@@ -117,7 +118,7 @@ def test_backup_downloads_the_new_manual_backup_and_removes_it(whisparr, tmp_pat
         ("DELETE", "/api/v3/system/backup/4"),
     ]
     assert all(key == "whisparr-key" for _method, _path, key, _body in state["requests"])
-    assert json.loads(state["requests"][3][3]) == {"name": "Backup"}
+    assert json.loads(state["requests"][4][3]) == {"name": "Backup"}
 
 
 def test_restore_uploads_the_archive_and_restarts_whisparr(whisparr, tmp_path):

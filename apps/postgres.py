@@ -425,10 +425,11 @@ _FIELD = "\x1f"
 _NULL = "\x1dNULL\x1d"
 
 
-def query(label, settings, sql, *, major=NEWEST, read_only=True, timeout=QUERY_TIMEOUT_S):
+def query(label, settings, sql, *, major=NEWEST, read_only=True, timeout=QUERY_TIMEOUT_S, options=()):
     """Rows of sql's result, each a list of text values (None for NULL),
-    through psql of this major version. Read-only unless read_only=False."""
-    options = ("default_transaction_read_only=on",) if read_only else ()
+    through psql of this major version. Read-only unless read_only=False.
+    options: more session settings, such as "TimeZone=UTC"."""
+    options = (("default_transaction_read_only=on",) if read_only else ()) + tuple(options)
     output = run(label, settings, major, "psql",
                  ["--no-psqlrc", "--no-align", "--tuples-only", "--quiet", "--set", "ON_ERROR_STOP=1",
                   "--field-separator", _FIELD, "--record-separator-zero", "--pset", f"null={_NULL}",
@@ -507,11 +508,11 @@ def check_readable(label, settings):
 def table_names(label, settings, major=NEWEST, schema="public"):
     """The names of the tables in one schema."""
     rows = query(label, settings, "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
-                                  f"WHERE c.relkind IN ('r', 'p') AND n.nspname = {_literal(schema)}", major=major)
+                                  f"WHERE c.relkind IN ('r', 'p') AND n.nspname = {literal(schema)}", major=major)
     return {row[0] for row in rows}
 
 
-def _literal(value):
+def literal(value):
     """A SQL string literal (standard_conforming_strings, the default since 9.1)."""
     return "'" + str(value).replace("'", "''") + "'"
 
@@ -639,8 +640,8 @@ def check_restore(label, settings, contents):
             raise PostgresError(f"{label}: the restore login can't replace {unreplaceable} of the database's "
                                 "objects: use the app's own login, or one that's a member of its role.")
         for owner in sorted(contents.owners):
-            rows = query(label, settings, f"SELECT pg_has_role({_literal(owner)}, 'SET') "
-                                          f"FROM pg_roles WHERE rolname = {_literal(owner)}", major=major)
+            rows = query(label, settings, f"SELECT pg_has_role({literal(owner)}, 'SET') "
+                                          f"FROM pg_roles WHERE rolname = {literal(owner)}", major=major)
             if not rows:
                 raise PostgresError(f"{label}: the role {owner}, which owns the backup's tables, doesn't exist on "
                                     "this server: create it, then restore again.")
@@ -649,12 +650,12 @@ def check_restore(label, settings, contents):
                                     f"tables: use {owner}'s login, or one that's a member of its role.")
         for extension in sorted(contents.extensions):
             rows = query(label, settings, "SELECT pg_has_role(extowner, 'USAGE') FROM pg_extension "
-                                          f"WHERE extname = {_literal(extension)}", major=major)
+                                          f"WHERE extname = {literal(extension)}", major=major)
             if rows and rows[0][0] != "t":
                 raise PostgresError(f"{label}: the extension {extension} belongs to another role, so this login "
                                     "can't replace it: restore with that role's login.")
     if contents.tables:
-        tables = ", ".join(f"({_literal(schema)}, {_literal(name)})" for schema, name in sorted(contents.tables))
+        tables = ", ".join(f"({literal(schema)}, {literal(name)})" for schema, name in sorted(contents.tables))
         rows = query(label, settings, f"""
             WITH dumped(nspname, relname) AS (VALUES {tables})
             SELECT src.relname, dst.relname
