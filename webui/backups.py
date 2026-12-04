@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 
 from flask import after_this_request, Blueprint, jsonify, send_file
 
-from backups import archive_crypto, manifest, runlog
+from backups import archive_check, archive_crypto, manifest, runlog
 from destinations import destination_util, rclone_util
 from backups import restore_actions as ra
 from backups import restore_version as rv
@@ -541,7 +541,7 @@ def _version_gate(app_name, file, app_cfg):
     try:
         result = rv.check(app_name, file, app_cfg)
     except rv.RestoreVersionError:
-        if instance_type(app_name) not in rv.STOPPED_FOR_RESTORE:
+        if not rv.stopped_for_restore(app_name, file):
             raise
         try:
             rv.installed_version(app_name, app_cfg)
@@ -562,21 +562,24 @@ def _version_gate(app_name, file, app_cfg):
     return result
 
 
-def _restore_work(app_name, root, app_cfg, data, bazarr_backup_dir, card_key=None):
+def _restore_work(app_name, root, app_cfg, data, bazarr_backup_dir, card_key=None, elsewhere=False):
     tmp_dir = None
     try:
         filename = data.get("file") or ra.latest_backup(root, app_name)
         RESTORE_RUN_STATE["file"] = filename
-        _version_gate(app_name, filename, app_cfg)
+        check = _version_gate(app_name, filename, app_cfg)
         log.info("restore: fetching %s backup...", app_name)
         tmp_dir, local_zip, filename = ra.fetch_backup(root, app_name, filename)
-        if rv.verify_checksum(app_name, filename, local_zip):
+        checksum_matched = rv.verify_checksum(app_name, filename, local_zip)
+        if checksum_matched:
             log.info("restore: the download matches the backup's checksum")
         else:
             log.warning("restore: no checksum is recorded for this backup, so the download couldn't be verified")
         if archive_crypto.is_encrypted(local_zip):
             log.info("restore: decrypting the backup...")
         local_zip = ra.decrypted(tmp_dir, local_zip, _key(data))
+        if archive_check.holds_postgresql(local_zip):
+            rv.require_recorded(app_name, filename, checksum_matched)
 
         passwords = data.get("passwords", {})
 
@@ -585,7 +588,8 @@ def _restore_work(app_name, root, app_cfg, data, bazarr_backup_dir, card_key=Non
 
         log.info("restore: %s...", ra.restore_step(app_name))
         result = ra.restore_app(app_name, app_cfg, tmp_dir, local_zip, bazarr_backup_dir=bazarr_backup_dir,
-                                sabnzbd_password_prompt=password_prompt, card_key=card_key)
+                                sabnzbd_password_prompt=password_prompt, card_key=card_key,
+                                db_login=_db_login(data), check=check, elsewhere=elsewhere)
         RESTORE_RUN_STATE["summary"] = result.get("summary")
         RESTORE_RUN_STATE["message"] = branded(ra.restore_message(app_name, result), app_cfg)
         RESTORE_RUN_STATE["warning"] = bool(result.get("attention"))
@@ -602,6 +606,15 @@ def _restore_work(app_name, root, app_cfg, data, bazarr_backup_dir, card_key=Non
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def _db_login(data):
+    """The database login a restore request gives for a backup with a
+    PostgreSQL dump (#301): {"username", "password"}, never saved or logged."""
+    login = data.get("db_login")
+    if not isinstance(login, dict):
+        return {}
+    return {k: login[k] for k in ("username", "password") if isinstance(login.get(k), str) and login[k]}
+
+
 def _key(data):
     """The key a restore request gives for a backup made with another key
     (#147), or None for this install's. Never logged."""
@@ -609,7 +622,7 @@ def _key(data):
     return key.strip() if isinstance(key, str) and key.strip() else None
 
 
-def _start_restore_run(app_name, root, app_cfg, data, bazarr_backup_dir, card_key=None):
+def _start_restore_run(app_name, root, app_cfg, data, bazarr_backup_dir, card_key=None, elsewhere=False):
     """Starts a restore run unless one's already in progress. Returns
     whether it started."""
     return _start_tracked_run(
@@ -633,6 +646,7 @@ def _start_restore_run(app_name, root, app_cfg, data, bazarr_backup_dir, card_ke
         data,
         bazarr_backup_dir,
         card_key,
+        elsewhere,
         blocked_by=RUN_STATE,
     )
 
@@ -698,7 +712,9 @@ def api_restore(dest_id, app_name):
         if not bazarr_backup_dir:
             return jsonify({"error": "bazarr_backup_dir is not configured"}), 400
 
-    if not _start_restore_run(app_name, root, app_cfg, data, bazarr_backup_dir, _card_key(cfg, app_name, app_cfg)):
+    elsewhere = app_cfg.get("url") != cfg["apps"][app_name].get("url")
+    if not _start_restore_run(app_name, root, app_cfg, data, bazarr_backup_dir, _card_key(cfg, app_name, app_cfg),
+                              elsewhere):
         if RUN_STATE["running"]:
             return jsonify({"error": "a backup is running - restore when it finishes"}), 409
         return jsonify({"error": "a restore is already running"}), 409
@@ -745,6 +761,10 @@ def _card_key(cfg, app_name, app_cfg):
     return (saved.get("api_key") or None) if app_cfg.get("url") == saved.get("url") else None
 
 
+# The saved database settings that never go with a restore to another URL.
+_DATABASE_FIELDS = ("db_host", "db_port", "db_name", "db_username", "db_tls", "db_trusted_cert")
+
+
 def _restore_target(dest_id, app_name, data):
     """(cfg, destination root, app connection, None) for a restore or its
     check, with the request's one-off override applied, or
@@ -775,6 +795,9 @@ def _restore_target(dest_id, app_name, data):
             elsewhere = True
             for field in _saved_secrets(app_name):
                 app_cfg[field] = ""
+            # Nor its database (#301): another app's is given with the override.
+            for field in _DATABASE_FIELDS if (app_meta(app_name) or {}).get("postgres") else ():
+                app_cfg[field] = False if field == "db_tls" else ""
             # Nor the Service Authentication headers to another scheme, host
             # or port (#225); a different path on the same one keeps them.
             if not same_origin(override["url"], app_cfg.get("url")):

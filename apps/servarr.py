@@ -46,6 +46,7 @@ sent (or, when a proxy dropped the marker, its id and time). Checked in
 import json
 import logging
 import os
+import re
 import secrets
 import shutil
 import tempfile
@@ -94,6 +95,14 @@ _ENDED = {"failed": "failed: see its log, and check its backup folder setting",
 # How long the restart request waits for its answer. A slow one means the app
 # is busy restarting, not that the restore failed: it was already staged.
 RESTART_TIMEOUT_S = 10
+
+# A database restore (#301) waits this long for the user to start the app
+# again, then restores the app's own settings (at most 1 hour, #301's waits).
+START_WAIT_S = 15 * 60
+_START_POLL_S = 5
+# config.xml's PostgreSQL settings (Radarr's ConfigFileProvider): a backup
+# holding them points the app at the database they name.
+_CONFIG_DATABASE = re.compile(r"<Postgres(?:Host|Port|MainDb|MainDbConnectionString)>\s*[^<\s]")
 
 _PROXY_HINT = "if a proxy is in front, let it pass the UserAgent and User-Agent headers unchanged"
 
@@ -672,13 +681,74 @@ class ServarrApp:
         """Uploads the zip to /system/backup/restore/upload. That only stages
         it ({"RestartRequired": true}): the app swaps the staged files in on
         startup, so it's restarted here, or the restore would never apply."""
+        result = self.upload_restore(file_path)
+        self.restart()
+        return result
+
+    def upload_restore(self, file_path):
+        """Uploads the zip to /system/backup/restore/upload, without the
+        restart that applies it. config.xml is written at once, the database
+        kept for the next start (Radarr's BackupService.Restore)."""
         with open(file_path, "rb") as f:
             files = {"file": (os.path.basename(file_path), f, "application/zip")}
             res = self.session.post(self._api("/system/backup/restore/upload"), files=files, timeout=120)
         res.raise_for_status()
-        result = res.json()
+        return res.json()
+
+    def database_type(self):
+        """"postgresql" or "sqlite": what the app keeps its data in (#301)."""
+        status = self._status()
+        return "postgresql" if str(status.get("databaseType") or "").lower() == "postgresql" else "sqlite"
+
+    def _answering(self):
+        """The app's /system/status while it answers with the card's key, else
+        None."""
+        try:
+            res = self.session.get(self._api("/system/status"), timeout=5)
+            return res.json() if res.status_code == 200 else None
+        except (requests.RequestException, ValueError):
+            return None
+
+    def restore_with_database(self, archive, work_dir, database, elsewhere=False):
+        """Restores a backup with a PostgreSQL dump (#301), database first:
+        with the app stopped, its database is checked and replaced, all or
+        nothing; then, once the user starts the app (within START_WAIT_S),
+        its own backup is uploaded. In Docker the app isn't asked to restart
+        itself, which the images' supervisor can't follow (linuxserver's
+        docker-sonarr #300): the user restarts the container. database:
+        Settings with the restore's login. elsewhere: the restore goes to
+        another URL than the card's, so settings naming a database are left
+        out - they'd point the app at the original one.
+
+        Returns {"database": True, "settings": "restored" | "restart_container"
+        | "not_started" | "names_database", "restart_unanswered": bool}."""
+        own, dump, info = _unpack_database_backup(archive, work_dir)
+        if self._answering() is not None:
+            raise ServarrError(f"{self.name}: stop {self.label} before restoring its database: it's still answering.")
+        major = postgres.info_major(info)
+        if major is None:
+            raise ServarrError(f"{self.name}: this backup doesn't say which PostgreSQL version its database is from.")
+        contents = postgres.dump_contents(self.name, database, major, dump)
+        postgres.check_restore(self.name, database, contents)
+        logger.info("%s: restoring %s's database (PostgreSQL %d)...", self.name, self.label, major)
+        postgres.restore(self.name, database, major, dump)
+        logger.info("%s: the database is restored. Start %s now: Backuparr waits up to %d minutes to restore its "
+                    "settings", self.name, self.label, START_WAIT_S // 60)
+
+        def waiting(seconds):
+            logger.info("%s: waiting for %s to start (%ds)...", self.name, self.label, seconds)
+
+        status = poll_until(self._answering, START_WAIT_S, _START_POLL_S, on_wait=waiting)
+        result = {"database": True, "restart_unanswered": False}
+        if status is None:
+            return {**result, "settings": "not_started"}
+        if elsewhere and _names_database(own):
+            return {**result, "settings": "names_database"}
+        self.upload_restore(own)
+        if status.get("isDocker"):
+            return {**result, "settings": "restart_container"}
         self.restart()
-        return result
+        return {**result, "settings": "restored", "restart_unanswered": self.restart_unanswered}
 
     def restart(self):
         """Asks the app to restart. restart_unanswered says whether its answer
@@ -702,3 +772,36 @@ class ServarrApp:
             self.restart_unanswered = True
             logger.warning("%s: %s didn't answer its restart request within %d s", self.name, self.label,
                            RESTART_TIMEOUT_S)
+
+
+def _unpack_database_backup(archive, work_dir):
+    """(the app's own backup, the dump, backuparr-postgresql.json's content)
+    from a backup with a PostgreSQL dump, extracted into work_dir."""
+    with zipfile.ZipFile(archive) as zf:
+        names = [info.filename for info in zf.infolist() if not info.is_dir()]
+        inner = [name for name in names if name not in (postgres.INFO_NAME, postgres.DUMP_NAME)]
+        if postgres.DUMP_NAME not in names or postgres.INFO_NAME not in names or len(inner) != 1 \
+                or "/" in inner[0] or not inner[0].endswith(".zip"):
+            raise ServarrError("this backup isn't one with a PostgreSQL database that Backuparr made")
+        try:
+            info = json.loads(zf.read(postgres.INFO_NAME))
+        except ValueError:
+            raise ServarrError(f"{postgres.INFO_NAME} in this backup isn't valid JSON") from None
+        own = os.path.join(work_dir, os.path.basename(inner[0]))
+        dump = os.path.join(work_dir, postgres.DUMP_NAME)
+        for name, target in ((inner[0], own), (postgres.DUMP_NAME, dump)):
+            with zf.open(name) as src, open(target, "wb") as dst:
+                shutil.copyfileobj(src, dst, 1024 * 1024)
+    return own, dump, info
+
+
+def _names_database(own_backup):
+    """Whether the app's own backup's config.xml names a PostgreSQL database
+    (the Servarr wiki's setup puts it there)."""
+    try:
+        with zipfile.ZipFile(own_backup) as zf:
+            name = next((n for n in zf.namelist() if n.lower() == "config.xml"), None)
+            text = zf.read(name).decode("utf-8", "replace") if name else ""
+    except (OSError, zipfile.BadZipFile):
+        return False
+    return bool(_CONFIG_DATABASE.search(text))

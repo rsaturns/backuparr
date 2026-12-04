@@ -127,8 +127,10 @@ def test_restore_uploads_the_archive_and_restarts_whisparr(whisparr, tmp_path):
     archive.write_bytes(state["archive"])
     assert restore_actions.restore_app("whisparr-v3", {"url": url, "api_key": "whisparr-key"}, str(tmp_path), str(archive)) == {"kind": "upload"}
     calls = [(method, path) for method, path, _key, _body in state["requests"]]
-    assert calls == [("POST", "/api/v3/system/backup/restore/upload"), ("POST", "/api/v3/system/restart")]
-    assert b'filename="whisparr_20261103_080000.zip"' in state["requests"][0][3]
+    # Which database it uses (#301): the Restore tab's check says so, else the app is asked.
+    assert calls == [("GET", "/api/v3/system/status"), ("POST", "/api/v3/system/backup/restore/upload"),
+                     ("POST", "/api/v3/system/restart")]
+    assert b'filename="whisparr_20261103_080000.zip"' in state["requests"][1][3]
 
 
 def _zip(path, members):

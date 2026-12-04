@@ -2,13 +2,14 @@
 the app drivers stubbed out - CI has no rclone binary."""
 import logging
 import os
+import zipfile
 
 import pytest
 
 from conftest import PASSWORD
 import requests
 
-from backups import restore_actions
+from backups import manifest, restore_actions
 from apps.servarr import ServarrError
 from core.config_store import APP_NAMES
 
@@ -785,3 +786,32 @@ def test_the_restore_tab_has_the_manual_panel_and_the_steps_reach_the_page(authe
     assert 'id="r-manual"' in page and 'id="r-auto"' in page
     profilarr = next(m for m in ui_meta(authed_client)["apps"] if m["id"] == "profilarr")
     assert profilarr["manual_restore"]["steps"][0]["title"] == "Restore in Profilarr"
+
+
+def postgresql_backup(path):
+    """A backup with a PostgreSQL dump (#301), at path."""
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("radarr_backup_v6.4.4.10685.zip", b"PK\x05\x06" + b"\0" * 18)
+        z.writestr("postgresql.dump", b"PGDMP fake")
+        z.writestr("backuparr-postgresql.json", '{"server_version": "17.12", "client_version": "17.12"}')
+
+
+def test_a_postgresql_backup_not_recorded_when_made_is_never_restored(restore, authed_client):
+    restore["tmp"].mkdir(exist_ok=True)
+    postgresql_backup(restore["tmp"] / "backup.zip")
+    assert start(authed_client, db_login={"username": "radarr", "password": "pw"}).status_code == 200
+    state = result(authed_client)
+    assert "wasn't recorded when it was made, so it isn't restored" in state["error"]
+    assert [call[0] for call in restore["calls"]] == ["fetch"]
+
+
+def test_a_recorded_postgresql_backup_is_restored_with_the_restores_own_login(restore, authed_client):
+    restore["tmp"].mkdir(exist_ok=True)
+    postgresql_backup(restore["tmp"] / "backup.zip")
+    manifest.record("radarr", "radarr_latest.zip", ["local"], app_version="1", size=1, backuparr_version="3.5.0",
+                    sha256=manifest.file_sha256(restore["tmp"] / "backup.zip"), postgresql=True)
+    assert start(authed_client, db_login={"username": "radarr", "password": "pw"}).status_code == 200
+    assert result(authed_client)["error"] is None
+    _restore, app_name, _cfg, kwargs = restore["calls"][-1]
+    assert app_name == "radarr" and kwargs["db_login"] == {"username": "radarr", "password": "pw"}
+    assert kwargs["elsewhere"] is False and kwargs["check"]["status"] == "match"

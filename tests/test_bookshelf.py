@@ -322,7 +322,7 @@ def test_a_card_key_check_that_gets_no_answer_says_so(server, tmp_path, monkeypa
 
 
 @pytest.mark.parametrize("status, says", [
-    ({"databaseType": "postgreSQL"}, "this Bookshelf keeps its data in PostgreSQL, so Backuparr can't restore into it."),
+    ({"databaseType": "postgreSQL"}, "this backup holds a SQLite database and Bookshelf now uses PostgreSQL."),
     ({"version": "0.4.18.2805"}, "update to Bookshelf 0.4.19.39 or newer, as Readarr itself isn't supported."),
     ({"version": "0.4.19.2811"}, "update to Bookshelf 0.4.19.39 or newer, as Readarr itself isn't supported."),
 ])

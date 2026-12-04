@@ -1,0 +1,306 @@
+"""Restoring a Servarr app on PostgreSQL (#301), database first, against a
+fake Radarr, with apps/postgres.py's calls stood in for; and the rules
+around it: only recorded backups, the restore's own login, mismatches, and
+a restore to another URL never taking the saved database."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
+import json
+import threading
+from urllib.parse import urlsplit
+import zipfile
+
+import pytest
+
+from apps import postgres, servarr
+from backups import backup, manifest, restore_actions, restore_version
+
+CONFIG = "<Config><ApiKey>card-key</ApiKey></Config>"
+WIKI_CONFIG = "<Config><ApiKey>card-key</ApiKey><PostgresHost>postgres17</PostgresHost><PostgresMainDb>radarr-main</PostgresMainDb></Config>"
+DB = {"db_host": "postgres", "db_port": "5432", "db_name": "radarr-main", "db_username": "radarr_ro",
+      "db_password": "ro-secret"}
+LOGIN = {"username": "radarr", "password": "owner-secret"}
+
+
+@pytest.fixture
+def radarr():
+    """A Radarr that's stopped until the database restore is done, then
+    starts (unless state["starts"] is False)."""
+    state = {"requests": [], "running": False, "starts": True, "docker": False, "restored": False}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def reply(self, status, body=b""):
+            self.send_response(status)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            path = urlsplit(self.path).path
+            state["requests"].append(("GET", path))
+            if path == "/api/v3/system/status":
+                if not state["running"] and not (state["restored"] and state["starts"]):
+                    return self.reply(503)
+                state["running"] = True
+                return self.reply(200, json.dumps({"version": "6.4.4.10685", "databaseType": "postgreSQL",
+                                                   "isDocker": state["docker"], "startTime": "t1"}).encode())
+            return self.reply(404)
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(length)
+            path = urlsplit(self.path).path
+            state["requests"].append(("POST", path))
+            if path == "/api/v3/system/backup/restore/upload":
+                state["uploaded"] = body
+                return self.reply(200, b'{"RestartRequired":true}')
+            if path == "/api/v3/system/restart":
+                return self.reply(200, b"{}")
+            return self.reply(404)
+
+    http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=http.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{http.server_port}", state
+    http.shutdown()
+    http.server_close()
+    thread.join()
+
+
+class FakePostgres:
+    def __init__(self, state):
+        self.state, self.calls = state, []
+
+    def dump_contents(self, label, settings, major, path):
+        self.calls.append(("dump_contents", major))
+        return postgres.DumpContents("17.12", "17.12", frozenset({("public", "Movies")}), frozenset({"radarr"}),
+                                     frozenset())
+
+    def check_restore(self, label, settings, contents):
+        self.calls.append(("check_restore", settings.username, settings.password, settings.host))
+        return 17
+
+    def restore(self, label, settings, major, path):
+        self.calls.append(("restore", major))
+        self.state["restored"] = True
+
+
+@pytest.fixture
+def pg(monkeypatch, radarr):
+    fake = FakePostgres(radarr[1])
+    for name in ("dump_contents", "check_restore", "restore"):
+        monkeypatch.setattr(servarr.postgres, name, getattr(fake, name))
+    monkeypatch.setattr(servarr, "START_WAIT_S", 2)
+    monkeypatch.setattr(servarr, "_START_POLL_S", 0.05)
+    return fake
+
+
+def database_backup(tmp_path, config=CONFIG, info=None):
+    own = io.BytesIO()
+    with zipfile.ZipFile(own, "w") as z:
+        z.writestr("config.xml", config)
+        z.writestr("INFO", "6.4.4.10685\n")
+    path = tmp_path / "radarr_20261204_053453.zip"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("radarr_backup_v6.4.4.10685_2026.12.04_05.34.53.zip", own.getvalue())
+        z.writestr("postgresql.dump", b"PGDMP fake")
+        z.writestr("backuparr-postgresql.json", json.dumps(info or {"server_version": "17.12", "client_version": "17.12"}))
+    return str(path)
+
+
+def restore(url, tmp_path, archive, **options):
+    options = {"db_login": LOGIN, "check": {"database": "postgresql", "postgresql": True}, **options}
+    return restore_actions.restore_app("radarr", {"url": url, "api_key": "card-key", **DB}, str(tmp_path), archive,
+                                       **options)
+
+
+def test_database_first_then_the_settings_and_a_restart(radarr, pg, tmp_path):
+    url, state = radarr
+    result = restore(url, tmp_path, database_backup(tmp_path))
+    assert result["settings"] == "restored" and not result["attention"]
+    # The restore's own login, never the backup's, at the card's database.
+    assert pg.calls == [("dump_contents", 17), ("check_restore", "radarr", "owner-secret", "postgres"), ("restore", 17)]
+    assert [r for r in state["requests"] if r[0] == "POST"] == [("POST", "/api/v3/system/backup/restore/upload"),
+                                                                ("POST", "/api/v3/system/restart")]
+    assert b'filename="radarr_backup_v6.4.4.10685_2026.12.04_05.34.53.zip"' in state["uploaded"]
+    assert restore_actions.restore_message("radarr", result) == (
+        "radarr restore complete, its database restored and the app restarting with the backup's settings")
+
+
+def test_in_docker_the_container_is_restarted_by_the_user(radarr, pg, tmp_path):
+    url, state = radarr
+    state["docker"] = True
+    result = restore(url, tmp_path, database_backup(tmp_path))
+    assert result["settings"] == "restart_container" and result["attention"]
+    assert ("POST", "/api/v3/system/restart") not in state["requests"]
+    assert ("POST", "/api/v3/system/backup/restore/upload") in state["requests"]
+    assert restore_actions.restore_message("radarr", result) == (
+        "radarr database and settings restored: restart its container to finish the restore")
+
+
+def test_an_app_not_started_in_time_keeps_its_settings(radarr, pg, tmp_path):
+    url, state = radarr
+    state["starts"] = False
+    result = restore(url, tmp_path, database_backup(tmp_path))
+    assert result["settings"] == "not_started" and result["attention"]
+    assert [r for r in state["requests"] if r[0] == "POST"] == []
+    assert restore_actions.restore_message("radarr", result) == (
+        "radarr database restored, but the app didn't start within 15 minutes, so its settings were left as they were")
+
+
+def test_a_running_app_is_refused_before_anything_changes(radarr, pg, tmp_path):
+    url, state = radarr
+    state["running"] = True
+    with pytest.raises(servarr.ServarrError, match=r"^radarr: stop Radarr before restoring its database: it's still answering\.$"):
+        restore(url, tmp_path, database_backup(tmp_path))
+    assert pg.calls == []
+
+
+def test_settings_naming_a_database_dont_go_to_another_url(radarr, pg, tmp_path):
+    url, state = radarr
+    result = restore(url, tmp_path, database_backup(tmp_path, config=WIKI_CONFIG), elsewhere=True)
+    assert result["settings"] == "names_database" and result["attention"]
+    assert [r for r in state["requests"] if r[0] == "POST"] == []
+    assert "would point it at the original database" in restore_actions.restore_message("radarr", result)
+
+
+def test_settings_naming_a_database_go_to_the_apps_own_url(radarr, pg, tmp_path):
+    url, _state = radarr
+    assert restore(url, tmp_path, database_backup(tmp_path, config=WIKI_CONFIG))["settings"] == "restored"
+
+
+@pytest.mark.parametrize("options, says", [
+    ({"db_login": {}}, "enter a database login that can write, for this restore."),
+    ({"db_login": {"username": "radarr"}}, "enter a database login that can write, for this restore."),
+    ({"check": {"database": "sqlite", "postgresql": True}}, "this backup holds a PostgreSQL database and Radarr now uses SQLite."),
+])
+def test_what_a_database_restore_needs(radarr, pg, tmp_path, options, says):
+    url, _state = radarr
+    with pytest.raises(servarr.ServarrError) as exc:
+        restore(url, tmp_path, database_backup(tmp_path), **options)
+    assert str(exc.value) == f"radarr: {says}"
+    assert pg.calls == []
+
+
+def test_another_targets_database_must_be_given(radarr, pg, tmp_path):
+    url, _state = radarr
+    with pytest.raises(servarr.ServarrError, match="enter the database's host, port and name for this restore"):
+        restore_actions.restore_app("radarr", {"url": url, "api_key": "k"}, str(tmp_path), database_backup(tmp_path),
+                                    db_login=LOGIN, check={"database": "postgresql"}, elsewhere=True)
+
+
+def own_backup_zip(tmp_path, members):
+    path = tmp_path / "radarr_20261204_000000.zip"
+    with zipfile.ZipFile(path, "w") as z:
+        for name, data in members.items():
+            z.writestr(name, data)
+    return str(path)
+
+
+def test_a_sqlite_backup_onto_postgresql_is_refused(radarr, tmp_path):
+    url, state = radarr
+    archive = own_backup_zip(tmp_path, {"config.xml": CONFIG, "radarr.db": b"SQLite format 3\0"})
+    with pytest.raises(servarr.ServarrError, match=r"^radarr: this backup holds a SQLite database and Radarr now uses PostgreSQL\.$"):
+        restore_actions.restore_app("radarr", {"url": url, "api_key": "card-key"}, str(tmp_path), archive,
+                                    check={"database": "postgresql"})
+    assert [r for r in state["requests"] if r[0] == "POST"] == []
+
+
+def test_a_settings_only_backup_onto_postgresql_restores_with_a_warning(radarr, tmp_path):
+    url, state = radarr
+    state["running"] = True
+    archive = own_backup_zip(tmp_path, {"config.xml": CONFIG, "INFO": "6.4.4.10685\n"})
+    result = restore_actions.restore_app("radarr", {"url": url, "api_key": "card-key"}, str(tmp_path), archive,
+                                         check={"database": "postgresql"})
+    assert result["settings_only"] and result["attention"]
+    assert restore_actions.restore_message("radarr", result) == (
+        "radarr restore uploaded, app is restarting: this backup holds only its settings, not its database")
+
+
+def record(file, **changes):
+    values = dict(app_version="6.4.4.10685", sha256="a" * 64, size=1, backuparr_version="3.5.0", postgresql=True)
+    values.update(changes)
+    manifest.record("radarr", file, ["local"], **values)
+
+
+def test_only_backups_recorded_when_made_with_a_matching_checksum_are_restored():
+    record("radarr_1.zip")
+    restore_version.require_recorded("radarr", "radarr_1.zip", True)
+    with pytest.raises(restore_version.RestoreVersionError) as exc:
+        restore_version.require_recorded("radarr", "radarr_1.zip", False)
+    assert str(exc.value) == ("radarr: this backup holds a PostgreSQL database and wasn't recorded when it was made, so "
+                              "it isn't restored, as a restore can run code from it.")
+    manifest.add_found("radarr", "radarr_2.zip", "local", app_version="6.4.4.10685", sha256="b" * 64, size=1,
+                       expected_generation=manifest.generation())
+    with pytest.raises(restore_version.RestoreVersionError):
+        restore_version.require_recorded("radarr", "radarr_2.zip", True)  # found at startup
+    with pytest.raises(restore_version.RestoreVersionError):
+        restore_version.require_recorded("radarr", "radarr_3.zip", False)  # no record at all
+
+
+def test_a_postgresql_backup_is_restored_with_the_app_stopped():
+    record("radarr_1.zip")
+    record("radarr_2.zip", postgresql=False)
+    assert restore_version.stopped_for_restore("radarr", "radarr_1.zip")
+    assert not restore_version.stopped_for_restore("radarr", "radarr_2.zip")
+    assert restore_version.stopped_for_restore("seerr", "seerr_1.zip")
+
+
+@pytest.mark.version_check
+def test_the_restore_tabs_check_refuses_a_postgresql_backup_onto_sqlite(monkeypatch):
+    record("radarr_1.zip")
+
+    class Driver:
+        def app_version(self):
+            return "6.4.4.10685"
+
+        def database_type(self):
+            return "sqlite"
+
+    monkeypatch.setattr(restore_version, "build_app", lambda name, cfg: Driver())
+    with pytest.raises(restore_version.RestoreVersionError, match="this backup holds a PostgreSQL database and Radarr now uses SQLite"):
+        restore_version.check("radarr", "radarr_1.zip", {"url": "http://radarr:7878"})
+    Driver.database_type = lambda self: "postgresql"
+    result = restore_version.check("radarr", "radarr_1.zip", {"url": "http://radarr:7878"})
+    assert (result["status"], result["postgresql"], result["database"]) == ("match", True, "postgresql")
+
+
+def test_a_restore_to_another_url_never_takes_the_saved_database(authed_client, isolated_webui):
+    authed_client.post("/api/secrets-key/acknowledge", json={"confirm": True})
+    saved = authed_client.post("/api/config", json={
+        "apps": {"radarr": {"enabled": True, "url": "http://radarr:7878", "api_key": "saved-key", **DB, "db_tls": True}},
+        "destinations": {"local": {"enabled": True}},
+    })
+    assert saved.status_code == 200
+    target = isolated_webui.backups._restore_target
+    with isolated_webui.app.test_request_context():
+        *_, app_cfg, error = target("local", "radarr", {"override": {"url": "http://other:7878", "api_key": "k"}})
+        assert error is None
+        assert [app_cfg[f] for f in ("db_host", "db_port", "db_name", "db_username", "db_password", "db_tls")] == \
+            ["", "", "", "", "", False]
+        *_, app_cfg, error = target("local", "radarr", {"override": {
+            "url": "http://other:7878", "api_key": "k", "db_host": "pg-test", "db_name": "radarr-test",
+            "db_username": "sneaky", "db_password": "sneaky"}})
+        # Host and name from the override; never a login: the restore asks for its own.
+        assert (app_cfg["db_host"], app_cfg["db_name"], app_cfg["db_username"], app_cfg["db_password"]) == \
+            ("pg-test", "radarr-test", "", "")
+        # The app's own URL keeps its saved database.
+        *_, app_cfg, error = target("local", "radarr", {"override": {"url": "http://radarr:7878"}})
+        assert (app_cfg["db_host"], app_cfg["db_tls"]) == ("postgres", True)
+
+
+def test_the_restore_login_is_taken_only_as_two_strings(isolated_webui):
+    db_login = isolated_webui.backups._db_login
+    assert db_login({"db_login": {"username": "radarr", "password": "pw", "extra": "x"}}) == {"username": "radarr",
+                                                                                            "password": "pw"}
+    assert db_login({"db_login": ["radarr"]}) == {} and db_login({}) == {}
+    assert db_login({"db_login": {"username": 1, "password": ""}}) == {}
+
+
+def test_backups_build_a_radarr_with_the_database_settings():
+    app = backup.build_app("radarr", {"url": "http://radarr:7878", "api_key": "k", **DB,
+                                      "db_trusted_cert": {"sha256": "a" * 64, "subject": "db", "not_after": "x"}})
+    settings = app._database_settings()
+    assert (settings.host, settings.database, settings.username, settings.trusted_cert["subject"]) == (
+        "postgres", "radarr-main", "radarr_ro", "db")
