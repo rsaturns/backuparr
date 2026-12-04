@@ -611,6 +611,7 @@ def test_a_restore_waiting_on_a_lock_is_cancelled_and_says_so(monkeypatch):
 
     def query(label, settings, sql, **kwargs):
         watched.append(sql)
+        time.sleep(0.2)  # pg_restore fails before this answer comes back, as on a fast machine
         return [["t"]]  # pg_cancel_backend() cancelled it
 
     def run(label, settings, major, tool, args, **kwargs):

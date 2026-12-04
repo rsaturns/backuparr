@@ -771,6 +771,10 @@ def restore(label, settings, major, path):
             ["--clean", "--if-exists", "--single-transaction", "--exit-on-error", path],
             timeout=RESTORE_TIMEOUT_S, what="the database's restore", application_name=name)
     except PostgresError:
+        # pg_restore can fail before the watcher's own query has returned
+        # and noted the cancel: let that query finish first.
+        stop.set()
+        watcher.join(QUERY_TIMEOUT_S)
         if cancelled.is_set():
             raise PostgresError(f"{label}: another session held a lock on the database for over {RESTORE_LOCK_WAIT_S} "
                                 "s, so the restore stopped and nothing was changed: stop the app, and anything else "
