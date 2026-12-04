@@ -1,0 +1,352 @@
+"""Shared PostgreSQL code (#301) for the apps that can keep their data in
+PostgreSQL: an app's driver uses it with the database settings from its own
+card. There's no card for a database on its own.
+
+It runs PostgreSQL's own clients (Alpine's, installed by the Dockerfile), one
+per supported server version: a dump and its restore always use the client
+of the server's major version, as pg_dump refuses a newer server and a dump
+made by a newer client may not restore onto an older one
+(https://www.postgresql.org/docs/18/app-pgdump.html).
+
+How every connection is made:
+- The password goes in a 0600 file in a private folder, named by the
+  connection's passfile setting, and the folder is deleted as soon as the
+  command ends: never in the command line or the environment, as
+  PostgreSQL's docs advise against PGPASSWORD
+  (https://www.postgresql.org/docs/18/libpq-envars.html).
+- Every setting is quoted in the connection string, so a database name such
+  as "x sslmode=disable" can't add a connection option of its own.
+- Only SCRAM logins (require_auth=scram-sha-256): a server that asks for the
+  password in plain text, an MD5 hash, or nothing at all is refused.
+- TLS off: used if the server offers it, without checking its certificate
+  (sslmode=prefer, PostgreSQL's default). TLS on: required, with a publicly
+  trusted certificate matching the host name (verify-full with the system's
+  CAs), or the self-signed certificate the user trusted, pinned (verify-ca
+  with only that certificate trusted).
+- PG* variables in Backuparr's own environment are left out, and HOME is the
+  private folder, so nothing outside these settings (a PGPASSWORD, a
+  ~/.pgpass, a client certificate) changes how it connects.
+- Sessions are named "backuparr" in pg_stat_activity, and checks and
+  backups only read (default_transaction_read_only).
+
+Errors never show the host, username or password.
+"""
+import logging
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from dataclasses import dataclass, field
+
+from apps.base import AppError
+
+logger = logging.getLogger(f"backuparr.{__name__}")
+
+# The server versions Backuparr has a client for. A version goes in the
+# release after its end of life (https://www.postgresql.org/support/versioning/).
+SUPPORTED_MAJORS = (16, 17, 18)
+# Versions up to this one are past their end of life (14 ended 2026-11-12).
+END_OF_LIFE_THROUGH = 14
+NEWEST = SUPPORTED_MAJORS[-1]
+CLIENT_DIR = "/usr/libexec/postgresql{major}"
+TOOLS = ("psql", "pg_dump", "pg_restore")
+
+DEFAULT_PORT = 5432
+APPLICATION_NAME = "backuparr"
+CONNECT_TIMEOUT_S = 10
+# A check's queries; a dump or restore gets its own wait (at most 1 hour).
+QUERY_TIMEOUT_S = 60
+# PostgreSQL's limit for a database or role name, in bytes.
+MAX_NAME_BYTES = 63
+MAX_HOST = 253
+
+_HOST = re.compile(r"[A-Za-z0-9._:-]+|\[[0-9A-Fa-f:.]+\]")
+
+
+class PostgresError(AppError):
+    pass
+
+
+@dataclass(frozen=True)
+class Settings:
+    """A database's connection settings, from an app's card."""
+    host: str
+    port: int
+    database: str
+    username: str
+    password: str = field(repr=False)
+    tls: bool = False
+    # The self-signed certificate the user trusted ({"sha256", "subject",
+    # "not_after"}, as apps.cert_pin stores it), used only with TLS on.
+    trusted_cert: dict | None = None
+
+
+def _name_problem(value, what):
+    if not isinstance(value, str) or not value:
+        return f"enter the database's {what}"
+    if "\0" in value or len(value.encode("utf-8")) > MAX_NAME_BYTES:
+        return f"the database's {what} must be at most {MAX_NAME_BYTES} bytes"
+    return None
+
+
+def settings_problem(host, port, database, username, password):
+    """Why these can't be a database's settings, as a phrase, or None."""
+    if not isinstance(host, str) or not host:
+        return "enter the database's host"
+    if len(host) > MAX_HOST or not _HOST.fullmatch(host):
+        return "the database's host must be a host name or an IP address"
+    try:
+        port = int(port)
+    except (TypeError, ValueError):
+        return "the database's port must be a number"
+    if not 1 <= port <= 65535:
+        return "the database's port must be from 1 to 65535"
+    for value, what in ((database, "name"), (username, "username")):
+        problem = _name_problem(value, what)
+        if problem:
+            return problem
+    if not isinstance(password, str) or not password:
+        return "enter the database's password"
+    if "\0" in password or "\n" in password or "\r" in password:
+        return "the database's password can't hold a line break"
+    return None
+
+
+def make_settings(label, host, port, database, username, password, tls=False, trusted_cert=None):
+    """Settings from a card's fields, or a PostgresError saying what's wrong.
+    label: the app or instance id that starts the message."""
+    port = DEFAULT_PORT if port in (None, "") else port
+    problem = settings_problem(host, port, database, username, password)
+    if problem:
+        raise PostgresError(f"{label}: {problem}.")
+    return Settings(host, int(port), database, username, password, bool(tls),
+                    trusted_cert if isinstance(trusted_cert, dict) and trusted_cert else None)
+
+
+def _quote(value):
+    """A connection-string value, quoted: libpq reads backslash escapes inside
+    single quotes, so nothing in it can end the value early."""
+    return "'" + str(value).replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def _passfile_line(password):
+    """A password file line for any host, port, database and user: ":" and
+    "\\" in the password escaped, as the file's format needs."""
+    return "*:*:*:*:" + password.replace("\\", "\\\\").replace(":", "\\:") + "\n"
+
+
+def conninfo(settings, passfile, *, rootcert=None, options=()):
+    """The connection string for settings. rootcert: the file holding the
+    trusted certificate, for TLS on with one pinned. options: server
+    settings for the session, such as "default_transaction_read_only=on"."""
+    pairs = [
+        ("host", settings.host.strip("[]")),
+        ("port", settings.port),
+        ("dbname", settings.database),
+        ("user", settings.username),
+        ("passfile", passfile),
+        ("require_auth", "scram-sha-256"),
+        ("application_name", APPLICATION_NAME),
+        ("connect_timeout", CONNECT_TIMEOUT_S),
+    ]
+    if not settings.tls:
+        pairs.append(("sslmode", "prefer"))
+    elif rootcert:
+        pairs += [("sslmode", "verify-ca"), ("sslrootcert", rootcert)]
+    else:
+        pairs += [("sslmode", "verify-full"), ("sslrootcert", "system")]
+    if options:
+        pairs.append(("options", " ".join(f"-c {option}" for option in options)))
+    return " ".join(f"{key}={_quote(value)}" for key, value in pairs)
+
+
+def client(major, tool):
+    """The path of a client tool for a server of this major version."""
+    if major not in SUPPORTED_MAJORS:
+        raise PostgresError(f"there's no PostgreSQL {major} client")
+    if tool not in TOOLS:
+        raise ValueError(f"unknown PostgreSQL tool {tool!r}")
+    return os.path.join(CLIENT_DIR.format(major=major), tool)
+
+
+def supported_text():
+    """"16, 17 and 18"."""
+    names = [str(major) for major in SUPPORTED_MAJORS]
+    return ", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else names[0]
+
+
+def check_supported(label, major):
+    """Refuses, in one sentence, a server version Backuparr has no client for."""
+    if major in SUPPORTED_MAJORS:
+        return
+    if major <= END_OF_LIFE_THROUGH:
+        raise PostgresError(f"{label}: PostgreSQL {major} is past its end of life: upgrade it to "
+                            f"{supported_text().replace(' and ', ' or ')}.")
+    raise PostgresError(f"{label}: PostgreSQL {major} isn't supported yet: Backuparr works with "
+                        f"PostgreSQL {supported_text()}.")
+
+
+def _environment(home):
+    """Backuparr's environment without any PG* variable, with HOME in the
+    command's private folder."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith("PG")}
+    env["HOME"] = home
+    return env
+
+
+# What libpq and the tools say, and what the user is told instead: never
+# the host, username or password. First match wins.
+_MESSAGES = [
+    (re.compile(r"password authentication failed|role \"[^\"]*\" does not exist"),
+     "PostgreSQL refused the username or password"),
+    (re.compile(r"no pg_hba\.conf entry"),
+     "PostgreSQL doesn't accept this login from Backuparr's address: check its pg_hba.conf"),
+    (re.compile(r"authentication method requirement|server requested a (cleartext|hashed) password|"
+                r"server did not complete authentication"),
+     "PostgreSQL didn't ask for a SCRAM password, which Backuparr requires: set password_encryption to "
+     "scram-sha-256 and set the login's password again"),
+    (re.compile(r"database \"[^\"]*\" does not exist"),
+     "there's no database with that name: check it"),
+    (re.compile(r"could not translate host name|Name or service not known|Name does not resolve"),
+     "couldn't resolve the database's host: check it, and that this container can look it up"),
+    (re.compile(r"Connection refused"),
+     "PostgreSQL refused the connection: check the database's host and port"),
+    (re.compile(r"timeout expired|timed out"),
+     f"PostgreSQL didn't answer within {CONNECT_TIMEOUT_S} s: check the database's host and port"),
+    (re.compile(r"server does not support SSL|SSL is not enabled on the server"),
+     "PostgreSQL doesn't offer TLS: turn TLS on in PostgreSQL, or off in Backuparr's settings"),
+    (re.compile(r"certificate verify failed|certificate does not match|server certificate for "),
+     "PostgreSQL's certificate isn't trusted: check it in Backuparr's settings"),
+    (re.compile(r"lock timeout"),
+     "another session was using the database, so nothing was changed: stop the app and try again"),
+    (re.compile(r"too many connections|remaining connection slots"),
+     "PostgreSQL has no free connections: try again later"),
+    (re.compile(r"the database system is (starting up|shutting down|in recovery mode)"),
+     "PostgreSQL is starting up or shutting down: try again"),
+    (re.compile(r"server version mismatch"),
+     "the server's PostgreSQL version doesn't match the client Backuparr chose: test the connection again"),
+]
+_PERMISSION = re.compile(r"permission denied for (table|sequence|schema|large object|database|view|function) "
+                         r"(\"[^\"]{1,128}\"|\S{1,128})")
+_IPV4 = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
+_IPV6 = re.compile(r"\b(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}\b")
+_QUOTED_AT = re.compile(r"(server at|server on socket|user|host) \"[^\"]*\"")
+
+
+def _redact(text, settings):
+    """text without the host, username or password, or any address."""
+    for secret in (settings.password, settings.host.strip("[]"), settings.username):
+        if secret:
+            text = text.replace(secret, "...")
+    text = _QUOTED_AT.sub(lambda m: m.group(1), text)
+    text = _IPV4.sub("...", text)
+    return _IPV6.sub("...", text)
+
+
+def describe_error(stderr, settings):
+    """One line for the user from a tool's error output, without the host,
+    username or password."""
+    text = stderr or ""
+    for pattern, message in _MESSAGES:
+        if pattern.search(text):
+            return message
+    denied = _PERMISSION.search(text)
+    if denied:
+        return f"the login can't read {denied.group(1)} {denied.group(2)}: use the app's own login"
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    useful = next((line for line in lines if re.search(r"\b(ERROR|FATAL|error):", line)), lines[0] if lines else "")
+    useful = re.sub(r"^.*\b(?:ERROR|FATAL|error):\s*", "", useful)  # after the last one
+    useful = _redact(useful, settings)[:300]
+    return f"PostgreSQL said: {useful}" if useful else "PostgreSQL failed without saying why"
+
+
+class _Private:
+    """A private folder with the password file (and the trusted certificate,
+    if any), deleted when the command ends."""
+
+    def __init__(self, settings, rootcert_pem=None):
+        self.settings = settings
+        self.rootcert_pem = rootcert_pem
+
+    def __enter__(self):
+        self.folder = tempfile.mkdtemp(prefix="backuparr-pg-")  # 0700
+        self.passfile = os.path.join(self.folder, "pgpass")
+        fd = os.open(self.passfile, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(_passfile_line(self.settings.password))
+        self.rootcert = None
+        if self.rootcert_pem:
+            self.rootcert = os.path.join(self.folder, "root.crt")
+            fd = os.open(self.rootcert, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="ascii") as f:
+                f.write(self.rootcert_pem)
+        return self
+
+    def __exit__(self, *exc):
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+
+def run(label, settings, major, tool, args, *, timeout, options=(), rootcert_pem=None, connect=True,
+        what="PostgreSQL"):
+    """Runs a client tool of this major version for settings and returns its
+    output, or raises PostgresError with a message for the user. args come
+    after the connection; connect=False runs it without one (pg_restore
+    reading a dump). rootcert_pem: the pinned certificate, for TLS on. what
+    names the work in a timeout's message."""
+    path = client(major, tool)
+    with _Private(settings, rootcert_pem) as private:
+        command = [path, "--no-password"]
+        if connect:
+            command += ["--dbname", conninfo(settings, private.passfile, rootcert=private.rootcert, options=options)]
+        command += list(args)
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, timeout=timeout,
+                                    env=_environment(private.folder), cwd=private.folder, stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            raise PostgresError(f"{label}: {what} didn't finish within {_duration(timeout)}.") from None
+        except FileNotFoundError:
+            raise PostgresError(f"{label}: this image has no PostgreSQL {major} client.") from None
+    if result.returncode != 0:
+        logger.debug("%s: %s exited with %d", label, tool, result.returncode)
+        raise PostgresError(f"{label}: {describe_error(result.stderr, settings)}.")
+    return result.stdout
+
+
+def _duration(seconds):
+    if seconds >= 120:
+        return f"{seconds // 60} minutes"
+    return f"{seconds} s"
+
+
+_FIELD = "\x1f"
+# How psql shows NULL: control characters, never in a name or a version.
+_NULL = "\x1dNULL\x1d"
+
+
+def query(label, settings, sql, *, major=NEWEST, read_only=True, timeout=QUERY_TIMEOUT_S, rootcert_pem=None):
+    """Rows of sql's result, each a list of text values (None for NULL),
+    through psql of this major version. Read-only unless read_only=False."""
+    options = ("default_transaction_read_only=on",) if read_only else ()
+    output = run(label, settings, major, "psql",
+                 ["--no-psqlrc", "--no-align", "--tuples-only", "--quiet", "--set", "ON_ERROR_STOP=1",
+                  "--field-separator", _FIELD, "--record-separator-zero", "--pset", f"null={_NULL}",
+                  "--command", sql],
+                 timeout=timeout, options=options, rootcert_pem=rootcert_pem)
+    rows = []
+    for record in output.split("\0"):
+        record = record.rstrip("\n")
+        if not record:
+            continue
+        rows.append([None if value == _NULL else value for value in record.split(_FIELD)])
+    return rows
+
+
+def server_major(label, settings, rootcert_pem=None):
+    """The server's major version, asked with the newest client (which
+    connects to every supported version)."""
+    rows = query(label, settings, "SHOW server_version_num", rootcert_pem=rootcert_pem)
+    try:
+        return int(rows[0][0]) // 10000
+    except (IndexError, TypeError, ValueError):
+        raise PostgresError(f"{label}: PostgreSQL didn't say its version.") from None
