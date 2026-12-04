@@ -133,23 +133,24 @@ just made. Before it's uploaded, the dump is read whole.
 1. On the Restore tab, pick the backup while the app is still running, so its
    version is checked.
 2. Stop the app.
-3. Enter a database login that can write: the app's own, or one with its
-   role. It's used for this restore only, and never saved.
+3. Enter the app's own database login, the one that owns its tables. It's
+   used for this restore only, and never saved.
 4. Click **Restore**, and start the app again when the log says so. Backuparr
    waits up to 15 minutes.
 5. In Docker, restart the app's container when the restore says so, to apply
    its settings. Outside Docker, Backuparr restarts the app.
 
 Before changing anything, Backuparr refuses another PostgreSQL version than
-the backup's, any other session on the database, a login that can't replace
-all of it, and a database with a table the backup doesn't have, such as
+the backup's, any other session on the database, another login than the
+app's own, and a database with a table the backup doesn't have, such as
 another app's. It says why. It then replaces the database in one
 transaction, so a failure changes nothing, and so does a session that holds
 a lock on it for 30 seconds during the restore.
 
-The restore runs as the role that owns the app's tables, whichever login
-you enter, so nothing in the backup runs with more rights than the app's
-own login.
+A restore runs code from the backup, so it takes the app's own login:
+another, a superuser's say, would run that code with its own rights. When
+the app's login is PostgreSQL's superuser, as in the Servarr wiki's setup,
+any superuser's login works.
 
 {: .warning }
 Only backups recorded when they were made, and still matching their

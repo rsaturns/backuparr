@@ -64,7 +64,7 @@ this:
 - **PostgreSQL logins** (see [PostgreSQL databases](postgresql.md)): the
   backup login is encrypted like the others, and reaches PostgreSQL's client
   through a private file deleted when the command ends, never its command line
-  or environment. A restore's login, which can write, is asked for each time
+  or environment. A restore's login, the app's own, is asked for each time
   and never saved.
 
 ## Your backups
@@ -105,13 +105,12 @@ this:
 - **PostgreSQL** gets SCRAM logins only. With TLS off (the default),
   Backuparr uses TLS if the server offers it, without checking its
   certificate; with TLS on, the certificate must be publicly trusted or the
-  one you pinned. Backuparr's own queries ignore the database's settings
-  and name the app's tables in full, so nothing the app puts in its
-  database changes what they do.
+  one you pinned. Backuparr's own queries ignore the database's settings,
+  name the app's tables in full and read only columns of PostgreSQL's own
+  types, so nothing the app puts in its database runs in them.
 - **PostgreSQL restores** can run code from the dump, so only backups
   Backuparr made itself, recorded when they were made and still matching
-  their checksum, are restored, and a restore runs as the role that owns
-  the app's tables.
+  their checksum, are restored, and only with the app's own login.
 - **Restores are checked first**: against the backup's recorded checksum and
   the app's version. A backup is unpacked with guards against paths that
   point outside its folder.

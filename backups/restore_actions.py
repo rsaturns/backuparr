@@ -129,7 +129,7 @@ def _with_database(app, tmp_dir, local_zip, options):
         raise ServarrError(f"{app.name}: this backup holds a PostgreSQL database and {app.label} now uses SQLite.")
     app_cfg, login = options.get("app_cfg") or {}, options.get("db_login") or {}
     if not login.get("username") or not login.get("password"):
-        raise ServarrError(f"{app.name}: enter a database login that can write, for this restore.")
+        raise ServarrError(f"{app.name}: enter the app's own database login, for this restore.")
     if not app_cfg.get("db_host") or not app_cfg.get("db_name"):
         raise ServarrError(f"{app.name}: enter the database's host, port and name for this restore.")
     database = postgres.make_settings(app.name, app_cfg.get("db_host"), app_cfg.get("db_port"), app_cfg.get("db_name"),

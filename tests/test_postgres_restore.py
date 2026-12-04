@@ -81,8 +81,8 @@ class FakePostgres:
         self.calls.append(("check_restore", settings.username, settings.password, settings.host))
         return 17
 
-    def restore(self, label, settings, major, path, role=None):
-        self.calls.append(("restore", major, role))
+    def restore(self, label, settings, major, path):
+        self.calls.append(("restore", major))
         self.state["restored"] = True
 
 
@@ -121,7 +121,7 @@ def test_database_first_then_the_settings_and_a_restart(radarr, pg, tmp_path):
     assert result["settings"] == "restored" and not result["attention"]
     # The restore's own login, never the backup's, at the card's database.
     assert pg.calls == [("dump_contents", 17), ("check_restore", "radarr", "owner-secret", "postgres"),
-                        ("restore", 17, "radarr")]  # as the dump's owner (#326's review)
+                        ("restore", 17)]
     assert [r for r in state["requests"] if r[0] == "POST"] == [("POST", "/api/v3/system/backup/restore/upload"),
                                                                 ("POST", "/api/v3/system/restart")]
     assert b'filename="radarr_backup_v6.4.4.10685_2026.12.04_05.34.53.zip"' in state["uploaded"]
@@ -172,8 +172,8 @@ def test_settings_naming_a_database_go_to_the_apps_own_url(radarr, pg, tmp_path)
 
 
 @pytest.mark.parametrize("options, says", [
-    ({"db_login": {}}, "enter a database login that can write, for this restore."),
-    ({"db_login": {"username": "radarr"}}, "enter a database login that can write, for this restore."),
+    ({"db_login": {}}, "enter the app's own database login, for this restore."),
+    ({"db_login": {"username": "radarr"}}, "enter the app's own database login, for this restore."),
     ({"check": {"database": "sqlite", "postgresql": True}}, "this backup holds a PostgreSQL database and Radarr now uses SQLite."),
 ])
 def test_what_a_database_restore_needs(radarr, pg, tmp_path, options, says):

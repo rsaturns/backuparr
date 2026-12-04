@@ -84,6 +84,9 @@ class FakePostgres:
         self.tables = {"Commands", "ScheduledTasks", "Artists", "Albums", "VersionInfo"}
         self.task_rows = [["1", "2026-12-04T05:17:26"], ["2", "2026-12-04T05:17:25"], ["3", "0001-01-01T00:00:00"]]
         self.commands_found = "1"
+        # The columns the checks read, of PostgreSQL's own types as in the apps' real dumps.
+        self.column_rows = [["Commands", "Id", "int4"], ["Commands", "Body", "text"], ["Commands", "QueuedAt", "timestamptz"],
+                            ["ScheduledTasks", "Id", "int4"], ["ScheduledTasks", "LastExecution", "timestamptz"]]
         self.calls = []
 
     def check_readable(self, label, settings):
@@ -95,6 +98,8 @@ class FakePostgres:
 
     def query(self, label, settings, sql, *, major, options=()):
         self.calls.append(("query", sql, major, tuple(options)))
+        if "pg_attribute" in sql:
+            return self.column_rows
         if '"ScheduledTasks"' in sql:
             return self.task_rows
         if '"Commands"' in sql:
@@ -139,8 +144,9 @@ def test_test_connection_checks_the_database_and_shows_its_settings(lidarr, pg):
     settings = pg.calls[0][1]
     assert (settings.host, settings.port, settings.database, settings.username) == ("postgres", 5432, "lidarr-main",
                                                                                      "lidarr_ro")
-    # Read with the server's own client, times in UTC.
-    assert pg.calls[1][2:] == (17, ("TimeZone=UTC",))
+    # Read with the server's own client, times in UTC, once the columns are of PostgreSQL's own types.
+    assert "pg_attribute" in pg.calls[1][1] and pg.calls[1][2] == 17
+    assert pg.calls[2][2:] == (17, ("TimeZone=UTC",))
 
 
 @pytest.mark.parametrize("tables, says", [
@@ -154,6 +160,16 @@ def test_another_database_is_refused(lidarr, pg, tables, says):
     with pytest.raises(servarr.ServarrError) as exc:
         lidarr_app(url, **DB).test_connection()
     assert str(exc.value) == f"lidarr: {says}"
+
+
+def test_a_column_of_the_apps_own_type_is_never_read(lidarr, pg):
+    """A cast of the app's would run with the backup login's rights
+    (#326's fifth review): the database is refused before anything reads it."""
+    url, _state = lidarr
+    pg.column_rows[4] = ["ScheduledTasks", "Id", "int4"]  # LastExecution: not of PostgreSQL's own types
+    with pytest.raises(servarr.ServarrError, match="this database isn't Lidarr's: enter its main database"):
+        lidarr_app(url, **DB).test_connection()
+    assert not any(call[0] == "query" and "to_char" in call[1] for call in pg.calls)
 
 
 def test_another_installs_task_history_is_refused(lidarr, pg):
@@ -190,7 +206,8 @@ def test_a_backup_holds_the_apps_own_backup_the_dump_and_their_versions(lidarr, 
     assert len(proof) == 1 and state["agent"] in proof[0][1] and '"Id" = 12' in proof[0][1]
     # With their schema: never another table a schema named after the login holds (#326's review).
     assert all('public."Commands"' in call[1] for call in proof)
-    assert all('public."ScheduledTasks"' in call[1] for call in pg.calls if call[0] == "query" and "LastExecution" in call[1])
+    assert all('ONLY public."ScheduledTasks"' in call[1] for call in pg.calls if call[0] == "query" and "to_char" in call[1]
+               and "ScheduledTasks" in call[1])
     assert [call[0] for call in pg.calls][-1] == "dump"
     # backup.py zips the folder; the pre-upload check accepts it.
     archive = str(tmp_path / "lidarr_20261204_053455.zip")

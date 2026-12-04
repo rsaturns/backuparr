@@ -3977,7 +3977,7 @@ async function renderRestoreExtra() {
 }
 
 // A backup with a PostgreSQL database (#301): restored with the app stopped,
-// with a login that can write, given for this restore alone.
+// with the app's own database login, given for this restore alone (#326's fifth review).
 function restoreDatabaseBlock(appId) {
   const block = document.createElement("div");
   block.className = "extra-field-block";
@@ -3986,7 +3986,7 @@ function restoreDatabaseBlock(appId) {
   note.className = "hint";
   note.textContent = `Stop ${appLabel(appId)} before restoring: Backuparr restores its database, then waits up to 15 minutes for you to start it again.`;
   block.append(note,
-    overrideField("Database username", "a login that can write, not saved", { type: "text", id: "r-db-username" }),
+    overrideField("Database username", "the app's own login, not saved", { type: "text", id: "r-db-username" }),
     overrideField("Database password", null, { type: "password", id: "r-db-password" }));
   return block;
 }
