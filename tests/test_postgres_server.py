@@ -8,6 +8,7 @@ with SCRAM and one stored as MD5 is asked for MD5."""
 import os
 import secrets
 import subprocess
+import time
 
 import pytest
 
@@ -201,9 +202,16 @@ def test_a_restore_waiting_on_a_lock_stops_and_changes_nothing(server, tmp_path,
                                names["db"], "-c", 'BEGIN; SELECT count(*) FROM "Movies"; SELECT pg_sleep(30); COMMIT;'],
                               env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        for _ in range(100):
-            if postgres.other_sessions("radarr", owner, major):
+        # Its lock taken, not just its session started (#326's third review).
+        for _ in range(200):
+            held = postgres.query("test", at(major, names["db"]), "SELECT count(*) FROM pg_locks l JOIN pg_class c "
+                                  "ON c.oid = l.relation WHERE c.relname = 'Movies' AND l.granted "
+                                  "AND l.pid <> pg_backend_pid()", major=major)
+            if held[0][0] != "0":
                 break
+            time.sleep(0.05)
+        else:
+            pytest.fail("the other session never took its lock")
         with pytest.raises(postgres.PostgresError, match="another session held a lock on the database for over 3 s"):
             postgres.restore("radarr", owner, major, dump)
     finally:
@@ -232,3 +240,59 @@ def test_a_public_schema_granted_to_the_app_restores_with_its_own_login(server, 
         postgres.restore("sonarr", owner, major, dump)
     finally:
         su(major, f"DROP DATABASE IF EXISTS {db} WITH (FORCE)")
+
+
+
+def test_another_roles_session_counts(server):
+    """PostgreSQL hides the type of another role's session from the login,
+    but not its role (#326's third review)."""
+    major, names = server
+    other = f"other_{names['db']}"
+    su(major, f"CREATE ROLE {other} LOGIN PASSWORD {postgres.literal(PASSWORD)}")
+    env = {**os.environ, "PGPASSWORD": PASSWORD}
+    session = subprocess.Popen([postgres.client(major, "psql"), "-h", SERVERS[str(major)], "-U", other, "-d", names["db"],
+                                "-c", "SELECT pg_sleep(20)"], env=env, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+    try:
+        owner = at(major, names["db"], names["app"])
+        for _ in range(200):
+            if postgres.other_sessions("radarr", owner, major):
+                break
+            time.sleep(0.05)
+        assert postgres.other_sessions("radarr", owner, major) == 1
+    finally:
+        session.kill()
+        session.wait()
+        su(major, f"DROP ROLE IF EXISTS {other}")
+
+
+def test_an_extensions_own_objects_are_the_extensions(server, tmp_path):
+    """citext's 48 functions and types aren't the login's to replace one by
+    one: the extension check says whose it is (#326's third review)."""
+    major, names = server
+    db = f"ext_{names['db']}"
+    su(major, f"CREATE DATABASE {db} OWNER {names['app']}")
+    try:
+        su(major, "CREATE EXTENSION citext", database=db)
+        owner = at(major, db, names["app"])
+        postgres.query("test", owner, 'CREATE TABLE "Movies" (id int, title citext)', major=major, read_only=False)
+        dump = str(tmp_path / "ext.dump")
+        postgres.dump("radarr", owner, major, dump)
+        contents = postgres.dump_contents("radarr", None, major, dump)
+        with pytest.raises(postgres.PostgresError, match="the extension citext belongs to another role"):
+            postgres.check_restore("radarr", owner, contents)
+        # Its owner can restore it.
+        assert postgres.check_restore("radarr", at(major, db), contents) == major
+    finally:
+        su(major, f"DROP DATABASE IF EXISTS {db} WITH (FORCE)")
+
+
+def test_a_table_forcing_row_level_security_on_its_owner_is_refused(server):
+    """FORCE ROW LEVEL SECURITY binds the owner too, so pg_dump would fail
+    (#326's third review)."""
+    major, names = server
+    owner = at(major, names["db"], names["app"])
+    postgres.query("test", owner, 'ALTER TABLE "Movies" ENABLE ROW LEVEL SECURITY; ALTER TABLE "Movies" FORCE ROW LEVEL '
+                                  'SECURITY; CREATE POLICY hide ON "Movies" USING (false)', major=major, read_only=False)
+    with pytest.raises(postgres.PostgresError, match="row-level security this login can't read in full"):
+        postgres.check_readable("radarr", owner)

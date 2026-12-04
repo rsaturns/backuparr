@@ -228,3 +228,12 @@ def test_bad_database_settings_are_refused_in_one_sentence(lidarr, pg):
     url, _state = lidarr
     with pytest.raises(postgres.PostgresError, match=r"^lidarr: the database's port must be from 1 to 65535\.$"):
         lidarr_app(url, **{**DB, "db_port": "70000"}).test_connection()
+
+
+
+def test_on_sqlite_half_filled_database_settings_are_left_alone(lidarr, pg):
+    """Not checked as settings: they aren't used (#326's third review)."""
+    url, state = lidarr
+    state["database"] = "sqLite"
+    assert lidarr_app(url, db_host="postgres").test_connection() == (
+        "lidarr 3.1.6.5079 reachable; it keeps its data in SQLite, so the database settings aren't used")

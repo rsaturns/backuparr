@@ -443,7 +443,10 @@ def run(label, settings, major, tool, args, *, timeout, options=(), connect=True
     this command's errors mean, tried before the shared ones."""
     if connect and settings is None:
         raise ValueError("a connection needs settings")
-    path = client(major, tool)
+    try:
+        path = client(major, tool)
+    except PostgresError as exc:
+        raise PostgresError(f"{label}: {exc}.") from None
     rootcert_pem = pinned_certificate(label, settings) if connect else None
     with _Private(settings, rootcert_pem) as private:
         command = [path, "--no-password"]
@@ -530,7 +533,7 @@ SELECT
     WHERE NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) AND NOT pg_has_role(lomowner, 'USAGE')),
   (SELECT count(*) {_USER_RELATIONS} AND c.relrowsecurity
     AND NOT (SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user)
-    AND NOT pg_has_role(c.relowner, 'USAGE'))
+    AND (c.relforcerowsecurity OR NOT pg_has_role(c.relowner, 'USAGE')))
 """
 
 
@@ -650,19 +653,26 @@ _NOT_SUPERUSER = "NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_use
 # Objects a restore with --clean can drop or replace: relations, types,
 # functions and schemas outside PostgreSQL's own, whose owner the login
 # can't act as.
+def _not_extension_member(catalog, oid):
+    """SQL: the object isn't part of an extension, which the extension check
+    covers as one (#326's review: citext's 48 objects)."""
+    return (f"NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = '{catalog}'::regclass "
+            f"AND d.objid = {oid} AND d.deptype = 'e')")
+
+
 _UNREPLACEABLE = f"""
 SELECT count(*) FROM (
   SELECT c.relowner AS owner FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%'
-     AND n.nspname NOT LIKE 'pg_temp%'
+     AND n.nspname NOT LIKE 'pg_temp%' AND {_not_extension_member('pg_class', 'c.oid')}
   UNION ALL SELECT t.typowner FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%'
-     AND t.typrelid = 0 AND t.typelem = 0
+     AND t.typrelid = 0 AND t.typelem = 0 AND {_not_extension_member('pg_type', 't.oid')}
   UNION ALL SELECT p.proowner FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-   WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+   WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND {_not_extension_member('pg_proc', 'p.oid')}
   UNION ALL SELECT n.nspowner FROM pg_namespace n
    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'public') AND n.nspname NOT LIKE 'pg_toast%'
-     AND n.nspname NOT LIKE 'pg_temp%'
+     AND n.nspname NOT LIKE 'pg_temp%' AND {_not_extension_member('pg_namespace', 'n.oid')}
 ) o WHERE {_NOT_SUPERUSER} AND NOT pg_has_role(o.owner, 'USAGE')
 """
 
@@ -677,10 +687,13 @@ def _count(label, settings, sql, major):
 
 def other_sessions(label, settings, major=NEWEST):
     """How many client sessions besides this one are on the settings'
-    database. PostgreSQL shows every session's database to every login.
-    Autovacuum workers don't count: a restore's locks cancel them."""
+    database. Every login sees each session's database and role, but not
+    the type of another role's session, which counts (#326's review).
+    Autovacuum workers, which have no role, don't: a restore's locks cancel
+    them."""
     return _count(label, settings, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
-                                   "AND pid <> pg_backend_pid() AND backend_type = 'client backend'", major)
+                                   "AND pid <> pg_backend_pid() AND (backend_type = 'client backend' "
+                                   "OR (backend_type IS NULL AND usesysid IS NOT NULL))", major)
 
 
 def check_restore(label, settings, contents):
@@ -734,6 +747,7 @@ def check_restore(label, settings, contents):
         SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE c.relkind IN ('r', 'p') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
           AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp%' {outside}
+          AND {_not_extension_member('pg_class', 'c.oid')}
         ORDER BY 1 LIMIT 1""", major=major)
     if rows:
         raise PostgresError(f"{label}: the database has a table the backup doesn't ({rows[0][0]}), so it isn't the one "
@@ -758,8 +772,9 @@ def restore(label, settings, major, path):
         while not stop.wait(_WATCH_EVERY_S):
             try:
                 rows = query(label, settings, watch_sql, major=major)
-            except PostgresError:
-                continue  # it tries again; the restore goes on meanwhile
+            except Exception:  # noqa: BLE001 - a certificate read or a full disk too: try again
+                logger.debug("%s: the restore's lock watcher couldn't look this time", label, exc_info=True)
+                continue  # the restore goes on meanwhile
             if any(row and row[0] == "t" for row in rows):
                 cancelled.set()
                 return

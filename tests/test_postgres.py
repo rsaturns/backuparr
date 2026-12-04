@@ -733,6 +733,8 @@ def test_only_client_sessions_count(fake):
     postgres.other_sessions("radarr", settings(), 17)
     sql = fake.calls[0]["command"][fake.calls[0]["command"].index("--command") + 1]
     assert "backend_type = 'client backend'" in sql
+    # Another role's session hides its type but not its role (#326's third review).
+    assert "backend_type IS NULL AND usesysid IS NOT NULL" in sql
 
 
 @pytest.mark.parametrize("version, major", [("18.7", 18), ("18beta3", 18), ("16.16", 16), ("", None), (None, None), ("x1", None)])
@@ -757,3 +759,36 @@ def test_a_failed_write_leaves_no_folder_behind(monkeypatch, tmp_path):
         with postgres._Private(settings(), rootcert_pem="PEM"):
             pass
     assert os.listdir(tmp_path) == []
+
+
+
+def test_the_watcher_keeps_watching_after_any_error(monkeypatch):
+    """A certificate read that timed out, say: the 30 s limit still holds
+    (#326's third review)."""
+    monkeypatch.setattr(postgres, "_WATCH_EVERY_S", 0.01)
+    answers = iter([OSError("no space left"), postgres.DatabaseCertificateUntrusted("radarr", None), [["t"]]])
+    calls = []
+
+    def query(*args, **kwargs):
+        calls.append(1)
+        answer = next(answers, [["t"]])
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def run(*args, **kwargs):
+        for _ in range(500):
+            if len(calls) >= 3:
+                break
+            time.sleep(0.01)
+        raise postgres.PostgresError("radarr: PostgreSQL said: canceling statement due to user request.")
+
+    monkeypatch.setattr(postgres, "query", query)
+    monkeypatch.setattr(postgres, "run", run)
+    with pytest.raises(postgres.PostgresError, match="another session held a lock on the database"):
+        postgres.restore("radarr", settings(), 17, "/work/x.dump")
+
+
+def test_a_missing_client_says_whose_restore_it_was(fake):
+    with pytest.raises(postgres.PostgresError, match=r"^radarr: there's no PostgreSQL 15 client\.$"):
+        postgres.run("radarr", settings(), 15, "pg_dump", [], timeout=5)

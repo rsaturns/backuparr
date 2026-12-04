@@ -403,3 +403,27 @@ def test_settings_that_cant_be_uploaded_after_the_database_say_so(radarr, pg, tm
     assert restore_actions.restore_message("radarr", result) == (
         "radarr database restored, but its settings couldn't be uploaded (Radarr answered HTTP 500 to the upload), so "
         "they were left as they were")
+
+
+
+def test_a_restart_that_fails_after_the_restore_says_whats_left(radarr, pg, tmp_path, monkeypatch):
+    """The database and settings are in by then (#326's third review)."""
+    url, state = radarr
+
+    def refused(self):
+        raise servarr.ServarrError("radarr: the backup was uploaded, but the restart request didn't reach Radarr: "
+                                   "restart it to finish the restore")
+
+    monkeypatch.setattr(servarr.ServarrApp, "restart", refused)
+    result = restore(url, tmp_path, database_backup(tmp_path))
+    assert state["restored"] and result["settings"] == "restart_failed" and result["attention"]
+    assert restore_actions.restore_message("radarr", result) == (
+        "radarr database and settings restored, but its restart request failed: restart it to finish the restore")
+
+
+def test_a_backup_from_a_version_without_a_client_is_refused_in_one_sentence(radarr, pg, tmp_path):
+    url, _state = radarr
+    with pytest.raises(postgres.PostgresError) as exc:
+        restore(url, tmp_path, database_backup(tmp_path, info={"server_version": "15.10", "client_version": "15.10"}))
+    assert str(exc.value).startswith("radarr: PostgreSQL 15 isn't supported yet")
+    assert pg.calls == []

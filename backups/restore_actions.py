@@ -160,6 +160,9 @@ def _database_done(result):
     if settings == "not_started":
         return (f"{{name}} database restored, but the app didn't start within {START_WAIT_S // 60} minutes, so its "
                 "settings were left as they were")
+    if settings == "restart_failed":
+        return ("{name} database and settings restored, but its restart request failed: restart it to finish the "
+                "restore")
     if settings == "upload_failed":
         return (f"{{name}} database restored, but its settings couldn't be uploaded ({result.get('upload_error')}), so "
                 "they were left as they were")

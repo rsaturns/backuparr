@@ -274,7 +274,7 @@ class ServarrApp:
             major = self._check_database(database)
             self.card_info = {"database": "postgresql"}
             reached = f"{self.name} {version} reachable, its PostgreSQL {major} database readable"
-        elif self._database_settings() is not None:
+        elif any(self._db[:5]):
             reached = f"{self.name} {version} reachable; it keeps its data in SQLite, so the database settings aren't used"
         else:
             reached = f"{self.name} {version} reachable"
@@ -723,7 +723,7 @@ class ServarrApp:
         backup's settings bring back another one, key_changed says so.
 
         Returns {"database": True, "settings": "restored" | "restart_container"
-        | "not_started" | "names_database" | "upload_failed" (with
+        | "not_started" | "names_database" | "restart_failed" | "upload_failed" (with
         "upload_error", the exception), "restart_unanswered": bool,
         "key_changed": bool}."""
         own, dump, info = _unpack_database_backup(archive, work_dir)
@@ -732,6 +732,7 @@ class ServarrApp:
         major = postgres.info_major(info)
         if major is None:
             raise ServarrError(f"{self.name}: this backup doesn't say which PostgreSQL version its database is from.")
+        postgres.check_supported(self.name, major)
         contents = postgres.dump_contents(self.name, database, major, dump)
         postgres.check_restore(self.name, database, contents)
         logger.info("%s: restoring %s's database (PostgreSQL %d)...", self.name, self.label, major)
@@ -758,7 +759,14 @@ class ServarrApp:
         result["key_changed"] = bool(card_key and backup_key and backup_key != card_key)
         if status.get("isDocker"):
             return {**result, "settings": "restart_container"}
-        self.restart()
+        try:
+            self.restart()
+        except (requests.RequestException, AppError) as exc:
+            # The database and settings are in: the restart is all that's left.
+            # A request error's text can hold the URL: only its kind is logged.
+            logger.warning("%s: %s's restart request failed after the restore: %s", self.name, self.label,
+                           str(exc) if isinstance(exc, AppError) else type(exc).__name__)
+            return {**result, "settings": "restart_failed"}
         return {**result, "settings": "restored", "restart_unanswered": self.restart_unanswered}
 
     def restart(self):
