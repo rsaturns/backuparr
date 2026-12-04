@@ -591,6 +591,7 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
                 log.info("%s: checking the backup...", name)
                 archive_check.check(name, archive_path)
                 metadata = manifest_backfill.read_metadata(instance_type(name), archive_path)
+                postgresql = archive_check.holds_postgresql(archive_path)
                 encrypted = encrypts(cfg, name)
                 if encrypted:
                     # The check reads the whole encrypted file, so it gives its SHA-256 too.
@@ -630,7 +631,7 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
                     try:
                         manifest.record(name, archive_name, uploaded, app_version=app_version, sha256=sha256,
                                         size=size, backuparr_version=VERSION, encrypted=encrypted,
-                                        metadata=metadata)
+                                        metadata=metadata, postgresql=postgresql)
                     except OSError as exc:
                         # The backup itself is uploaded; only its record is missing.
                         log.warning("%s: couldn't write the backup record: %s", name, exc.strerror or type(exc).__name__)

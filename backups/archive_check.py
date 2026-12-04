@@ -218,8 +218,9 @@ _SINGLE_FILE = {"opnsense": opnsense.check_config, "pfsense": pfsense.check_conf
                 "synology": _check_synology, "qnap": qnap.check_backup}
 
 
-def _postgres_layout(path):
-    """Whether the archive at path is a backup with a PostgreSQL dump."""
+def holds_postgresql(path):
+    """Whether the (plain) archive at path is a backup with a PostgreSQL
+    dump (#301)."""
     try:
         with zipfile.ZipFile(path) as archive:
             return postgres.INFO_NAME in archive.namelist()
@@ -274,7 +275,7 @@ def _check_postgres(app_type, path):
 
 def _check(app_type, path, required=None):
     """required: what the archive must hold, if not the app's own list."""
-    if required is None and _postgres_layout(path):
+    if required is None and holds_postgresql(path):
         _check_postgres(app_type, path)
         return
     if required is None and app_type in _SINGLE_FILE:
