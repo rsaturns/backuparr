@@ -66,3 +66,22 @@ img.light-only {
 img.dark-only {
   display: if($color-scheme == dark, inline, none);
 }
+
+// Callouts (#317; their kinds and colours are in docs/_config.yml - keep the
+// two in step). The theme colours a callout's title and left border with the
+// -300 shade, too dark to read on the dark theme's background. There they use
+// a lighter tint instead, with at least WCAG AA contrast (4.5:1), as the web
+// UI's text has (#261).
+@if $color-scheme == dark {
+  @each $kind, $color in (important: $blue-000, note: $purple-000, warning: $red-000) {
+    p.#{$kind},
+    blockquote.#{$kind} {
+      border-color: rgba($color, 0.5);
+      border-left-color: $color;
+
+      &::before {
+        color: mix(#fff, $color, 35%);
+      }
+    }
+  }
+}

@@ -15,20 +15,29 @@ TAG="backuparr-tests:$$"
 trap 'docker rmi -f "$TAG" >/dev/null 2>&1 || true' EXIT
 
 # Alpine's security updates, as the Dockerfile installs them; bash for the
-# entrypoint tests; a user with the caller's uid, so tests that expect a
-# permission error get one (root would bypass it).
+# entrypoint tests; the image's PostgreSQL clients (#301); a user with the
+# caller's uid, so tests that expect a permission error get one (root would
+# bypass it).
 docker build -q -t "$TAG" --build-arg BASE="$BASE" --build-arg TEST_UID="$(id -u)" - >/dev/null <<'EOF'
 ARG BASE
 FROM ${BASE}
 ARG TEST_UID
-RUN apk upgrade --no-cache && apk add --no-cache bash \
+RUN apk upgrade --no-cache \
+    && apk add --no-cache bash postgresql16-client postgresql17-client postgresql18-client \
     && { grep -q "^[^:]*:[^:]*:${TEST_UID}:" /etc/passwd || adduser -D -u "${TEST_UID}" tester; }
 USER ${TEST_UID}
 EOF
 
+# The image has no git, so tests/test_repo_layout.py gets git's list of the
+# root's files from here (empty without git: it lists the checkout instead).
+REPO_ROOT_FILES="$(git -C "$ROOT" ls-files 2>/dev/null | grep -v / || true)"
+export REPO_ROOT_FILES
+
 # The checkout is mounted read-only: the tests write only to their own
-# temporary folders.
-docker run --rm -v "$ROOT":/src:ro -w /src -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 "$TAG" sh -euc '
+# temporary folders. TEST_IN_IMAGE_DOCKER_ARGS: more docker run arguments,
+# split on spaces (scripts/test_postgres.sh's network and servers).
+# shellcheck disable=SC2086
+docker run --rm ${TEST_IN_IMAGE_DOCKER_ARGS:-} -v "$ROOT":/src:ro -w /src -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 -e REPO_ROOT_FILES "$TAG" sh -euc '
     python -m venv /tmp/venv
     /tmp/venv/bin/pip install -q --disable-pip-version-check --require-hashes \
         -r requirements.txt -r requirements-dev.txt

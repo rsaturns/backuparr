@@ -2,15 +2,16 @@
 the app drivers stubbed out - CI has no rclone binary."""
 import logging
 import os
+import zipfile
 
 import pytest
 
 from conftest import PASSWORD
 import requests
 
-import restore_actions
+from backups import manifest, restore_actions
 from apps.servarr import ServarrError
-from config_store import APP_NAMES
+from core.config_store import APP_NAMES
 
 
 @pytest.fixture
@@ -540,6 +541,23 @@ def test_an_override_url_on_another_host_never_gets_the_headers(restore, authed_
     assert app_cfg["request_headers"] == headers
 
 
+@pytest.mark.parametrize("override, key, card_key", [
+    (None, "card-key", "card-key"),
+    ({"api_key": "new-install-key"}, "new-install-key", "card-key"),  # a new install at the card's URL
+    ({"url": "http://bookshelf:8787", "api_key": "new-install-key"}, "new-install-key", "card-key"),
+    ({"url": "http://other:8787", "api_key": "other-key"}, "other-key", None),
+    ({"url": "http://BOOKSHELF:8787/", "api_key": "other-key"}, "other-key", None),  # as the saved secrets are kept
+])
+def test_a_restore_gets_the_cards_key_only_at_the_cards_url(restore, authed_client, override, key, card_key):
+    """Bookshelf checks the card's key after its restore (#286), never at
+    another URL."""
+    authed_client.post("/api/config", json={"apps": {"bookshelf": {"enabled": True, "url": "http://bookshelf:8787",
+                                                                     "api_key": "card-key"}}})
+    assert start(authed_client, "bookshelf", **({"override": override} if override else {})).status_code == 200
+    _, _, app_cfg, kwargs = restore["calls"][-1]
+    assert (app_cfg["api_key"], kwargs["card_key"]) == (key, card_key)
+
+
 def test_override_may_set_an_apps_own_extra_fields(restore, authed_client):
     start(authed_client, "bazarr", override={"username": "u", "password": "p", "enabled": False})
     _, _, app_cfg, _ = restore["calls"][-1]
@@ -628,7 +646,7 @@ def bulk_download(client, dest, *items):
 def test_a_bulk_download_is_one_zip_of_the_backups_as_single_downloads_give_them(authed_client, isolated_webui):
     import io
     import zipfile as zf
-    import archive_crypto
+    from backups import archive_crypto
     local_backup(isolated_webui, "radarr_20260101_030000.zip", b"PK radarr")
     local_backup(isolated_webui, "radarr_20260102_030000.zip.enc", archive_crypto.encrypt_bytes(b"PK secret"))
     own = os.path.join(isolated_webui.backups.destination_util.DEFAULT_LOCAL_DIR, "backuparr")
@@ -737,8 +755,8 @@ def test_a_bulk_download_counts_up_as_it_prepares(authed_client, isolated_webui,
 # --- apps restored by hand (#151) ---------------------------------------------
 
 def test_every_manual_restore_has_steps_and_a_docs_page():
-    from config_store import APP_META, restore_supported
-    from restore_actions import RESTORES
+    from core.config_store import APP_META, restore_supported
+    from backups.restore_actions import RESTORES
     manual = [m for m in APP_META if m.get("manual_restore")]
     assert [m["id"] for m in manual] == ["profilarr", "opnsense", "pfsense", "unifi", "bitwarden", "qnap", "synology", "unraid"]
     for meta in manual:
@@ -751,7 +769,7 @@ def test_every_manual_restore_has_steps_and_a_docs_page():
 
 
 def test_a_manual_restore_apps_backup_downloads_decrypted(authed_client, rclone, isolated_webui):
-    import archive_crypto
+    from backups import archive_crypto
     folder = os.path.join(isolated_webui.backups.destination_util.DEFAULT_LOCAL_DIR, "profilarr")
     os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, "profilarr_20261111_030000.tar.gz.enc"), "wb") as f:
@@ -768,3 +786,71 @@ def test_the_restore_tab_has_the_manual_panel_and_the_steps_reach_the_page(authe
     assert 'id="r-manual"' in page and 'id="r-auto"' in page
     profilarr = next(m for m in ui_meta(authed_client)["apps"] if m["id"] == "profilarr")
     assert profilarr["manual_restore"]["steps"][0]["title"] == "Restore in Profilarr"
+
+
+def postgresql_backup(path):
+    """A backup with a PostgreSQL dump (#301), at path."""
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("radarr_backup_v6.4.4.10685.zip", b"PK\x05\x06" + b"\0" * 18)
+        z.writestr("postgresql.dump", b"PGDMP fake")
+        z.writestr("backuparr-postgresql.json", '{"server_version": "17.12", "client_version": "17.12"}')
+
+
+def test_a_postgresql_backup_not_recorded_when_made_is_never_restored(restore, authed_client):
+    restore["tmp"].mkdir(exist_ok=True)
+    postgresql_backup(restore["tmp"] / "backup.zip")
+    assert start(authed_client, db_login={"username": "radarr", "password": "pw"}).status_code == 200
+    state = result(authed_client)
+    assert "wasn't recorded when it was made, so it isn't restored" in state["error"]
+    assert [call[0] for call in restore["calls"]] == ["fetch"]
+
+
+def test_a_recorded_postgresql_backup_is_restored_with_the_restores_own_login(restore, authed_client):
+    restore["tmp"].mkdir(exist_ok=True)
+    postgresql_backup(restore["tmp"] / "backup.zip")
+    manifest.record("radarr", "radarr_latest.zip", ["local"], app_version="1", size=1, backuparr_version="3.5.0",
+                    sha256=manifest.file_sha256(restore["tmp"] / "backup.zip"), postgresql=True)
+    assert start(authed_client, db_login={"username": "radarr", "password": "pw"}).status_code == 200
+    assert result(authed_client)["error"] is None
+    _restore, app_name, _cfg, kwargs = restore["calls"][-1]
+    assert app_name == "radarr" and kwargs["db_login"] == {"username": "radarr", "password": "pw"}
+    assert kwargs["elsewhere"] is False and kwargs["check"]["status"] == "match"
+
+
+
+@pytest.mark.parametrize("override, elsewhere", [
+    (None, False),
+    ({"url": "http://radarr:7878", "db_host": "new-db"}, True),
+    ({"url": "http://radarr:7878", "db_name": "radarr-other"}, True),
+    ({"url": "http://radarr:7878", "db_port": "5433"}, True),
+    ({"url": "http://radarr:7878", "db_port": "5432"}, False),
+    ({"url": "http://other:7878", "api_key": "k", "db_host": "db", "db_name": "radarr-main"}, True),
+])
+def test_another_database_at_the_apps_own_url_is_a_different_target(restore, authed_client, override, elsewhere):
+    """So the backup's settings naming the original database are left out
+    (#326's review)."""
+    authed_client.post("/api/config", json={"apps": {"radarr": {"url": "http://radarr:7878", "api_key": "k",
+                       "db_host": "db", "db_name": "radarr-main",
+                       "db_trusted_cert": {"sha256": "a" * 64, "subject": "db", "not_after": "x"}}}})
+    body = {"db_login": {"username": "u", "password": "p"}}
+    if override:
+        body["override"] = override
+    assert start(authed_client, **body).status_code == 200
+    _restore, _app, cfg, kwargs = restore["calls"][-1]
+    assert kwargs["elsewhere"] is elsewhere
+    # The saved certificate goes only to the saved database.
+    assert bool(cfg.get("db_trusted_cert")) is (not elsewhere)
+
+
+
+def test_the_override_can_turn_require_tls_off(restore, authed_client):
+    """A switch applies as given, off too (#326's review)."""
+    authed_client.post("/api/config", json={"apps": {"radarr": {"url": "http://radarr:7878", "api_key": "k",
+                       "db_host": "db1", "db_name": "radarr-main", "db_tls": True}}})
+    login = {"username": "u", "password": "p"}
+    start(authed_client, override={"url": "", "db_host": "test-db", "db_tls": False}, db_login=login)
+    assert restore["calls"][-1][2]["db_tls"] is False
+    start(authed_client, override={"url": "", "db_host": "test-db", "db_tls": True}, db_login=login)
+    assert restore["calls"][-1][2]["db_tls"] is True
+    start(authed_client, override={"url": "", "db_host": "test-db"}, db_login=login)  # not sent: the saved value
+    assert restore["calls"][-1][2]["db_tls"] is True

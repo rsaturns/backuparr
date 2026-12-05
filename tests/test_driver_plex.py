@@ -9,11 +9,11 @@ import zipfile
 import pytest
 import requests
 
-import backup
+from backups import backup
 from apps import plex
 from apps.plex import LIBRARY_DB, MANIFEST, PREFERENCES, PlexApp, PlexError
-from backup import build_app
-from config_store import restore_supported
+from backups.backup import build_app
+from core.config_store import restore_supported
 
 
 EXPORT_NAME = 'databaseBackup.db3fa58294-9e85-4bd7-ac6d-8da54a567d7e'

@@ -1,0 +1,152 @@
+"""Restores only go onto the app version a backup came from (#108). The
+backup's version comes from the manifest; the installed one from the app,
+asked as a backup asks it. They must match exactly, so a restore never
+leaves an app half-migrated, and a mismatch names the version to install.
+
+A backup with no recorded version (Bazarr, SABnzbd and Tdarr backups made
+before the manifest, or one the startup backfill hasn't reached yet)
+restores with a warning instead.
+
+A backup with a PostgreSQL dump (#301) is restored with the app stopped,
+so its check runs on the Restore tab while the app still runs, and also
+says which database the app uses: a PostgreSQL backup is refused onto an
+app now on SQLite. As a restore can run code from the dump, only such
+backups recorded when they were made, with a matching checksum, are
+restored (require_recorded)."""
+from backups import manifest
+from apps.base import AppError
+from backups.backup import build_app, humanize_error
+from core.config_store import app_meta, instance_type, recorded_metadata
+
+# Restored while stopped: they can't be asked their version at restore time,
+# so the check runs on the Restore tab first, while they're still running.
+STOPPED_FOR_RESTORE = {"emby", "plex", "seerr", "lazylibrarian", "vaultwarden"}
+
+
+def stopped_for_restore(app, file):
+    """Whether this backup is restored with the app stopped: the app's own
+    kind of restore, or a backup with a PostgreSQL dump (#301)."""
+    entry = manifest.get(app, file)
+    return instance_type(app) in STOPPED_FOR_RESTORE or bool(entry and entry.get("postgresql"))
+
+
+class RestoreVersionError(AppError):
+    pass
+
+
+def app_label(app):
+    meta = app_meta(instance_type(app))
+    return meta["label"] if meta else app
+
+
+def _same(app_type, backup_version, installed):
+    if app_type == "lazylibrarian":
+        # A commit, which may be shortened to different lengths.
+        return backup_version.startswith(installed) or installed.startswith(backup_version)
+    return backup_version == installed
+
+
+def _install_hint(app_type, label, version):
+    if app_type == "lazylibrarian":
+        # LazyLibrarian has no release numbers; its image tags start with the commit.
+        return f"Install the {label} Docker image whose tag starts with {version}, then restore."
+    return f"Install {label} {version}, then restore."
+
+
+def installed_version(app, app_cfg):
+    """The running app's version, normalised. Raises RestoreVersionError,
+    saying why, when the app can't be asked."""
+    label = app_label(app)
+    try:
+        version = build_app(app, app_cfg).app_version()
+    except Exception as exc:
+        detail = humanize_error(exc, app_cfg.get("url"), app=app)
+        if getattr(exc, "refusal", False):
+            # It answered, and it's an app or version a restore can't use.
+            raise RestoreVersionError(f"{app}: {detail}") from None
+        end = "" if detail.endswith((".", "?", "!")) else "."
+        raise RestoreVersionError(
+            f"{app}: couldn't ask {label} for its version, so the backup can't be checked against it - "
+            f"{detail}{end} {label} must be running for the check."
+        ) from None
+    normalised = manifest.normalise_version(instance_type(app), version)
+    if not normalised:
+        raise RestoreVersionError(f"{app}: {label} didn't report its version, so the backup can't be checked against it.")
+    return normalised
+
+
+def _database(app, app_cfg):
+    """"postgresql" or "sqlite" for an app that can keep its data in
+    PostgreSQL (#301), asked as its version is; None for any other app."""
+    if not (app_meta(instance_type(app)) or {}).get("postgres"):
+        return None
+    try:
+        driver = build_app(app, app_cfg)
+        return driver.database_type() if hasattr(driver, "database_type") else None
+    except Exception as exc:
+        detail = humanize_error(exc, app_cfg.get("url"), app=app)
+        raise RestoreVersionError(f"{app}: couldn't ask {app_label(app)} which database it uses - {detail}") from None
+
+
+def check(app, file, app_cfg):
+    """Compares a backup with the installed app. Returns
+    {"status": "match" | "unknown", "backup_version", "installed_version",
+    "message", "metadata", "postgresql", "database"}; raises
+    RestoreVersionError on a mismatch or when the app can't be asked.
+    "metadata" is whether a Jellyfin, Emby or Plex backup holds the app's
+    metadata (#196), None when that isn't recorded. "postgresql": the backup
+    holds a PostgreSQL dump (#301); "database": what the app uses now (None
+    for an app that can't use PostgreSQL)."""
+    label, app_type = app_label(app), instance_type(app)
+    installed = installed_version(app, app_cfg)
+    entry = manifest.get(app, file)
+    backup_version = entry.get("app_version") if entry else None
+    metadata = recorded_metadata(app, entry)
+    postgresql = bool(entry and entry.get("postgresql"))
+
+    def database():
+        """Asked only once the versions allow the restore."""
+        kind = _database(app, app_cfg)
+        if postgresql and kind == "sqlite":
+            raise RestoreVersionError(f"{app}: this backup holds a PostgreSQL database and {label} now uses SQLite.")
+        return {"postgresql": postgresql, "database": kind}
+    if not backup_version:
+        reason = ("This backup doesn't record " + label + "'s version" if entry
+                  else "This backup's version hasn't been read yet")
+        return {"status": "unknown", "backup_version": None, "installed_version": installed,
+                "message": f"{reason}, so it can't be checked against the installed {label} {installed}.",
+                "metadata": metadata, **database()}
+    if not _same(app_type, backup_version, installed):
+        raise RestoreVersionError(
+            f"{app}: this backup is from {label} {backup_version} and {label} {installed} is installed. "
+            + _install_hint(app_type, label, backup_version))
+    return {"status": "match", "backup_version": backup_version, "installed_version": installed,
+            "message": f"This backup is from {label} {backup_version}, the installed version.", "metadata": metadata,
+            **database()}
+
+
+def verify_checksum(app, file, local_path):
+    """Raises RestoreVersionError if the downloaded archive isn't the one
+    the manifest recorded. Returns whether there was a checksum to compare."""
+    entry = manifest.get(app, file)
+    expected = entry.get("sha256") if entry else None
+    if not expected:
+        return False
+    if manifest.file_sha256(local_path) != expected:
+        raise RestoreVersionError(
+            f"{app}: the downloaded backup doesn't match the checksum recorded when it was made - it was changed "
+            "or damaged since, so nothing was restored.")
+    return True
+
+
+def require_recorded(app, file, checksum_matched):
+    """Refuses a backup with a PostgreSQL dump that wasn't recorded when it
+    was made, with the mark of one Backuparr made itself, or whose download
+    didn't match that record's checksum (#301): restoring a dump can run
+    code of its maker's choosing. One found on a destination at startup is
+    recorded without Backuparr's version, and its checksum taken from the
+    file itself; an app's own file is never marked (#326's review)."""
+    entry = manifest.get(app, file)
+    if not (entry and entry.get("backuparr_version") and entry.get("postgresql") and checksum_matched):
+        raise RestoreVersionError(f"{app}: this backup holds a PostgreSQL database and wasn't recorded when it was "
+                                  "made, so it isn't restored, as a restore can run code from it.")

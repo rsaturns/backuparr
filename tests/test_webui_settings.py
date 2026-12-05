@@ -6,8 +6,8 @@ import re
 import pytest
 import requests
 
-import destination_util
-from config_store import APP_CATEGORIES, APP_META, APP_NAMES, DEST_NAMES, DESTINATION_META, SELF_APP
+from destinations import destination_util
+from core.config_store import APP_CATEGORIES, APP_META, APP_NAMES, DEST_NAMES, DESTINATION_META, SELF_APP
 
 
 def save(client, body):
@@ -400,7 +400,9 @@ def test_cloud_destination_test_reports_a_rejected_remote(authed_client, isolate
 
 def test_restore_override_fields_are_the_url_key_and_the_apps_own_extras(isolated_webui):
     fields = isolated_webui.settings._restore_override_fields
-    assert fields("radarr") == {"url", "api_key"}  # its web login is never needed to restore
+    # Its web login is never needed to restore, nor the database's backup login (#301).
+    assert fields("radarr") == {"url", "api_key", "db_host", "db_port", "db_name", "db_tls"}
+    assert fields("bookshelf-2") == {"url", "api_key", "db_host", "db_port", "db_name", "db_tls"}
     assert fields("bazarr") == {"url", "api_key", "username", "password"}
     assert fields("jellyfin") == {"url", "api_key", "backup_dir"}
     assert fields("emby") == {"url", "api_key", "data_dir"}
@@ -556,7 +558,7 @@ def test_settings_fields_must_be_the_right_kind(authed_client, body, message):
 
 
 def test_a_url_left_on_a_disabled_card_or_an_unchanged_notify_url_doesnt_stop_a_save(authed_client, isolated_webui):
-    import config_store
+    from core import config_store
     authed_client.post("/api/secrets-key/acknowledge", json={"confirm": True})
     cfg = config_store.load_config()
     cfg["notify_url"] = "ntfy.example/backups"  # saved before the check existed

@@ -13,9 +13,8 @@ import zipfile
 import pytest
 import requests
 
-import backup
-import config_store
-import restore_actions
+from backups import backup, restore_actions
+from core import config_store
 from apps.emby import EmbyError
 from apps.lazylibrarian import LazyLibrarianError
 from apps.seerr import SeerrError
@@ -129,7 +128,7 @@ def test_cookie_auth_survives_set_cookie_during_backup_restore_and_redirects(tmp
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w") as output:
         output.writestr("config.xml", "<Config />")
-    zip_bytes, sent = archive.getvalue(), []
+    zip_bytes, sent, agent = archive.getvalue(), [], []
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -150,10 +149,13 @@ def test_cookie_auth_survives_set_cookie_during_backup_restore_and_redirects(tmp
                 data = {"version": "fixture"}
             elif self.path == "/api/v3/command":
                 data = {"id": 1}
+                agent.append(self.headers.get("UserAgent"))
             elif self.path == "/api/v3/command/1":
-                data = {"status": "completed"}
+                data = {"status": "completed", "body": {"clientUserAgent": agent[-1]}}  # who started it (#302)
             elif self.path == "/api/v3/system/backup":
-                data = [{"id": 1, "type": "manual", "path": "/backup/manual/config.zip"}]
+                # Listed only once a Backup command was sent, as a real app's new backup is (#304's guard).
+                commanded = any(c == "POST" and p.endswith("/command") for c, p, *_ in sent)
+                data = [{"id": 1, "type": "manual", "path": "/backup/manual/config.zip"}] if commanded else []
             content = zip_bytes if self.path == "/backup/manual/final.zip" else json.dumps(data).encode()
             self.send_response((302 if location else 200) if authenticated else 401)
             self.send_header("Set-Cookie", server_cookie + "; Path=/")
@@ -180,6 +182,7 @@ def test_cookie_auth_survives_set_cookie_during_backup_restore_and_redirects(tmp
         app = new_app()
         local_zip = app.backup(tmp_path)
         assert Path(local_zip).read_bytes() == zip_bytes
+        app.delete_copy(app.made_copy)  # as the backup run does once it's confirmed good (#304)
         assert any(method == "DELETE" for method, *_ in sent)
         app.session.get(app.url + "/redirect").raise_for_status()
         new_app().restore_upload(local_zip)
@@ -417,9 +420,13 @@ def test_scheduled_backup_and_web_restore_send_headers_at_every_phase(authed_cli
         if path == "/api/v3/command":
             return reply(request, {"id": 1})
         if path == "/api/v3/command/1":
-            return reply(request, {"status": "completed"})
+            # Who started it, as the app records it from the UserAgent header (#302).
+            started = [r.headers.get("UserAgent") for r in sent if r.method == "POST" and r.url.endswith("/command")]
+            return reply(request, {"status": "completed", "body": {"clientUserAgent": started[-1]}})
         if path == "/api/v3/system/backup":
-            return reply(request, [{"id": 1, "type": "manual", "path": "/backup/manual/config.zip"}])
+            # Listed only once a Backup command was sent, as a real app's new backup is (#304's guard).
+            commanded = any(r.method == "POST" and r.url.endswith("/command") for r in sent)
+            return reply(request, [{"id": 1, "type": "manual", "path": "/backup/manual/config.zip"}] if commanded else [])
         if path == "/backup/manual/config.zip":
             return reply(request, content=zip_bytes)
         if path.endswith("/restore/upload"):

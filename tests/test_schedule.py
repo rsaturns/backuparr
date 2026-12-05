@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 import pytest
 from croniter import croniter
 
-from config_store import valid_schedule
+from core.config_store import valid_schedule
 
 
 @pytest.mark.parametrize("schedule", ["0 3 * * *", "30 2 * * 1", "0 */6 * * *", "*/15 1-5 * * 1-5", "0 3 1 * *"])

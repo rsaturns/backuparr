@@ -8,12 +8,10 @@ import zipfile
 import pytest
 import requests
 
-import archive_check
-import backup
-import manifest_backfill
+from backups import archive_check, backup, manifest_backfill
 from apps import bitwarden
 from apps.bitwarden import MANIFEST, BitwardenApp, BitwardenError
-from config_store import always_encrypted, app_meta, restore_supported
+from core.config_store import always_encrypted, app_meta, restore_supported
 
 VERSION = "2026.10.1"
 # A whole SQL Server backup, laid out as a real one from 2026.10.1's mssql

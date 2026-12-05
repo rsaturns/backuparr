@@ -11,13 +11,10 @@ import pytest
 import requests
 import websocket
 
-import archive_check
-import backup
-import manifest_backfill
-import restore_actions
+from backups import archive_check, backup, manifest_backfill, restore_actions
 from apps import base, cert_pin, homeassistant
 from apps.homeassistant import HomeAssistantApp, HomeAssistantError
-from config_store import always_encrypted, app_meta, restore_supported
+from core.config_store import always_encrypted, app_meta, restore_supported
 from ha_backup import make_ha_backup
 
 TOKEN = "ha-long-lived-token"
@@ -404,15 +401,24 @@ def test_something_that_isnt_home_assistant_is_refused(ha, monkeypatch):
 
 # ---------------------------------------------------------------- backup --
 def test_a_container_backup_is_made_downloaded_and_deleted_in_home_assistant(ha, tmp_path):
-    path = make().backup(str(tmp_path / "work"))
+    app = make()
+    path = app.backup(str(tmp_path / "work"))
     assert open(path, "rb").read() == ha.tar and path.endswith("homeassistant.tar")
     generated = ha.generated
     assert re.fullmatch(r"Backuparr [0-9a-f]{8}", generated["name"])
     assert {k: v for k, v in generated.items() if k not in ("id", "type", "name")} == {
         "agent_ids": ["backup.local"], "include_homeassistant": True, "include_database": True}
     assert "password" not in generated
+    # The copy stays until the backup run deletes it (#304).
+    assert not commands(ha, "backup/delete") and "new12345" in ha.backups
+    copy = app.made_copy
+    assert copy["id"] == "new12345" and copy["name"] == generated["name"]
+    assert app.copy_place() == app.url
+    assert app.copy_present(copy) and not app.copy_present({**copy, "name": "Backuparr 00000000"})
+    app.delete_copy(copy)
     assert [m["backup_id"] for m in commands(ha, "backup/delete")] == ["new12345"]
     assert set(ha.backups) == {"user0001"}  # the user's own backup stays
+    assert not app.copy_present(copy)
     downloads = [r for r in ha.http if "/download/" in r.path_url]
     assert downloads[0].headers["Authorization"] == f"Bearer {TOKEN}" and TOKEN not in downloads[0].url
 
@@ -451,18 +457,20 @@ def test_a_failed_or_refused_backup_says_why(ha, tmp_path):
         make().backup(str(tmp_path))
 
 
-def test_the_copy_is_deleted_even_when_the_download_fails(ha, tmp_path):
+def test_the_copy_stays_and_is_named_when_the_download_fails(ha, tmp_path):
+    app = make()
     ha.download_status = 500
     with pytest.raises(requests.HTTPError):
-        make().backup(str(tmp_path))
-    assert "new12345" not in ha.backups
+        app.backup(str(tmp_path))
+    assert "new12345" in ha.backups and app.made_copy["id"] == "new12345"
 
 
-def test_a_copy_home_assistant_wont_delete_is_logged_not_failed(ha, tmp_path, caplog):
+def test_a_copy_home_assistant_wont_delete_raises_for_the_backup_run(ha, tmp_path):
+    app = make()
+    app.backup(str(tmp_path))
     ha.delete_errors = {"backup.local": "disk is read-only"}
-    with caplog.at_level(logging.WARNING):
-        make().backup(str(tmp_path))
-    assert "couldn't delete Backuparr's copy (new12345)" in caplog.text and "Settings > System > Backups" in caplog.text
+    with pytest.raises(HomeAssistantError, match="disk is read-only"):
+        app.delete_copy(app.made_copy)
 
 
 @pytest.mark.parametrize("install", ["core", "supervisor"])
@@ -473,11 +481,11 @@ def test_another_locations_error_doesnt_fail_the_delete(ha, tmp_path, caplog, in
     ha.install = install
     ha.other_agents = ["cloud.cloud", "synology_dsm.nas"]
     ha.delete_errors = {"cloud.cloud": "Failed to list backups", "synology_dsm.nas": "Failed to list backups"}
+    app = make()
     with caplog.at_level(logging.INFO, logger="backuparr.apps.homeassistant"):
-        make().backup(str(tmp_path))
+        app.backup(str(tmp_path))
+        app.delete_copy(app.made_copy)
     assert "new12345" not in ha.backups
-    assert "couldn't delete" not in caplog.text
-    assert "deleted Backuparr's copy (new12345)" in caplog.text
     notes = [r for r in caplog.records if "answered" in r.getMessage()]
     assert [r.levelno for r in notes] == [logging.INFO, logging.INFO]
     assert 'backup location cloud.cloud answered "Failed to list backups"' in notes[0].getMessage()
@@ -486,9 +494,10 @@ def test_another_locations_error_doesnt_fail_the_delete(ha, tmp_path, caplog, in
 def test_the_local_locations_error_still_fails_the_delete_with_others_answering(ha, tmp_path, caplog):
     ha.other_agents = ["cloud.cloud"]
     ha.delete_errors = {"cloud.cloud": "Failed to list backups", "backup.local": "disk is read-only"}
-    with caplog.at_level(logging.WARNING):
-        make().backup(str(tmp_path))
-    assert "couldn't delete Backuparr's copy (new12345) from Home Assistant (disk is read-only)" in caplog.text
+    app = make()
+    app.backup(str(tmp_path))
+    with pytest.raises(HomeAssistantError, match="disk is read-only"):
+        app.delete_copy(app.made_copy)
 
 
 def test_after_a_restore_another_locations_error_doesnt_fail_the_cleanup(ha, tmp_path, caplog):
@@ -712,3 +721,67 @@ def test_the_card_renders_its_options(authed_client):
     assert '<select class="f-extra" data-field="apps" data-default="none">' in card
     assert '<input type="hidden" class="f-extra" data-field="install_type">' in card
     assert "Always encrypted for safety." in card and 'class="f-encrypt"' not in card
+
+
+def test_a_backup_still_running_after_an_hour_is_noted_as_late(ha, tmp_path, monkeypatch):
+    app = make()
+
+    def still_running(connection, subscription):
+        raise homeassistant._StillRunning("homeassistant: Home Assistant's backup didn't finish within an hour")
+
+    monkeypatch.setattr(app, "_wait_for_backup", still_running)
+    with pytest.raises(HomeAssistantError, match="didn't finish within an hour"):
+        app.backup(str(tmp_path))
+    assert app.late_copy == {"name": ha.generated["name"]}  # its exact name: the next run finds it by that
+    # Once Home Assistant finishes it, it's the one new "Backuparr <hex>" backup the next run finds.
+    assert [c["name"] for c in app.copies_now()] == [ha.generated["name"]]
+
+
+def test_a_wait_the_connection_cut_short_is_noted_as_late_but_a_failed_backup_isnt(ha, tmp_path, monkeypatch):
+    app = make()
+
+    def dropped(connection, subscription):
+        raise HomeAssistantError("homeassistant: Home Assistant closed the connection during the backup")
+
+    monkeypatch.setattr(app, "_wait_for_backup", dropped)
+    with pytest.raises(HomeAssistantError, match="closed the connection"):
+        app.backup(str(tmp_path))
+    assert app.late_copy == {"name": ha.generated["name"]}
+
+    app = make()
+    ha.generate = "fail"
+    with pytest.raises(HomeAssistantError, match="backup failed"):
+        app.backup(str(tmp_path))
+    assert getattr(app, "late_copy", None) is None  # Home Assistant said it failed: nothing to find
+
+
+def test_a_generate_with_no_answer_or_a_backup_not_listed_is_late_but_not_kept_locally_isnt(ha, tmp_path, monkeypatch):
+    app = make()
+    real_call = homeassistant._Connection.call
+
+    def no_answer(self, kind, timeout=10, **fields):
+        if kind == "backup/generate":
+            self.send(kind, **fields)
+            raise HomeAssistantError("homeassistant: Home Assistant didn't answer in time")
+        return real_call(self, kind, timeout, **fields)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(homeassistant._Connection, "call", no_answer)
+        with pytest.raises(HomeAssistantError, match="didn't answer in time"):
+            app.backup(str(tmp_path))
+    assert app.late_copy["name"].startswith("Backuparr ")
+
+    app = make()
+    monkeypatch.setattr(app, "_find_backup", lambda connection, name, agent: (_ for _ in ()).throw(
+        HomeAssistantError("homeassistant: Home Assistant finished the backup but it isn't in its backup list")))
+    with pytest.raises(HomeAssistantError, match="isn't in its backup list"):
+        app.backup(str(tmp_path))
+    assert app.late_copy == {"name": ha.generated["name"]}
+
+    app = make()
+    monkeypatch.setattr(app, "_find_backup", lambda connection, name, agent: (_ for _ in ()).throw(
+        homeassistant._BackupFailed("homeassistant: Home Assistant made the backup but didn't keep it in its local "
+                                    "backup location")))
+    with pytest.raises(HomeAssistantError, match="didn't keep it"):
+        app.backup(str(tmp_path))
+    assert getattr(app, "late_copy", None) is None

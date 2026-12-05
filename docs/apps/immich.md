@@ -1,18 +1,18 @@
 ---
 title: Immich
 parent: Apps
-nav_order: 5
+nav_order: 6
 ---
 
 # Immich
 
 Immich 2.5.0 or newer is backed up over its API: Backuparr has Immich make a
-database dump, downloads it, then deletes that dump from Immich. No folder is
-mounted.
+database dump, downloads it, then deletes that dump from Immich once its own
+backup is confirmed good ([The app's own copy](../backups.md#the-apps-own-copy)). No folder is mounted.
 
-The backup is **the database only** - users, albums, people and faces, shared
-links, settings and API keys. Photos and videos are files in Immich's upload
-location and aren't in it; back those up as well, as Immich's [backup
+{: .important }
+The backup is **the database only**. Photos and videos are files in Immich's
+upload location and aren't in it: back those up as well, as Immich's [backup
 guide](https://docs.immich.app/administration/backup-and-restore/) explains.
 
 ## Setting it up
@@ -26,21 +26,41 @@ guide](https://docs.immich.app/administration/backup-and-restore/) explains.
    `http://immich:2283`) and the key, then **Test connection**. It names any
    permission the key is missing, and changes nothing in Immich.
 
-For a second Immich, use **Add instance** on the card.
+Good to know:
 
-Immich marks its database backup API as alpha, so it can change in a new
-Immich release.
+- **For a second Immich,** use **Add instance** on the card.
+- **Alpha API:** Immich marks its database backup API as alpha, so it can
+  change in a new Immich release.
 
-## What a backup does
+## What's in a backup
 
 Backuparr starts Immich's **Create Database Dump** job, waits for it, and
-downloads the `.sql.gz` it writes. It then deletes that dump, so Backuparr's
-backups don't push Immich's own nightly dumps out of its **keep last** count
-(**Administration > Settings > Database Dump Settings**). Immich's own dumps
-are left alone.
+downloads the `.sql.gz` it writes:
 
-The backup is encrypted when **Encrypt backup** is on (the default). It holds
-your users' details and face data, so leave it on.
+| What | In the backup |
+|---|---|
+| The database: users, albums, people and faces, shared links, settings and API keys | Yes |
+| Photos and videos | No: they're files in Immich's upload location |
+
+It holds your users' details and face data, so leave **Encrypt backup** on
+(the default).
+
+## Immich's own dumps
+
+Once Backuparr's own backup is confirmed good, it deletes the dump it asked
+for. Backuparr never deletes Immich's own dumps.
+
+Immich keeps only its newest dumps, up to its **keep last** count
+(**Administration > Settings > Database Dump Settings**), and the dumps
+Backuparr asks for count too:
+
+- **When Immich already holds that many,** making Backuparr's dump deletes
+  Immich's oldest one straight away. Backuparr then deletes its own, so
+  Immich holds one fewer until its next nightly dump.
+- **After a failed run,** the dump Backuparr keeps counts as well, until a
+  backup works.
+- **To keep a number of Immich's own dumps,** set **keep last** two higher
+  than that number.
 
 ## Restoring
 
@@ -50,14 +70,16 @@ Immich stays running. Backuparr uploads the backup, and Immich then:
 2. replaces its database with the backup's and runs its migrations,
 3. restarts on the restored database.
 
+{: .warning }
 Anything added since the backup is gone from the database. That includes
 photos uploaded since: their files stay where they are, but the restored
-library doesn't show them. Backuparr deletes its uploaded copy afterwards;
-the restore point stays in Immich's backups folder.
+library doesn't show them.
 
-The restored database has the API keys it was backed up with. If the key on
-the card isn't one of them, Backuparr says so: put the old key back on the
-card, or create a new one.
+- **Afterwards,** Backuparr deletes its uploaded copy. The restore point stays
+  in Immich's backups folder.
+- **API keys:** the restored database has the keys it was backed up with. If
+  the key on the card isn't one of them, Backuparr says so: put the old key
+  back on the card, or create a new one.
 
 If the restore fails:
 

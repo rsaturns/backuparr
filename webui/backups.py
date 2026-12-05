@@ -12,18 +12,15 @@ from datetime import datetime, timezone
 
 from flask import after_this_request, Blueprint, jsonify, send_file
 
-import archive_crypto
-import destination_util
-import manifest
-import rclone_util
-import runlog
-import restore_actions as ra
-import restore_version as rv
-import storage_estimate
+from backups import archive_check, archive_crypto, manifest, runlog
+from destinations import destination_util, rclone_util
+from backups import restore_actions as ra
+from backups import restore_version as rv
+from backups import storage_estimate
 from apps.http_headers import app_connection_config, same_origin
-from backup import branded, humanize_error, log_failure
-from config_store import (DEST_NAMES, SECRET_EXTRA_FIELDS, app_meta, instance_ids, instance_type, key_required, load_config,
-                          recorded_metadata, restore_supported)
+from backups.backup import branded, humanize_error, log_failure
+from core.config_store import (DEST_NAMES, SECRET_EXTRA_FIELDS, app_meta, instance_ids, instance_type, key_required, load_config,
+                               recorded_metadata, restore_supported)
 from webui import cookies
 from webui.body import json_object
 from webui.jobs import OwnedJobs
@@ -203,6 +200,8 @@ def api_storage_space(dest_id):
     root, error = _destination_root_or_error(cfg, dest_id)
     if error:
         return error
+    if dest_id == "s3":
+        return jsonify({"total": None, "free": None})
     space = _destination_space(dest_id, root)
     return jsonify(space), 502 if "error" in space else 200
 
@@ -373,12 +372,11 @@ def api_history_bulk_delete(dest_id):
     deleted, failed = [], []
     for app_name, filename in backups:
         try:
-            rclone_util.delete_file(f"{root}/{app_name}/{filename}")
-        except rclone_util.RcloneError as exc:
             # Already gone (retention, or another browser) is what was wanted.
-            if "object not found" not in (exc.detail or ""):
-                failed.append({"app": app_name, "file": filename, "error": humanize_error(exc)})
-                continue
+            rclone_util.delete_if_there(f"{root}/{app_name}/{filename}")
+        except rclone_util.RcloneError as exc:
+            failed.append({"app": app_name, "file": filename, "error": humanize_error(exc)})
+            continue
         manifest.remove(app_name, filename, dest_id)
         if manifest.get(app_name, filename) is None:
             runlog.forget_file(app_name, filename)  # gone from every destination
@@ -543,7 +541,7 @@ def _version_gate(app_name, file, app_cfg):
     try:
         result = rv.check(app_name, file, app_cfg)
     except rv.RestoreVersionError:
-        if instance_type(app_name) not in rv.STOPPED_FOR_RESTORE:
+        if not rv.stopped_for_restore(app_name, file):
             raise
         try:
             rv.installed_version(app_name, app_cfg)
@@ -564,30 +562,35 @@ def _version_gate(app_name, file, app_cfg):
     return result
 
 
-def _restore_work(app_name, root, app_cfg, data, bazarr_backup_dir):
+def _restore_work(app_name, root, app_cfg, data, bazarr_backup_dir, card_key=None, elsewhere=False):
     tmp_dir = None
     try:
         filename = data.get("file") or ra.latest_backup(root, app_name)
         RESTORE_RUN_STATE["file"] = filename
-        _version_gate(app_name, filename, app_cfg)
+        check = _version_gate(app_name, filename, app_cfg)
         log.info("restore: fetching %s backup...", app_name)
         tmp_dir, local_zip, filename = ra.fetch_backup(root, app_name, filename)
-        if rv.verify_checksum(app_name, filename, local_zip):
+        checksum_matched = rv.verify_checksum(app_name, filename, local_zip)
+        if checksum_matched:
             log.info("restore: the download matches the backup's checksum")
         else:
             log.warning("restore: no checksum is recorded for this backup, so the download couldn't be verified")
         if archive_crypto.is_encrypted(local_zip):
             log.info("restore: decrypting the backup...")
         local_zip = ra.decrypted(tmp_dir, local_zip, _key(data))
+        postgresql = archive_check.holds_postgresql(local_zip)
+        if postgresql:
+            rv.require_recorded(app_name, filename, checksum_matched)
 
         passwords = data.get("passwords", {})
 
         def password_prompt(name, _server):
             return passwords.get(name) or None
 
-        log.info("restore: %s...", ra.restore_step(app_name))
+        log.info("restore: %s...", ra.restore_step(app_name, postgresql=postgresql))
         result = ra.restore_app(app_name, app_cfg, tmp_dir, local_zip, bazarr_backup_dir=bazarr_backup_dir,
-                                sabnzbd_password_prompt=password_prompt)
+                                sabnzbd_password_prompt=password_prompt, card_key=card_key,
+                                db_login=_db_login(data), check=check, elsewhere=elsewhere)
         RESTORE_RUN_STATE["summary"] = result.get("summary")
         RESTORE_RUN_STATE["message"] = branded(ra.restore_message(app_name, result), app_cfg)
         RESTORE_RUN_STATE["warning"] = bool(result.get("attention"))
@@ -604,6 +607,15 @@ def _restore_work(app_name, root, app_cfg, data, bazarr_backup_dir):
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def _db_login(data):
+    """The database login a restore request gives for a backup with a
+    PostgreSQL dump (#301): {"username", "password"}, never saved or logged."""
+    login = data.get("db_login")
+    if not isinstance(login, dict):
+        return {}
+    return {k: login[k] for k in ("username", "password") if isinstance(login.get(k), str) and login[k]}
+
+
 def _key(data):
     """The key a restore request gives for a backup made with another key
     (#147), or None for this install's. Never logged."""
@@ -611,7 +623,7 @@ def _key(data):
     return key.strip() if isinstance(key, str) and key.strip() else None
 
 
-def _start_restore_run(app_name, root, app_cfg, data, bazarr_backup_dir):
+def _start_restore_run(app_name, root, app_cfg, data, bazarr_backup_dir, card_key=None, elsewhere=False):
     """Starts a restore run unless one's already in progress. Returns
     whether it started."""
     return _start_tracked_run(
@@ -634,6 +646,8 @@ def _start_restore_run(app_name, root, app_cfg, data, bazarr_backup_dir):
         app_cfg,
         data,
         bazarr_backup_dir,
+        card_key,
+        elsewhere,
         blocked_by=RUN_STATE,
     )
 
@@ -699,7 +713,11 @@ def api_restore(dest_id, app_name):
         if not bazarr_backup_dir:
             return jsonify({"error": "bazarr_backup_dir is not configured"}), 400
 
-    if not _start_restore_run(app_name, root, app_cfg, data, bazarr_backup_dir):
+    saved = cfg["apps"][app_name]
+    # Another URL, or another database at the app's own (#326's review).
+    elsewhere = app_cfg.get("url") != saved.get("url") or _other_database(saved, app_cfg)
+    if not _start_restore_run(app_name, root, app_cfg, data, bazarr_backup_dir, _card_key(cfg, app_name, app_cfg),
+                              elsewhere):
         if RUN_STATE["running"]:
             return jsonify({"error": "a backup is running - restore when it finishes"}), 409
         return jsonify({"error": "a restore is already running"}), 409
@@ -737,6 +755,26 @@ def _saved_secrets(app_name):
             | {f["name"] for f in meta.get("extra_fields", []) if f.get("login_only") or f.get("type") == "password"})
 
 
+def _card_key(cfg, app_name, app_cfg):
+    """The card's own API key when the restore's target (app_cfg, any
+    override applied) is the card's own URL, else None: a saved key never
+    goes to a different URL, so steps that use it after a restore are
+    skipped there. The same comparison as _restore_target's."""
+    saved = cfg["apps"][app_name]
+    return (saved.get("api_key") or None) if app_cfg.get("url") == saved.get("url") else None
+
+
+# The saved database settings that never go with a restore to another URL.
+_DATABASE_FIELDS = ("db_host", "db_port", "db_name", "db_username", "db_tls", "db_trusted_cert")
+
+
+def _other_database(saved, app_cfg):
+    """Whether a restore's database (host, port, name) isn't the saved one."""
+    def where(cfg):
+        return (cfg.get("db_host") or "", str(cfg.get("db_port") or 5432), cfg.get("db_name") or "")
+    return where(saved) != where(app_cfg)
+
+
 def _restore_target(dest_id, app_name, data):
     """(cfg, destination root, app connection, None) for a restore or its
     check, with the request's one-off override applied, or
@@ -767,14 +805,25 @@ def _restore_target(dest_id, app_name, data):
             elsewhere = True
             for field in _saved_secrets(app_name):
                 app_cfg[field] = ""
+            # Nor its database (#301): another app's is given with the override.
+            for field in _DATABASE_FIELDS if (app_meta(app_name) or {}).get("postgres") else ():
+                app_cfg[field] = False if field == "db_tls" else ""
             # Nor the Service Authentication headers to another scheme, host
             # or port (#225); a different path on the same one keeps them.
             if not same_origin(override["url"], app_cfg.get("url")):
                 app_cfg["request_headers"] = []
+        # A switch applies as given, off too: Require TLS off for another
+        # database (#326's review). The Restore tab starts it at the saved value.
+        switches = {f["name"] for f in (app_meta(app_name) or {}).get("extra_fields", []) if f.get("type") == "switch"}
         for field in allowed:
             value = override.get(field)
-            if value:
+            if field in switches and isinstance(value, bool):
                 app_cfg[field] = value
+            elif value:
+                app_cfg[field] = value
+        # The saved database certificate goes only to the saved host (#301).
+        if (app_meta(app_name) or {}).get("postgres") and _other_database(cfg["apps"][app_name], app_cfg):
+            app_cfg["db_trusted_cert"] = ""
 
     if elsewhere and key_required(app_name) and not app_cfg.get("api_key"):
         label = (app_meta(app_name) or {}).get("key_label") or "API key"

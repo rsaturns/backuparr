@@ -8,21 +8,37 @@ nav_order: 1
 
 ## Setting it up
 
-On Bazarr's card, enter its URL - for example `http://bazarr:6767` - and its
-API key, from Bazarr's **Settings > General > Security > API Key**. Click
-**Test connection**.
+1. On Bazarr's card, enter its URL, for example `http://bazarr:6767`.
+2. Enter its API key, from Bazarr's **Settings > General > Security > API
+   Key**.
+3. Click **Test connection**.
+
+## What's in a backup
+
+Bazarr's own backup, a `.zip`, as Bazarr makes it:
+
+| What | In the backup |
+|---|---|
+| `bazarr.db`, the database | Yes |
+| `config.yaml`: Bazarr's settings, with its API key, its login, and the keys and logins it uses for other apps and subtitle providers | Yes |
+
+It holds those keys and logins, so leave **Encrypt backup** on (the default).
+
+Bazarr's copy of each backup is deleted once Backuparr's own is confirmed
+good: see [The app's own copy](../backups.md#the-apps-own-copy).
 
 ## Backup downloads and Bazarr's web auth
 
 Bazarr's backup download follows its **Settings > General > Security**, not
 the API key:
 
-- `None` - works as is.
-- `Basic` - fill in the Basic auth username and password on Bazarr's card.
-- `Forms` - not supported; switch to `None` or `Basic`, or authenticate at
-  your reverse proxy.
+| Bazarr's authentication | What to do |
+|---|---|
+| `None` | Nothing: it works as is. |
+| `Basic` | Fill in the Basic auth username and password on Bazarr's card. |
+| `Forms` | Not supported. Switch to `None` or `Basic`, or authenticate at your reverse proxy. |
 
-## Restore
+## Restoring
 
 A restore needs Bazarr's config/backup folder mounted into Backuparr:
 

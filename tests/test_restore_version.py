@@ -7,9 +7,8 @@ import logging
 import pytest
 import requests
 
-import manifest
-import restore_actions
-import restore_version as rv
+from backups import manifest, restore_actions
+from backups import restore_version as rv
 
 pytestmark = pytest.mark.version_check
 
@@ -46,7 +45,8 @@ def test_matching_versions_pass(installed):
     record("radarr", "radarr_1.zip", "6.4.4.10685")
     result = rv.check("radarr", "radarr_1.zip", {"url": "http://radarr:7878"})
     assert result == {"status": "match", "backup_version": "6.4.4.10685", "installed_version": "6.4.4.10685",
-                      "message": "This backup is from Radarr 6.4.4.10685, the installed version.", "metadata": None}
+                      "message": "This backup is from Radarr 6.4.4.10685, the installed version.", "metadata": None,
+                      "postgresql": False, "database": None}
 
 
 def test_the_check_says_whether_a_media_servers_backup_holds_metadata(installed):
@@ -113,6 +113,19 @@ def test_an_app_that_cannot_be_asked_stops_the_check(installed):
     record("plex", "plex_1.zip", "1.43")
     with pytest.raises(rv.RestoreVersionError, match="couldn't ask Plex for its version.*Plex must be running for the check"):
         rv.check("plex", "plex_1.zip", {"url": "http://plex:32400"})
+
+
+@pytest.mark.parametrize("failure, says", [
+    (requests.exceptions.Timeout(), "is the app overloaded, or a firewall dropping the traffic? Plex must be"),
+    (requests.exceptions.ConnectionError("down"), "reachable from this container. Plex must be"),
+])
+def test_the_reason_keeps_its_own_ending(installed, failure, says):
+    """One full stop after a reason without one, and none after a question."""
+    record("plex", "plex_1.zip", "1.43")
+    installed["plex"] = failure
+    with pytest.raises(rv.RestoreVersionError) as refused:
+        rv.check("plex", "plex_1.zip", {"url": "http://plex:32400"})
+    assert says in str(refused.value) and "?." not in str(refused.value)
 
 
 def test_the_checksum_is_verified(tmp_path):
