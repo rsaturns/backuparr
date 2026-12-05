@@ -3810,8 +3810,10 @@ function readRestoreOverride() {
     url: document.getElementById("r-ovr-url").value.trim(),
     api_key: document.getElementById("r-ovr-api_key")?.value.trim() || "",
   };
+  // Passwords as typed, as the app's card saves them.
   document.querySelectorAll("#r-override .r-ovr-extra").forEach((input) => {
-    override[input.dataset.field] = input.type === "checkbox" ? input.checked : input.value.trim();
+    override[input.dataset.field] = input.type === "checkbox" ? input.checked
+      : input.type === "password" ? input.value : input.value.trim();
   });
   return override;
 }
