@@ -16,9 +16,9 @@ from backups import backup, manifest, restore_actions, restore_version
 
 CONFIG = "<Config><ApiKey>card-key</ApiKey></Config>"
 WIKI_CONFIG = "<Config><ApiKey>card-key</ApiKey><PostgresHost>postgres17</PostgresHost><PostgresMainDb>radarr-main</PostgresMainDb></Config>"
-DB = {"db_host": "postgres", "db_port": "5432", "db_name": "radarr-main", "db_username": "radarr_ro",
-      "db_password": "ro-secret"}
-LOGIN = {"username": "radarr", "password": "owner-secret"}
+# The app's own login, saved on its card: backups and restores use it (#301).
+DB = {"db_host": "postgres", "db_port": "5432", "db_name": "radarr-main", "db_username": "radarr",
+      "db_password": "owner-secret"}
 
 
 @pytest.fixture
@@ -109,16 +109,16 @@ def database_backup(tmp_path, config=CONFIG, info=None):
 
 
 def restore(url, tmp_path, archive, **options):
-    options = {"db_login": LOGIN, "check": {"database": "postgresql", "postgresql": True}, **options}
-    return restore_actions.restore_app("radarr", {"url": url, "api_key": "card-key", **DB}, str(tmp_path), archive,
-                                       **options)
+    app_cfg = {"url": url, "api_key": "card-key", **DB, **options.pop("app_cfg", {})}
+    options = {"check": {"database": "postgresql", "postgresql": True}, **options}
+    return restore_actions.restore_app("radarr", app_cfg, str(tmp_path), archive, **options)
 
 
 def test_database_first_then_the_settings_and_a_restart(radarr, pg, tmp_path):
     url, state = radarr
     result = restore(url, tmp_path, database_backup(tmp_path))
     assert result["settings"] == "restored" and not result["attention"]
-    # The restore's own login, never the backup's, at the card's database.
+    # The saved login, never the backup's, at the saved database.
     assert pg.calls == [("dump_contents", 17), ("check_restore", "radarr", "owner-secret", "postgres"),
                         ("restore", 17)]
     assert [r for r in state["requests"] if r[0] == "POST"] == [("POST", "/api/v3/system/backup/restore/upload"),
@@ -171,8 +171,11 @@ def test_settings_naming_a_database_go_to_the_apps_own_url(radarr, pg, tmp_path)
 
 
 @pytest.mark.parametrize("options, says", [
-    ({"db_login": {}}, "enter the app's own database login, for this restore."),
-    ({"db_login": {"username": "radarr"}}, "enter the app's own database login, for this restore."),
+    ({"app_cfg": {"db_username": "", "db_password": ""}}, "add Radarr's database settings and login in Settings."),
+    ({"app_cfg": {"db_password": ""}}, "add Radarr's database settings and login in Settings."),
+    ({"app_cfg": {"db_host": ""}}, "add Radarr's database settings and login in Settings."),
+    ({"app_cfg": {"db_username": ""}, "elsewhere": True},
+     "enter the database's host, port, name and login under Restore to a different target."),
     ({"check": {"database": "sqlite", "postgresql": True}}, "this backup holds a PostgreSQL database and Radarr now uses SQLite."),
 ])
 def test_what_a_database_restore_needs(radarr, pg, tmp_path, options, says):
@@ -185,9 +188,10 @@ def test_what_a_database_restore_needs(radarr, pg, tmp_path, options, says):
 
 def test_another_targets_database_must_be_given(radarr, pg, tmp_path):
     url, _state = radarr
-    with pytest.raises(servarr.ServarrError, match="enter the database's host, port and name for this restore"):
+    with pytest.raises(servarr.ServarrError, match="enter the database's host, port, name and login under Restore to a "
+                                                   "different target"):
         restore_actions.restore_app("radarr", {"url": url, "api_key": "k"}, str(tmp_path), database_backup(tmp_path),
-                                    db_login=LOGIN, check={"database": "postgresql"}, elsewhere=True)
+                                    check={"database": "postgresql"}, elsewhere=True)
 
 
 def own_backup_zip(tmp_path, members):
@@ -285,21 +289,55 @@ def test_a_restore_to_another_url_never_takes_the_saved_database(authed_client, 
             ["", "", "", "", "", False]
         *_, app_cfg, error = target("local", "radarr", {"override": {
             "url": "http://other:7878", "api_key": "k", "db_host": "pg-test", "db_name": "radarr-test",
-            "db_username": "sneaky", "db_password": "sneaky"}})
-        # Host and name from the override; never a login: the restore asks for its own.
+            "db_username": "radarr-test", "db_password": "test-secret"}})
+        # Host, name and login from the override, for this restore only.
         assert (app_cfg["db_host"], app_cfg["db_name"], app_cfg["db_username"], app_cfg["db_password"]) == \
-            ("pg-test", "radarr-test", "", "")
-        # The app's own URL keeps its saved database.
+            ("pg-test", "radarr-test", "radarr-test", "test-secret")
+        # The app's own URL keeps its saved database, and its saved login.
         *_, app_cfg, error = target("local", "radarr", {"override": {"url": "http://radarr:7878"}})
-        assert (app_cfg["db_host"], app_cfg["db_tls"]) == ("postgres", True)
+        assert (app_cfg["db_host"], app_cfg["db_tls"], app_cfg["db_username"], app_cfg["db_password"]) == \
+            ("postgres", True, "radarr", "owner-secret")
 
 
-def test_the_restore_login_is_taken_only_as_two_strings(isolated_webui):
-    db_login = isolated_webui.backups._db_login
-    assert db_login({"db_login": {"username": "radarr", "password": "pw", "extra": "x"}}) == {"username": "radarr",
-                                                                                            "password": "pw"}
-    assert db_login({"db_login": ["radarr"]}) == {} and db_login({}) == {}
-    assert db_login({"db_login": {"username": 1, "password": ""}}) == {}
+def test_the_saved_database_login_goes_only_to_the_saved_database(authed_client, isolated_webui):
+    authed_client.post("/api/secrets-key/acknowledge", json={"confirm": True})
+    saved = authed_client.post("/api/config", json={
+        "apps": {"radarr": {"enabled": True, "url": "http://radarr:7878", "api_key": "saved-key", **DB}},
+        "destinations": {"local": {"enabled": True}},
+    })
+    assert saved.status_code == 200
+    target = isolated_webui.backups._restore_target
+
+    def login(override):
+        *_, app_cfg, error = target("local", "radarr", {"override": override})
+        assert error is None
+        return app_cfg["db_username"], app_cfg["db_password"]
+
+    with isolated_webui.app.test_request_context():
+        # The app's own database: the saved login, unless this restore gives one.
+        assert login({"url": ""}) == ("radarr", "owner-secret")
+        assert login({"url": "", "db_host": "postgres", "db_name": "radarr-main"}) == ("radarr", "owner-secret")
+        assert login({"url": "", "db_username": "other", "db_password": "pw"}) == ("other", "pw")
+        # A login given is taken whole: never the saved password with another username.
+        assert login({"url": "", "db_username": "other"}) == ("other", "")
+        # Another database at the app's own URL: never the saved login, nor half of it.
+        for other in ({"db_host": "pg-test"}, {"db_name": "radarr-test"}, {"db_port": "5433"}):
+            assert login({"url": "", **other}) == ("", "")
+            assert login({"url": "", **other, "db_username": "radarr"}) == ("radarr", "")
+            assert login({"url": "", **other, "db_username": "t", "db_password": "pw"}) == ("t", "pw")
+
+
+def test_a_restore_login_given_is_taken_only_as_strings(authed_client, isolated_webui):
+    authed_client.post("/api/secrets-key/acknowledge", json={"confirm": True})
+    authed_client.post("/api/config", json={
+        "apps": {"radarr": {"enabled": True, "url": "http://radarr:7878", "api_key": "saved-key", **DB}},
+        "destinations": {"local": {"enabled": True}},
+    })
+    target = isolated_webui.backups._restore_target
+    with isolated_webui.app.test_request_context():
+        *_, app_cfg, _error = target("local", "radarr", {"override": {"url": "", "db_username": ["radarr"],
+                                                                      "db_password": {"x": 1}}})
+    assert (app_cfg["db_username"], app_cfg["db_password"]) == ("", "")
 
 
 def test_backups_build_a_radarr_with_the_database_settings():
@@ -307,7 +345,7 @@ def test_backups_build_a_radarr_with_the_database_settings():
                                       "db_trusted_cert": {"sha256": "a" * 64, "subject": "db", "not_after": "x"}})
     settings = app._database_settings()
     assert (settings.host, settings.database, settings.username, settings.trusted_cert["subject"]) == (
-        "postgres", "radarr-main", "radarr_ro", "db")
+        "postgres", "radarr-main", "radarr", "db")
 
 
 def test_trust_pins_the_databases_certificate_as_it_is_now(authed_client, isolated_webui, monkeypatch):
@@ -373,7 +411,7 @@ def test_a_bookshelf_restore_with_a_database_compares_the_key_too(radarr, pg, tm
     monkeypatch.setattr(servarr.ServarrApp, "restore_with_database", spy)
     app = servarr.ServarrApp("radarr", url, "card-key")
     restore_actions._bookshelf(app, str(tmp_path), database_backup(tmp_path, config=OTHER_KEY_CONFIG), {
-        "db_login": LOGIN, "check": {"database": "postgresql"}, "card_key": "card-key",
+        "check": {"database": "postgresql"}, "card_key": "card-key",
         "app_cfg": {"url": url, "api_key": "card-key", **DB}})
     assert seen["card_key"] == "card-key"
 

@@ -123,21 +123,24 @@ def _sqlite_onto_postgres(app, local_zip, options):
 
 def _with_database(app, tmp_dir, local_zip, options):
     """A backup with a PostgreSQL dump (#301), database first
-    (ServarrApp.restore_with_database), with the restore's own login."""
+    (ServarrApp.restore_with_database), with the app's own database login:
+    the saved one, or for another database the one Restore to a different
+    target gave (webui.backups._restore_target)."""
     check = options.get("check") or {}
     if check.get("database") == "sqlite":
         raise ServarrError(f"{app.name}: this backup holds a PostgreSQL database and {app.label} now uses SQLite.")
-    app_cfg, login = options.get("app_cfg") or {}, options.get("db_login") or {}
-    if not login.get("username") or not login.get("password"):
-        raise ServarrError(f"{app.name}: enter the app's own database login, for this restore.")
-    if not app_cfg.get("db_host") or not app_cfg.get("db_name"):
-        raise ServarrError(f"{app.name}: enter the database's host, port and name for this restore.")
+    app_cfg = options.get("app_cfg") or {}
+    elsewhere = bool(options.get("elsewhere"))
+    if not all(app_cfg.get(field) for field in ("db_host", "db_name", "db_username", "db_password")):
+        if elsewhere:
+            raise ServarrError(f"{app.name}: enter the database's host, port, name and login under Restore to a "
+                               "different target.")
+        raise ServarrError(f"{app.name}: add {app.label}'s database settings and login in Settings.")
     database = postgres.make_settings(app.name, app_cfg.get("db_host"), app_cfg.get("db_port"), app_cfg.get("db_name"),
-                                      login["username"], login["password"], app_cfg.get("db_tls"),
+                                      app_cfg.get("db_username"), app_cfg.get("db_password"), app_cfg.get("db_tls"),
                                       app_cfg.get("db_trusted_cert"))
     work = os.path.join(tmp_dir, "postgresql")
     os.makedirs(work, exist_ok=True)
-    elsewhere = bool(options.get("elsewhere"))
     try:
         result = app.restore_with_database(local_zip, work, database, elsewhere=elsewhere,
                                            card_key=options.get("card_key"))
@@ -393,10 +396,10 @@ def restore_app(app_name, app_cfg, tmp_dir, local_zip, **options):
     Bazarr; sabnzbd_password_prompt (and optionally a pre-loaded
     sabnzbd_config) for SABnzbd; card_key for Bookshelf, the card's own API
     key when the restore goes to the card's URL, to check after it. For a
-    backup with a PostgreSQL dump (#301): db_login ({"username",
-    "password"}, never saved), check (the Restore tab's version check, which
-    says what database the app used while it still ran) and elsewhere (the
-    restore goes to another URL than the card's).
+    backup with a PostgreSQL dump (#301): check (the Restore tab's version
+    check, which says what database the app used while it still ran) and
+    elsewhere (the restore goes to another URL or database than the card's).
+    Its database login is app_cfg's.
 
     Returns {"kind": "upload" or the app type, **whatever the restore adds}."""
     restore = _restore_for(app_name)

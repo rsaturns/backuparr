@@ -42,7 +42,7 @@ passwords only go to the app's own URL, and its
 aren't sent to a different scheme, host or port either.
 
 For an app on PostgreSQL, a different URL also needs that app's database host,
-port and name: the saved database is never used. See
+port, name and login: the saved database and its login are never used. See
 [PostgreSQL databases](postgresql.md#restoring).
 
 ## The version check
@@ -78,7 +78,7 @@ Every restore also checks the file itself:
 
 | App | What happens |
 |---|---|
-| Radarr, Sonarr, Lidarr, Whisparr and Prowlarr | The app restarts. On PostgreSQL, the database comes first and asks for the app's own database login: see [PostgreSQL databases](postgresql.md#restoring). |
+| Radarr, Sonarr, Lidarr, Whisparr and Prowlarr | The app restarts. On PostgreSQL, the database comes first, with the app's own database login from its card: see [PostgreSQL databases](postgresql.md#restoring). |
 | Bookshelf | Bookshelf restarts, then Backuparr checks the API key on the card. Restore onto the same image type. See the [Bookshelf note](apps/bookshelf.md#restoring). |
 | Bazarr | Needs Bazarr's config/backup folder mounted into Backuparr. Enter it under **Bazarr backup folder** unless it's set in Settings. See the [Bazarr note](apps/bazarr.md). |
 | Tdarr | Wipes each database collection before refilling it; you're asked to confirm. |
