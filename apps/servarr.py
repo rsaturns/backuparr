@@ -325,6 +325,8 @@ class ServarrApp:
         # database (a cast, an index's condition) runs with the reader's
         # rights (#326's sixth review).
         role = postgres.app_role(self.name, settings, major)
+        if role is None:
+            raise ServarrError(f"{self.name}: this database isn't {self.label}'s: enter its main database.")
         if not postgres.is_apps_login(postgres.login_role(self.name, settings, major), role):
             raise ServarrError(f"{self.name}: enter {self.label}'s own database login, {role[0]}, which owns its "
                                "tables: Backuparr reads the database with no other.")

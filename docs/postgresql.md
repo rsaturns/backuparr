@@ -150,7 +150,8 @@ a lock on it for 30 seconds during the restore.
 A restore runs code from the backup, so it takes the app's own login:
 another, a superuser's say, would run that code with its own rights. When
 the app's login is PostgreSQL's superuser, as in the Servarr wiki's setup,
-any superuser's login works.
+any superuser's login works. Into a database without tables yet, the app's
+login is the one that owns the backup's objects.
 
 {: .warning }
 Only backups recorded when they were made, and still matching their

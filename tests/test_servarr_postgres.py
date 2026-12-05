@@ -182,6 +182,14 @@ def test_only_the_apps_own_login_reads_its_tables(lidarr, pg, tmp_path, login):
     assert not any(call[0] in ("query", "dump") for call in pg.calls)
 
 
+def test_a_database_without_tables_isnt_the_apps(lidarr, pg):
+    """No table says whose it is: never the database's owner (#326's seventh review)."""
+    url, _state = lidarr
+    pg.role = None
+    with pytest.raises(servarr.ServarrError, match="this database isn't Lidarr's: enter its main database"):
+        lidarr_app(url, **DB).test_connection()
+
+
 def test_a_superuser_reads_what_a_superuser_owns(lidarr, pg):
     """The Servarr wiki's setup: the app's login is PostgreSQL's superuser."""
     url, _state = lidarr

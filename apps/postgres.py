@@ -37,7 +37,9 @@ How every connection is made:
   app's own login, whose role owns its database and could put code there
   (#326's reviews). Backups and restores both take the app's own login:
   the role owning the database's tables, as the server says (app_role()),
-  or any superuser's when that role is one. Fencing the app's code off in
+  or for a restore into a database without tables yet, the role owning
+  every object of the backup (_backups_role()); any superuser's when that
+  role is one. Fencing the app's code off in
   a login with more rights didn't hold: a cast, an index's condition or
   a RESET ROLE runs it anyway.
 - Every session also looks names up in PostgreSQL's own catalog only
@@ -645,7 +647,10 @@ def dump_contents(label, settings, major, path):
     listing = run(label, settings, major, "pg_restore", ["--list", path], timeout=QUERY_TIMEOUT_S, connect=False,
                   what="reading the database's dump")
     versions = {kind: value for kind, value in _TOC_HEADER.findall(listing)}
-    entries = tuple(entry.group(1) for entry in map(_TOC_ENTRY.match, listing.splitlines()) if entry)
+    # Lines end with "\n" only: str.splitlines() would also split a name
+    # holding "\x1e" or "\u2028", which pg_restore leaves as they are, and
+    # cut its owner off (#326's seventh review).
+    entries = tuple(entry.group(1) for entry in map(_TOC_ENTRY.match, listing.split("\n")) if entry)
     extensions = frozenset(match.group(1) for match in map(_TOC_EXTENSION.match, entries) if match)
     return DumpContents(versions.get("from database"), versions.get("by pg_dump"), entries, extensions)
 
@@ -706,23 +711,23 @@ def other_sessions(label, settings, major=NEWEST):
 
 def app_role(label, settings, major):
     """The app's own role on the settings' database, as (name, superuser):
-    the one role owning its tables, views and sequences, or the database's
-    owner while it has none. It comes from the server, so the app's login
-    can't make it a superuser (#326's sixth review). Raises PostgresError
-    when more than one role owns them."""
-    rows = query(label, settings, f"""
+    the one role owning its tables, views and sequences, an extension's
+    too, or None while it has none. It comes from the server, so the app's
+    login can't make it a superuser: it can't give its tables to one, and
+    neither an extension's tables nor the database's owner are left to
+    stand in (#326's sixth and seventh reviews). Raises PostgresError when
+    more than one role owns them."""
+    rows = query(label, settings, """
         SELECT DISTINCT r.rolname, r.rolsuper FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
           JOIN pg_roles r ON r.oid = c.relowner
         WHERE c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
-          AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp%'
-          AND {_not_extension_member('pg_class', 'c.oid')}""", major=major)
+          AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp%'""", major=major)
     if len(rows) > 1:
         raise PostgresError(f"{label}: the database's tables belong to more than one role "
                             f"({', '.join(sorted(row[0] for row in rows))}), so the app's own can't be told: give "
                             "them all to the app's role.")
     if not rows:
-        rows = query(label, settings, "SELECT r.rolname, r.rolsuper FROM pg_database d JOIN pg_roles r "
-                                      "ON r.oid = d.datdba WHERE d.datname = current_database()", major=major)
+        return None
     try:
         name, superuser = rows[0]
     except (IndexError, ValueError):
@@ -747,19 +752,55 @@ def is_apps_login(login, role):
     return login[0] == role[0] or (role[1] and login[1])
 
 
-def _tables_owned_by(label, settings, major, contents, role):
-    """The dump's tables, as (schema, name), once every entry of it that
-    has an owner is found to belong to role, the app's: its line ends with
-    role's name, and when role is a superuser, with no other role's - a
-    crafted name can't hide the owner, which --list puts last (#326's
-    sixth review). Raises PostgresError otherwise."""
-    name, superuser = role
-    roles = {row[0] for row in query(label, settings, "SELECT rolname FROM pg_roles", major=major)}
-    tables = set()
+def _server_roles(label, settings, major):
+    """The server's roles: {name: superuser}."""
+    return {row[0]: row[1] == "t" for row in query(label, settings, "SELECT rolname, rolsuper FROM pg_roles",
+                                                   major=major) if len(row) == 2}
+
+
+def _owned_entries(label, contents, roles):
+    """The dump's entries that name an owner of the app's objects: all but a
+    permission's, a comment's, an extension's and the public schema's own.
+    Each ends with its owner, which --list puts last, so a crafted name
+    can't hide it. Raises PostgresError for another one without an owner
+    (#326's seventh review)."""
+    owned = []
     for entry in contents.entries:
-        if entry.endswith(" ") or _TOC_NOT_OWNED.match(entry) or (
+        if _TOC_NOT_OWNED.match(entry) or _TOC_EXTENSION.match(entry) or (
                 entry.startswith(_TOC_PUBLIC) and entry[len(_TOC_PUBLIC):] in roles):
             continue
+        if entry.endswith(" "):
+            raise PostgresError(f"{label}: an object in this backup names no owner, so it isn't restored.")
+        owned.append(entry)
+    return owned
+
+
+def _backups_role(label, contents, roles):
+    """For a database without tables yet: the one role of this server that
+    every object of the backup belongs to, as pg_dump recorded them, as
+    (name, superuser) (#326's seventh review). Raises PostgresError when
+    there's no such role, or more than one fits."""
+    owned = _owned_entries(label, contents, roles)
+    if not owned:
+        raise PostgresError(f"{label}: this backup's database holds nothing to restore.")
+    common = set(roles)
+    for entry in owned:
+        common &= {role for role in roles if entry.endswith(" " + role)}
+    if len(common) != 1:
+        raise PostgresError(f"{label}: the database has no tables yet, and this backup's objects don't all belong to "
+                            "one role this server has, so it isn't restored.")
+    name = common.pop()
+    return name, roles[name]
+
+
+def _tables_owned_by(label, contents, role, roles):
+    """The dump's tables, as (schema, name), once every entry of it that
+    has an owner is found to belong to role, the app's: its line ends with
+    role's name, and when role is a superuser, with no other role's
+    (#326's sixth and seventh reviews). Raises PostgresError otherwise."""
+    name, superuser = role
+    tables = set()
+    for entry in _owned_entries(label, contents, roles):
         fits = {other for other in roles if entry.endswith(" " + other)}
         if not fits:
             raise PostgresError(f"{label}: some of this backup's objects belong to a role this server doesn't have, so "
@@ -780,10 +821,11 @@ def _tables_owned_by(label, settings, major, contents, role):
 def check_restore(label, settings, contents):
     """The checks before a restore, which change nothing: the server runs
     the dump's major version, no other session is on the database, the
-    login is the app's own (app_role(), is_apps_login()) - a restore runs
-    the dump's code with the login's rights, so another login, a
-    superuser's say, would run it with more (#326's fifth and sixth
-    reviews) - every object of the dump belongs to that role, the login can
+    login is the app's own (app_role(), or for a database without tables
+    yet _backups_role(); is_apps_login()) - a restore runs the dump's code
+    with the login's rights, so another login, a superuser's say, would run
+    it with more (#326's fifth to seventh reviews) - every object of the
+    dump belongs to that role, the login can
     replace every object the restore would drop and its extensions, and the
     database has no table the dump doesn't: it's the one the backup came
     from, or an empty one. Raises PostgresError saying why, else returns
@@ -798,11 +840,15 @@ def check_restore(label, settings, contents):
         raise PostgresError(f"{label}: {sessions} other session{'s are' if sessions > 1 else ' is'} using the "
                             "database: stop the app, and anything else using it, then restore again.")
     role = app_role(label, settings, major)
+    roles = _server_roles(label, settings, major)
+    owns = "the database's tables"
+    if role is None:
+        role, owns = _backups_role(label, contents, roles), "the backup's objects"
     login = login_role(label, settings, major)
     if not is_apps_login(login, role):
-        raise PostgresError(f"{label}: restore with {role[0]}'s own login, which owns the database's tables: a login "
-                            "with other rights would run the backup's code with them.")
-    tables = _tables_owned_by(label, settings, major, contents, role)
+        raise PostgresError(f"{label}: restore with {role[0]}'s own login, which owns {owns}: a login with other "
+                            "rights would run the backup's code with them.")
+    tables = _tables_owned_by(label, contents, role, roles)
     if not login[1]:
         unreplaceable = _count(label, settings, _unreplaceable("current_user"), major)
         if unreplaceable:

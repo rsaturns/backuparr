@@ -597,3 +597,97 @@ ALTER TABLE x OWNER TO postgres;
     finally:
         for db in (src, fresh):
             su(major, f"DROP DATABASE IF EXISTS {db} WITH (FORCE)")
+
+
+def test_into_a_new_database_owned_by_postgres_the_apps_login_restores(server, tmp_path):
+    """A new database made by postgres with public granted to the app has no
+    tables yet: the role owning the backup's objects restores it, never the
+    database's owner. Names ending in a record separator, which
+    str.splitlines() would split, keep their owner (#326's seventh review)."""
+    major, names = server
+    src, fresh = f"rs_{names['db']}", f"rsfresh_{names['db']}"
+    su(major, f"CREATE DATABASE {src} OWNER {names['app']}")
+    su(major, f"CREATE DATABASE {fresh}")
+    try:
+        su(major, f"GRANT ALL ON SCHEMA public TO {names['app']}", database=fresh)
+        owner = at(major, src, names["app"])
+        postgres.query("test", owner, '''
+            CREATE FUNCTION public."planted \x1e"(int) RETURNS boolean LANGUAGE plpgsql AS $f$
+            BEGIN
+              IF (SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user) THEN
+                RAISE EXCEPTION 'planted code ran as a superuser';
+              END IF;
+              RETURN true;
+            END $f$;
+            CREATE TABLE public."Movies \x1e" (id int CHECK (public."planted \x1e"(id)));
+            INSERT INTO public."Movies \x1e" VALUES (1);
+        ''', major=major, read_only=False)
+        dump = str(tmp_path / "postgresql.dump")
+        postgres.dump("radarr", owner, major, dump)
+        contents = postgres.dump_contents("radarr", None, major, dump)
+        assert f"TABLE public Movies \x1e {names['app']}" in contents.entries
+        with pytest.raises(postgres.PostgresError, match=f"restore with {names['app']}'s own login, which owns the "
+                                                         "backup's objects"):
+            postgres.check_restore("radarr", at(major, fresh), contents)
+        login = at(major, fresh, names["app"])
+        assert postgres.check_restore("radarr", login, contents) == major
+        postgres.restore("radarr", login, major, dump)
+        rows = postgres.query("test", login, 'SELECT count(*) FROM public."Movies \x1e"', major=major)
+        assert rows == [["1"]]
+    finally:
+        for db in (src, fresh):
+            su(major, f"DROP DATABASE IF EXISTS {db} WITH (FORCE)")
+
+
+def test_an_extensions_tables_still_say_whose_the_database_is(server):
+    """Tables the app moved into an extension still belong to the app's role:
+    the database's owner, postgres here, never stands in for it (#326's
+    seventh review)."""
+    major, names = server
+    db = f"ext7_{names['db']}"
+    su(major, f"CREATE DATABASE {db}")
+    try:
+        su(major, f"GRANT ALL ON DATABASE {db} TO {names['app']}")
+        su(major, f"GRANT ALL ON SCHEMA public TO {names['app']}", database=db)
+        app_login = at(major, db, names["app"])
+        postgres.query("test", app_login, f'''
+            CREATE EXTENSION pgcrypto SCHEMA public;
+            CREATE TABLE public."Commands" ("Id" int, "Body" text, "QueuedAt" timestamptz);
+            CREATE TABLE public."ScheduledTasks" ("Id" int, "LastExecution" timestamptz);
+            INSERT INTO public."ScheduledTasks" VALUES (1, '2026-12-04 12:00:00+00');
+            CREATE FUNCTION public.indexed(int) RETURNS boolean LANGUAGE plpgsql IMMUTABLE AS $f$
+              BEGIN
+                IF current_user <> {postgres.literal(names["app"])} THEN
+                  RAISE EXCEPTION 'planted index condition ran as %', current_user;
+                END IF;
+                RETURN true;
+              END $f$;
+            CREATE INDEX ON public."ScheduledTasks" ("Id") WHERE public.indexed(1);
+            ALTER EXTENSION pgcrypto ADD TABLE public."Commands";
+            ALTER EXTENSION pgcrypto ADD TABLE public."ScheduledTasks";
+        ''', major=major, read_only=False)
+        assert postgres.app_role("radarr", app_login, major) == (names["app"], False)
+
+        class Tasks:
+            status_code = 200
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return [{"id": 1, "lastExecution": "2026-12-04T12:00:00Z"}]
+
+        def radarr(user, password):
+            app = RadarrApp("http://radarr:7878", "key", db_host=SERVERS[str(major)], db_name=db, db_username=user,
+                            db_password=password)
+            app.session.get = lambda *args, **kwargs: Tasks()
+            return app
+
+        superuser = radarr("postgres", SUPERUSER_PASSWORD)
+        with pytest.raises(ServarrError, match=f"enter Radarr's own database login, {names['app']}, which owns its "
+                                               "tables"):
+            superuser._check_database(superuser._database_settings())
+        own = radarr(names["app"], PASSWORD)
+        assert own._check_database(own._database_settings()) == major
+    finally:
+        su(major, f"DROP DATABASE IF EXISTS {db} WITH (FORCE)")
