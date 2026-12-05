@@ -598,6 +598,16 @@ optgroup { font-weight: 700; font-style: normal; }
   color: var(--text-muted);
 }
 
+/* A heading over a group of an app's fields: its PostgreSQL database (#301). */
+.field-group-label {
+  margin: 18px 0 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+
 input[type="text"],
 input[type="password"],
 input[type="number"],

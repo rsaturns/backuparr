@@ -32,7 +32,7 @@ Whisparr's own backup, a `.zip`, as Whisparr makes it:
 |---|---|
 | The database: `whisparr2.db` on v2, `whisparr3.db` on v3 | Yes, when it's SQLite (the default) |
 | `config.xml`: Whisparr's startup settings, its API key included | Yes |
-| A database in PostgreSQL | No |
+| A database in PostgreSQL | Yes: Backuparr dumps it beside Whisparr's own backup, as described in [PostgreSQL databases](../postgresql.md) |
 
 It holds Whisparr's API key, so leave **Encrypt backup** on (the default).
 

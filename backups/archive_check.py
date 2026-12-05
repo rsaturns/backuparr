@@ -5,9 +5,15 @@ fails is not uploaded, so a damaged archive is found the night it's made,
 not when it's needed.
 
 What each app needs comes from its restore. The *arrs and Bazarr can keep
-their data in PostgreSQL, which their backups don't hold, so only their
+their data in PostgreSQL, which their own backups don't hold, so only their
 config file is required; a database is checked whenever one is there.
-Bookshelf is the exception: Backuparr refuses it with PostgreSQL."""
+Bookshelf's backup always holds its SQLite database.
+
+A backup of an app on PostgreSQL (#301) is a zip of the app's own backup,
+the database's dump and backuparr-postgresql.json, and nothing else. The
+app's backup is checked as above, but without its database, and the dump
+is read whole with PostgreSQL's own pg_restore, without connecting: a
+contents list alone passes a dump with half its data missing."""
 import json
 import os
 import re
@@ -17,7 +23,7 @@ import tarfile
 import tempfile
 import zipfile
 
-from apps import bitwarden, homeassistant, immich, opnsense, pfsense, qnap, synology, unifi, unraid
+from apps import bitwarden, homeassistant, immich, opnsense, pfsense, postgres, qnap, synology, unifi, unraid
 from apps.base import AppError
 from apps.sqlite_snapshot import quick_check
 from apps.tdarr import COLLECTIONS as TDARR_COLLECTIONS
@@ -42,10 +48,13 @@ _REQUIRED = {
     "lazylibrarian": [["lazylibrarian.db"], ["config.ini"]],
     "pihole": [["etc/pihole/pihole.toml"], ["etc/pihole/gravity.db"]],
     "vaultwarden": [["backuparr-vaultwarden.json"], ["db.sqlite3"]],
-    # Bookshelf with PostgreSQL is refused (apps/bookshelf.py), so its
-    # database is always in the backup.
+    # Bookshelf's own backup holds its SQLite database. On PostgreSQL its
+    # backup carries a dump instead, checked through _POSTGRES_REQUIRED.
     "bookshelf": [["config.xml"], ["readarr.db"]],
 }
+# Apps whose backup can carry a PostgreSQL dump (#301), and what their own
+# backup needs beside it: its settings, as the database is in the dump.
+_POSTGRES_REQUIRED = {app: [["config.xml"]] for app in (*_SERVARR, "bookshelf")}
 _SQLITE_SUFFIXES = (".db", ".sqlite", ".sqlite3")
 _CHUNK = 1024 * 1024
 
@@ -209,8 +218,67 @@ _SINGLE_FILE = {"opnsense": opnsense.check_config, "pfsense": pfsense.check_conf
                 "synology": _check_synology, "qnap": qnap.check_backup}
 
 
-def _check(app_type, path):
-    if app_type in _SINGLE_FILE:
+def holds_postgresql(path):
+    """Whether the (plain) archive at path is a backup with a PostgreSQL
+    dump (#301)."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            return postgres.INFO_NAME in archive.namelist()
+    except (OSError, zipfile.BadZipFile):
+        return False
+
+
+def _check_postgres(app_type, path):
+    """A backup with a PostgreSQL dump: exactly the app's own zip, the dump
+    and backuparr-postgresql.json, each read back whole."""
+    if app_type not in _POSTGRES_REQUIRED:
+        raise ArchiveCheckError("it holds a PostgreSQL database, which this app's backups never do")
+    with zipfile.ZipFile(path) as archive:
+        bad = archive.testzip()
+        if bad:
+            raise ArchiveCheckError(f"{bad} in it is damaged")
+        names = [info.filename for info in archive.infolist() if not info.is_dir()]
+        inner = [name for name in names if name not in (postgres.INFO_NAME, postgres.DUMP_NAME)]
+        if postgres.DUMP_NAME not in names:
+            raise ArchiveCheckError(f"{postgres.DUMP_NAME} is missing from it")
+        if len(inner) != 1 or "/" in inner[0] or not inner[0].endswith(".zip"):
+            raise ArchiveCheckError("it should hold the app's own backup, the database's dump and "
+                                    f"{postgres.INFO_NAME}, and nothing else")
+        try:
+            info = json.loads(archive.read(postgres.INFO_NAME))
+        except ValueError:
+            raise ArchiveCheckError(f"{postgres.INFO_NAME} in it isn't valid JSON") from None
+        major = postgres.info_major(info)
+        if major not in postgres.SUPPORTED_MAJORS:
+            raise ArchiveCheckError(f"its database is from PostgreSQL {major or '?'}, which this Backuparr has no "
+                                    "client for")
+        work_dir = tempfile.mkdtemp(prefix="backuparr-check-", dir=os.path.dirname(path) or None)
+        try:
+            own = os.path.join(work_dir, "app.zip")
+            dump = os.path.join(work_dir, postgres.DUMP_NAME)
+            for name, target in ((inner[0], own), (postgres.DUMP_NAME, dump)):
+                with archive.open(name) as src, open(target, "wb") as dst:
+                    shutil.copyfileobj(src, dst, _CHUNK)
+            try:
+                _check(app_type, own, required=_POSTGRES_REQUIRED[app_type])
+            except ArchiveCheckError as exc:
+                raise ArchiveCheckError(f"the app's own backup in it: {exc}") from None
+            try:
+                postgres.check_dump(app_type, None, major, dump)
+            except postgres.PostgresError as exc:
+                reason = str(exc).partition(": ")[2] or str(exc)
+                raise ArchiveCheckError(f"{postgres.DUMP_NAME} in it failed PostgreSQL's check "
+                                        f"({reason.rstrip('.')})") from None
+        finally:
+            shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def _check(app_type, path, required=None):
+    """required: what the archive must hold, if not the app's own list."""
+    if required is None and holds_postgresql(path):
+        _check_postgres(app_type, path)
+        return
+    if required is None and app_type in _SINGLE_FILE:
         try:
             _SINGLE_FILE[app_type](path)
         except AppError as exc:
@@ -228,7 +296,7 @@ def _check(app_type, path):
         if bad:
             raise ArchiveCheckError(f"{bad} in it is damaged")
         names = set(archive.names())
-        for group in _REQUIRED.get(app_type, []):
+        for group in _REQUIRED.get(app_type, []) if required is None else required:
             present = [name for name in group if name in names]
             if not present:
                 needed = group[0] if len(group) == 1 else " or ".join(group[:2]) + (" ..." if len(group) > 2 else "")
@@ -253,10 +321,17 @@ def _check(app_type, path):
         archive.close()
 
 
-def check(app, path):
+def check(app, path, own_file=False):
     """Raises ArchiveCheckError, saying what's wrong, unless the archive at
-    path is a sound backup of app (an app or instance id)."""
+    path is a sound backup of app (an app or instance id). own_file: the
+    archive is the app's own file, unchanged, so it never holds a PostgreSQL
+    dump: only Backuparr makes those, and only those it made are restored
+    (#326's review: an app, or whatever answers at its URL, could hand one
+    over)."""
     try:
+        if own_file and holds_postgresql(path):
+            raise ArchiveCheckError(f"it holds {postgres.INFO_NAME}, which only Backuparr's own backups of a "
+                                    "PostgreSQL database do")
         _check(instance_type(app), path)
     except ArchiveCheckError as exc:
         raise ArchiveCheckError(f"{app}: the backup failed its check, so it wasn't uploaded - {exc}") from None

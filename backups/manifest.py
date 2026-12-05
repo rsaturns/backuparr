@@ -2,9 +2,10 @@
 config.json. For each archive it keeps the destinations holding it, the
 version of the app that made it, Backuparr's version, its size, its
 SHA-256 (of the file as stored, so of the encrypted file when it's
-encrypted), whether it's encrypted (#147) and, for Jellyfin, Emby and Plex,
+encrypted), whether it's encrypted (#147), for Jellyfin, Emby and Plex,
 whether it holds the app's metadata (#196, "metadata"; absent for other
-apps).
+apps), and for a backup with a PostgreSQL dump, "postgresql": true (#301:
+only those recorded when they were made are restored).
 
 The destinations stay the truth for which backups exist: History and
 retention list them, and read only those details from here. An entry for
@@ -120,8 +121,10 @@ def generation():
     return _generation
 
 
-def record(app, file, destinations, *, app_version, sha256, size, backuparr_version, encrypted=False, metadata=None):
-    """A backup this run made, on the destinations it reached."""
+def record(app, file, destinations, *, app_version, sha256, size, backuparr_version, encrypted=False, metadata=None,
+           postgresql=False):
+    """A backup this run made, on the destinations it reached. postgresql:
+    it holds a PostgreSQL dump (#301)."""
     with _lock:
         entries = _read()
         old = entries.get(key(app, file)) or {}
@@ -138,6 +141,8 @@ def record(app, file, destinations, *, app_version, sha256, size, backuparr_vers
         }
         if metadata is not None:
             entries[key(app, file)]["metadata"] = metadata
+        if postgresql:
+            entries[key(app, file)]["postgresql"] = True
         _write(entries)
 
 

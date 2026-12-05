@@ -22,6 +22,8 @@ and S3-compatible Cloud Storage.
 - **Through each app's own API or web UI,** for most apps. Some also need
   their folder mounted into Backuparr. See the
   [full list of apps](apps/index.md).
+- **PostgreSQL databases** of the apps that can use one: see
+  [PostgreSQL databases](postgresql.md).
 
 How safe are your backups and credentials? [Security principles](security-principles.md)
 explains what Backuparr protects, how, and what it leaves to you.

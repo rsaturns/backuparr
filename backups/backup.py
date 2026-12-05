@@ -300,6 +300,8 @@ def _build_app(name, app_cfg):
               for field in meta["extra_fields"] if not field.get("locked")}
     if meta.get("pins_certificate"):
         extras["trusted_cert"] = app_cfg.get("trusted_cert") or None
+    if meta.get("postgres"):
+        extras["db_trusted_cert"] = app_cfg.get("db_trusted_cert") or None
     if meta.get("no_api_key"):
         return DRIVERS[name](app_cfg["url"], **extras)
     return DRIVERS[name](app_cfg["url"], app_cfg.get("api_key", ""), **extras)
@@ -572,8 +574,10 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
                 app = build_app(name, app_cfg)
                 result = app.backup(work_dir)
                 result_path = Path(result)
+                # A folder is zipped here; a file is the app's own archive.
+                own_file = not result_path.is_dir()
 
-                if result_path.is_dir():
+                if not own_file:
                     archive_name = f"{name}_{timestamp}.zip"
                     archive_path = os.path.join(run_tmp, archive_name)
                     zip_dir(result_path, archive_path)
@@ -587,8 +591,9 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
                 # A backup that fails is never uploaded; retention keeps the
                 # app's newest, so its last good backup stays.
                 log.info("%s: checking the backup...", name)
-                archive_check.check(name, archive_path)
+                archive_check.check(name, archive_path, own_file=own_file)
                 metadata = manifest_backfill.read_metadata(instance_type(name), archive_path)
+                postgresql = not own_file and archive_check.holds_postgresql(archive_path)
                 encrypted = encrypts(cfg, name)
                 if encrypted:
                     # The check reads the whole encrypted file, so it gives its SHA-256 too.
@@ -628,7 +633,7 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
                     try:
                         manifest.record(name, archive_name, uploaded, app_version=app_version, sha256=sha256,
                                         size=size, backuparr_version=VERSION, encrypted=encrypted,
-                                        metadata=metadata)
+                                        metadata=metadata, postgresql=postgresql)
                     except OSError as exc:
                         # The backup itself is uploaded; only its record is missing.
                         log.warning("%s: couldn't write the backup record: %s", name, exc.strerror or type(exc).__name__)

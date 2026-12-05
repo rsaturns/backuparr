@@ -5,7 +5,7 @@ import re
 from flask import Blueprint, jsonify, request
 
 from destinations import destination_util, s3_storage
-from apps import cert_pin
+from apps import cert_pin, postgres
 from apps.http_headers import headers_for_app, refusal_hint, RequestHeadersError, validate_request_headers
 from backups.backup import branded, build_app, humanize_error, notify
 from core.config_store import acknowledge_encryption_notice, app_meta, APP_NAMES, CONFIG_LOCK, DEFAULT_APP, DEFAULT_INSTANCE, DEST_EDITABLE_FIELDS, DEST_NAMES, instance_ids, instance_type, key_required, load_config, MAX_EXTRA_INSTANCES, MULTI_INSTANCE_APPS, save_config, valid_schedule
@@ -22,9 +22,12 @@ log = logging.getLogger("backuparr.webui")
 # bazarr's basic-auth username/password), but not its web login or backup
 # options. Never lets an override touch anything outside this set.
 def _restore_override_fields(app_name):
+    """What Restore to a different target can give for one restore. Never
+    the app's web login or a backup option, nor the database's login
+    (#301): a restore asks for its own."""
     meta = app_meta(app_name) or {}
     return {"url", "api_key"} | {f["name"] for f in meta.get("extra_fields", [])
-                                 if not f.get("login_only") and not f.get("option")}
+                                 if not f.get("login_only") and not f.get("option") and not f.get("database_login")}
 
 
 _APP_SLUG = re.compile(r"[a-z0-9_]{1,64}")
@@ -229,6 +232,8 @@ def _validate_config(data, cfg):
             return error
         if "trusted_cert" in app_data and not (meta.get("pins_certificate") and cert_pin.valid_trusted_cert(app_data["trusted_cert"])):
             return f"{name}: trusted_cert isn't a certificate Backuparr can trust here"
+        if "db_trusted_cert" in app_data and not (meta.get("postgres") and cert_pin.valid_trusted_cert(app_data["db_trusted_cert"])):
+            return f"{name}: db_trusted_cert isn't a certificate Backuparr can trust here"
         if app_data.get("enabled") and not app_data.get("url"):
             return f"{name}: a URL is required to enable it"
         if app_data.get("enabled") and key_required(name) and not app_data.get("api_key"):
@@ -294,6 +299,8 @@ def _apply_config(data, cfg):
             f["name"] for f in app_meta(name).get("extra_fields", []) if not f.get("locked") and not f.get("not_saved")}
         if app_meta(name).get("pins_certificate"):
             fields.add("trusted_cert")
+        if app_meta(name).get("postgres"):
+            fields.add("db_trusted_cert")
         cfg["apps"][name].update({k: v for k, v in incoming.items() if k in fields})
     for name in DEST_NAMES:
         if name in data.get("destinations", {}):
@@ -366,9 +373,13 @@ def api_test(app_name):
         body = {"ok": False, "message": humanize_error(exc) + refusal_hint(instance, exc, headers)}
         if getattr(exc, "needs_login", False):
             body["needs_login"] = True  # the card shows its username and password
+        if getattr(exc, "needs_database", False):
+            body["needs_database"] = True  # the card shows its database settings (#301)
         if isinstance(exc, cert_pin.CertificateUntrusted):
-            # The card shows it (and the one trusted until now) with Trust.
-            body.update(certificate=exc.certificate, trusted_certificate=exc.trusted, certificate_changed=exc.changed)
+            # The card shows it (and the one trusted until now) with Trust;
+            # certificate_field: the setting Trust saves it to (the database's, #301).
+            body.update(certificate=exc.certificate, trusted_certificate=exc.trusted, certificate_changed=exc.changed,
+                        certificate_field=getattr(exc, "field", "trusted_cert"))
         return jsonify(body)
 
 
@@ -377,15 +388,35 @@ def api_test(app_name):
 @bp.post("/api/trust-certificate/<app_name>")
 def api_trust_certificate(app_name):
     meta = app_meta(app_name) if instance_type(app_name) else None
+    data = json_object()
+    if data.get("field") == "db_trusted_cert":
+        return _trust_database_certificate(meta, data)
     if not meta or not meta.get("pins_certificate"):
         return jsonify({"error": "this app has no certificate to trust"}), 404
-    data = json_object()
     url, sha256 = data.get("url"), data.get("sha256")
     if not isinstance(url, str) or not url.lower().startswith("https://") or not isinstance(sha256, str):
         return jsonify({"error": "an https URL and the certificate's SHA-256 fingerprint are required"}), 400
     try:
         presented = cert_pin.describe(cert_pin.fetch_certificate(url))
     except (OSError, ValueError) as exc:
+        return jsonify({"error": f"couldn't read the certificate: {humanize_error(exc)}"}), 502
+    if presented["sha256"] != sha256.lower():
+        return jsonify({"error": "the certificate changed again since the test - test the connection again"}), 409
+    return jsonify({"ok": True, "trusted_cert": {k: presented[k] for k in ("sha256", "subject", "not_after")}})
+
+
+def _trust_database_certificate(meta, data):
+    """Trust for an app's PostgreSQL database (#301): the certificate its
+    host and port present now must be the one Test connection showed."""
+    if not meta or not meta.get("postgres"):
+        return jsonify({"error": "this app has no database certificate to trust"}), 404
+    host, port, sha256 = data.get("host"), data.get("port") or postgres.DEFAULT_PORT, data.get("sha256")
+    problem = postgres.settings_problem(host, port, "-", "-", "-")
+    if problem or not isinstance(sha256, str):
+        return jsonify({"error": problem or "the certificate's SHA-256 fingerprint is required"}), 400
+    try:
+        presented = cert_pin.describe(postgres.fetch_certificate(host, int(port)))
+    except (OSError, ValueError, postgres.PostgresError) as exc:
         return jsonify({"error": f"couldn't read the certificate: {humanize_error(exc)}"}), 502
     if presented["sha256"] != sha256.lower():
         return jsonify({"error": "the certificate changed again since the test - test the connection again"}), 409

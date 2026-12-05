@@ -106,7 +106,7 @@ def skip_archive_check(request, monkeypatch):
     """Most run_backup tests use fake drivers whose placeholder archives
     aren't real backups; tests marked archive_check run the real check."""
     if request.node.get_closest_marker("archive_check") is None:
-        monkeypatch.setattr(archive_check, "check", lambda app, path: None)
+        monkeypatch.setattr(archive_check, "check", lambda app, path, own_file=False: None)
 
 
 @pytest.fixture(autouse=True)

@@ -46,7 +46,8 @@ If you like Backuparr, give it a ⭐ star - it helps the project grow.
 | **Server** | <a href="https://docs.backuparr.com/apps/qnap/"><kbd><picture><source media="(prefers-color-scheme: dark)" srcset="webui/static/icons/qnap-light.svg"><img src="webui/static/icons/qnap.svg" alt="" width="20" height="20" align="absmiddle"></picture>&nbsp;QNAP&nbsp;QuTS&nbsp;hero</kbd></a> <a href="https://docs.backuparr.com/apps/synology/"><kbd><img src="webui/static/icons/synology.png" alt="" width="20" height="20" align="absmiddle">&nbsp;Synology&nbsp;DSM</kbd></a> <a href="https://docs.backuparr.com/apps/unraid/"><kbd><img src="webui/static/icons/unraid.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Unraid</kbd></a> |
 
 Most apps are backed up through their own API or web UI; some also need
-their folder mounted into Backuparr. See the
+their folder mounted into Backuparr, and the Servarr apps' PostgreSQL
+databases are included. See the
 [full list of apps](https://docs.backuparr.com/apps/). How your
 backups and credentials are kept safe:
 [Security principles](https://docs.backuparr.com/security-principles/).

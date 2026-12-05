@@ -61,10 +61,37 @@ SERVARR_LOGIN_FIELDS = [
     {"name": "password", "label": "Password", "type": "password", "login_only": True,
      "help": "the app's own login"},
 ]
+# The settings of the database an app keeps its data in, when that's
+# PostgreSQL (#301, apps/postgres.py). "database" fields stay hidden on the
+# card until a Test connection finds the app uses PostgreSQL, or once they
+# hold a value. The login ("database_login") is the backups' own: a restore
+# asks for one that can write, never saved.
+def postgres_fields(main_database):
+    return [
+        {"name": "db_host", "label": "Database host", "type": "text", "database": True, "placeholder": "postgres",
+         "help": "PostgreSQL's host name or address"},
+        {"name": "db_port", "label": "Database port", "type": "text", "database": True, "placeholder": "5432"},
+        {"name": "db_name", "label": "Database name", "type": "text", "database": True, "placeholder": main_database,
+         "help": "the app's main database, not its log database"},
+        {"name": "db_username", "label": "Database username", "type": "text", "database": True, "database_login": True,
+         "help": "the app's own login, which owns its tables"},
+        {"name": "db_password", "label": "Database password", "type": "password", "database": True,
+         "database_login": True},
+        {"name": "db_tls", "label": "Require TLS", "type": "switch", "default": False, "database": True,
+         "help": "off: used if PostgreSQL offers it, without checking its certificate"},
+    ]
+
+
+# Apps that can keep their data in PostgreSQL, by app type, and the main
+# database's name in their guides (#301).
+POSTGRES_APPS = {"radarr": "radarr-main", "sonarr": "sonarr-main", "lidarr": "lidarr-main",
+                 "whisparr": "whisparr-main", "prowlarr": "prowlarr-main", "bookshelf": "readarr-main"}
+
 # Apps whose "password" extra field is encrypted at rest.
 PASSWORD_APPS = ("bazarr", "nzbget", "radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "bookshelf", "pfsense", "unifi", "unraid", "synology", "qnap")
 # Other extra fields encrypted at rest, by app type.
-SECRET_EXTRA_FIELDS = {"opnsense": ("api_secret",), "synology": ("device_token",), "qnap": ("device_token",)}
+SECRET_EXTRA_FIELDS = {"opnsense": ("api_secret",), "synology": ("device_token",), "qnap": ("device_token",),
+                       **{app: ("db_password",) for app in POSTGRES_APPS}}
 
 # Settings, History and the Restore and Run & Status pickers group the apps
 # under these, in this order (#148). A category with no apps isn't shown, so
@@ -105,6 +132,9 @@ _APP_CATEGORY = {
 # sit readable on a destination (#147) - its card has no "Encrypt backup"
 # toggle. pins_certificate: its self-signed HTTPS certificate can be trusted
 # on the card and is then pinned (trusted_cert, apps/cert_pin.py, #153).
+# postgres: it can keep its data in PostgreSQL (#301): its extra_fields hold
+# postgres_fields(), and its database's certificate can be pinned the same
+# way (db_trusted_cert).
 #
 # extra_fields are text or password inputs, unless "type" says otherwise
 # (#155): "switch" (on/off, "default"), "select" ("choices", "default"),
@@ -117,17 +147,18 @@ _APP_CATEGORY = {
 # "only_install": shown once a Test connection (install_type) found that
 # kind of install.
 APP_META = [
-    {"id": "radarr", "label": "Radarr", "icon": "radarr.svg", "key_required": True, "url_placeholder": "http://radarr:7878", "extra_fields": SERVARR_LOGIN_FIELDS, "multi_instance": True, "max_extra_instances": MAX_EXTRA_INSTANCES},
-    {"id": "sonarr", "label": "Sonarr", "icon": "sonarr.svg", "key_required": True, "url_placeholder": "http://sonarr:8989", "extra_fields": SERVARR_LOGIN_FIELDS, "multi_instance": True, "max_extra_instances": MAX_EXTRA_INSTANCES},
-    {"id": "lidarr", "label": "Lidarr", "icon": "lidarr.svg", "key_required": True, "url_placeholder": "http://lidarr:8686", "extra_fields": SERVARR_LOGIN_FIELDS, "multi_instance": True, "max_extra_instances": MAX_EXTRA_INSTANCES},
-    {"id": "whisparr", "label": "Whisparr", "icon": "whisparr.svg", "key_required": True, "url_placeholder": "http://whisparr:6969", "extra_fields": SERVARR_LOGIN_FIELDS, "multi_instance": True, "max_extra_instances": MAX_EXTRA_INSTANCES},
+    {"id": "radarr", "label": "Radarr", "icon": "radarr.svg", "key_required": True, "url_placeholder": "http://radarr:7878", "extra_fields": SERVARR_LOGIN_FIELDS + postgres_fields("radarr-main"), "postgres": True, "multi_instance": True, "max_extra_instances": MAX_EXTRA_INSTANCES},
+    {"id": "sonarr", "label": "Sonarr", "icon": "sonarr.svg", "key_required": True, "url_placeholder": "http://sonarr:8989", "extra_fields": SERVARR_LOGIN_FIELDS + postgres_fields("sonarr-main"), "postgres": True, "multi_instance": True, "max_extra_instances": MAX_EXTRA_INSTANCES},
+    {"id": "lidarr", "label": "Lidarr", "icon": "lidarr.svg", "key_required": True, "url_placeholder": "http://lidarr:8686", "extra_fields": SERVARR_LOGIN_FIELDS + postgres_fields("lidarr-main"), "postgres": True, "multi_instance": True, "max_extra_instances": MAX_EXTRA_INSTANCES},
+    {"id": "whisparr", "label": "Whisparr", "icon": "whisparr.svg", "key_required": True, "url_placeholder": "http://whisparr:6969", "extra_fields": SERVARR_LOGIN_FIELDS + postgres_fields("whisparr-main"), "postgres": True, "multi_instance": True, "max_extra_instances": MAX_EXTRA_INSTANCES},
     {
         "id": "bookshelf",
         "label": "Bookshelf",
         "icon": "bookshelf.svg",
         "key_required": True,
         "url_placeholder": "http://bookshelf:8787",
-        "extra_fields": SERVARR_LOGIN_FIELDS,
+        "extra_fields": SERVARR_LOGIN_FIELDS + postgres_fields("readarr-main"),
+        "postgres": True,
         "multi_instance": True,
         "max_extra_instances": MAX_EXTRA_INSTANCES,
         # Its API key, the web login's password hash, a Calibre login and the
@@ -135,7 +166,7 @@ APP_META = [
         "always_encrypted": True,
         "restore_warning": {"lead": "Replaces Bookshelf's database and settings", "text": "with the backup's, its API key and login included, and Bookshelf restarts to apply them - restore onto the same image type (softcover or hardcover) the backup came from."},
     },
-    {"id": "prowlarr", "label": "Prowlarr", "icon": "prowlarr.svg", "key_required": True, "url_placeholder": "http://prowlarr:9696", "extra_fields": SERVARR_LOGIN_FIELDS},
+    {"id": "prowlarr", "label": "Prowlarr", "icon": "prowlarr.svg", "key_required": True, "url_placeholder": "http://prowlarr:9696", "extra_fields": SERVARR_LOGIN_FIELDS + postgres_fields("prowlarr-main"), "postgres": True},
     {
         "id": "profilarr",
         "label": "Profilarr",

@@ -560,3 +560,47 @@ def test_the_web_app_pauses_the_backfill_during_runs(isolated_webui):
         assert runs.busy() is True
     finally:
         runs.RUN_STATE["running"] = False
+
+
+def test_a_run_marks_a_backup_that_holds_a_postgresql_dump(run, tmp_path):
+    """Only those recorded when they were made are restored (#301)."""
+    class OnPostgres(FakeApp):
+        def backup(self, dest_dir):
+            folder = os.path.join(dest_dir, "postgresql-backup")
+            os.makedirs(folder)
+            with zipfile.ZipFile(os.path.join(folder, "radarr_backup_v6.4.4.10685.zip"), "w") as zf:
+                zf.writestr("config.xml", "<Config/>")
+            for name, data in (("postgresql.dump", b"PGDMP"), ("backuparr-postgresql.json", b"{}")):
+                with open(os.path.join(folder, name), "wb") as f:
+                    f.write(data)
+            return folder
+
+    run.app = OnPostgres("6.4.4.10685")
+    ok, failed = run.go()
+    assert ok == ["radarr"] and failed == []
+    [entry] = manifest.backups().values()
+    assert entry["postgresql"] is True and entry["backuparr_version"] == backup.VERSION
+
+
+def test_a_run_doesnt_mark_an_apps_own_file_holding_backuparrs_postgresql_files(run, tmp_path):
+    """The mark says Backuparr made the dump, not that the file holds one
+    (#326's review)."""
+    class HandsOverALayout(FakeApp):
+        def backup(self, dest_dir):
+            path = os.path.join(dest_dir, "radarr_backup_v6.4.4.10685.zip")
+            with zipfile.ZipFile(path, "w") as zf:
+                zf.writestr("radarr_backup.zip", b"x")
+                zf.writestr("postgresql.dump", b"PGDMP")
+                zf.writestr("backuparr-postgresql.json", b"{}")
+            return path
+
+    run.app = HandsOverALayout("6.4.4.10685")
+    run.go()
+    [entry] = manifest.backups().values()
+    assert "postgresql" not in entry
+
+
+def test_a_run_doesnt_mark_a_sqlite_backup(run):
+    run.go()
+    [entry] = manifest.backups().values()
+    assert "postgresql" not in entry

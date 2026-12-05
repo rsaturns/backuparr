@@ -9,9 +9,10 @@ What it adds to the shared driver:
   That refuses Readarr too: its last release is 0.4.18.2805, and its last
   nightlies, 0.4.19.2806 to 0.4.19.2811 (linuxserver/readarr:nightly), are
   refused by their build number: Bookshelf's 0.4.19 builds were .30 to .85.
-  They also refuse a PostgreSQL database, which Bookshelf's backup leaves
-  out (BackupService.BackupDatabase), and another app's API v1 (Lidarr,
-  Prowlarr) at the URL. Bookshelf still calls itself "Readarr" there.
+  They also refuse another app's API v1 (Lidarr, Prowlarr) at the URL.
+  Bookshelf still calls itself "Readarr" there. On PostgreSQL its backup
+  leaves the database out (BackupService.BackupDatabase), so the shared
+  driver dumps it beside the backup and restores it database first (#301).
 - After a restore, it waits for Bookshelf to restart and checks the card's
   API key: the restored config.xml brings back the key the backup was made
   with. Bookshelf keeps the key it started with until it restarts (checked
@@ -84,17 +85,11 @@ class BookshelfApp(ServarrApp):
                 or (version[:3] == (0, 4, 19) and len(version) > 3 and version[3] >= _READARR_BUILDS)):
             raise BookshelfError("bookshelf: update to Bookshelf 0.4.19.39 or newer, as Readarr itself isn't supported.")
 
-    def _ready(self, for_restore=False):
+    def _ready(self):
         """Refuses anything but a Bookshelf Backuparr can back up and
         restore. Returns its /system/status."""
         status = self._status()
         self._check_app(status)
-        if str(status.get("databaseType") or "").lower() == "postgresql":
-            if for_restore:
-                raise BookshelfError("bookshelf: this Bookshelf keeps its data in PostgreSQL, so Backuparr can't "
-                                     "restore into it.")
-            raise BookshelfError("bookshelf: Bookshelf's backup leaves out a PostgreSQL database, so Backuparr "
-                                 "can't back it up.")
         return status
 
     def test_connection(self):
@@ -110,8 +105,7 @@ class BookshelfApp(ServarrApp):
         return status.get("version")
 
     def backup(self, dest_dir):
-        self._ready()
-        return super().backup(dest_dir)
+        return super().backup(dest_dir, status=self._ready())
 
     def restore_upload(self, file_path, card_key=None):
         """Uploads the backup and restarts Bookshelf (ServarrApp), then waits
@@ -124,7 +118,10 @@ class BookshelfApp(ServarrApp):
         starts, "moved": it came back on another URL base, "key_ok": the
         card's key works (None: not checked), "key_changed": the key this
         restore used stopped working}."""
-        status = self._ready(for_restore=True)
+        status = self._ready()
+        if str(status.get("databaseType") or "").lower() == "postgresql":
+            # Its own backup always holds its SQLite database (#301).
+            raise BookshelfError("bookshelf: this backup holds a SQLite database and Bookshelf now uses PostgreSQL.")
         # A URL already redirected to a URL base it lacks says nothing new
         # after the restart: then the checks follow it, as before.
         follow = self._redirected()

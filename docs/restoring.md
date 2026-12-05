@@ -41,6 +41,10 @@ passwords only go to the app's own URL, and its
 [Service Authentication](settings.md#service-authentication-headers) headers
 aren't sent to a different scheme, host or port either.
 
+For an app on PostgreSQL, a different URL also needs that app's database host,
+port and name: the saved database is never used. See
+[PostgreSQL databases](postgresql.md#restoring).
+
 ## The version check
 
 {: .important }
@@ -57,11 +61,13 @@ install. Install it, restore, then update the app as usual.
 | Pi-hole | The version is its FTL version, shown at the bottom of Pi-hole's web page (for example `FTL v6.8`). |
 | Bazarr, SABnzbd and Tdarr | Backups made before 2.5.0 don't record a version. They restore with a warning. |
 | Emby, Plex, Seerr, LazyLibrarian and Vaultwarden | They must be stopped to restore. Pick the backup while the app is still running, then stop it and restore within 6 hours. |
+| Radarr, Sonarr, Lidarr, Whisparr, Prowlarr and Bookshelf on PostgreSQL | The same: they're stopped while their database is restored. See [PostgreSQL databases](postgresql.md#restoring). |
 
 Every restore also checks the file itself:
 
 - **Checksum:** each download is checked against the checksum recorded when
-  the backup was made.
+  the backup was made. A backup with a PostgreSQL database is only restored
+  when it was recorded and matches.
 - **Encryption:** an [encrypted backup](security.md#encrypted-backups) is
   decrypted after that check. One made with another encryption key asks for
   that key on the Restore tab: enter it and restore again.
@@ -72,7 +78,7 @@ Every restore also checks the file itself:
 
 | App | What happens |
 |---|---|
-| Radarr, Sonarr, Lidarr, Whisparr and Prowlarr | The app restarts. |
+| Radarr, Sonarr, Lidarr, Whisparr and Prowlarr | The app restarts. On PostgreSQL, the database comes first and asks for the app's own database login: see [PostgreSQL databases](postgresql.md#restoring). |
 | Bookshelf | Bookshelf restarts, then Backuparr checks the API key on the card. Restore onto the same image type. See the [Bookshelf note](apps/bookshelf.md#restoring). |
 | Bazarr | Needs Bazarr's config/backup folder mounted into Backuparr. Enter it under **Bazarr backup folder** unless it's set in Settings. See the [Bazarr note](apps/bazarr.md). |
 | Tdarr | Wipes each database collection before refilling it; you're asked to confirm. |

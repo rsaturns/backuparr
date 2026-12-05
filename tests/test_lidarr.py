@@ -107,6 +107,7 @@ def test_backup_downloads_the_new_manual_backup_and_removes_it(lidarr, tmp_path)
     assert calls == [
         ("GET", "/api/v1/system/status"),
         ("GET", "/"),  # Test connection: does the web UI (and so /backup/) want a login?
+        ("GET", "/api/v1/system/status"),  # which database it uses (#301)
         ("GET", "/api/v1/system/backup"),  # what's there before, for a backup that finishes late (#304)
         ("POST", "/api/v1/command"),
         ("GET", "/api/v1/command/12"),
@@ -115,7 +116,7 @@ def test_backup_downloads_the_new_manual_backup_and_removes_it(lidarr, tmp_path)
         ("DELETE", "/api/v1/system/backup/4"),
     ]
     assert all(key == "lidarr-key" for _method, _path, key, _body in state["requests"])
-    assert json.loads(state["requests"][3][3]) == {"name": "Backup"}
+    assert json.loads(state["requests"][4][3]) == {"name": "Backup"}
 
 
 def test_restore_uploads_the_archive_and_restarts_lidarr(lidarr, tmp_path):
@@ -124,5 +125,7 @@ def test_restore_uploads_the_archive_and_restarts_lidarr(lidarr, tmp_path):
     archive.write_bytes(state["archive"])
     assert restore_actions.restore_app("lidarr-flac", {"url": url, "api_key": "lidarr-key"}, str(tmp_path), str(archive)) == {"kind": "upload"}
     calls = [(method, path) for method, path, _key, _body in state["requests"]]
-    assert calls == [("POST", "/api/v1/system/backup/restore/upload"), ("POST", "/api/v1/system/restart")]
-    assert b'filename="lidarr_20261103_080000.zip"' in state["requests"][0][3]
+    # Which database it uses (#301): the Restore tab's check says so, else the app is asked.
+    assert calls == [("GET", "/api/v1/system/status"), ("POST", "/api/v1/system/backup/restore/upload"),
+                     ("POST", "/api/v1/system/restart")]
+    assert b'filename="lidarr_20261103_080000.zip"' in state["requests"][1][3]

@@ -21,6 +21,14 @@ Updating keeps your settings, login and backups.
 A backup Backuparr makes of itself can only be restored on the same or a newer
 version, so don't downgrade and then restore one.
 
+## Updating to 3.5.0
+
+{: .important }
+Radarr, Sonarr, Lidarr, Whisparr or Prowlarr on PostgreSQL: after the update,
+its backups fail until you add its database's login on its card, as Backuparr
+now backs up the database too. Until then, its backups held only its
+settings. See [PostgreSQL databases](../postgresql.md).
+
 <span id="updating-to-300-beta"></span>
 
 ## Updating to 3.0.0

@@ -26,7 +26,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "1/7 every module is in the image"
+echo "1/7 every module and PostgreSQL client is in the image"
 # Every module in the root and in each folder of the app's code
 # (tests/test_repo_layout.py checks none is missing), as apps.radarr.
 MODULES="$(cd "$ROOT" && for f in *.py apps/*.py backups/*.py core/*.py destinations/*.py webui/*.py; do
@@ -34,6 +34,13 @@ MODULES="$(cd "$ROOT" && for f in *.py apps/*.py backups/*.py core/*.py destinat
 docker run --rm --entrypoint python "$IMAGE" -c \
     "import importlib, sys; [importlib.import_module(m) for m in sys.argv[1:]]" $MODULES \
     || fail "an application module is missing from the image (check the Dockerfile COPY lines)"
+# Each PostgreSQL client (#301), and that it's the version its folder says.
+CLIENTS="$(docker run --rm --entrypoint sh "$IMAGE" -c '
+    for v in 16 17 18; do for tool in pg_dump pg_restore psql; do
+        out="$("/usr/libexec/postgresql$v/$tool" --version 2>&1)" || { echo "$v/$tool: $out"; continue; }
+        case "$out" in *"(PostgreSQL) $v."*) ;; *) echo "$v/$tool: $out" ;; esac
+    done; done')"
+[ -z "$CLIENTS" ] || fail "a PostgreSQL client is missing or the wrong version (check the Dockerfile's apk line): $CLIENTS"
 
 echo "2/7 container starts and turns healthy"
 docker run -d --name "$NAME" -p 127.0.0.1::8990 -p 127.0.0.1::8991 -e PUID="$(id -u)" -e PGID="$(id -g)" \
