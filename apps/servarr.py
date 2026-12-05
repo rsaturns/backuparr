@@ -122,14 +122,6 @@ _LOG_TABLES = {"Logs", "UpdateHistory", "VersionInfo"}
 _CACHE_TABLES = {"HttpResponse", "VersionInfo"}
 # Every Servarr app's main database has these.
 _MAIN_TABLES = {"Commands", "ScheduledTasks"}
-# The columns the checks read, and the types of PostgreSQL's own each may
-# have (the six apps' real dumps: integer, text, timestamp with time zone).
-# A type of the app's could bring a cast of its own, which would run with
-# the backup login's rights (#326's fifth review).
-_READ_COLUMNS = {("Commands", "Id"): {"int4", "int8"}, ("Commands", "Body"): {"text", "varchar"},
-                 ("Commands", "QueuedAt"): {"timestamptz", "timestamp"},
-                 ("ScheduledTasks", "Id"): {"int4", "int8"},
-                 ("ScheduledTasks", "LastExecution"): {"timestamptz", "timestamp"}}
 # A task that never ran: the same in every install.
 _NEVER = "0001-01-01"
 
@@ -327,23 +319,17 @@ class ServarrApp:
             raise ServarrError(f"{self.name}: this is {self.label}'s log database: enter its main database.")
         if tables and tables <= _CACHE_TABLES:
             raise ServarrError(f"{self.name}: this is {self.label}'s cache database: enter its main database.")
-        if not _MAIN_TABLES <= tables or not self._columns_are_postgresqls(settings, major):
+        if not _MAIN_TABLES <= tables:
             raise ServarrError(f"{self.name}: this database isn't {self.label}'s: enter its main database.")
+        # Only the app's own login reads its tables: what the app put in its
+        # database (a cast, an index's condition) runs with the reader's
+        # rights (#326's sixth review).
+        role = postgres.app_role(self.name, settings, major)
+        if not postgres.is_apps_login(postgres.login_role(self.name, settings, major), role):
+            raise ServarrError(f"{self.name}: enter {self.label}'s own database login, {role[0]}, which owns its "
+                               "tables: Backuparr reads the database with no other.")
         self._check_task_history(settings, major)
         return major
-
-    def _columns_are_postgresqls(self, settings, major):
-        """Whether the columns the checks read are plain tables' and of
-        PostgreSQL's own types (_READ_COLUMNS)."""
-        rows = postgres.query(self.name, settings, """
-            SELECT c.relname, a.attname, t.typname FROM pg_class c
-              JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_attribute a ON a.attrelid = c.oid
-              JOIN pg_type t ON t.oid = a.atttypid JOIN pg_namespace tn ON tn.oid = t.typnamespace
-            WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname IN ('Commands', 'ScheduledTasks')
-              AND a.attname IN ('Id', 'Body', 'QueuedAt', 'LastExecution') AND NOT a.attisdropped
-              AND tn.nspname = 'pg_catalog'""", major=major)
-        found = {(row[0], row[1]): row[2] for row in rows if len(row) == 3}
-        return all(found.get(column) in types for column, types in _READ_COLUMNS.items())
 
     def _check_task_history(self, settings, major):
         """Refuses a database whose scheduled tasks last ran at none of the

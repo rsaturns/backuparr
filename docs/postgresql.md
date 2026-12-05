@@ -13,8 +13,8 @@ backup.
 ## Setting it up
 
 1. Let Backuparr reach the database: see [Networking](#networking).
-2. Make a read-only login for backups: see
-   [The backup login](#the-backup-login).
+2. Find the app's own database login: see
+   [The database login](#the-database-login).
 3. On the app's card, click **Test connection**. It says the app uses
    PostgreSQL and shows the database's fields.
 4. Fill them in, then click **Test connection** again. It should say the
@@ -26,7 +26,7 @@ backup.
 | Database host | PostgreSQL's host name or address, such as `postgres` |
 | Database port | Its port: `5432` unless you changed it |
 | Database name | The app's main database, such as `radarr-main`, not its log database |
-| Database username and password | The backup login. The password is encrypted at rest |
+| Database username and password | The app's own database login. The password is encrypted at rest |
 | Require TLS | Off, unless PostgreSQL has TLS set up: see [TLS](#tls) |
 
 {: .important }
@@ -65,23 +65,23 @@ A published port lets anything that reaches it try to log in to PostgreSQL.
 Publish it only on a private address, allow only Backuparr's address in
 PostgreSQL's `pg_hba.conf`, and turn on TLS.
 
-## The backup login
+## The database login
 
-A login with `pg_read_all_data` reads every database on the server and
-changes nothing. Make one as PostgreSQL's superuser, in `psql`:
+Backups and restores use the app's own database login, the role that owns
+its tables: the one in the app's `config.xml`, or in its environment
+variables such as `RADARR__POSTGRES__USER`. Test connection refuses
+another, naming the one to use.
 
-```sql
-CREATE ROLE backuparr LOGIN PASSWORD 'a long random password';
-GRANT pg_read_all_data TO backuparr;
-```
+The app's login can put code in its own database, such as a function an
+index or a table's check calls. With any other login, a superuser's say,
+that code would run with more rights than the app's own.
 
 Good to know:
 
-- **The app's own login** works too, but it can change the app's data. In the
-  Servarr wiki's setup it's PostgreSQL's superuser.
-- **Large objects and row-level security** can't be read by
-  `pg_read_all_data`, so Test connection refuses the backup login then, and
-  says to use the app's own. None of these apps uses either.
+- **In the Servarr wiki's setup** the app's login is PostgreSQL's
+  superuser: then any superuser's login works.
+- **Row-level security** that binds a table's owner too stops the dump, so
+  Test connection refuses it. None of these apps uses it.
 - **SCRAM only:** Backuparr signs in only with SCRAM, PostgreSQL's default
   since version 14. A login with an MD5 password is refused: set
   `password_encryption` to `scram-sha-256` and set its password again.

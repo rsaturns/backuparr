@@ -18,7 +18,7 @@ from backups import archive_check, backup
 TASKS = [{"id": 1, "lastExecution": "2026-12-04T05:17:26Z"}, {"id": 2, "lastExecution": "2026-12-04T05:17:25Z"},
          {"id": 3, "lastExecution": "0001-01-01T00:00:00Z"}]
 OWN_ZIP = "/backup/manual/lidarr_backup_v3.1.6.5079_2026.12.04_05.34.55.zip"
-DB = {"db_host": "postgres", "db_port": "5432", "db_name": "lidarr-main", "db_username": "lidarr_ro",
+DB = {"db_host": "postgres", "db_port": "5432", "db_name": "lidarr-main", "db_username": "lidarr",
       "db_password": "secret"}
 
 
@@ -84,9 +84,8 @@ class FakePostgres:
         self.tables = {"Commands", "ScheduledTasks", "Artists", "Albums", "VersionInfo"}
         self.task_rows = [["1", "2026-12-04T05:17:26"], ["2", "2026-12-04T05:17:25"], ["3", "0001-01-01T00:00:00"]]
         self.commands_found = "1"
-        # The columns the checks read, of PostgreSQL's own types as in the apps' real dumps.
-        self.column_rows = [["Commands", "Id", "int4"], ["Commands", "Body", "text"], ["Commands", "QueuedAt", "timestamptz"],
-                            ["ScheduledTasks", "Id", "int4"], ["ScheduledTasks", "LastExecution", "timestamptz"]]
+        # The role owning the database's tables, and the login: the app's own.
+        self.role, self.login = ("lidarr", False), ("lidarr", False)
         self.calls = []
 
     def check_readable(self, label, settings):
@@ -98,8 +97,6 @@ class FakePostgres:
 
     def query(self, label, settings, sql, *, major, options=()):
         self.calls.append(("query", sql, major, tuple(options)))
-        if "pg_attribute" in sql:
-            return self.column_rows
         if '"ScheduledTasks"' in sql:
             return self.task_rows
         if '"Commands"' in sql:
@@ -112,13 +109,21 @@ class FakePostgres:
             f.write(b"PGDMP fake")
 
     def dump_contents(self, label, settings, major, path):
-        return postgres.DumpContents("17.12", "17.12", frozenset(), frozenset({"lidarr"}), frozenset())
+        return postgres.DumpContents("17.12", "17.12", (), frozenset())
+
+    def app_role(self, label, settings, major):
+        self.calls.append(("app_role", major))
+        return self.role
+
+    def login_role(self, label, settings, major):
+        self.calls.append(("login_role", major))
+        return self.login
 
 
 @pytest.fixture
 def pg(monkeypatch):
     fake = FakePostgres()
-    for name in ("check_readable", "table_names", "query", "dump", "dump_contents"):
+    for name in ("check_readable", "table_names", "query", "dump", "dump_contents", "app_role", "login_role"):
         monkeypatch.setattr(servarr.postgres, name, getattr(fake, name))
     return fake
 
@@ -143,10 +148,10 @@ def test_test_connection_checks_the_database_and_shows_its_settings(lidarr, pg):
     assert app.card_info == {"database": "postgresql"}
     settings = pg.calls[0][1]
     assert (settings.host, settings.port, settings.database, settings.username) == ("postgres", 5432, "lidarr-main",
-                                                                                     "lidarr_ro")
-    # Read with the server's own client, times in UTC, once the columns are of PostgreSQL's own types.
-    assert "pg_attribute" in pg.calls[1][1] and pg.calls[1][2] == 17
-    assert pg.calls[2][2:] == (17, ("TimeZone=UTC",))
+                                                                                     "lidarr")
+    # The app's own login, then the tables read with the server's own client, times in UTC.
+    assert [call[0] for call in pg.calls[1:3]] == ["app_role", "login_role"]
+    assert pg.calls[3][2:] == (17, ("TimeZone=UTC",))
 
 
 @pytest.mark.parametrize("tables, says", [
@@ -162,14 +167,26 @@ def test_another_database_is_refused(lidarr, pg, tables, says):
     assert str(exc.value) == f"lidarr: {says}"
 
 
-def test_a_column_of_the_apps_own_type_is_never_read(lidarr, pg):
-    """A cast of the app's would run with the backup login's rights
-    (#326's fifth review): the database is refused before anything reads it."""
+@pytest.mark.parametrize("login", [("backuparr", False), ("postgres", True)])
+def test_only_the_apps_own_login_reads_its_tables(lidarr, pg, tmp_path, login):
+    """What the app put in its database (a cast, an index's condition) runs
+    with the reader's rights (#326's sixth review): another login is
+    refused before anything reads them, at Test connection and each backup."""
+    url, state = lidarr
+    pg.login = login
+    for step in (lambda app: app.test_connection(), lambda app: app.backup(str(tmp_path))):
+        with pytest.raises(servarr.ServarrError) as exc:
+            step(lidarr_app(url, **DB))
+        assert str(exc.value) == ("lidarr: enter Lidarr's own database login, lidarr, which owns its tables: Backuparr "
+                                  "reads the database with no other.")
+    assert not any(call[0] in ("query", "dump") for call in pg.calls)
+
+
+def test_a_superuser_reads_what_a_superuser_owns(lidarr, pg):
+    """The Servarr wiki's setup: the app's login is PostgreSQL's superuser."""
     url, _state = lidarr
-    pg.column_rows[4] = ["ScheduledTasks", "Id", "int4"]  # LastExecution: not of PostgreSQL's own types
-    with pytest.raises(servarr.ServarrError, match="this database isn't Lidarr's: enter its main database"):
-        lidarr_app(url, **DB).test_connection()
-    assert not any(call[0] == "query" and "to_char" in call[1] for call in pg.calls)
+    pg.role, pg.login = ("postgres", True), ("admin", True)
+    assert lidarr_app(url, **DB).test_connection().endswith("its PostgreSQL 17 database readable")
 
 
 def test_another_installs_task_history_is_refused(lidarr, pg):

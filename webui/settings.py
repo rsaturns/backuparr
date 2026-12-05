@@ -23,7 +23,7 @@ log = logging.getLogger("backuparr.webui")
 # options. Never lets an override touch anything outside this set.
 def _restore_override_fields(app_name):
     """What Restore to a different target can give for one restore. Never
-    the app's web login or a backup option, nor the database's backup login
+    the app's web login or a backup option, nor the database's login
     (#301): a restore asks for its own."""
     meta = app_meta(app_name) or {}
     return {"url", "api_key"} | {f["name"] for f in meta.get("extra_fields", [])

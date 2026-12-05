@@ -74,8 +74,7 @@ class FakePostgres:
 
     def dump_contents(self, label, settings, major, path):
         self.calls.append(("dump_contents", major))
-        return postgres.DumpContents("17.12", "17.12", frozenset({("public", "Movies")}), frozenset({"radarr"}),
-                                     frozenset())
+        return postgres.DumpContents("17.12", "17.12", ("TABLE public Movies radarr",), frozenset())
 
     def check_restore(self, label, settings, contents):
         self.calls.append(("check_restore", settings.username, settings.password, settings.host))

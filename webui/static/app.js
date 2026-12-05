@@ -3784,7 +3784,7 @@ function renderRestoreOverride() {
     block.appendChild(overrideField(meta.key_label || "API key", hint, { type: "password", id: "r-ovr-api_key" }));
   }
   // A restore never needs the app's web login (login_only fields), nor the
-  // database's backup login (#301): it asks for its own.
+  // database's login (#301): it asks for it again.
   (meta.extra_fields || []).filter((f) => !f.login_only && !f.option && !f.database_login).forEach((f) => {
     const field = f.type === "switch"
       ? overrideSwitch(f.label, f.help, appCard(appId)?.querySelector(`.f-extra[data-field="${f.name}"]`)?.checked)

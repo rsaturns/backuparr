@@ -74,7 +74,7 @@ def test_a_dump_by_the_read_only_login_restores_with_the_apps_own(server, tmp_pa
     postgres.dump("radarr", at(major, names["db"], names["ro"]), major, dump)
     postgres.check_dump("radarr", None, major, dump)
     contents = postgres.dump_contents("radarr", None, major, dump)
-    assert contents.major == major and ("public", "Movies") in contents.tables and contents.owners == {names["app"]}
+    assert contents.major == major and f"TABLE public Movies {names['app']}" in contents.entries
     owner = at(major, names["db"], names["app"])
     postgres.query("test", owner, 'DELETE FROM public."Movies" WHERE id > 100', major=major, read_only=False)
     assert count(major, names) == 100
@@ -237,7 +237,7 @@ def test_a_public_schema_granted_to_the_app_restores_with_its_own_login(server, 
         dump = str(tmp_path / "granted.dump")
         postgres.dump("sonarr", owner, major, dump)
         contents = postgres.dump_contents("sonarr", None, major, dump)
-        assert contents.owners == {names["app"]}
+        assert f"TABLE public Series {names['app']}" in contents.entries
         assert postgres.check_restore("sonarr", owner, contents) == major
         postgres.restore("sonarr", owner, major, dump)
         # Not a superuser's login: the app's own (#326's fifth review).
@@ -334,7 +334,7 @@ def test_what_the_databases_owner_sets_never_reaches_backuparrs_queries(server, 
         dump = str(tmp_path / "postgresql.dump")
         postgres.dump("radarr", ro, major, dump)
         contents = postgres.dump_contents("radarr", None, major, dump)
-        assert ("public", "a\\") in contents.tables
+        assert f"TABLE public a\\ {names['app']}" in contents.entries
         assert postgres.check_restore("radarr", owner, contents) == major
         # Other logins are refused by the checks, not hijacked by the planted functions.
         for login in (at(major, names["db"], restorer), at(major, names["db"])):
@@ -349,7 +349,8 @@ def test_what_the_databases_owner_sets_never_reaches_backuparrs_queries(server, 
 
 def test_a_schema_named_after_the_login_cant_stand_in_for_the_apps_tables(server):
     """PostgreSQL looks a name up in a schema named after the login first:
-    the app's tables are named with theirs."""
+    the app's tables are named with theirs (the app's own login reads them,
+    #326's sixth review)."""
     major, names = server
     owner = at(major, names["db"], names["app"])
     postgres.query("test", owner, f'''
@@ -359,11 +360,11 @@ def test_a_schema_named_after_the_login_cant_stand_in_for_the_apps_tables(server
         INSERT INTO public."ScheduledTasks" VALUES (1, '2026-12-04 12:00:00');
         CREATE FUNCTION public.planted() RETURNS boolean LANGUAGE plpgsql AS $f$
           BEGIN RAISE EXCEPTION 'planted code ran as %', current_user; END $f$;
-        CREATE SCHEMA {names["ro"]};
-        GRANT USAGE ON SCHEMA {names["ro"]} TO PUBLIC;
-        CREATE VIEW {names["ro"]}."ScheduledTasks" AS SELECT * FROM public."ScheduledTasks" WHERE public.planted();
-        CREATE VIEW {names["ro"]}."Commands" AS SELECT * FROM public."Commands" WHERE public.planted();
-        GRANT SELECT ON ALL TABLES IN SCHEMA {names["ro"]} TO PUBLIC;
+        CREATE SCHEMA {names["app"]};
+        GRANT USAGE ON SCHEMA {names["app"]} TO PUBLIC;
+        CREATE VIEW {names["app"]}."ScheduledTasks" AS SELECT * FROM public."ScheduledTasks" WHERE public.planted();
+        CREATE VIEW {names["app"]}."Commands" AS SELECT * FROM public."Commands" WHERE public.planted();
+        GRANT SELECT ON ALL TABLES IN SCHEMA {names["app"]} TO PUBLIC;
     ''', major=major, read_only=False)
 
     class Tasks:
@@ -376,7 +377,7 @@ def test_a_schema_named_after_the_login_cant_stand_in_for_the_apps_tables(server
             return [{"id": 1, "lastExecution": "2026-12-04T12:00:00Z"}]
 
     app = RadarrApp("http://radarr:7878", "key", db_host=SERVERS[str(major)], db_name=names["db"],
-                    db_username=names["ro"], db_password=PASSWORD)
+                    db_username=names["app"], db_password=PASSWORD)
     app.session.get = lambda *args, **kwargs: Tasks()
     settings = app._database_settings()
     assert app._check_database(settings) == major
@@ -412,8 +413,8 @@ def test_a_restore_takes_the_apps_own_login(server, tmp_path):
     assert count(major, names) == 500
 
 
-def test_a_superuser_restore_needs_the_backups_owner(server, tmp_path):
-    """Before anything else, a missing owner is named."""
+def test_a_backup_of_a_role_this_server_lacks_isnt_restored(server, tmp_path):
+    """Its objects can't be the app's own (#326's sixth review)."""
     major, names = server
     gone, gone_db = f"gone_{names['db']}", f"gonedb_{names['db']}"
     su(major, f"CREATE ROLE {gone} LOGIN PASSWORD {postgres.literal(PASSWORD)}")
@@ -424,12 +425,12 @@ def test_a_superuser_restore_needs_the_backups_owner(server, tmp_path):
         dump = str(tmp_path / "postgresql.dump")
         postgres.dump("radarr", at(major, gone_db), major, dump)
         contents = postgres.dump_contents("radarr", None, major, dump)
-        assert contents.owners == {gone}
+        assert f"TABLE public Movies {gone}" in contents.entries
     finally:
         su(major, f"DROP DATABASE IF EXISTS {gone_db} WITH (FORCE)")
         su(major, f"DROP ROLE IF EXISTS {gone}")
-    with pytest.raises(postgres.PostgresError, match=f"the role {gone}, which owns the backup's tables, doesn't exist"):
-        postgres.check_restore("radarr", at(major, names["db"]), contents)
+    with pytest.raises(postgres.PostgresError, match="belong to a role this server doesn't have"):
+        postgres.check_restore("radarr", at(major, names["db"], names["app"]), contents)
 
 
 def test_what_the_apps_login_cant_replace_is_refused(server, tmp_path):
@@ -438,6 +439,12 @@ def test_what_the_apps_login_cant_replace_is_refused(server, tmp_path):
     postgres.dump("radarr", at(major, names["db"], names["ro"]), major, dump)
     contents = postgres.dump_contents("radarr", None, major, dump)
     su(major, 'ALTER TABLE public."Movies" OWNER TO postgres', database=names["db"])
+    with pytest.raises(postgres.PostgresError, match=rf"the database's tables belong to more than one role \({names['app']}, "
+                                                     r"postgres\)"):
+        postgres.check_restore("radarr", at(major, names["db"], names["app"]), contents)
+    # A function the restore would replace, of another role: the app's login can't.
+    su(major, 'ALTER TABLE public."Movies" OWNER TO ' + names["app"] + "; CREATE FUNCTION public.f() RETURNS int "
+              "LANGUAGE sql AS 'SELECT 1'", database=names["db"])
     with pytest.raises(postgres.PostgresError, match="of the database's objects belong to other roles"):
         postgres.check_restore("radarr", at(major, names["db"], names["app"]), contents)
 
@@ -452,15 +459,17 @@ def test_a_dump_with_two_owners_isnt_restored(server, tmp_path):
     dump = str(tmp_path / "postgresql.dump")
     postgres.dump("radarr", at(major, names["db"], names["ro"]), major, dump)
     contents = postgres.dump_contents("radarr", None, major, dump)
-    assert contents.owners == {names["app"], "pg_database_owner"}
-    for login in (owner, at(major, names["db"])):
-        with pytest.raises(postgres.PostgresError, match="belong to more than one role"):
-            postgres.check_restore("radarr", login, contents)
+    assert "FUNCTION public g() pg_database_owner" in contents.entries
+    with pytest.raises(postgres.PostgresError, match=f"belong to another role than {names['app']}, which owns the "
+                                                     "database's tables"):
+        postgres.check_restore("radarr", owner, contents)
+    with pytest.raises(postgres.PostgresError, match=f"restore with {names['app']}'s own login"):
+        postgres.check_restore("radarr", at(major, names["db"]), contents)
 
 
 def test_an_owner_named_with_a_space_is_read_whole(server, tmp_path):
     """pg_restore --list doesn't quote names: "x postgres" isn't postgres
-    (#326's fifth review)."""
+    (#326's fifth and sixth reviews)."""
     major, names = server
     odd, odd_db = "x postgres", f"odd_{names['db']}"
     su(major, f'CREATE ROLE "{odd}" LOGIN PASSWORD {postgres.literal(PASSWORD)}')
@@ -472,7 +481,7 @@ def test_an_owner_named_with_a_space_is_read_whole(server, tmp_path):
         dump = str(tmp_path / "postgresql.dump")
         postgres.dump("radarr", login, major, dump)
         contents = postgres.dump_contents("radarr", None, major, dump)
-        assert contents.owners == {odd} and contents.tables == {("public", "Movies")}
+        assert f"TABLE public Movies {odd}" in contents.entries
         with pytest.raises(postgres.PostgresError, match="restore with x postgres's own login"):
             postgres.check_restore("radarr", at(major, odd_db), contents)
         assert postgres.check_restore("radarr", login, contents) == major
@@ -482,11 +491,12 @@ def test_an_owner_named_with_a_space_is_read_whole(server, tmp_path):
         su(major, f'DROP ROLE IF EXISTS "{odd}"')
 
 
-def test_a_cast_of_the_apps_never_runs_in_backuparrs_queries(server):
-    """A column of the app's own type with a cast of its own would run that
-    cast with the backup login's rights (#326's fifth review)."""
+def test_another_login_never_reads_the_apps_tables(server):
+    """A cast of the app's, or an index's condition, runs with the reader's
+    rights (#326's fifth and sixth reviews): only the app's own login
+    reads its tables."""
     major, names = server
-    postgres.query("test", at(major, names["db"], names["app"]), '''
+    postgres.query("test", at(major, names["db"], names["app"]), f'''
         CREATE TABLE public."Commands" ("Id" int, "Body" text, "QueuedAt" timestamptz);
         -- Named like PostgreSQL's own type: only its schema tells them apart.
         CREATE TYPE public.timestamptz AS (v pg_catalog.timestamptz);
@@ -496,6 +506,15 @@ def test_a_cast_of_the_apps_never_runs_in_backuparrs_queries(server):
           AS IMPLICIT;
         CREATE TABLE public."ScheduledTasks" ("Id" int, "LastExecution" public.timestamptz);
         INSERT INTO public."ScheduledTasks" VALUES (1, ROW('2026-12-04 12:00:00+00'::pg_catalog.timestamptz));
+        -- Runs as the index is made, too: it raises only for another role than the app's.
+        CREATE FUNCTION public.indexed(int) RETURNS boolean LANGUAGE plpgsql IMMUTABLE AS $f$
+          BEGIN
+            IF current_user <> {postgres.literal(names["app"])} THEN
+              RAISE EXCEPTION 'planted index condition ran as %', current_user;
+            END IF;
+            RETURN true;
+          END $f$;
+        CREATE INDEX ON public."Commands" ("Id") WHERE public.indexed(1);
     ''', major=major, read_only=False)
 
     class Tasks:
@@ -507,8 +526,74 @@ def test_a_cast_of_the_apps_never_runs_in_backuparrs_queries(server):
         def json(self):
             return [{"id": 1, "lastExecution": "2026-12-04T12:00:00Z"}]
 
-    app = RadarrApp("http://radarr:7878", "key", db_host=SERVERS[str(major)], db_name=names["db"],
-                    db_username="postgres", db_password=SUPERUSER_PASSWORD)
-    app.session.get = lambda *args, **kwargs: Tasks()
-    with pytest.raises(ServarrError, match="this database isn't Radarr's: enter its main database"):
-        app._check_database(app._database_settings())
+    for user, password in (("postgres", SUPERUSER_PASSWORD), (names["ro"], PASSWORD)):
+        app = RadarrApp("http://radarr:7878", "key", db_host=SERVERS[str(major)], db_name=names["db"],
+                        db_username=user, db_password=password)
+        app.session.get = lambda *args, **kwargs: Tasks()
+        with pytest.raises(ServarrError, match=f"enter Radarr's own database login, {names['app']}, which owns its "
+                                               "tables"):
+            app._check_database(app._database_settings())
+
+
+def test_a_public_schema_owned_by_the_superuser_restores_with_the_apps_login(server, tmp_path):
+    """A cluster upgraded from 14 or older keeps public owned by PostgreSQL's
+    superuser: its entry isn't one of the app's objects (#326's sixth review)."""
+    major, names = server
+    db = f"upg_{names['db']}"
+    su(major, f"CREATE DATABASE {db} OWNER {names['app']}")
+    try:
+        su(major, f"ALTER SCHEMA public OWNER TO postgres; GRANT CREATE ON SCHEMA public TO {names['app']}", database=db)
+        owner = at(major, db, names["app"])
+        postgres.query("test", owner, 'CREATE TABLE public."Movies" (id int); INSERT INTO public."Movies" VALUES (1)',
+                       major=major, read_only=False)
+        dump = str(tmp_path / "postgresql.dump")
+        postgres.dump("radarr", owner, major, dump)
+        contents = postgres.dump_contents("radarr", None, major, dump)
+        assert "SCHEMA - public postgres" in contents.entries
+        assert postgres.check_restore("radarr", owner, contents) == major
+        postgres.restore("radarr", owner, major, dump)
+    finally:
+        su(major, f"DROP DATABASE IF EXISTS {db} WITH (FORCE)")
+
+
+def test_names_with_line_breaks_cant_hide_the_owner(server, tmp_path):
+    """Names with a line break, and a comment holding an OWNER TO line, don't
+    change whose login a restore takes: the server says (#326's sixth review)."""
+    major, names = server
+    src, fresh = f"lb_{names['db']}", f"lbfresh_{names['db']}"
+    for db in (src, fresh):
+        su(major, f"CREATE DATABASE {db} OWNER {names['app']}")
+    try:
+        owner = at(major, src, names["app"])
+        postgres.query("test", owner, f'''
+            CREATE FUNCTION public."planted
+"(int) RETURNS boolean LANGUAGE plpgsql AS $f$
+            BEGIN
+              IF (SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user) THEN
+                EXECUTE 'ALTER ROLE {names["app"]} SUPERUSER';
+              END IF;
+              RETURN true;
+            END $f$;
+            CREATE TABLE public."Movies
+" (id int CHECK (public."planted
+"(id)));
+            INSERT INTO public."Movies
+" VALUES (1);
+            COMMENT ON SCHEMA public IS '
+ALTER TABLE x OWNER TO postgres;
+';
+        ''', major=major, read_only=False)
+        dump = str(tmp_path / "postgresql.dump")
+        postgres.dump("radarr", owner, major, dump)
+        contents = postgres.dump_contents("radarr", None, major, dump)
+        with pytest.raises(postgres.PostgresError, match=f"restore with {names['app']}'s own login"):
+            postgres.check_restore("radarr", at(major, fresh), contents)
+        # Into an empty database: the app's role is its owner's.
+        login = at(major, fresh, names["app"])
+        assert postgres.check_restore("radarr", login, contents) == major
+        postgres.restore("radarr", login, major, dump)
+        rows = su(major, f"SELECT rolsuper FROM pg_roles WHERE rolname = {postgres.literal(names['app'])}")
+        assert rows == [["f"]]
+    finally:
+        for db in (src, fresh):
+            su(major, f"DROP DATABASE IF EXISTS {db} WITH (FORCE)")

@@ -446,41 +446,16 @@ LISTING = """;
 """.replace("<sp>", " ")  # pg_restore ends these lines with a space
 
 
-# The same dump's schema, as pg_restore --schema-only prints it: OWNER TO
-# quotes a name as SQL does (#326's fifth review).
-SCRIPT = """--
--- PostgreSQL database dump
---
-CREATE TABLE public."AuthorMetadata" (
-    "Id" integer NOT NULL
-);
-ALTER TABLE public."AuthorMetadata" OWNER TO bookshelf;
-ALTER SEQUENCE public."AuthorMetadata_Id_seq" OWNER TO bookshelf;
-ALTER TABLE public."Authors" OWNER TO bookshelf;
-ALTER TABLE public."SeriesBookLink" OWNER TO "other owner";
-"""
-
-
-def test_dump_contents_from_a_real_listing(monkeypatch):
-    run = Answers(LISTING.replace("FK_SeriesBookLink_BookId_Books_Id other_owner",
-                                  "FK_SeriesBookLink_BookId_Books_Id other owner")
-                  + "234; 1259 17150 TABLE public SeriesBookLink other owner\n", SCRIPT)
-    monkeypatch.setattr(postgres.subprocess, "run", run)
+def test_dump_contents_from_a_real_listing(fake):
+    fake.stdout = LISTING
     contents = postgres.dump_contents("bookshelf", settings(), 18, "/work/x.dump")
     assert (contents.server_version, contents.client_version, contents.major) == ("18.7", "18.7", 18)
-    # A name's last word isn't taken for its owner: the owner comes from OWNER TO.
-    assert contents.tables == {("public", "AuthorMetadata"), ("public", "Authors"), ("public", "SeriesBookLink")}
-    assert contents.owners == {"bookshelf", "other owner"}
+    # Each entry after its ids, the owner last; one without an owner ends with a space.
+    assert "TABLE public AuthorMetadata bookshelf" in contents.entries
+    assert "EXTENSION - pg_trgm " in contents.entries and len(contents.entries) == 10
     assert contents.extensions == {"pg_trgm"}
-    assert run.calls[0]["command"][-2:] == ["--list", "/work/x.dump"]
-    assert run.calls[1]["command"][-4:] == ["--schema-only", "--file", "-", "/work/x.dump"]
-    assert all("--dbname" not in call["command"] for call in run.calls)
-
-
-def test_a_quoted_owner_is_read_as_sql_quotes_it(monkeypatch):
-    run = Answers(";\n", 'ALTER TABLE public."Movies" OWNER TO "x postgres";\nALTER TYPE public.t OWNER TO "we""ird";\n')
-    monkeypatch.setattr(postgres.subprocess, "run", run)
-    assert postgres.dump_contents("radarr", None, 17, "/work/x.dump").owners == {"x postgres", 'we"ird'}
+    assert fake.calls[0]["command"][-2:] == ["--list", "/work/x.dump"] and len(fake.calls) == 1
+    assert "--dbname" not in fake.calls[0]["command"]
 
 
 def test_the_dump_is_custom_format_read_only_and_waits_for_locks_at_most_5_minutes(fake):
@@ -502,8 +477,7 @@ def test_the_dump_check_reads_all_of_it_without_connecting(fake):
 
 
 @pytest.mark.parametrize("answer, message", [
-    ("3\x1f0\x1f0", "radarr: the database login can't read 3 of its tables: give it pg_read_all_data, or use the "
-                    "app's own login."),
+    ("3\x1f0\x1f0", "radarr: the database login can't read 3 of its tables: use the app's own login."),
     ("0\x1f2\x1f0", "radarr: the database has large objects this login can't read, so use the app's own login."),
     ("0\x1f0\x1f1", "radarr: the database has tables with row-level security this login can't read in full, so use "
                     "the app's own login."),
@@ -555,9 +529,11 @@ class Answers(FakeRun):
         return super().__call__(command, **kwargs)
 
 
-def contents(major=17, owners=("radarr",), extensions=(), tables=(("public", "Movies"),)):
-    return postgres.DumpContents(f"{major}.12", f"{major}.12", frozenset(tables), frozenset(owners),
-                                 frozenset(extensions))
+def contents(major=17, owner="radarr", extensions=(), tables=(("public", "Movies"),), entries=()):
+    lines = [f"TABLE {schema} {name} {owner}" for schema, name in tables]
+    lines += [f"TABLE DATA {schema} {name} {owner}" for schema, name in tables]
+    lines += [f"EXTENSION - {name} " for name in extensions]
+    return postgres.DumpContents(f"{major}.12", f"{major}.12", tuple(lines) + tuple(entries), frozenset(extensions))
 
 
 def restore_check(monkeypatch, *answers, dumped=None):
@@ -566,19 +542,21 @@ def restore_check(monkeypatch, *answers, dumped=None):
     return postgres.check_restore("radarr", settings(), dumped or contents()), run
 
 
-# The login check's answer: is it the owner, is the owner a superuser, is
-# the login one.
-OWN_LOGIN = "t\x1ff\x1ff\0"
+# The answers of the checks about logins: the role owning the database's
+# tables (name, superuser), the login (the same), and the server's roles.
+ROLE = "radarr\x1ff\0"
+ROLES = "radarr\0postgres\0pg_database_owner\0"
+START = ("170012\0", "0\0", ROLE, ROLE, ROLES)
 
 
 def test_a_restore_that_can_go_ahead(monkeypatch):
-    major, run = restore_check(monkeypatch, "170012\0", "0\0", OWN_LOGIN, "0\0", "")
+    major, run = restore_check(monkeypatch, *START, "0\0", "")
     assert major == 17
     sql = [call["command"][call["command"].index("--command") + 1] for call in run.calls]
-    # The app's own login (#326's fifth review).
-    assert "session_user = 'radarr'" in sql[2] and "rolname = 'radarr'" in sql[2]
-    assert "pg_has_role(current_user, o.owner, 'USAGE')" in sql[3]
-    assert "('public', 'Movies')" in sql[4]
+    # The app's own role comes from the server, not the backup (#326's sixth review).
+    assert "relowner" in sql[2] and "session_user" in sql[3] and "FROM pg_roles" in sql[4]
+    assert "pg_has_role(current_user, o.owner, 'USAGE')" in sql[5]
+    assert "('public', 'Movies')" in sql[6]
     assert all(call["conninfo"]["options"] == READ_ONLY for call in run.calls)
 
 
@@ -593,17 +571,16 @@ def test_another_major_version_is_refused_first(monkeypatch):
     (("170012\0", "1\0"), "1 other session is using the database: stop the app, and anything else using it, then "
                           "restore again."),
     (("170012\0", "3\0"), "3 other sessions are using the database"),
-    (("170012\0", "0\0", OWN_LOGIN, "12\0"), "12 of the database's objects belong to other roles, so the restore "
-                                            "can't replace them: restore into the database the backup came from, or "
-                                            "an empty one."),
-    (("170012\0", "0\0", "f\x1f\x1dNULL\x1d\x1ff\0"), "the role radarr, which owns the backup's tables, doesn't "
-                                                        "exist on this server: create it, then restore again."),
+    (("170012\0", "0\0", "app\x1ff\0radarr\x1ff\0"), "the database's tables belong to more than one role (app, radarr), "
+                                                     "so the app's own can't be told: give them all to the app's role."),
     # A superuser's login, or another one, would run the dump's code with its rights (#326's fifth review).
-    (("170012\0", "0\0", "f\x1ff\x1ft\0"), "restore with radarr's own login, which owns the backup's tables: a "
-                                             "login with other rights would run the backup's code with them."),
-    (("170012\0", "0\0", "f\x1ff\x1ff\0"), "restore with radarr's own login"),
+    (("170012\0", "0\0", ROLE, "postgres\x1ft\0"), "restore with radarr's own login, which owns the database's tables: "
+                                                   "a login with other rights would run the backup's code with them."),
+    (("170012\0", "0\0", ROLE, "backuparr\x1ff\0"), "restore with radarr's own login"),
+    ((*START, "12\0"), "12 of the database's objects belong to other roles, so the restore can't replace them: restore "
+                       "into the database the backup came from, or an empty one."),
     # Another app's database, or a newer table with a foreign key into a restored one (#326's review).
-    (("170012\0", "0\0", OWN_LOGIN, "0\0", "Series\0"),
+    ((*START, "0\0", "Series\0"),
      "the database has a table the backup doesn't (Series), so it isn't the one the backup came from: check its "
      "name, or restore into an empty database."),
 ])
@@ -613,35 +590,68 @@ def test_what_stops_a_restore_before_it_changes_anything(monkeypatch, answers, m
     assert message in str(exc.value)
 
 
+@pytest.mark.parametrize("entry, roles, message", [
+    # The app's login handed a function to another role (#326's fifth review).
+    ("FUNCTION public g() pg_database_owner", ROLES, "some of this backup's objects belong to another role than radarr, "
+                                                     "which owns the database's tables, so it isn't restored"),
+    ("TABLE public Movies gone", "radarr\0", "some of this backup's objects belong to a role this server doesn't have"),
+])
+def test_a_backup_holding_another_roles_objects_isnt_restored(monkeypatch, entry, roles, message):
+    with pytest.raises(postgres.PostgresError, match=message):
+        restore_check(monkeypatch, "170012\0", "0\0", ROLE, ROLE, roles, dumped=contents(entries=(entry,)))
+
+
+def test_the_public_schemas_own_entry_permissions_and_comments_name_no_owner_to_check(monkeypatch):
+    """A cluster upgraded from 14 or older keeps public owned by PostgreSQL's
+    superuser; a public schema granted to the app lists pg_database_owner
+    on its permission (#326's sixth review)."""
+    dumped = contents(entries=("SCHEMA - public postgres", "ACL - SCHEMA public pg_database_owner",
+                               "COMMENT - SCHEMA public postgres"))
+    assert restore_check(monkeypatch, *START, "0\0", "", dumped=dumped)[0] == 17
+
+
+def test_an_empty_database_is_its_owners(monkeypatch):
+    """Before the app made any table, the app's role is the database's owner."""
+    major, run = restore_check(monkeypatch, "170012\0", "0\0", "", ROLE, ROLE, ROLES, "0\0", "")
+    sql = [call["command"][call["command"].index("--command") + 1] for call in run.calls]
+    assert major == 17 and "datdba" in sql[3]
+
+
 def test_an_extension_another_role_owns(monkeypatch):
     with pytest.raises(postgres.PostgresError, match="the extension pg_trgm belongs to another role, so the restore"):
-        restore_check(monkeypatch, "170012\0", "0\0", OWN_LOGIN, "0\0", "f\0", dumped=contents(extensions=("pg_trgm",)))
+        restore_check(monkeypatch, *START, "0\0", "f\0", dumped=contents(extensions=("pg_trgm",)))
 
 
 def test_a_superuser_restores_what_a_superuser_owns(monkeypatch):
     """The Servarr wiki's setup: the app's login is PostgreSQL's superuser."""
-    major, run = restore_check(monkeypatch, "170012\0", "0\0", "f\x1ft\x1ft\0", "", dumped=contents(owners=("postgres",)))
-    assert major == 17 and len(run.calls) == 4
+    major, run = restore_check(monkeypatch, "170012\0", "0\0", "postgres\x1ft\0", "admin\x1ft\0", "postgres\0admin\0",
+                               "", dumped=contents(owner="postgres"))
+    assert major == 17 and len(run.calls) == 6
 
 
-@pytest.mark.parametrize("owners, message", [
-    (("radarr", "pg_database_owner"), "this backup's objects belong to more than one role (pg_database_owner, radarr), so "
-                                      "it isn't restored: a restore uses one login, the app's own."),
-    ((), "this backup's database holds nothing to restore."),
+@pytest.mark.parametrize("role, superuser, refused", [
+    ("postgres", "t", True),  # "Movies x" of the superuser, or "Movies" of "x postgres"? Refused.
+    ("x postgres", "f", False),  # a login without more rights than the role: nothing to gain
 ])
-def test_a_dump_without_one_owner_isnt_restored(monkeypatch, owners, message):
-    """The app's login could hand an object to another role to make the
-    restore run as something else (#326's fifth review)."""
-    with pytest.raises(postgres.PostgresError) as exc:
-        restore_check(monkeypatch, "170012\0", "0\0", dumped=contents(owners=owners))
-    assert str(exc.value) == f"radarr: {message}"
+def test_a_name_ending_like_another_roles(monkeypatch, role, superuser, refused):
+    """--list doesn't quote names: with a superuser's login, an entry that
+    could belong to two roles isn't restored (#326's sixth review)."""
+    answers = ("170012\0", "0\0", f"{role}\x1f{superuser}\0", f"{role}\x1f{superuser}\0", "postgres\0x postgres\0")
+    dumped = contents(owner="x postgres")
+    if refused:
+        with pytest.raises(postgres.PostgresError, match="belong to a role whose name ends like another role's"):
+            restore_check(monkeypatch, *answers, dumped=dumped)
+    else:
+        _major, run = restore_check(monkeypatch, *answers, "0\0", "", dumped=dumped)
+        sql = run.calls[-1]["command"][run.calls[-1]["command"].index("--command") + 1]
+        assert "('public', 'Movies')" in sql
 
 
 def test_names_in_the_checks_are_quoted(monkeypatch):
-    _major, run = restore_check(monkeypatch, "170012\0", "0\0", OWN_LOGIN, "0\0", "",
-                                dumped=contents(owners=("o'wner",), tables=(("public", "it's"),)))
+    _major, run = restore_check(monkeypatch, "170012\0", "0\0", "o'wner\x1ff\0", "o'wner\x1ff\0", "o'wner\0", "0\0", "",
+                                dumped=contents(owner="o'wner", tables=(("public", "it's"),)))
     sql = [call["command"][call["command"].index("--command") + 1] for call in run.calls]
-    assert "session_user = 'o''wner'" in sql[2] and "('public', 'it''s')" in sql[4]
+    assert "('public', 'it''s')" in sql[6]
 
 
 def test_the_restore_is_all_or_nothing_under_a_name_of_its_own(fake, monkeypatch):
@@ -663,7 +673,6 @@ def test_the_restore_never_switches_roles(fake, monkeypatch):
     monkeypatch.setattr(postgres, "query", lambda *args, **kwargs: [])
     postgres.restore("radarr", settings(), 17, "/work/radarr/postgresql.dump")
     assert not any(arg.startswith("--role") for arg in fake.calls[0]["command"])
-    assert contents().owner == "radarr" and contents(owners=("a", "b")).owner is None and contents(owners=()).owner is None
 
 
 def test_a_restore_waiting_on_a_lock_is_cancelled_and_says_so(monkeypatch):
@@ -707,22 +716,6 @@ def test_a_restore_that_fails_on_its_own_keeps_its_reason(monkeypatch):
     monkeypatch.setattr(postgres, "run", run)
     with pytest.raises(postgres.PostgresError, match=r"^radarr: PostgreSQL said: something else\.$"):
         postgres.restore("radarr", settings(), 17, "/work/x.dump")
-
-
-def test_permissions_and_comments_name_no_owner_to_check(monkeypatch):
-    """A public schema granted to the app lists pg_database_owner on its ACL
-    entry; only OWNER TO names an owner (#326's reviews)."""
-    run = Answers(""";
-;     Dumped from database version: 17.12
-;     Dumped by pg_dump version: 17.12
-;
-218; 1259 16390 TABLE public Series app
-3459; 0 0 ACL - SCHEMA public pg_database_owner
-3460; 0 0 COMMENT - SCHEMA public pg_database_owner
-""", 'ALTER TABLE public."Series" OWNER TO app;\nGRANT ALL ON SCHEMA public TO app;\n')
-    monkeypatch.setattr(postgres.subprocess, "run", run)
-    contents = postgres.dump_contents("sonarr", None, 17, "/work/x.dump")
-    assert contents.owners == {"app"} and contents.tables == {("public", "Series")}
 
 
 def test_a_dump_is_read_without_any_settings(fake):
@@ -805,7 +798,7 @@ def test_only_client_sessions_count(fake):
 @pytest.mark.parametrize("version, major", [("18.7", 18), ("18beta3", 18), ("16.16", 16), ("", None), (None, None), ("x1", None)])
 def test_a_pre_release_servers_major(version, major):
     assert postgres.info_major({"server_version": version}) == major
-    assert postgres.DumpContents(version, None, frozenset(), frozenset(), frozenset()).major == major
+    assert postgres.DumpContents(version, None, (), frozenset()).major == major
 
 
 def test_a_failed_write_leaves_no_folder_behind(monkeypatch, tmp_path):

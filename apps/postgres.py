@@ -35,19 +35,16 @@ How every connection is made:
   backups only read (default_transaction_read_only).
 - Nothing that touches the app's objects runs with more rights than the
   app's own login, whose role owns its database and could put code there
-  (#326's reviews):
-  - Every session looks names up in PostgreSQL's own catalog only
-    (search_path), quotes strings the standard way and has row-level
-    security off (a query it would affect fails instead), whatever the
-    database's own settings say. Settings sent when connecting override
-    those the database or a role sets (ALTER DATABASE/ROLE ... SET). The
-    app's tables are named with their schema, and only columns of
-    PostgreSQL's own types are read (apps/servarr.py), so no cast of the
-    app's runs either.
-  - A restore runs the dump's code, so it takes the app's own login: the
-    one role owning the dump's objects, or any superuser when that role is
-    one (check_restore()). Switching roles (pg_restore --role) wouldn't do:
-    the dump's code could switch back.
+  (#326's reviews). Backups and restores both take the app's own login:
+  the role owning the database's tables, as the server says (app_role()),
+  or any superuser's when that role is one. Fencing the app's code off in
+  a login with more rights didn't hold: a cast, an index's condition or
+  a RESET ROLE runs it anyway.
+- Every session also looks names up in PostgreSQL's own catalog only
+  (search_path), quotes strings the standard way and has row-level
+  security off, whatever the database's own settings say: settings sent
+  when connecting override those the database or a role sets (ALTER
+  DATABASE/ROLE ... SET). The app's tables are named with their schema.
 
 Errors never show the host, username or password.
 """
@@ -557,8 +554,8 @@ SELECT
 def check_readable(label, settings):
     """Checks the server's version, and that this login can read everything
     pg_dump will: every table, view and sequence; no large object or table
-    with row-level security it can't read in full (pg_read_all_data covers
-    neither). Changes nothing. Returns the server's major version."""
+    with row-level security it can't read in full. Changes nothing. Returns
+    the server's major version."""
     major = server_major(label, settings)
     check_supported(label, major)
     rows = query(label, settings, _READ_CHECK, major=major)
@@ -567,8 +564,7 @@ def check_readable(label, settings):
     except (IndexError, TypeError, ValueError):
         raise PostgresError(f"{label}: PostgreSQL didn't answer the read check.") from None
     if unreadable:
-        raise PostgresError(f"{label}: the database login can't read {unreadable} of its tables: give it "
-                            f"pg_read_all_data, or {_OWN_LOGIN}.")
+        raise PostgresError(f"{label}: the database login can't read {unreadable} of its tables: {_OWN_LOGIN}.")
     if objects:
         raise PostgresError(f"{label}: the database has large objects this login can't read, so {_OWN_LOGIN}.")
     if secured:
@@ -614,64 +610,44 @@ def check_dump(label, settings, major, path):
 
 
 _TOC_HEADER = re.compile(r"^;\s+Dumped (from database|by pg_dump) version:\s*(\S+)", re.M)
-# A TABLE entry: its schema, then its name and owner, which --list doesn't
-# quote: the owner is told apart by the dump's OWNER TO statements.
-_TOC_TABLE = re.compile(r"^\d+; \d+ \d+ TABLE (?!DATA )(\S+) (.+)$")
-_TOC_EXTENSION = re.compile(r"^\d+; \d+ \d+ EXTENSION - (\S+) *$")
-# The roles owning the dump's objects, from its script's OWNER TO
-# statements, which quote a name as SQL does ("my app"): --list doesn't, so
-# its last word can be part of a name (#326's fifth review).
-_OWNER_TO = re.compile(r'^ALTER .+ OWNER TO ("(?:[^"]|"")+"|[^\s";]+);$', re.M)
+# An entry of pg_restore --list: its ids, then its kind, schema, name and
+# owner, on one line (line breaks in a name are replaced), the owner last.
+# Names aren't quoted, so the owner is told apart by the server's roles
+# (_tables_owned_by()). One without an owner ends with a space.
+_TOC_ENTRY = re.compile(r"^\d+; \d+ \d+ (.*)$")
+_TOC_TABLE = re.compile(r"^TABLE (?!DATA )(\S+) (.+)$")
+_TOC_EXTENSION = re.compile(r"^EXTENSION - (\S+) *$")
+# Entries whose owner isn't one of the app's objects': a permission's and
+# a comment's (a public schema granted to the app lists pg_database_owner).
+_TOC_NOT_OWNED = re.compile(r"^(?:ACL|COMMENT) ")
+# The public schema's own entry: its owner is the database's, PostgreSQL's
+# superuser in a cluster upgraded from 14 or older, and restoring it is a
+# no-op (#326's sixth review).
+_TOC_PUBLIC = "SCHEMA - public "
 
 
 @dataclass(frozen=True)
 class DumpContents:
     server_version: str | None
     client_version: str | None
-    tables: frozenset  # (schema, name)
-    owners: frozenset
+    entries: tuple  # each entry's kind, schema, name and owner (_TOC_ENTRY)
     extensions: frozenset
 
     @property
     def major(self):
         return _leading_number(self.server_version)
 
-    @property
-    def owner(self):
-        """The one role owning the dump's objects, or None."""
-        return next(iter(self.owners)) if len(self.owners) == 1 else None
-
-
-def _unquoted(name):
-    return name[1:-1].replace('""', '"') if name.startswith('"') else name
-
 
 def dump_contents(label, settings, major, path):
-    """What a dump holds: the versions it was made from and with, its tables
-    and extensions (pg_restore --list), and the roles owning its objects
-    (the OWNER TO statements of its schema, pg_restore --schema-only).
-    settings may be None: it doesn't connect."""
+    """What pg_restore --list says of a dump: the versions it was made from
+    and with, its entries and its extensions. settings may be None: it
+    doesn't connect."""
     listing = run(label, settings, major, "pg_restore", ["--list", path], timeout=QUERY_TIMEOUT_S, connect=False,
                   what="reading the database's dump")
-    script = run(label, settings, major, "pg_restore", ["--schema-only", "--file", "-", path], timeout=QUERY_TIMEOUT_S,
-                 connect=False, what="reading the database's dump")
     versions = {kind: value for kind, value in _TOC_HEADER.findall(listing)}
-    owners = {_unquoted(name) for name in _OWNER_TO.findall(script)}
-    tables, extensions = set(), set()
-    for line in listing.splitlines():
-        if not line or line.startswith(";"):
-            continue
-        table = _TOC_TABLE.match(line)
-        if table:
-            name_and_owner = table.group(2)
-            owner = next((o for o in sorted(owners, key=len, reverse=True) if name_and_owner.endswith(" " + o)), None)
-            name = name_and_owner[:-len(owner) - 1] if owner else name_and_owner.rpartition(" ")[0]
-            tables.add((table.group(1), name))
-        extension = _TOC_EXTENSION.match(line)
-        if extension:
-            extensions.add(extension.group(1))
-    return DumpContents(versions.get("from database"), versions.get("by pg_dump"), frozenset(tables),
-                        frozenset(owners), frozenset(extensions))
+    entries = tuple(entry.group(1) for entry in map(_TOC_ENTRY.match, listing.splitlines()) if entry)
+    extensions = frozenset(match.group(1) for match in map(_TOC_EXTENSION.match, entries) if match)
+    return DumpContents(versions.get("from database"), versions.get("by pg_dump"), entries, extensions)
 
 
 # How long a restore waits for a lock: a session that turns up after the
@@ -728,16 +704,90 @@ def other_sessions(label, settings, major=NEWEST):
                                    "OR (backend_type IS NULL AND usesysid IS NOT NULL))", major)
 
 
+def app_role(label, settings, major):
+    """The app's own role on the settings' database, as (name, superuser):
+    the one role owning its tables, views and sequences, or the database's
+    owner while it has none. It comes from the server, so the app's login
+    can't make it a superuser (#326's sixth review). Raises PostgresError
+    when more than one role owns them."""
+    rows = query(label, settings, f"""
+        SELECT DISTINCT r.rolname, r.rolsuper FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+          JOIN pg_roles r ON r.oid = c.relowner
+        WHERE c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+          AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp%'
+          AND {_not_extension_member('pg_class', 'c.oid')}""", major=major)
+    if len(rows) > 1:
+        raise PostgresError(f"{label}: the database's tables belong to more than one role "
+                            f"({', '.join(sorted(row[0] for row in rows))}), so the app's own can't be told: give "
+                            "them all to the app's role.")
+    if not rows:
+        rows = query(label, settings, "SELECT r.rolname, r.rolsuper FROM pg_database d JOIN pg_roles r "
+                                      "ON r.oid = d.datdba WHERE d.datname = current_database()", major=major)
+    try:
+        name, superuser = rows[0]
+    except (IndexError, ValueError):
+        raise PostgresError(f"{label}: PostgreSQL didn't say who owns the database.") from None
+    return name, superuser == "t"
+
+
+def login_role(label, settings, major):
+    """The settings' own login, as (name, superuser)."""
+    rows = query(label, settings, "SELECT session_user, (SELECT rolsuper FROM pg_roles WHERE rolname = session_user)",
+                 major=major)
+    try:
+        name, superuser = rows[0]
+    except (IndexError, ValueError):
+        raise PostgresError(f"{label}: PostgreSQL didn't say who the login is.") from None
+    return name, superuser == "t"
+
+
+def is_apps_login(login, role):
+    """Whether login (login_role()) is the app's own: role's (app_role()),
+    or any superuser's when role is a superuser."""
+    return login[0] == role[0] or (role[1] and login[1])
+
+
+def _tables_owned_by(label, settings, major, contents, role):
+    """The dump's tables, as (schema, name), once every entry of it that
+    has an owner is found to belong to role, the app's: its line ends with
+    role's name, and when role is a superuser, with no other role's - a
+    crafted name can't hide the owner, which --list puts last (#326's
+    sixth review). Raises PostgresError otherwise."""
+    name, superuser = role
+    roles = {row[0] for row in query(label, settings, "SELECT rolname FROM pg_roles", major=major)}
+    tables = set()
+    for entry in contents.entries:
+        if entry.endswith(" ") or _TOC_NOT_OWNED.match(entry) or (
+                entry.startswith(_TOC_PUBLIC) and entry[len(_TOC_PUBLIC):] in roles):
+            continue
+        fits = {other for other in roles if entry.endswith(" " + other)}
+        if not fits:
+            raise PostgresError(f"{label}: some of this backup's objects belong to a role this server doesn't have, so "
+                                "it isn't restored: restore into the database the backup came from.")
+        if name not in fits:
+            raise PostgresError(f"{label}: some of this backup's objects belong to another role than {name}, which "
+                                "owns the database's tables, so it isn't restored: restore into the database the "
+                                "backup came from.")
+        if superuser and len(fits) > 1:
+            raise PostgresError(f"{label}: this backup's objects belong to a role whose name ends like another "
+                                "role's, so it isn't restored with a superuser's login.")
+        table = _TOC_TABLE.match(entry)
+        if table:
+            tables.add((table.group(1), table.group(2)[:-len(name) - 1]))
+    return tables
+
+
 def check_restore(label, settings, contents):
     """The checks before a restore, which change nothing: the server runs
     the dump's major version, no other session is on the database, the
-    login is the app's own - the one role owning the dump's objects, or a
-    superuser when that role is one, as a restore runs the dump's code
-    with the login's rights (#326's fifth review) - it can replace every
-    object the restore would drop and its extensions, and the database has
-    no table the dump doesn't: it's the one the backup came from, or an
-    empty one. Raises PostgresError saying why, else returns the server's
-    major version."""
+    login is the app's own (app_role(), is_apps_login()) - a restore runs
+    the dump's code with the login's rights, so another login, a
+    superuser's say, would run it with more (#326's fifth and sixth
+    reviews) - every object of the dump belongs to that role, the login can
+    replace every object the restore would drop and its extensions, and the
+    database has no table the dump doesn't: it's the one the backup came
+    from, or an empty one. Raises PostgresError saying why, else returns
+    the server's major version."""
     major = server_major(label, settings)
     check_supported(label, major)
     if contents.major != major:
@@ -747,27 +797,13 @@ def check_restore(label, settings, contents):
     if sessions:
         raise PostgresError(f"{label}: {sessions} other session{'s are' if sessions > 1 else ' is'} using the "
                             "database: stop the app, and anything else using it, then restore again.")
-    owner = contents.owner
-    if owner is None:
-        if not contents.owners:
-            raise PostgresError(f"{label}: this backup's database holds nothing to restore.")
-        raise PostgresError(f"{label}: this backup's objects belong to more than one role "
-                            f"({', '.join(sorted(contents.owners))}), so it isn't restored: a restore uses one login, "
-                            "the app's own.")
-    rows = query(label, settings, f"SELECT session_user = {literal(owner)}, "
-                                  f"(SELECT rolsuper FROM pg_roles WHERE rolname = {literal(owner)}), "
-                                  "(SELECT rolsuper FROM pg_roles WHERE rolname = session_user)", major=major)
-    try:
-        is_owner, owner_superuser, superuser = rows[0]
-    except (IndexError, ValueError):
-        raise PostgresError(f"{label}: PostgreSQL didn't answer the check before the restore.") from None
-    if owner_superuser is None:
-        raise PostgresError(f"{label}: the role {owner}, which owns the backup's tables, doesn't exist on this server: "
-                            "create it, then restore again.")
-    if is_owner != "t" and not (owner_superuser == "t" and superuser == "t"):
-        raise PostgresError(f"{label}: restore with {owner}'s own login, which owns the backup's tables: a login with "
-                            "other rights would run the backup's code with them.")
-    if superuser != "t":
+    role = app_role(label, settings, major)
+    login = login_role(label, settings, major)
+    if not is_apps_login(login, role):
+        raise PostgresError(f"{label}: restore with {role[0]}'s own login, which owns the database's tables: a login "
+                            "with other rights would run the backup's code with them.")
+    tables = _tables_owned_by(label, settings, major, contents, role)
+    if not login[1]:
         unreplaceable = _count(label, settings, _unreplaceable("current_user"), major)
         if unreplaceable:
             raise PostgresError(f"{label}: {unreplaceable} of the database's objects belong to other roles, so the "
@@ -786,8 +822,8 @@ def check_restore(label, settings, contents):
     # restored one, which would make the restore fail. The version check
     # already ensures the app's own tables are the backup's.
     outside = (f"AND (n.nspname, c.relname) NOT IN (VALUES "
-               f"{', '.join(f'({literal(schema)}, {literal(name)})' for schema, name in sorted(contents.tables))})"
-               if contents.tables else "")
+               f"{', '.join(f'({literal(schema)}, {literal(name)})' for schema, name in sorted(tables))})"
+               if tables else "")
     rows = query(label, settings, f"""
         SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE c.relkind IN ('r', 'p') AND n.nspname NOT IN ('pg_catalog', 'information_schema')

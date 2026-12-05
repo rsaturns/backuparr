@@ -74,7 +74,7 @@ def postgres_fields(main_database):
         {"name": "db_name", "label": "Database name", "type": "text", "database": True, "placeholder": main_database,
          "help": "the app's main database, not its log database"},
         {"name": "db_username", "label": "Database username", "type": "text", "database": True, "database_login": True,
-         "help": "a login with pg_read_all_data, or the app's own"},
+         "help": "the app's own login, which owns its tables"},
         {"name": "db_password", "label": "Database password", "type": "password", "database": True,
          "database_login": True},
         {"name": "db_tls", "label": "Require TLS", "type": "switch", "default": False, "database": True,
