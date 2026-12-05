@@ -3783,12 +3783,14 @@ function renderRestoreOverride() {
     const hint = meta.key_required ? meta.key_help : `optional${meta.key_help ? ` \u2014 ${meta.key_help}` : ""}`;
     block.appendChild(overrideField(meta.key_label || "API key", hint, { type: "password", id: "r-ovr-api_key" }));
   }
-  // A restore never needs the app's web login (login_only fields), nor the
-  // database's login (#301): it asks for it again.
-  (meta.extra_fields || []).filter((f) => !f.login_only && !f.option && !f.database_login).forEach((f) => {
+  // A restore never needs the app's web login (login_only fields). The
+  // database's login (#301) is given for another database: the saved one
+  // only goes to the app's own.
+  (meta.extra_fields || []).filter((f) => !f.login_only && !f.option).forEach((f) => {
+    const hint = f.name === "db_username" ? "blank keeps the saved one, which only goes to the app's own database" : f.help;
     const field = f.type === "switch"
       ? overrideSwitch(f.label, f.help, appCard(appId)?.querySelector(`.f-extra[data-field="${f.name}"]`)?.checked)
-      : overrideField(f.label, f.help, { type: f.type, className: "r-ovr-extra", placeholder: f.placeholder || "" });
+      : overrideField(f.label, hint, { type: f.type, className: "r-ovr-extra", placeholder: f.placeholder || "" });
     field.querySelector("input").dataset.field = f.name;
     block.appendChild(field);
   });
@@ -3977,17 +3979,15 @@ async function renderRestoreExtra() {
 }
 
 // A backup with a PostgreSQL database (#301): restored with the app stopped,
-// with the app's own database login, given for this restore alone (#326's fifth review).
+// with the app's own database login from Settings, or for another database
+// the one Restore to a different target gives.
 function restoreDatabaseBlock(appId) {
   const block = document.createElement("div");
   block.className = "extra-field-block";
-  block.id = "r-database";
   const note = document.createElement("p");
   note.className = "hint";
   note.textContent = `Stop ${appLabel(appId)} before restoring: Backuparr restores its database, then waits up to 15 minutes for you to start it again.`;
-  block.append(note,
-    overrideField("Database username", "the app's own login, not saved", { type: "text", id: "r-db-username" }),
-    overrideField("Database password", null, { type: "password", id: "r-db-password" }));
+  block.append(note);
   return block;
 }
 
@@ -4120,18 +4120,6 @@ async function doRestore() {
       return;
     }
     payload.override = override;
-  }
-  if (document.getElementById("r-database")) {
-    const login = {
-      username: document.getElementById("r-db-username").value.trim(),
-      password: document.getElementById("r-db-password").value,
-    };
-    if (!login.username || !login.password) {
-      resultEl.textContent = "Enter the database login for this restore.";
-      resultEl.className = "save-result fail";
-      return;
-    }
-    payload.db_login = login;
   }
   if (appId === "bazarr") {
     const dirInput = document.getElementById("r-bazarr-dir");

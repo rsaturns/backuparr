@@ -799,21 +799,25 @@ def postgresql_backup(path):
 def test_a_postgresql_backup_not_recorded_when_made_is_never_restored(restore, authed_client):
     restore["tmp"].mkdir(exist_ok=True)
     postgresql_backup(restore["tmp"] / "backup.zip")
-    assert start(authed_client, db_login={"username": "radarr", "password": "pw"}).status_code == 200
+    assert start(authed_client).status_code == 200
     state = result(authed_client)
     assert "wasn't recorded when it was made, so it isn't restored" in state["error"]
     assert [call[0] for call in restore["calls"]] == ["fetch"]
 
 
-def test_a_recorded_postgresql_backup_is_restored_with_the_restores_own_login(restore, authed_client):
+def test_a_recorded_postgresql_backup_is_restored_with_the_saved_login(restore, authed_client):
+    authed_client.post("/api/config", json={"apps": {"radarr": {"url": "http://radarr:7878", "api_key": "k",
+                       "db_host": "db", "db_name": "radarr-main", "db_username": "radarr", "db_password": "pw"}}})
     restore["tmp"].mkdir(exist_ok=True)
     postgresql_backup(restore["tmp"] / "backup.zip")
     manifest.record("radarr", "radarr_latest.zip", ["local"], app_version="1", size=1, backuparr_version="3.5.0",
                     sha256=manifest.file_sha256(restore["tmp"] / "backup.zip"), postgresql=True)
-    assert start(authed_client, db_login={"username": "radarr", "password": "pw"}).status_code == 200
+    # A login in the request isn't one: only the override's is (Restore to a different target).
+    assert start(authed_client, db_login={"username": "other", "password": "other"}).status_code == 200
     assert result(authed_client)["error"] is None
-    _restore, app_name, _cfg, kwargs = restore["calls"][-1]
-    assert app_name == "radarr" and kwargs["db_login"] == {"username": "radarr", "password": "pw"}
+    _restore, app_name, cfg, kwargs = restore["calls"][-1]
+    assert app_name == "radarr" and (cfg["db_username"], cfg["db_password"]) == ("radarr", "pw")
+    assert "db_login" not in kwargs
     assert kwargs["elsewhere"] is False and kwargs["check"]["status"] == "match"
 
 
@@ -830,27 +834,41 @@ def test_another_database_at_the_apps_own_url_is_a_different_target(restore, aut
     """So the backup's settings naming the original database are left out
     (#326's review)."""
     authed_client.post("/api/config", json={"apps": {"radarr": {"url": "http://radarr:7878", "api_key": "k",
-                       "db_host": "db", "db_name": "radarr-main",
+                       "db_host": "db", "db_name": "radarr-main", "db_username": "radarr", "db_password": "pw",
                        "db_trusted_cert": {"sha256": "a" * 64, "subject": "db", "not_after": "x"}}}})
-    body = {"db_login": {"username": "u", "password": "p"}}
-    if override:
-        body["override"] = override
+    body = {"override": override} if override else {}
     assert start(authed_client, **body).status_code == 200
     _restore, _app, cfg, kwargs = restore["calls"][-1]
     assert kwargs["elsewhere"] is elsewhere
-    # The saved certificate goes only to the saved database.
+    # The saved certificate and login go only to the saved database.
     assert bool(cfg.get("db_trusted_cert")) is (not elsewhere)
+    assert (cfg["db_username"], cfg["db_password"]) == (("", "") if elsewhere else ("radarr", "pw"))
 
+
+
+@pytest.mark.parametrize("login", [{"db_username": "radarr"}, {"db_password": "pw"}])
+def test_half_a_database_login_under_a_different_target_is_refused(restore, authed_client, login):
+    """Before anything starts, pointing to the form rather than Settings."""
+    authed_client.post("/api/config", json={"apps": {"radarr": {"url": "http://radarr:7878", "api_key": "k",
+                       "db_host": "db", "db_name": "radarr-main", "db_username": "radarr", "db_password": "pw"}}})
+    response = start(authed_client, override={"url": "", **login})
+    assert response.status_code == 400
+    assert response.get_json()["error"] == ("radarr: enter both the database's username and password under Restore "
+                                            "to a different target")
+    assert restore["calls"] == []
+    # Both halves, or neither, start the restore.
+    assert start(authed_client, override={"url": "", "db_username": "radarr", "db_password": "pw"}).status_code == 200
+    assert start(authed_client, override={"url": "", "db_username": "", "db_password": ""}).status_code == 200
 
 
 def test_the_override_can_turn_require_tls_off(restore, authed_client):
     """A switch applies as given, off too (#326's review)."""
     authed_client.post("/api/config", json={"apps": {"radarr": {"url": "http://radarr:7878", "api_key": "k",
                        "db_host": "db1", "db_name": "radarr-main", "db_tls": True}}})
-    login = {"username": "u", "password": "p"}
-    start(authed_client, override={"url": "", "db_host": "test-db", "db_tls": False}, db_login=login)
+    login = {"db_username": "u", "db_password": "p"}
+    start(authed_client, override={"url": "", "db_host": "test-db", "db_tls": False, **login})
     assert restore["calls"][-1][2]["db_tls"] is False
-    start(authed_client, override={"url": "", "db_host": "test-db", "db_tls": True}, db_login=login)
+    start(authed_client, override={"url": "", "db_host": "test-db", "db_tls": True, **login})
     assert restore["calls"][-1][2]["db_tls"] is True
-    start(authed_client, override={"url": "", "db_host": "test-db"}, db_login=login)  # not sent: the saved value
+    start(authed_client, override={"url": "", "db_host": "test-db", **login})  # not sent: the saved value
     assert restore["calls"][-1][2]["db_tls"] is True

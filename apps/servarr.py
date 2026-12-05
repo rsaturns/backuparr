@@ -725,7 +725,7 @@ class ServarrApp:
         its own backup is uploaded. In Docker the app isn't asked to restart
         itself, which the images' supervisor can't follow (linuxserver's
         docker-sonarr #300): the user restarts the container. database:
-        Settings with the restore's login, the app's own. elsewhere: the restore goes to
+        Settings with the app's own login. elsewhere: the restore goes to
         another URL or database than the card's, so settings naming a
         database are left out - they'd point the app at the original one.
         card_key: the card's API key (None for another URL): when the

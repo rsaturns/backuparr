@@ -400,9 +400,11 @@ def test_cloud_destination_test_reports_a_rejected_remote(authed_client, isolate
 
 def test_restore_override_fields_are_the_url_key_and_the_apps_own_extras(isolated_webui):
     fields = isolated_webui.settings._restore_override_fields
-    # Its web login is never needed to restore, nor the database's backup login (#301).
-    assert fields("radarr") == {"url", "api_key", "db_host", "db_port", "db_name", "db_tls"}
-    assert fields("bookshelf-2") == {"url", "api_key", "db_host", "db_port", "db_name", "db_tls"}
+    # Its web login is never needed to restore. The database's login (#301) is
+    # given for another database: the saved one only goes to the saved one.
+    database = {"db_host", "db_port", "db_name", "db_username", "db_password", "db_tls"}
+    assert fields("radarr") == {"url", "api_key", *database}
+    assert fields("bookshelf-2") == {"url", "api_key", *database}
     assert fields("bazarr") == {"url", "api_key", "username", "password"}
     assert fields("jellyfin") == {"url", "api_key", "backup_dir"}
     assert fields("emby") == {"url", "api_key", "data_dir"}

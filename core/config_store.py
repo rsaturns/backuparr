@@ -64,8 +64,9 @@ SERVARR_LOGIN_FIELDS = [
 # The settings of the database an app keeps its data in, when that's
 # PostgreSQL (#301, apps/postgres.py). "database" fields stay hidden on the
 # card until a Test connection finds the app uses PostgreSQL, or once they
-# hold a value. The login ("database_login") is the backups' own: a restore
-# asks for one that can write, never saved.
+# hold a value. The login ("database_login") is the app's own, used by its
+# backups and restores; Restore to a different target gives one for another
+# database, never saved.
 def postgres_fields(main_database):
     return [
         {"name": "db_host", "label": "Database host", "type": "text", "database": True, "placeholder": "postgres",

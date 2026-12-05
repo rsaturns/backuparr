@@ -589,8 +589,8 @@ def _restore_work(app_name, root, app_cfg, data, bazarr_backup_dir, card_key=Non
 
         log.info("restore: %s...", ra.restore_step(app_name, postgresql=postgresql))
         result = ra.restore_app(app_name, app_cfg, tmp_dir, local_zip, bazarr_backup_dir=bazarr_backup_dir,
-                                sabnzbd_password_prompt=password_prompt, card_key=card_key,
-                                db_login=_db_login(data), check=check, elsewhere=elsewhere)
+                                sabnzbd_password_prompt=password_prompt, card_key=card_key, check=check,
+                                elsewhere=elsewhere)
         RESTORE_RUN_STATE["summary"] = result.get("summary")
         RESTORE_RUN_STATE["message"] = branded(ra.restore_message(app_name, result), app_cfg)
         RESTORE_RUN_STATE["warning"] = bool(result.get("attention"))
@@ -605,15 +605,6 @@ def _restore_work(app_name, root, app_cfg, data, bazarr_backup_dir, card_key=Non
     finally:
         if tmp_dir:
             shutil.rmtree(tmp_dir, ignore_errors=True)
-
-
-def _db_login(data):
-    """The database login a restore request gives for a backup with a
-    PostgreSQL dump (#301): {"username", "password"}, never saved or logged."""
-    login = data.get("db_login")
-    if not isinstance(login, dict):
-        return {}
-    return {k: login[k] for k in ("username", "password") if isinstance(login.get(k), str) and login[k]}
 
 
 def _key(data):
@@ -713,6 +704,15 @@ def api_restore(dest_id, app_name):
         if not bazarr_backup_dir:
             return jsonify({"error": "bazarr_backup_dir is not configured"}), 400
 
+    # Half a database login typed under Restore to a different target: say so
+    # here, as the restore would point to Settings for the missing half.
+    override = data.get("override")
+    if (app_meta(app_name) or {}).get("postgres") and isinstance(override, dict):
+        given = [bool(override.get(field)) for field in _DATABASE_LOGIN]
+        if any(given) and not all(given):
+            return jsonify({"error": f"{app_name}: enter both the database's username and password under Restore "
+                                     "to a different target"}), 400
+
     saved = cfg["apps"][app_name]
     # Another URL, or another database at the app's own (#326's review).
     elsewhere = app_cfg.get("url") != saved.get("url") or _other_database(saved, app_cfg)
@@ -766,6 +766,9 @@ def _card_key(cfg, app_name, app_cfg):
 
 # The saved database settings that never go with a restore to another URL.
 _DATABASE_FIELDS = ("db_host", "db_port", "db_name", "db_username", "db_tls", "db_trusted_cert")
+# The database's login (#301): a restore uses the saved one for the saved
+# database, and one Restore to a different target gives for any other.
+_DATABASE_LOGIN = ("db_username", "db_password")
 
 
 def _other_database(saved, app_cfg):
@@ -821,9 +824,18 @@ def _restore_target(dest_id, app_name, data):
                 app_cfg[field] = value
             elif value:
                 app_cfg[field] = value
-        # The saved database certificate goes only to the saved host (#301).
-        if (app_meta(app_name) or {}).get("postgres") and _other_database(cfg["apps"][app_name], app_cfg):
-            app_cfg["db_trusted_cert"] = ""
+        if (app_meta(app_name) or {}).get("postgres"):
+            other = _other_database(cfg["apps"][app_name], app_cfg)
+            # The saved database certificate goes only to the saved host (#301).
+            if other:
+                app_cfg["db_trusted_cert"] = ""
+            # And the saved login only to the saved database: for another, or
+            # when this restore gives one, the login comes whole from the
+            # override, never half of it from Settings.
+            if other or any(override.get(field) for field in _DATABASE_LOGIN):
+                for field in _DATABASE_LOGIN:
+                    value = override.get(field)
+                    app_cfg[field] = value if isinstance(value, str) else ""
 
     if elsewhere and key_required(app_name) and not app_cfg.get("api_key"):
         label = (app_meta(app_name) or {}).get("key_label") or "API key"

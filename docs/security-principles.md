@@ -64,8 +64,8 @@ this:
 - **PostgreSQL logins** (see [PostgreSQL databases](postgresql.md)): the
   app's own database login is encrypted like the others, and reaches
   PostgreSQL's client through a private file deleted when the command ends,
-  never its command line or environment. A restore asks for it again, and
-  never saves that copy.
+  never its command line or environment. Restores use it too. A restore to
+  a different target asks for that database's login, and never saves it.
 
 ## Your backups
 

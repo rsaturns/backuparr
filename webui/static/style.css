@@ -1080,6 +1080,8 @@ a.help-tip-link:focus::after { left: auto; right: -6px; transform: none; }
   padding: 12px;
   margin: 10px 0;
 }
+/* A note alone in its block, such as the PostgreSQL restore's (#301). */
+.extra-field-block > .hint:only-child { margin: 0; }
 .danger-text { color: var(--danger); }
 .restore-version.ok { color: var(--ok); }
 .restore-version.warn { color: var(--warn); }
