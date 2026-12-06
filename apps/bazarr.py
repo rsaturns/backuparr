@@ -427,20 +427,27 @@ class BazarrApp:
         it runs at its next start, before its web server answers: a new
         start time with this session's key, or a refusal of the key, as the
         restored settings brought another. (False, None) after BACK_UP_S.
-        before: its start time when the restore was asked for."""
+        before: its start time when the restore was asked for. Bazarr before
+        1.1.0 reports none: it's back once it was seen down and answers."""
+        down = []
+
         def answered():
             try:
                 res = self.session.get(f"{self.url}/api/system/status", timeout=10)
             except requests.RequestException:
+                down.append(True)
                 return None
             if res.status_code == 401:
                 return True, False
             if res.status_code != 200:
+                down.append(True)  # a proxy's error while it restarts
                 return None
             try:
                 started = (res.json().get("data") or {}).get("start_time")
             except (ValueError, AttributeError):
                 return None
+            if before is None:
+                return (True, True) if down else None
             return (True, True) if started != before else None
 
         def waiting(seconds):

@@ -127,8 +127,8 @@ version is dropped in the Backuparr release after its
 Each backup checks the database is the app's own before dumping it: the log
 database is refused, and so is one without a record of the backup the app
 just made. Bazarr keeps no such record, so its database must have Bazarr's
-tables and some of the series and movies it lists. Before it's uploaded, the
-dump is read whole.
+tables and, when Bazarr lists any, some of its series and movies. Before
+it's uploaded, the dump is read whole.
 
 ## Restoring
 

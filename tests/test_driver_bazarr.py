@@ -59,9 +59,12 @@ class FakeRestore:
     settings brought another API key), "down" or "same" (it never
     restarted)."""
 
-    def __init__(self, engine="Sqlite 3.53.4", patch_result=None, after="restarted", status_error=None):
+    def __init__(self, engine="Sqlite 3.53.4", patch_result=None, after="restarted", status_error=None,
+                 no_start_time=False):
         self.engine, self.patch_result, self.after, self.status_error = engine, patch_result, after, status_error
+        self.no_start_time = no_start_time  # Bazarr before 1.1.0
         self.patched = []
+        self.after_calls = 0
 
     def get(self, url, **kwargs):
         assert url.endswith("/api/system/status"), url
@@ -71,9 +74,15 @@ class FakeRestore:
             return reply(401)
         if self.patched and self.after == "down":
             raise requests.ConnectionError("refused")
+        if self.patched and self.after == "down, then up":
+            self.after_calls += 1
+            if self.after_calls == 1:
+                raise requests.ConnectionError("refused")
         started = 200.0 if self.patched and self.after == "restarted" else 100.0
-        return reply(200, {"data": {"bazarr_version": "1.6.2", "database_engine": self.engine,
-                                    "start_time": started}})
+        data = {"bazarr_version": "1.6.2", "database_engine": self.engine, "start_time": started}
+        if self.no_start_time:
+            del data["start_time"]
+        return reply(200, {"data": data})
 
     def patch(self, url, params=None, **kwargs):
         self.patched.append(params["filename"])
@@ -132,6 +141,17 @@ def test_the_restore_waits_for_bazarr_to_answer_again_and_checks_the_key(restore
     assert (result["back"], result["key_ok"]) == (False, None)
     # Still answering as before, with its old start time: it never restarted.
     result, _ = restore(after="same")
+    assert result["back"] is False
+
+
+def test_a_bazarr_reporting_no_start_time_is_back_once_it_was_seen_down(restore, monkeypatch):
+    """Bazarr before 1.1.0's status has no start_time."""
+    monkeypatch.setattr("apps.bazarr.BACK_UP_S", 2)
+    monkeypatch.setattr("apps.base.time.sleep", lambda seconds: None)
+    result, _ = restore(no_start_time=True, after="down, then up")
+    assert (result["back"], result["key_ok"]) == (True, True)
+    # Never seen down: it hasn't restarted yet.
+    result, _ = restore(no_start_time=True, after="same")
     assert result["back"] is False
 
 
