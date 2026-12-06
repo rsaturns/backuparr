@@ -196,11 +196,15 @@ def _with_empty_database(path, work_dir):
     return target
 
 
-class BazarrApp:
+class BazarrApp(postgres.AppDatabase):
     # Its id and its name as people know it, for messages shared with the
     # Servarr apps' database restore (restore_actions._with_database).
     name = "bazarr"
     label = "Bazarr"
+    # PostgreSQL (#301): what postgres.AppDatabase needs.
+    db_error = BazarrError
+    db_login_required = DatabaseLoginRequiredError
+    db_not_theirs = "this database isn't Bazarr's: enter Bazarr's database."
 
     def __init__(self, url, api_key, username=None, password=None, timeout=30, db_host=None, db_port=None,
                  db_name=None, db_username=None, db_password=None, db_tls=False, db_trusted_cert=None):
@@ -226,11 +230,7 @@ class BazarrApp:
             raise BazarrError("bazarr: unauthorized - check the API key")
         res.raise_for_status()
         count = len(res.json().get("data", []))
-        clause, card_info = postgres.describe_database(self._postgres_for(self._status()), self._check_database,
-                                                       self._db)
-        if card_info:
-            self.card_info = card_info
-        return f"bazarr reachable ({count} existing backup(s) on server){clause}"
+        return f"bazarr reachable ({count} existing backup(s) on server){self._database_clause(self._status())}"
 
     def app_version(self):
         return self._status().get("bazarr_version")
@@ -242,24 +242,19 @@ class BazarrApp:
 
     # PostgreSQL (#301) ------------------------------------------------------
 
-    def _database_settings(self):
-        """The card's database settings, or None when none are filled in."""
-        return postgres.card_settings("bazarr", self._db)
+    @staticmethod
+    def _uses_postgresql(status):
+        """Whether Bazarr's status says it keeps its data in PostgreSQL."""
+        return _on_postgres(status)
 
-    def _postgres_for(self, status):
-        """The database settings when Bazarr keeps its data in PostgreSQL, None
-        for SQLite. With PostgreSQL and no database login, Test connection and
-        backups fail."""
-        return postgres.settings_for("bazarr", "Bazarr", _on_postgres(status), self._db, DatabaseLoginRequiredError)
+    @staticmethod
+    def _tables_problem(tables):
+        """Why these tables aren't Bazarr's, or None."""
+        return None if _TABLES <= tables else BazarrApp.db_not_theirs
 
-    def _check_database(self, settings):
-        """Checks the login can read the whole database, that it's Bazarr's own
-        login, and that the database is this Bazarr's, changing nothing
-        (postgres.check_app_database). Returns the server's major version."""
-        not_bazarrs = "this database isn't Bazarr's: enter Bazarr's database."
-        return postgres.check_app_database("bazarr", "Bazarr", settings, BazarrError,
-                                           lambda tables: None if _TABLES <= tables else not_bazarrs, not_bazarrs,
-                                           self._check_library)
+    def _prove_its_own(self, settings, major):
+        """Test connection's and each backup's proof (postgres.AppDatabase)."""
+        self._check_library(settings, major)
 
     def _listed(self, kind, id_field):
         """The first series or movies Bazarr's API lists, as (id, title)."""

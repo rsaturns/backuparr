@@ -1013,6 +1013,43 @@ def _leading_number(version):
 # how it says it uses PostgreSQL, its tables, its proof that a database is
 # this install's, and how its own settings come back.
 
+class AppDatabase:
+    """What the driver of an app that can keep its data in PostgreSQL
+    inherits: its card's database settings, the login-required refusal,
+    Test connection's database clause and the shared checks. The driver sets
+    name (its app or instance id), label (the app's name), _db (the card's
+    database fields, as card_settings() takes them), db_error (its error
+    class), db_login_required (that error with needs_database) and
+    db_not_theirs (what to say of a database that isn't the app's), and
+    defines _uses_postgresql(status), _tables_problem(tables) (why these
+    tables aren't the app's, or None) and _prove_its_own(settings, major)
+    (refuses another install's database)."""
+
+    def _database_settings(self):
+        """The card's database settings, or None when none are filled in."""
+        return card_settings(self.name, self._db)
+
+    def _postgres_for(self, status):
+        """The card's settings when the app's status says it keeps its data in
+        PostgreSQL, None when it doesn't. With PostgreSQL and no database
+        login, Test connection and backups fail."""
+        return settings_for(self.name, self.label, self._uses_postgresql(status), self._db, self.db_login_required)
+
+    def _check_database(self, settings):
+        """check_app_database() with the app's own checks. Returns the
+        server's major version."""
+        return check_app_database(self.name, self.label, settings, self.db_error, self._tables_problem,
+                                  self.db_not_theirs, self._prove_its_own)
+
+    def _database_clause(self, status):
+        """Test connection's clause about the database; shows the card's
+        database fields when the app uses PostgreSQL."""
+        clause, card_info = describe_database(self._postgres_for(status), self._check_database, self._db)
+        if card_info:
+            self.card_info = card_info
+        return clause
+
+
 def card_settings(label, fields):
     """Settings from a card's database fields (host, port, name, username,
     password, tls, trusted certificate), or None when none of the first five

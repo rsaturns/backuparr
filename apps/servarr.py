@@ -227,11 +227,14 @@ class SameHostSession(requests.Session):
         return super().send(request, **kwargs)
 
 
-class ServarrApp:
+class ServarrApp(postgres.AppDatabase):
     api_version = "v3"  # Lidarr, Prowlarr and Bookshelf override it with v1
     # What to do about a login method Backuparr can't use (sign_in()).
     other_login_fix = ("In the app, set Settings > General > Security > Authentication Required to Disabled for "
                        "Local Addresses.")
+    # PostgreSQL (#301): what postgres.AppDatabase needs.
+    db_error = ServarrError
+    db_login_required = DatabaseLoginRequiredError
 
     def __init__(self, name, url, api_key, timeout=30, strict_redirects=False, username=None, password=None,
                  db_host=None, db_port=None, db_name=None, db_username=None, db_password=None, db_tls=False,
@@ -267,10 +270,7 @@ class ServarrApp:
     def test_connection(self):
         status = self._status()
         version = status.get("version", "?")
-        clause, card_info = postgres.describe_database(self._postgres_for(status), self._check_database, self._db)
-        if card_info:
-            self.card_info = card_info
-        reached = f"{self.name} {version} reachable{clause}"
+        reached = f"{self.name} {version} reachable{self._database_clause(status)}"
         response = self._front_page()
         if response is not None and self._is_login(response):
             if not self.username:
@@ -284,16 +284,14 @@ class ServarrApp:
 
     # PostgreSQL (#301) ------------------------------------------------------
 
-    def _database_settings(self):
-        """The card's database settings, or None when none are filled in."""
-        return postgres.card_settings(self.name, self._db)
+    @property
+    def db_not_theirs(self):
+        return f"this database isn't {self.label}'s: enter its main database."
 
-    def _postgres_for(self, status):
-        """The database settings when the app keeps its data in PostgreSQL
-        (its /system/status says so), None for SQLite. With PostgreSQL and no
-        database login, Test connection and backups fail."""
-        return postgres.settings_for(self.name, self.label, _uses_postgresql(status), self._db,
-                                     DatabaseLoginRequiredError)
+    @staticmethod
+    def _uses_postgresql(status):
+        """Whether the app's /system/status says it keeps its data in PostgreSQL."""
+        return _on_postgresql(status)
 
     def _tables_problem(self, tables):
         """Why these tables aren't the app's main database's, or None."""
@@ -305,13 +303,11 @@ class ServarrApp:
             return f"this database isn't {self.label}'s: enter its main database."
         return None
 
-    def _check_database(self, settings):
-        """Checks the login can read the whole database, that it's the app's
-        own, and that this is the app's main database, changing nothing
-        (postgres.check_app_database). Returns the server's major version."""
-        return postgres.check_app_database(self.name, self.label, settings, ServarrError, self._tables_problem,
-                                           f"this database isn't {self.label}'s: enter its main database.",
-                                           self._check_task_history)
+    def _prove_its_own(self, settings, major):
+        """Test connection's and each backup's proof (postgres.AppDatabase):
+        the task history; each backup also finds its own command
+        (_prove_database)."""
+        self._check_task_history(settings, major)
 
     def _check_task_history(self, settings, major):
         """Refuses a database whose scheduled tasks last ran at none of the
@@ -670,7 +666,7 @@ class ServarrApp:
 
     def database_type(self):
         """"postgresql" or "sqlite": what the app keeps its data in (#301)."""
-        return "postgresql" if _uses_postgresql(self._status()) else "sqlite"
+        return "postgresql" if _on_postgresql(self._status()) else "sqlite"
 
     def _answering(self):
         """The app's /system/status while it answers with the card's key, else
@@ -717,7 +713,7 @@ class ServarrApp:
         return postgres.restore_with_database(
             self.name, self.label, archive, work_dir, database, error=ServarrError,
             still_running=lambda: self._answering() is not None, answering=self._answering, start_wait=START_WAIT_S,
-            poll=_START_POLL_S, uses_postgresql=_uses_postgresql, elsewhere=elsewhere, names_database=_names_database,
+            poll=_START_POLL_S, uses_postgresql=_on_postgresql, elsewhere=elsewhere, names_database=_names_database,
             restore_settings=restore_settings)
 
     def restart(self):
@@ -744,7 +740,7 @@ class ServarrApp:
                            RESTART_TIMEOUT_S)
 
 
-def _uses_postgresql(status):
+def _on_postgresql(status):
     """Whether the app's /system/status says it keeps its data in PostgreSQL."""
     return str(status.get("databaseType") or "").lower() == "postgresql"
 
