@@ -14,6 +14,7 @@ from typing import Callable
 from backups import archive_check, archive_crypto
 from destinations import rclone_util
 from apps import postgres
+from apps.bazarr import BACK_UP_S as BAZARR_BACK_UP_S
 from apps.bookshelf import BACK_UP_S as BOOKSHELF_BACK_UP_S
 from apps.sabnzbd import MASKED
 from apps.servarr import START_WAIT_S, ServarrError
@@ -121,11 +122,11 @@ def _sqlite_onto_postgres(app, local_zip, options):
     return True
 
 
-def _with_database(app, tmp_dir, local_zip, options):
-    """A backup with a PostgreSQL dump (#301), database first
-    (ServarrApp.restore_with_database), with the app's own database login:
-    the saved one, or for another database the one Restore to a different
-    target gave (webui.backups._restore_target)."""
+def _with_database(app, tmp_dir, local_zip, options, **extra):
+    """A backup with a PostgreSQL dump (#301), database first (the driver's
+    restore_with_database, given extra too), with the app's own database
+    login: the saved one, or for another database the one Restore to a
+    different target gave (webui.backups._restore_target)."""
     check = options.get("check") or {}
     if check.get("database") == "sqlite":
         raise ServarrError(f"{app.name}: this backup holds a PostgreSQL database and {app.label} now uses SQLite.")
@@ -143,7 +144,7 @@ def _with_database(app, tmp_dir, local_zip, options):
     os.makedirs(work, exist_ok=True)
     try:
         result = app.restore_with_database(local_zip, work, database, elsewhere=elsewhere,
-                                           card_key=options.get("card_key"))
+                                           card_key=options.get("card_key"), **extra)
     except postgres.DatabaseCertificateUntrusted:
         if not elsewhere:
             raise
@@ -218,9 +219,45 @@ def _extracted(app, tmp_dir, local_zip, options):
 
 
 def _bazarr(app, tmp_dir, local_zip, options):
-    if not options.get("bazarr_backup_dir"):
+    backup_dir = options.get("bazarr_backup_dir")
+    if not backup_dir:
         raise ValueError("bazarr restore requires bazarr_backup_dir")
-    app.restore_from_file(local_zip, options["bazarr_backup_dir"])
+    if archive_check.holds_postgresql(local_zip):
+        return _with_database(app, tmp_dir, local_zip, options, backup_dir=backup_dir)
+    result = app.restore_from_file(local_zip, backup_dir, check=options.get("check"), card_key=options.get("card_key"))
+    key_lost = result["key_ok"] is False and not result["elsewhere"]
+    return {**result, "attention": not result["back"] or key_lost or result["settings_only"]}
+
+
+def _bazarr_done(result):
+    """Bazarr's finished message: it restores its own backup at its next
+    start and restarts itself, also in Docker (apps/bazarr.py)."""
+    if result.get("database"):
+        settings = result.get("settings")
+        if settings == "not_back":
+            return (f"{{name}} database restored and its settings handed to Bazarr, but Bazarr didn't answer within "
+                    f"{BAZARR_BACK_UP_S // 60} minutes: check it's running")
+        if settings == "upload_failed":
+            return (f"{{name}} database restored, but Bazarr couldn't restore its settings ({result.get('upload_error')}), "
+                    "so they were left as they were")
+        if settings == "restored":
+            if result.get("key_changed"):
+                return ("{name} database and settings restored, but the API key in Settings no longer works, as the "
+                        "backup brought back the API key it was made with: enter that one in Settings")
+            return "{name} restore complete, its database restored and Bazarr restarted with the backup's settings"
+        return _database_done(result)
+    if not result.get("back"):
+        return (f"{{name}} restore triggered, but Bazarr didn't answer within {BAZARR_BACK_UP_S // 60} minutes: check "
+                "it's running")
+    only = ": this backup holds only its settings, not its database" if result.get("settings_only") else ""
+    if result.get("key_ok") is False:
+        if result.get("elsewhere"):
+            return "{name} restore complete, Bazarr restarted with the API key from the backup" + only
+        return ("{name} restore complete, but the API key in Settings no longer works, as the backup brought back the "
+                "API key it was made with: enter that one in Settings" + (f" ({only[2:]})" if only else ""))
+    if only:
+        return "{name} settings restored and Bazarr restarted" + only
+    return "{name} restore complete, Bazarr restarted with the restored backup"
 
 
 def _nzbget(app, tmp_dir, local_zip, options):
@@ -344,7 +381,7 @@ def _mounted(label):
 # entry has manual_restore (tests/test_restore_actions.py checks both ways).
 RESTORES = {
     **{name: _UPLOAD for name in UPLOAD_RESTORE_APPS},
-    "bazarr": Restore("triggering bazarr restore", _bazarr, "bazarr restore triggered, app is restarting"),
+    "bazarr": Restore("triggering bazarr restore", _bazarr, _bazarr_done),
     "tdarr": Restore("restoring tdarr collections", _extracted, "tdarr restore complete"),
     "jellyfin": Restore("copying the backup into jellyfin's backups folder", _from_file,
                         "jellyfin restore started, Jellyfin is restarting to apply it"),

@@ -4,10 +4,11 @@ the app's restore needs are there (and its JSON files parse). A backup that
 fails is not uploaded, so a damaged archive is found the night it's made,
 not when it's needed.
 
-What each app needs comes from its restore. The *arrs and Bazarr can keep
-their data in PostgreSQL, which their own backups don't hold, so only their
-config file is required; a database is checked whenever one is there.
-Bookshelf's backup always holds its SQLite database.
+What each app needs comes from its restore. The *arrs can keep their data
+in PostgreSQL, which their own backups don't hold, so only their config file
+is required; a database is checked whenever one is there. Bookshelf's and
+Bazarr's backups without a dump always hold their SQLite database: Bazarr
+writes its zip without one when its own SQLite backup fails (#301).
 
 A backup of an app on PostgreSQL (#301) is a zip of the app's own backup,
 the database's dump and backuparr-postgresql.json, and nothing else. The
@@ -36,7 +37,7 @@ _SERVARR = {"radarr", "sonarr", "lidarr", "whisparr", "prowlarr"}
 _REQUIRED = {
     **{app: [["config.xml"]] for app in _SERVARR},
     "profilarr": [["data/profilarr.db"]],
-    "bazarr": [["config.yaml", "config.ini"]],
+    "bazarr": [["config.yaml", "config.ini"], ["bazarr.db"]],
     "tdarr": [[f"{name}.json" for name in TDARR_COLLECTIONS]],
     "sabnzbd": [["sabnzbd_config.json"]],
     "nzbget": [["nzbget.conf"], ["backuparr-nzbget.json"]],
@@ -54,7 +55,8 @@ _REQUIRED = {
 }
 # Apps whose backup can carry a PostgreSQL dump (#301), and what their own
 # backup needs beside it: its settings, as the database is in the dump.
-_POSTGRES_REQUIRED = {app: [["config.xml"]] for app in (*_SERVARR, "bookshelf")}
+_POSTGRES_REQUIRED = {**{app: [["config.xml"]] for app in (*_SERVARR, "bookshelf")},
+                      "bazarr": [["config.yaml", "config.ini"]]}
 _SQLITE_SUFFIXES = (".db", ".sqlite", ".sqlite3")
 _CHUNK = 1024 * 1024
 

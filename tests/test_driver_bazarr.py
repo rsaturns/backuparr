@@ -1,49 +1,117 @@
-"""Bazarr restore: it restarts inside the restore request, so a dropped
-connection - or a reverse proxy's gateway error for it - means success."""
+"""Bazarr's driver: its own backup, read back whole, and its restore, which
+restarts Bazarr inside the restore request (a dropped connection - or a
+reverse proxy's gateway error for it - means it started), then waits for
+Bazarr to answer again and checks the API key (#301). Bazarr on PostgreSQL:
+tests/test_bazarr_postgres.py."""
+import io
+import json
+import os
+import sqlite3
+import tempfile
+import zipfile
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 import requests
 
-from apps.bazarr import BazarrApp
+from apps.bazarr import BazarrApp, BazarrError
+
+# Bazarr's own tables (apps/bazarr.py), as its database has them.
+TABLES = ("system", "table_shows", "table_movies", "table_settings_languages")
+CONFIG = "auth:\n  apikey: card-key\n"
 
 
-def reply(status):
+def reply(status, data=None):
     res = requests.Response()
     res.status_code = status
+    if data is not None:
+        res._content = json.dumps(data).encode()
     return res
 
 
+def backup_zip_bytes(database="sqlite", config=CONFIG, tables=TABLES):
+    """Bazarr's backup zip: config.yaml and, for "sqlite", a bazarr.db with
+    tables; "empty" an empty bazarr.db, as Bazarr makes with its PostgreSQL
+    settings in environment variables; "none" no bazarr.db, as on
+    PostgreSQL."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        if database == "sqlite":
+            with tempfile.TemporaryDirectory() as work:
+                path = os.path.join(work, "bazarr.db")
+                db = sqlite3.connect(path)
+                for table in tables:
+                    db.execute(f"CREATE TABLE {table} (id INTEGER)")
+                db.commit()
+                db.close()
+                archive.write(path, "bazarr.db")
+        elif database == "empty":
+            archive.writestr("bazarr.db", b"")
+        archive.writestr("config.yaml", config)
+    return buffer.getvalue()
+
+
+class FakeRestore:
+    """Bazarr's status and restore requests, as Bazarr 1.6.2 answered them in
+    #301's lab trial. after: what its status says once the restore was
+    asked for - "restarted" (a new start time), "key refused" (the restored
+    settings brought another API key), "down" or "same" (it never
+    restarted)."""
+
+    def __init__(self, engine="Sqlite 3.53.4", patch_result=None, after="restarted", status_error=None):
+        self.engine, self.patch_result, self.after, self.status_error = engine, patch_result, after, status_error
+        self.patched = []
+
+    def get(self, url, **kwargs):
+        assert url.endswith("/api/system/status"), url
+        if self.status_error:
+            raise self.status_error
+        if self.patched and self.after == "key refused":
+            return reply(401)
+        if self.patched and self.after == "down":
+            raise requests.ConnectionError("refused")
+        started = 200.0 if self.patched and self.after == "restarted" else 100.0
+        return reply(200, {"data": {"bazarr_version": "1.6.2", "database_engine": self.engine,
+                                    "start_time": started}})
+
+    def patch(self, url, params=None, **kwargs):
+        self.patched.append(params["filename"])
+        if isinstance(self.patch_result, Exception):
+            raise self.patch_result
+        return self.patch_result if self.patch_result is not None else reply(204)
+
+
 @pytest.fixture
-def restore(tmp_path):
+def restore(tmp_path, monkeypatch):
     source = tmp_path / "bazarr_20261028_210819.zip"
-    source.write_bytes(b"zip")
     target_dir = tmp_path / "bazarr-backup"
     target_dir.mkdir()
-    app = BazarrApp("http://bazarr.example", "fake-api-key")
+    # Never back: no 5-minute wait in a test.
+    monkeypatch.setattr("apps.bazarr.BACK_UP_S", 0)
 
-    def run(get=None, patch_result=None):
-        get = get or MagicMock(return_value=MagicMock(json=lambda: {"data": []}))
-        sent = patch_result if isinstance(patch_result, Exception) else None
-        with patch.object(app.session, "get", get), \
-             patch.object(app.session, "patch", side_effect=sent, return_value=patch_result) as patched:
-            return app.restore_from_file(str(source), str(target_dir)), patched
+    def run(database="sqlite", card_key="card-key", check=None, **fake):
+        source.write_bytes(backup_zip_bytes(database))
+        app = BazarrApp("http://bazarr.example", "card-key")
+        app.session = FakeRestore(**fake)
+        return app.restore_from_file(str(source), str(target_dir), check=check, card_key=card_key), app.session
 
-    run.target_dir = target_dir
+    run.source, run.target_dir = source, target_dir
+    run.placed = target_dir / "bazarr_backup_vbazarr_20261028_210819.zip"
     return run
 
 
 @pytest.mark.parametrize("status", [502, 503, 504])
-def test_a_proxy_gateway_error_during_the_restart_counts_as_success(restore, status, caplog):
+def test_a_proxy_gateway_error_during_the_restart_counts_as_started(restore, status, caplog):
     caplog.set_level("INFO")
     result, _ = restore(patch_result=reply(status))
-    assert result is None and f"HTTP {status}" in caplog.text
+    assert result["back"] is True and f"HTTP {status}" in caplog.text
 
 
-def test_a_dropped_connection_during_the_restart_counts_as_success(restore):
-    result, _ = restore(patch_result=requests.exceptions.ConnectionError("reset"))
-    assert result is None
+def test_a_dropped_connection_during_the_restart_counts_as_started(restore):
+    result, fake = restore(patch_result=requests.exceptions.ConnectionError("reset"))
+    assert result == {"back": True, "key_ok": True, "settings_only": False, "elsewhere": False}
+    assert fake.patched == ["bazarr_backup_vbazarr_20261028_210819.zip"]
 
 
 def test_other_errors_from_the_restore_request_still_fail(restore):
@@ -52,39 +120,112 @@ def test_other_errors_from_the_restore_request_still_fail(restore):
 
 
 def test_an_unreachable_bazarr_fails_before_anything_is_placed_or_sent(restore):
-    down = MagicMock(side_effect=requests.exceptions.ConnectionError("refused"))
     with pytest.raises(requests.exceptions.ConnectionError):
-        restore(get=down)
+        restore(status_error=requests.exceptions.ConnectionError("refused"))
     assert list(restore.target_dir.iterdir()) == []
+
+
+def test_the_restore_waits_for_bazarr_to_answer_again_and_checks_the_key(restore):
+    result, _ = restore(after="key refused")
+    assert (result["back"], result["key_ok"]) == (True, False)
+    result, _ = restore(after="down")
+    assert (result["back"], result["key_ok"]) == (False, None)
+    # Still answering as before, with its old start time: it never restarted.
+    result, _ = restore(after="same")
+    assert result["back"] is False
+
+
+def test_a_link_bazarr_left_at_the_archives_name_is_never_written_through(restore, tmp_path):
+    """GHSA-r2gf-f7v8-j7g2."""
+    outside = tmp_path / "auth.json"
+    outside.write_text("Backuparr's login")
+    restore.placed.symlink_to(outside)
+    with pytest.raises(BazarrError, match="is a link - Backuparr won't write through it$"):
+        restore()
+    assert outside.read_text() == "Backuparr's login"
+
+
+def test_the_archive_is_placed_readable_to_bazarr(restore):
+    restore()
+    assert restore.placed.read_bytes() == restore.source.read_bytes()
+    assert restore.placed.stat().st_mode & 0o777 == 0o644
+
+
+def test_a_sqlite_backup_onto_bazarr_on_postgresql_is_refused(restore):
+    with pytest.raises(BazarrError, match=r"^bazarr: this backup holds a SQLite database and Bazarr now uses "
+                                          r"PostgreSQL\.$"):
+        restore(engine="Postgresql 18.7")
+    assert list(restore.target_dir.iterdir()) == []
+
+
+@pytest.mark.parametrize("database", ["none", "empty"])
+def test_a_backup_without_a_database_onto_bazarr_on_sqlite_is_refused(restore, database):
+    """Bazarr's restore would put an empty bazarr.db in place of its database,
+    or, with none, restore nothing (#301)."""
+    with pytest.raises(BazarrError, match="this backup holds no database, and Bazarr on SQLite restores its settings "
+                                          "only with one"):
+        restore(database)
+    assert list(restore.target_dir.iterdir()) == []
+
+
+def test_a_settings_only_backup_onto_bazarr_on_postgresql_gets_an_empty_database(restore):
+    """As 3.0.x made of a Bazarr on PostgreSQL: Bazarr's restore needs a
+    bazarr.db, and on PostgreSQL leaves it unused (#301)."""
+    result, _ = restore("none", engine="Postgresql 18.7")
+    assert result["settings_only"] is True and result["back"] is True
+    with zipfile.ZipFile(restore.placed) as placed:
+        assert sorted(placed.namelist()) == ["bazarr.db", "config.yaml"]
+        assert placed.read("bazarr.db") == b"" and placed.read("config.yaml") == CONFIG.encode()
+
+
+def test_an_empty_database_from_environment_variables_is_placed_as_it_is(restore):
+    result, _ = restore("empty", check={"database": "postgresql"})
+    assert result["settings_only"] is True
+    assert restore.placed.read_bytes() == restore.source.read_bytes()
+
+
+def test_the_restore_tabs_check_says_which_database_bazarr_uses(restore):
+    """Asked while Bazarr still ran: it isn't asked again."""
+    with pytest.raises(BazarrError, match="now uses PostgreSQL"):
+        restore(check={"database": "postgresql"})
+
+
+def test_a_restore_to_another_url_says_so(restore):
+    result, _ = restore(card_key=None)
+    assert result["elsewhere"] is True
 
 
 # --- backup: the downloaded zip must read back intact ---------------------------
 
 def zip_bytes(corrupt=False):
-    import io
-    import zipfile
+    """Bazarr's SQLite backup, with a stored member to damage: a CRC
+    mismatch with the same central directory."""
     buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:
-        archive.writestr("bazarr.db", b"A" * 100)
-        archive.writestr("config.yaml", b"general: {}\n")
+    with zipfile.ZipFile(io.BytesIO(backup_zip_bytes())) as source, \
+            zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:
+        for name in source.namelist():
+            archive.writestr(name, source.read(name))
+        archive.writestr("notes.txt", b"A" * 100)
     data = buffer.getvalue()
-    # Same central directory, one changed byte in a member: a CRC mismatch.
     return data.replace(b"A" * 100, b"A" * 99 + b"B", 1) if corrupt else data
 
 
 class FakeBazarr:
-    def __init__(self, downloads):
+    def __init__(self, downloads, engine="Sqlite 3.53.4"):
         self.downloads = downloads
+        self.engine = engine
         self.listed = 0
         self.deleted = []
 
     def get(self, url, **kwargs):
         res = reply(200)
-        if url.endswith("/api/system/backups"):
+        if url.endswith("/api/system/status"):
+            res._content = json.dumps({"data": {"bazarr_version": "1.6.2", "database_engine": self.engine}}).encode()
+        elif url.endswith("/api/system/backups"):
             self.listed += 1
             files = [] if self.listed == 1 else [{"type": "backup", "filename": "bazarr_backup_v1.zip",
                                                   "size": "1.2 KB", "date": "Nov 30 2026"}]
-            res._content = requests.compat.json.dumps({"data": files}).encode()
+            res._content = json.dumps({"data": files}).encode()
         else:
             assert kwargs.get("stream") is True  # never the whole archive in memory
             res._content = self.downloads.pop(0)
@@ -124,11 +265,21 @@ def test_a_download_with_a_bad_crc_is_fetched_again(tmp_path):
     assert fake.deleted == ["bazarr_backup_v1.zip"]
 
 
+@pytest.mark.parametrize("download", [backup_zip_bytes("none"), backup_zip_bytes("empty"),
+                                      backup_zip_bytes(tables=("system", "table_shows"))])
+def test_a_backup_without_bazarrs_database_fails(tmp_path, download):
+    """Bazarr writes its zip without bazarr.db when its own SQLite backup
+    fails; a Bazarr older than 1.4.5 on PostgreSQL doesn't say so (#301)."""
+    with pytest.raises(BazarrError) as error:
+        run_backup(tmp_path, [download])
+    assert str(error.value) == ("bazarr: Bazarr's backup holds no database: see Bazarr's log, and if Bazarr uses "
+                                "PostgreSQL, update it to 1.4.5 or later.")
+
+
 def test_a_download_that_fails_still_names_the_copy(tmp_path):
-    from apps.bazarr import BazarrError
     app = BazarrApp("http://bazarr.example", "fake-api-key")
     fake = FakeBazarr([])
-    fake.get = lambda url, **kwargs: (FakeBazarr.get(fake, url, **kwargs) if url.endswith("/backups")
+    fake.get = lambda url, **kwargs: (FakeBazarr.get(fake, url, **kwargs) if url.endswith(("/backups", "/status"))
                                       else (_ for _ in ()).throw(BazarrError("bazarr: download failed")))
     with patch.object(app, "session", fake), pytest.raises(BazarrError):
         app.backup(str(tmp_path), poll_interval=0)
@@ -136,7 +287,6 @@ def test_a_download_that_fails_still_names_the_copy(tmp_path):
 
 
 def test_a_download_that_never_reads_back_fails_and_keeps_the_server_copy(tmp_path):
-    from apps.bazarr import BazarrError
     downloads = [zip_bytes(corrupt=True)] * 3
     # The deadline, the listing wait, the time left and the download wait
     # start; then it has passed.
@@ -148,26 +298,13 @@ def test_a_download_that_never_reads_back_fails_and_keeps_the_server_copy(tmp_pa
     assert len(downloads) == 2  # one download, then the deadline had passed
 
 
-def test_a_link_bazarr_left_at_the_archives_name_is_never_written_through(restore, tmp_path):
-    """GHSA-r2gf-f7v8-j7g2."""
-    from apps.bazarr import BazarrError
-    outside = tmp_path / "auth.json"
-    outside.write_text("Backuparr's login")
-    (restore.target_dir / "bazarr_backup_vbazarr_20261028_210819.zip").symlink_to(outside)
-    with pytest.raises(BazarrError, match="is a link - Backuparr won't write through it$"):
-        restore(patch_result=reply(200))
-    assert outside.read_text() == "Backuparr's login"
-
-
-def test_the_archive_is_placed_readable_to_bazarr(restore):
-    restore(patch_result=reply(200))
-    placed = restore.target_dir / "bazarr_backup_vbazarr_20261028_210819.zip"
-    assert placed.read_bytes() == b"zip" and placed.stat().st_mode & 0o777 == 0o644
+def sqlite_status(app, monkeypatch):
+    monkeypatch.setattr(app, "_status", lambda: {"bazarr_version": "1.6.2", "database_engine": "Sqlite 3.53.4"})
 
 
 def test_a_backup_bazarr_hasnt_listed_in_time_is_noted_as_late(tmp_path, monkeypatch):
-    from apps.bazarr import BazarrError
     app = BazarrApp("http://bazarr.example", "fake-api-key")
+    sqlite_status(app, monkeypatch)
     monkeypatch.setattr(app, "list_backups", lambda: [{"filename": "bazarr_backup_v0.zip", "size": "1 KB"}])
     monkeypatch.setattr(app, "trigger_backup", lambda: None)
     with pytest.raises(BazarrError, match="did not produce a new file in time"):
@@ -181,6 +318,7 @@ def test_a_backup_bazarr_hasnt_listed_in_time_is_noted_as_late(tmp_path, monkeyp
 def test_bazarr_notes_a_late_backup_only_when_it_may_have_made_it(tmp_path, monkeypatch, failure, late):
     from urllib3.exceptions import MaxRetryError, NewConnectionError
     app = BazarrApp("http://bazarr.example", "fake-api-key")
+    sqlite_status(app, monkeypatch)
     calls = []
 
     def listing():

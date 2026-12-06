@@ -4,6 +4,8 @@ filename reported by the remote app's own API can't be used to write
 outside the intended destination directory."""
 import io
 import os
+import sqlite3
+import tempfile
 import zipfile
 from unittest.mock import MagicMock, patch
 
@@ -14,10 +16,19 @@ from apps.profilarr import ProfilarrApp, ProfilarrError
 
 
 def _valid_zip_bytes():
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("bazarr.db", b"fake db content")
-    return buf.getvalue()
+    """Bazarr's backup: a bazarr.db with Bazarr's tables, as its check needs (#301)."""
+    with tempfile.TemporaryDirectory() as work:
+        db_path = os.path.join(work, "bazarr.db")
+        db = sqlite3.connect(db_path)
+        for table in ("system", "table_shows", "table_movies", "table_settings_languages"):
+            db.execute(f"CREATE TABLE {table} (id INTEGER)")
+        db.commit()
+        db.close()
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.write(db_path, "bazarr.db")
+            zf.writestr("config.yaml", "auth:\n  apikey: fake-api-key\n")
+        return buf.getvalue()
 
 
 def test_bazarr_backup_sanitizes_malicious_filename(tmp_path):
@@ -73,8 +84,9 @@ def test_bazarr_restore_file_stays_readable_by_bazarr_under_a_private_umask(tmp_
 
     previous = os.umask(0o077)
     try:
+        # BACK_UP_S 0: this checks the file it places, not Bazarr coming back.
         with patch.object(app.session, "get", return_value=MagicMock()), \
-             patch.object(app.session, "patch", return_value=MagicMock()):
+             patch.object(app.session, "patch", return_value=MagicMock()), patch("apps.bazarr.BACK_UP_S", 0):
             app.restore_from_file(str(source), str(bazarr_dir))
     finally:
         os.umask(previous)

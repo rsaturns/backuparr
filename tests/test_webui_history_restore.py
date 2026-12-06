@@ -344,10 +344,12 @@ def test_only_one_restore_runs_at_a_time(restore, authed_client, inline):
     ("lidarr", "Lidarr restore uploaded, app is restarting"),
     ("whisparr", "Whisparr restore uploaded, app is restarting"),
     ("prowlarr", "Prowlarr restore uploaded, app is restarting"),
-    ("bazarr", "Bazarr restore triggered, app is restarting"),
+    ("bazarr", "Bazarr restore complete, Bazarr restarted with the restored backup"),
     ("tdarr", "Tdarr restore complete"),
 ])
 def test_each_app_restores_and_reports_its_own_message(restore, authed_client, app, message):
+    # What Bazarr's restore returns once Bazarr answers again (#301).
+    restore["results"]["bazarr"] = {"back": True, "key_ok": True, "settings_only": False, "elsewhere": False}
     assert start(authed_client, app).get_json() == {"started": True}
     state = result(authed_client)
     assert state["ok"] is True and state["error"] is None and state["message"] == message
