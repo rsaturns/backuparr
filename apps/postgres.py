@@ -289,11 +289,13 @@ def _redact(text, settings):
 def describe_error(stderr, settings, messages=()):
     """One line for the user from a tool's error output, without the host,
     username or password. messages: (pattern, message) pairs tried first,
-    for what one command's errors mean."""
+    for what one command's errors mean; a message can be a function of the
+    match and settings, to name what the error names."""
     text = stderr or ""
     for pattern, message in (*messages, *_MESSAGES):
-        if pattern.search(text):
-            return message
+        match = pattern.search(text)
+        if match:
+            return message(match, settings) if callable(message) else message
     missing = _MISSING_ROLE.search(text)
     if missing:
         return (f"the backup gives access to the role {_redact(missing.group(1), settings)}, which doesn't exist on "
@@ -657,6 +659,16 @@ def dump_contents(label, settings, major, path):
     return DumpContents(versions.get("from database"), versions.get("by pg_dump"), entries, extensions)
 
 
+# A restore with the app's own login (check_restore) into a schema that
+# login may not create objects in, such as a new database's public schema
+# on PostgreSQL 15 and later, owned by the database's owner: the fix is a
+# grant, not another login (#301).
+_RESTORE_MESSAGES = (
+    (re.compile(r"permission denied for schema (\"[^\"]{1,128}\"|\S{1,128})"),
+     lambda match, settings: f"the app's login may not create objects in schema {_redact(match.group(1), settings)}: "
+                             "grant it CREATE on that schema, then restore again"),
+)
+
 # How long a restore waits for a lock: a session that turns up after the
 # check makes it fail, changing nothing, instead of waiting. A lock_timeout
 # setting can't do it: the dump's own script sets it to 0 (#326's review),
@@ -914,7 +926,8 @@ def restore(label, settings, major, path):
     try:
         run(label, settings, major, "pg_restore",
             ["--clean", "--if-exists", "--single-transaction", "--exit-on-error", path],
-            timeout=RESTORE_TIMEOUT_S, what="the database's restore", application_name=name)
+            timeout=RESTORE_TIMEOUT_S, what="the database's restore", application_name=name,
+            messages=_RESTORE_MESSAGES)
     except PostgresError:
         # pg_restore can fail before the watcher's own query has returned
         # and noted the cancel: let that query finish first.

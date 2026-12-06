@@ -639,6 +639,31 @@ def test_into_a_new_database_owned_by_postgres_the_apps_login_restores(server, t
             su(major, f"DROP DATABASE IF EXISTS {db} WITH (FORCE)")
 
 
+def test_a_restore_into_a_schema_the_apps_login_cant_create_in_says_to_grant_it(server, tmp_path):
+    """PostgreSQL 15+: a new database's public schema belongs to the
+    database's owner, so the app's own login may not create its tables
+    there. The restore says to grant it, not to use the app's own login,
+    which it is, and changes nothing (#301)."""
+    major, names = server
+    fresh = f"nogrant_{names['db']}"
+    su(major, f"CREATE DATABASE {fresh}")
+    try:
+        owner = at(major, names["db"], names["app"])
+        dump = str(tmp_path / "postgresql.dump")
+        postgres.dump("radarr", owner, major, dump)
+        contents = postgres.dump_contents("radarr", None, major, dump)
+        login = at(major, fresh, names["app"])
+        assert postgres.check_restore("radarr", login, contents) == major
+        with pytest.raises(postgres.PostgresError) as exc:
+            postgres.restore("radarr", login, major, dump)
+        assert str(exc.value) == ("radarr: the app's login may not create objects in schema public: grant it CREATE "
+                                  "on that schema, then restore again.")
+        assert su(major, "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                         "WHERE n.nspname = 'public'", database=fresh) == [["0"]]
+    finally:
+        su(major, f"DROP DATABASE IF EXISTS {fresh} WITH (FORCE)")
+
+
 def test_an_extensions_tables_still_say_whose_the_database_is(server):
     """Tables the app moved into an extension still belong to the app's role:
     the database's owner, postgres here, never stands in for it (#326's

@@ -808,6 +808,28 @@ def test_a_role_the_login_lacks_and_one_the_backup_grants_to_are_told_apart():
         "the backup gives access to the role gone, which doesn't exist on this server: create it, then restore again")
 
 
+def test_a_restore_into_a_schema_the_apps_login_cant_create_in_says_to_grant_it():
+    """A new database's public schema on PostgreSQL 15 and later belongs to the
+    database's owner: the app's own login is already the right one (#301)."""
+    stderr = ('pg_restore: error: could not execute query: ERROR:  permission denied for schema public\n'
+              'Command was: CREATE TABLE public."Movies" ("Id" integer);')
+    assert postgres.describe_error(stderr, settings(), postgres._RESTORE_MESSAGES) == (
+        "the app's login may not create objects in schema public: grant it CREATE on that schema, then restore again")
+    # Elsewhere it's still a login that can't read: a backup's read check.
+    assert postgres.describe_error(stderr, settings()) == "the login can't read schema public: use the app's own login"
+    # The schema's name is shown without the host or username in it.
+    named = stderr.replace("schema public", "schema radarr_ro")
+    assert "radarr_ro" not in postgres.describe_error(named, settings(), postgres._RESTORE_MESSAGES)
+
+
+def test_a_restores_errors_are_told_by_the_restores_own_messages(fake, monkeypatch):
+    fake.returncode, fake.stderr = 1, "pg_restore: error: could not execute query: ERROR:  permission denied for schema public"
+    with pytest.raises(postgres.PostgresError) as exc:
+        postgres.restore("radarr", settings(), 17, "/work/x.dump")
+    assert str(exc.value) == ("radarr: the app's login may not create objects in schema public: grant it CREATE on "
+                              "that schema, then restore again.")
+
+
 def test_a_dump_that_waited_too_long_for_a_lock_says_so(fake):
     fake.returncode, fake.stderr = 1, "pg_dump: error: query failed: ERROR:  canceling statement due to statement timeout"
     with pytest.raises(postgres.PostgresError) as exc:
