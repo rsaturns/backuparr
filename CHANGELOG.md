@@ -12,8 +12,11 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Radarr, Sonarr, Lidarr, Whisparr and Prowlarr: each run uploads the one backup the app made during it, and a backup the app was already making when Backuparr asked stays in the app. A run that finds no new backup, or more than one, fails, and the wait for the app's backup is up to 15 minutes instead of 5 (#302).
 - Back up Bookshelf, the revival of Readarr, 0.4.19.39 or newer (#286). Its backups are always encrypted, and after a restore Backuparr checks that the API key in Settings still works. Readarr itself isn't supported. See https://docs.backuparr.com/apps/bookshelf/
 - Restore to a different target: leave the URL blank to keep the app's own, such as for a new install's key.
-- Back up and restore the PostgreSQL database of Radarr, Sonarr, Lidarr, Whisparr, Prowlarr and Bookshelf, beside the app's own backup, with the app's own database login on its card. Restores replace the database first, with the app stopped, using the same login (#301). See https://docs.backuparr.com/postgresql/
-- Radarr, Sonarr, Lidarr, Whisparr and Prowlarr on PostgreSQL: backups fail until the database's login is added on the app's card. Until now they held only the app's settings, without its database (#301).
+- Back up and restore the PostgreSQL database of Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf and Bazarr, beside the app's own backup, with the app's own database login on its card. Restores replace the database first, with the app stopped, using the same login (#301). See https://docs.backuparr.com/postgresql/
+- Radarr, Sonarr, Lidarr, Whisparr, Prowlarr and Bazarr on PostgreSQL: backups fail until the database's login is added on the app's card. Until now they held only the app's settings, without its database (#301).
+- Bazarr on PostgreSQL: a restore brings back its settings too. Before, Bazarr restored nothing from them while Backuparr said the restore had started (#301).
+- Bazarr: a backup without Bazarr's database fails instead of being uploaded with its settings alone, as when Bazarr's own SQLite backup fails (#301).
+- Bazarr: a restore waits for Bazarr to answer again, checks the API key in Settings, and deletes the copy it gave Bazarr (#301).
 - New contributors: @sschadwick made their first contribution in #295.
 
 ## [3.0.3] - 2026-12-01

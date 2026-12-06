@@ -5,8 +5,8 @@ nav_order: 4.5
 
 # PostgreSQL databases
 
-Radarr, Sonarr, Lidarr, Whisparr, Prowlarr and Bookshelf can keep their data
-in PostgreSQL instead of SQLite. Their own backups then hold only their
+Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf and Bazarr can keep
+their data in PostgreSQL instead of SQLite. Their own backups then hold only their
 settings, so Backuparr also dumps the app's database and keeps both in one
 backup.
 
@@ -25,7 +25,7 @@ backup.
 |---|---|
 | Database host | PostgreSQL's host name or address, such as `postgres` |
 | Database port | Its port: `5432` unless you changed it |
-| Database name | The app's main database, such as `radarr-main`, not its log database |
+| Database name | The app's main database, such as `radarr-main` (not its log database) or Bazarr's `bazarr` |
 | Database username and password | The app's own database login. The password is encrypted at rest |
 | Require TLS | Off, unless PostgreSQL has TLS set up: see [TLS](#tls) |
 
@@ -68,9 +68,9 @@ PostgreSQL's `pg_hba.conf`, and turn on TLS.
 ## The database login
 
 Backups and restores use the app's own database login, the role that owns
-its tables: the one in the app's `config.xml`, or in its environment
-variables such as `RADARR__POSTGRES__USER`. Test connection refuses
-another, naming the one to use.
+its tables: the one in the app's `config.xml` or Bazarr's `config.yaml`, or
+in its environment variables, such as `RADARR__POSTGRES__USER` or Bazarr's
+`POSTGRES_USERNAME`. Test connection refuses another, naming the one to use.
 
 The app's login can put code in its own database, such as a function an
 index or a table's check calls. With any other login, a superuser's say,
@@ -78,8 +78,8 @@ that code would run with more rights than the app's own.
 
 Good to know:
 
-- **In the Servarr wiki's setup** the app's login is PostgreSQL's
-  superuser: then any superuser's login works.
+- **In the Servarr and Bazarr wikis' setups** the app's login is
+  PostgreSQL's superuser: then any superuser's login works.
 - **Row-level security** that binds a table's owner too stops the dump, so
   Test connection refuses it. None of these apps uses it.
 - **SCRAM only:** Backuparr signs in only with SCRAM, PostgreSQL's default
@@ -119,14 +119,16 @@ version is dropped in the Backuparr release after its
 
 | What | In the backup |
 |---|---|
-| The app's own backup, `config.xml` included | Yes, unchanged |
+| The app's own backup, `config.xml` or Bazarr's `config.yaml` included | Yes, unchanged |
 | The app's main database | Yes: `postgresql.dump`, made by `pg_dump` |
 | The log database, and Bookshelf's cache database | No |
 | PostgreSQL's logins and its other databases | No |
 
 Each backup checks the database is the app's own before dumping it: the log
 database is refused, and so is one without a record of the backup the app
-just made. Before it's uploaded, the dump is read whole.
+just made. Bazarr keeps no such record, so its database must have Bazarr's
+tables and, when Bazarr lists any, some of its series and movies. Before
+it's uploaded, the dump is read whole.
 
 ## Restoring
 
@@ -136,7 +138,8 @@ just made. Before it's uploaded, the dump is read whole.
 3. Click **Restore**, and start the app again when the log says so. Backuparr
    waits up to 15 minutes.
 4. In Docker, restart the app's container when the restore says so, to apply
-   its settings. Outside Docker, Backuparr restarts the app.
+   its settings. Outside Docker, Backuparr restarts the app. Bazarr restarts
+   itself, in Docker too: see [Bazarr](apps/bazarr.md#restoring).
 
 Before changing anything, Backuparr refuses another PostgreSQL version than
 the backup's, any other session on the database, another login than the
@@ -167,12 +170,13 @@ Good to know:
   the one in Settings, the restore says so: enter that one in Settings.
 - **Restore to a different target:** enter the other database's host, port,
   name and login, as the saved ones are never used there. That login is used
-  for that restore only, and never saved. If the backup's `config.xml` names
-  a database, the app's settings aren't restored, as they'd point it at the
-  original database.
-- **Database settings in `config.xml`,** as the Servarr wiki sets them up,
-  travel in the app's own backup, password included. Environment variables,
-  such as `RADARR__POSTGRES__HOST`, don't.
+  for that restore only, and never saved. If the backup's `config.xml` or
+  `config.yaml` names a database, the app's settings aren't restored, as
+  they'd point it at the original database.
+- **Database settings in `config.xml` or `config.yaml`,** as the apps' wikis
+  set them up, travel in the app's own backup, password included.
+  Environment variables, such as `RADARR__POSTGRES__HOST` or Bazarr's
+  `POSTGRES_HOST`, don't.
 - **SQLite and PostgreSQL don't mix:** a SQLite backup onto an app now on
   PostgreSQL is refused, and the other way round. A backup from 3.0.x holds
   only the app's settings, and restores them with a warning.

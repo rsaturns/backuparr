@@ -405,7 +405,7 @@ def test_restore_override_fields_are_the_url_key_and_the_apps_own_extras(isolate
     database = {"db_host", "db_port", "db_name", "db_username", "db_password", "db_tls"}
     assert fields("radarr") == {"url", "api_key", *database}
     assert fields("bookshelf-2") == {"url", "api_key", *database}
-    assert fields("bazarr") == {"url", "api_key", "username", "password"}
+    assert fields("bazarr") == {"url", "api_key", "username", "password", *database}
     assert fields("jellyfin") == {"url", "api_key", "backup_dir"}
     assert fields("emby") == {"url", "api_key", "data_dir"}
     assert fields("plex") == {"url", "api_key", "data_dir"}

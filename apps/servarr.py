@@ -43,12 +43,10 @@ command in its main database's Commands table, with the marker this run
 sent (or, when a proxy dropped the marker, its id and time). Checked in
 #301's lab trial on all six apps.
 """
-import json
 import logging
 import os
 import re
 import secrets
-import shutil
 import tempfile
 from urllib.parse import urljoin, urlsplit
 import zipfile
@@ -377,17 +375,7 @@ class ServarrApp:
     def _with_dump(self, settings, major, own_backup, dest_dir):
         """A folder holding the app's own backup, unchanged, the database's
         dump and backuparr-postgresql.json."""
-        folder = os.path.join(dest_dir, "postgresql-backup")
-        os.makedirs(folder)
-        shutil.move(own_backup, os.path.join(folder, os.path.basename(own_backup)))
-        dump = os.path.join(folder, postgres.DUMP_NAME)
-        logger.info("%s: dumping %s's database (PostgreSQL %d)...", self.name, self.label, major)
-        postgres.dump(self.name, settings, major, dump)
-        contents = postgres.dump_contents(self.name, settings, major, dump)
-        with open(os.path.join(folder, postgres.INFO_NAME), "w", encoding="utf-8") as f:
-            json.dump(postgres.archive_info(contents), f, indent=2)
-        logger.info("%s: dumped the database (%d bytes)", self.name, os.path.getsize(dump))
-        return folder
+        return postgres.backup_folder(self.name, self.label, settings, major, own_backup, dest_dir)
 
     def _is_login(self, response):
         """Whether a response is the app's own login: a Basic challenge, or
@@ -735,7 +723,7 @@ class ServarrApp:
         | "not_started" | "names_database" | "restart_failed" | "upload_failed" (with
         "upload_error", the exception), "restart_unanswered": bool,
         "key_changed": bool}."""
-        own, dump, info = _unpack_database_backup(archive, work_dir)
+        own, dump, info = postgres.unpack_backup(archive, work_dir)
         if self._answering() is not None:
             raise ServarrError(f"{self.name}: stop {self.label} before restoring its database: it's still answering.")
         major = postgres.info_major(info)
@@ -800,27 +788,6 @@ class ServarrApp:
             self.restart_unanswered = True
             logger.warning("%s: %s didn't answer its restart request within %d s", self.name, self.label,
                            RESTART_TIMEOUT_S)
-
-
-def _unpack_database_backup(archive, work_dir):
-    """(the app's own backup, the dump, backuparr-postgresql.json's content)
-    from a backup with a PostgreSQL dump, extracted into work_dir."""
-    with zipfile.ZipFile(archive) as zf:
-        names = [info.filename for info in zf.infolist() if not info.is_dir()]
-        inner = [name for name in names if name not in (postgres.INFO_NAME, postgres.DUMP_NAME)]
-        if postgres.DUMP_NAME not in names or postgres.INFO_NAME not in names or len(inner) != 1 \
-                or "/" in inner[0] or not inner[0].endswith(".zip"):
-            raise ServarrError("this backup isn't one with a PostgreSQL database that Backuparr made")
-        try:
-            info = json.loads(zf.read(postgres.INFO_NAME))
-        except ValueError:
-            raise ServarrError(f"{postgres.INFO_NAME} in this backup isn't valid JSON") from None
-        own = os.path.join(work_dir, os.path.basename(inner[0]))
-        dump = os.path.join(work_dir, postgres.DUMP_NAME)
-        for name, target in ((inner[0], own), (postgres.DUMP_NAME, dump)):
-            with zf.open(name) as src, open(target, "wb") as dst:
-                shutil.copyfileobj(src, dst, 1024 * 1024)
-    return own, dump, info
 
 
 def _config_xml(own_backup):

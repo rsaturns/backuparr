@@ -274,6 +274,25 @@ def test_the_restore_tabs_check_refuses_a_postgresql_backup_onto_sqlite(monkeypa
     assert (result["status"], result["postgresql"], result["database"]) == ("match", True, "postgresql")
 
 
+@pytest.mark.version_check
+def test_the_restore_tabs_check_refuses_a_bazarr_postgresql_backup_onto_sqlite(monkeypatch):
+    """Bazarr says which database it uses too (#301)."""
+    manifest.record("bazarr", "bazarr_1.zip", ["local"], app_version="1.6.2", size=1, backuparr_version="3.5.0",
+                    sha256="0" * 64, postgresql=True)
+
+    class Driver:
+        def app_version(self):
+            return "1.6.2"
+
+        def database_type(self):
+            return "sqlite"
+
+    monkeypatch.setattr(restore_version, "build_app", lambda name, cfg: Driver())
+    with pytest.raises(restore_version.RestoreVersionError, match="this backup holds a PostgreSQL database and Bazarr "
+                                                                  "now uses SQLite"):
+        restore_version.check("bazarr", "bazarr_1.zip", {"url": "http://bazarr:6767"})
+
+
 def test_a_restore_to_another_url_never_takes_the_saved_database(authed_client, isolated_webui):
     authed_client.post("/api/secrets-key/acknowledge", json={"confirm": True})
     saved = authed_client.post("/api/config", json={

@@ -472,9 +472,10 @@ def test_other_restore_drivers_receive_global_headers(name, method, monkeypatch,
                "seerr": backup.SeerrApp, "nzbget": backup.NzbgetApp, "lazylibrarian": backup.LazyLibrarianApp,
                "pihole": backup.PiholeApp, "vaultwarden": backup.VaultwardenApp,
                "immich": backup.ImmichApp}
-    def restore(app, *args):
+    def restore(app, *args, **kwargs):
         app.session.post(app.url + "/restore")
-        return {}
+        # What Bazarr's restore returns (#301); the others ignore it.
+        return {"back": True, "key_ok": True, "settings_only": False, "elsewhere": False}
     monkeypatch.setattr(classes[name], method, restore)
     monkeypatch.setattr(restore_actions, "extract_zip", lambda *a: str(tmp_path))
     cfg = {"url": "https://app.example", "api_key": "native-key", "request_headers": HEADERS}

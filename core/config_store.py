@@ -67,13 +67,13 @@ SERVARR_LOGIN_FIELDS = [
 # hold a value. The login ("database_login") is the app's own, used by its
 # backups and restores; Restore to a different target gives one for another
 # database, never saved.
-def postgres_fields(main_database):
+def postgres_fields(main_database, name_help="the app's main database, not its log database"):
     return [
         {"name": "db_host", "label": "Database host", "type": "text", "database": True, "placeholder": "postgres",
          "help": "PostgreSQL's host name or address"},
         {"name": "db_port", "label": "Database port", "type": "text", "database": True, "placeholder": "5432"},
         {"name": "db_name", "label": "Database name", "type": "text", "database": True, "placeholder": main_database,
-         "help": "the app's main database, not its log database"},
+         "help": name_help},
         {"name": "db_username", "label": "Database username", "type": "text", "database": True, "database_login": True,
          "help": "the app's own login, which owns its tables"},
         {"name": "db_password", "label": "Database password", "type": "password", "database": True,
@@ -86,7 +86,8 @@ def postgres_fields(main_database):
 # Apps that can keep their data in PostgreSQL, by app type, and the main
 # database's name in their guides (#301).
 POSTGRES_APPS = {"radarr": "radarr-main", "sonarr": "sonarr-main", "lidarr": "lidarr-main",
-                 "whisparr": "whisparr-main", "prowlarr": "prowlarr-main", "bookshelf": "readarr-main"}
+                 "whisparr": "whisparr-main", "prowlarr": "prowlarr-main", "bookshelf": "readarr-main",
+                 "bazarr": "bazarr"}
 
 # Apps whose "password" extra field is encrypted at rest.
 PASSWORD_APPS = ("bazarr", "nzbget", "radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "bookshelf", "pfsense", "unifi", "unraid", "synology", "qnap")
@@ -202,7 +203,9 @@ APP_META = [
              "help": "Only if Settings > General > Security is set to Basic"},
             {"name": "password", "label": "Basic auth password", "type": "password",
              "help": "Only if Settings > General > Security is set to Basic"},
+            *postgres_fields("bazarr", name_help="Bazarr's database"),
         ],
+        "postgres": True,
     },
     {
         "id": "tdarr",

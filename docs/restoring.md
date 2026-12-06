@@ -61,7 +61,7 @@ install. Install it, restore, then update the app as usual.
 | Pi-hole | The version is its FTL version, shown at the bottom of Pi-hole's web page (for example `FTL v6.8`). |
 | Bazarr, SABnzbd and Tdarr | Backups made before 2.5.0 don't record a version. They restore with a warning. |
 | Emby, Plex, Seerr, LazyLibrarian and Vaultwarden | They must be stopped to restore. Pick the backup while the app is still running, then stop it and restore within 6 hours. |
-| Radarr, Sonarr, Lidarr, Whisparr, Prowlarr and Bookshelf on PostgreSQL | The same: they're stopped while their database is restored. See [PostgreSQL databases](postgresql.md#restoring). |
+| Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf and Bazarr on PostgreSQL | The same: they're stopped while their database is restored. See [PostgreSQL databases](postgresql.md#restoring). |
 
 Every restore also checks the file itself:
 
@@ -80,7 +80,7 @@ Every restore also checks the file itself:
 |---|---|
 | Radarr, Sonarr, Lidarr, Whisparr and Prowlarr | The app restarts. On PostgreSQL, the database comes first, with the app's own database login from its card: see [PostgreSQL databases](postgresql.md#restoring). |
 | Bookshelf | Bookshelf restarts, then Backuparr checks the API key on the card. Restore onto the same image type. See the [Bookshelf note](apps/bookshelf.md#restoring). |
-| Bazarr | Needs Bazarr's config/backup folder mounted into Backuparr. Enter it under **Bazarr backup folder** unless it's set in Settings. See the [Bazarr note](apps/bazarr.md). |
+| Bazarr | Needs Bazarr's config/backup folder mounted into Backuparr. Enter it under **Bazarr backup folder** unless it's set in Settings. Bazarr restarts itself; Backuparr waits up to 5 minutes for it, then checks the API key in Settings. On PostgreSQL, the database comes first. See the [Bazarr note](apps/bazarr.md#restoring). |
 | Tdarr | Wipes each database collection before refilling it; you're asked to confirm. |
 | SABnzbd | Asks for each Usenet server's password. Leave any blank and set it in SABnzbd later. See the [SABnzbd note](apps/sabnzbd.md). |
 | NZBGet | NZBGet reloads. See the [NZBGet note](apps/nzbget.md). |
