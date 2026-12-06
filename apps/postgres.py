@@ -68,8 +68,10 @@ import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+import requests
+
 from apps import cert_pin
-from apps.base import AppError
+from apps.base import AppError, poll_until
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
@@ -1004,3 +1006,183 @@ def _leading_number(version):
     "18beta3"."""
     match = re.match(r"\d+", str(version or ""))
     return int(match.group(0)) if match else None
+
+
+# What the drivers of apps that can keep their data in PostgreSQL share
+# (#301). Each passes its own errors, messages and hooks, so an app adds only
+# how it says it uses PostgreSQL, its tables, its proof that a database is
+# this install's, and how its own settings come back.
+
+class AppDatabase:
+    """What the driver of an app that can keep its data in PostgreSQL
+    inherits: its card's database settings, the login-required refusal,
+    Test connection's database clause and the shared checks. The driver sets
+    name (its app or instance id), label (the app's name), _db (the card's
+    database fields, as card_settings() takes them), db_error (its error
+    class), db_login_required (that error with needs_database) and
+    db_not_theirs (what to say of a database that isn't the app's), and
+    defines _uses_postgresql(status), _tables_problem(tables) (why these
+    tables aren't the app's, or None) and _prove_its_own(settings, major)
+    (refuses another install's database)."""
+
+    def _database_settings(self):
+        """The card's database settings, or None when none are filled in."""
+        return card_settings(self.name, self._db)
+
+    def _postgres_for(self, status):
+        """The card's settings when the app's status says it keeps its data in
+        PostgreSQL, None when it doesn't. With PostgreSQL and no database
+        login, Test connection and backups fail."""
+        return settings_for(self.name, self.label, self._uses_postgresql(status), self._db, self.db_login_required)
+
+    def _check_database(self, settings):
+        """check_app_database() with the app's own checks. Returns the
+        server's major version."""
+        return check_app_database(self.name, self.label, settings, self.db_error, self._tables_problem,
+                                  self.db_not_theirs, self._prove_its_own)
+
+    def _database_clause(self, status):
+        """Test connection's clause about the database; shows the card's
+        database fields when the app uses PostgreSQL."""
+        clause, card_info = describe_database(self._postgres_for(status), self._check_database, self._db)
+        if card_info:
+            self.card_info = card_info
+        return clause
+
+
+def card_settings(label, fields):
+    """Settings from a card's database fields (host, port, name, username,
+    password, tls, trusted certificate), or None when none of the first five
+    is filled in."""
+    host, port, name, username, password, tls, trusted = fields
+    if not any((host, port, name, username, password)):
+        return None
+    return make_settings(label, host, port, name, username, password, tls, trusted)
+
+
+def settings_for(label, app_label, uses_postgresql, fields, login_required):
+    """The card's settings when the app keeps its data in PostgreSQL, None
+    when it doesn't. With PostgreSQL and no login, raises login_required, the
+    driver's error with needs_database: Test connection and backups fail."""
+    if not uses_postgresql:
+        return None
+    settings = card_settings(label, fields)
+    if settings is None:
+        raise login_required(f"{label}: {app_label} uses PostgreSQL: add its database login.")
+    return settings
+
+
+def check_app_database(label, app_label, settings, error, tables_problem, not_theirs, prove):
+    """Test connection's and each backup's checks, changing nothing: the
+    login can read the whole database (check_readable()); its tables are the
+    app's (tables_problem(tables) says why not, or None); the login is the
+    app's own, the role owning them, as what the app put in its database runs
+    with the reader's rights (#326's sixth review); and prove(settings, major)
+    refuses another install's database. not_theirs: what to say when no role
+    owns any table. Raises error. Returns the server's major version."""
+    major = check_readable(label, settings)
+    problem = tables_problem(table_names(label, settings, major))
+    if problem:
+        raise error(f"{label}: {problem}")
+    role = app_role(label, settings, major)
+    if role is None:
+        raise error(f"{label}: {not_theirs}")
+    if not is_apps_login(login_role(label, settings, major), role):
+        raise error(f"{label}: enter {app_label}'s own database login, {role[0]}, which owns its tables: Backuparr "
+                    "reads the database with no other.")
+    prove(settings, major)
+    return major
+
+
+def describe_database(settings, check, fields):
+    """What Test connection says about the database, and the card info that
+    shows its fields: (clause, card_info). settings: the card's, when the app
+    uses PostgreSQL (settings_for()), else None; check(settings) runs the
+    app's checks and returns the server's major version; fields: the card's
+    database fields (card_settings())."""
+    if settings is not None:
+        return f", its PostgreSQL {check(settings)} database readable", {"database": "postgresql"}
+    if any(fields[:5]):
+        return "; it keeps its data in SQLite, so the database settings aren't used", None
+    return "", None
+
+
+def backup_with_database(label, app_label, settings, dest_dir, check, own_backup, prove=None, on_sqlite=None):
+    """A backup run of an app that can keep its data in PostgreSQL. With
+    PostgreSQL (settings), the database is checked first (check(settings)
+    returns the major version), then the app makes its own backup
+    (own_backup() returns its path), prove(settings, major), if given,
+    refuses a database without this run's record, and the dump goes beside
+    the app's backup: a folder is returned (backup_folder()). On SQLite
+    (settings None), the app's own backup is returned, after on_sqlite(path)
+    if given."""
+    major = check(settings) if settings is not None else None
+    path = own_backup()
+    if settings is None:
+        if on_sqlite:
+            on_sqlite(path)
+        return path
+    if prove:
+        prove(settings, major)
+    return backup_folder(label, app_label, settings, major, path, dest_dir)
+
+
+def restore_with_database(label, app_label, archive, work_dir, settings, *, error, still_running, answering,
+                          start_wait, poll, uses_postgresql, elsewhere, names_database, restore_settings):
+    """A restore of a backup with a PostgreSQL dump, database first: the
+    database (restore_first()), then the app's own settings, through
+    restore_settings(own, status), which returns the rest of the result
+    ({"settings": ..., ...}). They're left as they were when the app didn't
+    start in time, came back without PostgreSQL (uses_postgresql(status)),
+    or, for a different target (elsewhere), when they name a database
+    (names_database(own)): they'd point the app at the original one. An
+    error from restore_settings means they weren't restored; the database
+    is, and the result says so.
+
+    Returns {"database": True, "settings": "not_started" | "not_postgresql"
+    | "names_database" | "upload_failed" (with "upload_error", the
+    exception) | what restore_settings says, "restart_unanswered": bool,
+    "key_changed": bool, ...}."""
+    own, status = restore_first(label, app_label, archive, work_dir, settings, error, still_running, answering,
+                                start_wait, poll)
+    result = {"database": True, "restart_unanswered": False, "key_changed": False}
+    if status is None:
+        return {**result, "settings": "not_started"}
+    if not uses_postgresql(status):
+        return {**result, "settings": "not_postgresql"}
+    if elsewhere and names_database(own):
+        return {**result, "settings": "names_database"}
+    try:
+        return {**result, **restore_settings(own, status)}
+    except (requests.RequestException, AppError, OSError) as exc:
+        # The database is restored: say so, with why its settings aren't.
+        logger.warning("%s: the database is restored, but %s's settings couldn't be restored", label, app_label)
+        return {**result, "settings": "upload_failed", "upload_error": exc}
+
+
+def restore_first(label, app_label, archive, work_dir, settings, error, still_running, answering, start_wait, poll):
+    """The first half of restoring a backup with a PostgreSQL dump: with the
+    app stopped (still_running() says whether it isn't), the database is
+    checked and replaced, all or nothing (check_restore(), restore()); then
+    the user starts the app, waited for up to start_wait seconds, polling
+    every poll (answering() returns its status, or None). Returns (the app's
+    own backup, extracted into work_dir, and its status - None when it didn't
+    start in time). Raises error, or PostgresError from the checks."""
+    own, dump_path, info = unpack_backup(archive, work_dir)
+    if still_running():
+        raise error(f"{label}: stop {app_label} before restoring its database: it's still answering.")
+    major = info_major(info)
+    if major is None:
+        raise error(f"{label}: this backup doesn't say which PostgreSQL version its database is from.")
+    check_supported(label, major)
+    contents = dump_contents(label, settings, major, dump_path)
+    check_restore(label, settings, contents)
+    logger.info("%s: restoring %s's database (PostgreSQL %d)...", label, app_label, major)
+    restore(label, settings, major, dump_path)
+    logger.info("%s: the database is restored. Start %s now: Backuparr waits up to %d minutes to restore its "
+                "settings", label, app_label, start_wait // 60)
+
+    def waiting(seconds):
+        logger.info("%s: waiting for %s to start (%ds)...", label, app_label, seconds)
+
+    return own, poll_until(answering, start_wait, poll, on_wait=waiting)

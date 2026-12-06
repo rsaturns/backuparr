@@ -166,6 +166,8 @@ Good to know:
 
 - **Not started within 15 minutes:** the database is restored, and the app
   keeps the settings it had.
+- **Started without PostgreSQL:** if the app comes back on SQLite instead,
+  the database is restored, and the app keeps the settings it had.
 - **The API key:** if the backup's settings bring back another API key than
   the one in Settings, the restore says so: enter that one in Settings.
 - **Restore to a different target:** enter the other database's host, port,
