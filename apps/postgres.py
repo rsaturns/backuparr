@@ -52,6 +52,7 @@ Errors never show the host, username or password.
 """
 import hashlib
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -63,6 +64,7 @@ import struct
 import subprocess
 import tempfile
 import threading
+import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -943,6 +945,45 @@ def archive_info(contents):
 def info_major(info):
     """The server's major version from INFO_NAME's content, or None."""
     return _leading_number(info.get("server_version") if isinstance(info, dict) else None)
+
+
+def backup_folder(label, app_label, settings, major, own_backup, dest_dir):
+    """A folder in dest_dir holding the app's own backup (moved there,
+    unchanged), the database's dump and INFO_NAME: what a backup run zips.
+    app_label: the app's name as people know it, for the log."""
+    folder = os.path.join(dest_dir, "postgresql-backup")
+    os.makedirs(folder)
+    shutil.move(own_backup, os.path.join(folder, os.path.basename(own_backup)))
+    path = os.path.join(folder, DUMP_NAME)
+    logger.info("%s: dumping %s's database (PostgreSQL %d)...", label, app_label, major)
+    dump(label, settings, major, path)
+    contents = dump_contents(label, settings, major, path)
+    with open(os.path.join(folder, INFO_NAME), "w", encoding="utf-8") as f:
+        json.dump(archive_info(contents), f, indent=2)
+    logger.info("%s: dumped the database (%d bytes)", label, os.path.getsize(path))
+    return folder
+
+
+def unpack_backup(archive, work_dir):
+    """(the app's own backup, the dump, INFO_NAME's content) from a backup
+    with a PostgreSQL dump, extracted into work_dir. Raises PostgresError
+    for an archive that isn't exactly what backup_folder() makes."""
+    with zipfile.ZipFile(archive) as zf:
+        names = [info.filename for info in zf.infolist() if not info.is_dir()]
+        inner = [name for name in names if name not in (INFO_NAME, DUMP_NAME)]
+        if DUMP_NAME not in names or INFO_NAME not in names or len(inner) != 1 \
+                or "/" in inner[0] or not inner[0].endswith(".zip"):
+            raise PostgresError("this backup isn't one with a PostgreSQL database that Backuparr made")
+        try:
+            info = json.loads(zf.read(INFO_NAME))
+        except ValueError:
+            raise PostgresError(f"{INFO_NAME} in this backup isn't valid JSON") from None
+        own = os.path.join(work_dir, os.path.basename(inner[0]))
+        dump_path = os.path.join(work_dir, DUMP_NAME)
+        for name, target in ((inner[0], own), (DUMP_NAME, dump_path)):
+            with zf.open(name) as src, open(target, "wb") as dst:
+                shutil.copyfileobj(src, dst, 1024 * 1024)
+    return own, dump_path, info
 
 
 def _leading_number(version):
