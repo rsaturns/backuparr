@@ -29,6 +29,10 @@ update, its backups fail until you add its database's login on its card, as
 Backuparr now backs up the database too. Until then, its backups held only
 its settings. See [PostgreSQL databases](../postgresql.md).
 
+Seerr on PostgreSQL: turn on **Uses PostgreSQL** on its card and add its
+database's login. A Seerr moved to PostgreSQL keeps its old SQLite database,
+which its backups held until now: they fail until the switch is on.
+
 <span id="updating-to-300-beta"></span>
 
 ## Updating to 3.0.0

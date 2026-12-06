@@ -716,3 +716,26 @@ def test_an_extensions_tables_still_say_whose_the_database_is(server):
         assert own._check_database(own._database_settings()) == major
     finally:
         su(major, f"DROP DATABASE IF EXISTS {db} WITH (FORCE)")
+
+
+def test_seerrs_owner_and_counts_are_read_as_its_api_gives_them(server):
+    """Seerr's right-database check (#301): user 1's email and creation time,
+    to the millisecond its API keeps (timestamptz, as in Seerr's
+    migrations), and its media and request counts."""
+    from apps.seerr import SeerrApp
+    major, names = server
+    app_login = at(major, names["db"], names["app"])
+    postgres.query("test", app_login, """
+        CREATE TABLE public."user" (id serial PRIMARY KEY, email varchar NOT NULL,
+                                    "createdAt" timestamp with time zone NOT NULL DEFAULT now());
+        CREATE TABLE public.media (id serial PRIMARY KEY);
+        CREATE TABLE public.media_request (id serial PRIMARY KEY);
+        INSERT INTO public.media SELECT FROM generate_series(1, 4);
+        INSERT INTO public.media_request SELECT FROM generate_series(1, 2);
+    """, major=major, read_only=False)
+    app = SeerrApp("http://seerr:5055", "key")
+    assert app._postgres_data(app_login, major) == (None, 4, 2)
+    postgres.query("test", app_login, """INSERT INTO public."user" (id, email, "createdAt")
+        VALUES (1, 'admin@lab.local', '2026-12-06 10:19:37.601996-08')""", major=major, read_only=False)
+    # Seerr's API: {"email": "admin@lab.local", "createdAt": "2026-12-06T18:19:37.601Z"}.
+    assert app._postgres_data(app_login, major) == (("admin@lab.local", 1796581177601), 4, 2)

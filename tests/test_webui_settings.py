@@ -409,7 +409,7 @@ def test_restore_override_fields_are_the_url_key_and_the_apps_own_extras(isolate
     assert fields("jellyfin") == {"url", "api_key", "backup_dir"}
     assert fields("emby") == {"url", "api_key", "data_dir"}
     assert fields("plex") == {"url", "api_key", "data_dir"}
-    assert fields("seerr") == {"url", "api_key", "data_dir"}
+    assert fields("seerr") == {"url", "api_key", "data_dir", "db_postgresql", *database}
     assert fields("lazylibrarian") == {"url", "api_key", "data_dir"}
     assert fields("nzbget") == {"url", "api_key", "username", "password"}
     assert fields("pihole") == {"url", "api_key"}

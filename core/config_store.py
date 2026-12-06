@@ -63,10 +63,11 @@ SERVARR_LOGIN_FIELDS = [
 ]
 # The settings of the database an app keeps its data in, when that's
 # PostgreSQL (#301, apps/postgres.py). "database" fields stay hidden on the
-# card until a Test connection finds the app uses PostgreSQL, or once they
-# hold a value. The login ("database_login") is the app's own, used by its
-# backups and restores; Restore to a different target gives one for another
-# database, never saved.
+# card until a Test connection finds the app uses PostgreSQL, its
+# reveals_database switch is on, or once they hold a value. The login
+# ("database_login") is the app's own, used by its backups and restores;
+# Restore to a different target gives one for another database, never
+# saved.
 def postgres_fields(main_database, name_help="the app's main database, not its log database"):
     return [
         {"name": "db_host", "label": "Database host", "type": "text", "database": True, "placeholder": "postgres",
@@ -87,7 +88,7 @@ def postgres_fields(main_database, name_help="the app's main database, not its l
 # database's name in their guides (#301).
 POSTGRES_APPS = {"radarr": "radarr-main", "sonarr": "sonarr-main", "lidarr": "lidarr-main",
                  "whisparr": "whisparr-main", "prowlarr": "prowlarr-main", "bookshelf": "readarr-main",
-                 "bazarr": "bazarr"}
+                 "bazarr": "bazarr", "seerr": "seerr"}
 
 # Apps whose "password" extra field is encrypted at rest.
 PASSWORD_APPS = ("bazarr", "nzbget", "radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "bookshelf", "pfsense", "unifi", "unraid", "synology", "qnap")
@@ -148,6 +149,9 @@ _APP_CATEGORY = {
 # code). "option": a backup option, never asked for by the Restore tab.
 # "only_install": shown once a Test connection (install_type) found that
 # kind of install.
+# "reveals_database": a switch saying the app keeps its data in PostgreSQL,
+# for an app that doesn't say so itself (Seerr, #301): turned on, its
+# database fields are shown.
 APP_META = [
     {"id": "radarr", "label": "Radarr", "icon": "radarr.svg", "key_required": True, "url_placeholder": "http://radarr:7878", "extra_fields": SERVARR_LOGIN_FIELDS + postgres_fields("radarr-main"), "postgres": True, "multi_instance": True, "max_extra_instances": MAX_EXTRA_INSTANCES},
     {"id": "sonarr", "label": "Sonarr", "icon": "sonarr.svg", "key_required": True, "url_placeholder": "http://sonarr:8989", "extra_fields": SERVARR_LOGIN_FIELDS + postgres_fields("sonarr-main"), "postgres": True, "multi_instance": True, "max_extra_instances": MAX_EXTRA_INSTANCES},
@@ -301,12 +305,17 @@ APP_META = [
         "url_placeholder": "http://seerr:5055",
         "key_help": "Settings > General > API Key",
         # Seerr has no backup API, so its config folder is mounted into this
-        # container - see apps/seerr.py.
+        # container - see apps/seerr.py. Its API doesn't say which database
+        # it uses, so a switch does (#301).
         "extra_fields": [
             {"name": "data_dir", "label": "Data folder", "type": "text", "required": True,
              "placeholder": "/mnt/seerr",
              "help": "Seerr's /app/config folder as mounted here; read-write to restore"},
+            {"name": "db_postgresql", "label": "Uses PostgreSQL", "type": "switch", "default": False,
+             "reveals_database": True, "help": "Seerr's DB_TYPE is postgres"},
+            *postgres_fields("seerr", name_help="Seerr's DB_NAME, seerr unless it's set"),
         ],
+        "postgres": True,
         "restore_warning": {"lead": "Stop Seerr first", "text": "- the restore is refused while it's running. It replaces Seerr's database and settings with the backup's - users, requests, issues, the media server and Radarr/Sonarr connections, notifications and the API key. Anything added since is lost. Start Seerr again afterwards."},
     },
     {

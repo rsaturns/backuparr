@@ -16,20 +16,44 @@ from core.config_store import restore_supported
 KEY = "seerr-secret-key"
 CLIENT_ID = "d6d9ae99-b67f-4729-b41d-cfa5b287eaaf"
 MIGRATION = 1789257612345
+# Seerr's owner account (user 1), as its SQLite database keeps it: the
+# creation time in UTC, to the second.
+OWNER = ("admin@lab.local", "2026-12-06 18:19:38")
 
 
-def make_db(path, rows=("request",), migration=MIGRATION, wal=False):
+def make_db(path, rows=("request",), migration=MIGRATION, wal=False, media=2, owner=OWNER):
     db = sqlite3.connect(path)
     if wal:
         db.execute("PRAGMA journal_mode=WAL")
     db.execute("CREATE TABLE IF NOT EXISTS migrations (id INTEGER PRIMARY KEY, timestamp BIGINT, name TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS media_request (name TEXT)")
-    db.execute("DELETE FROM migrations")
-    db.execute("DELETE FROM media_request")
+    db.execute('CREATE TABLE IF NOT EXISTS "user" (id INTEGER PRIMARY KEY, email TEXT, "createdAt" DATETIME)')
+    db.execute("CREATE TABLE IF NOT EXISTS media (id INTEGER PRIMARY KEY)")
+    for table in ("migrations", "media_request", '"user"', "media"):
+        db.execute(f"DELETE FROM {table}")
     db.execute("INSERT INTO migrations (timestamp, name) VALUES (?, 'Latest')", (migration,))
     db.executemany("INSERT INTO media_request VALUES (?)", [(r,) for r in rows])
+    db.execute('INSERT INTO "user" (id, email, "createdAt") VALUES (1, ?, ?)', owner)
+    db.executemany("INSERT INTO media (id) VALUES (?)", [(i,) for i in range(1, media + 1)])
     db.commit()
     return db
+
+
+def live_data(path):
+    """What a running Seerr's API says of the database at path: the owner
+    (/api/v1/user/1) and the counts (/api/v1/settings/about)."""
+    try:
+        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            email, created = db.execute('SELECT email, "createdAt" FROM "user" WHERE id = 1').fetchone()
+            media = db.execute("SELECT count(*) FROM media").fetchone()[0]
+            requests_made = db.execute("SELECT count(*) FROM media_request").fetchone()[0]
+        finally:
+            db.close()
+    except sqlite3.Error:  # gone or damaged: the fixture's data, as kept elsewhere
+        (email, created), media, requests_made = OWNER, 2, 1
+    owner = {"id": 1, "email": email, "createdAt": created.replace(" ", "T") + ".000Z"}
+    return owner, {"version": "3.5.1", "totalMediaItems": media, "totalRequests": requests_made}
 
 
 def rows(path):
@@ -59,18 +83,23 @@ def folder(tmp_path):
 
 
 @pytest.fixture
-def server(monkeypatch):
-    """Answers each "METHOD /path" from `routes` (status, body); records requests."""
+def server(monkeypatch, folder):
+    """Answers each "METHOD /path" from `routes` (status, body, or a function
+    returning them); records requests. By default it's the Seerr using the
+    folder's database: its owner and counts come from there."""
     state = type("Server", (), {})()
     state.sent = []
+    database = folder / "db/db.sqlite3"
     state.routes = {
-        "GET /api/v1/settings/about": (200, {"version": "3.5.1", "totalRequests": 1}),
+        "GET /api/v1/settings/about": lambda: (200, live_data(database)[1]),
+        "GET /api/v1/user/1": lambda: (200, live_data(database)[0]),
         "GET /api/v1/settings/public": (200, {"plexClientIdentifier": CLIENT_ID, "initialized": True}),
     }
 
     def send(_adapter, request, **kwargs):
         state.sent.append(request.copy())
-        status, body = state.routes.get(f"{request.method} {request.path_url.split('?')[0]}", (404, {}))
+        route = state.routes.get(f"{request.method} {request.path_url.split('?')[0]}", (404, {}))
+        status, body = route() if callable(route) else route
         if isinstance(body, Exception):
             raise body
         res = requests.Response()
@@ -123,10 +152,12 @@ def test_the_data_folder_must_be_set_exist_and_be_seerr_s(server, tmp_path, fold
         SeerrApp("http://seerr:5055", KEY, data_dir=str(folder / "db")).test_connection()
 
 
-def test_a_postgres_seerr_is_explained(app, server, folder):
+def test_a_seerr_without_its_sqlite_database_is_pointed_to_the_switch(app, server, folder):
     os.remove(folder / "db/db.sqlite3")
-    with pytest.raises(SeerrError, match="no db/db.sqlite3 .* PostgreSQL isn't supported"):
+    with pytest.raises(SeerrError) as exc:
         app.test_connection()
+    assert str(exc.value) == (f"seerr: {folder} has no db/db.sqlite3: if Seerr uses PostgreSQL, turn on Uses "
+                              "PostgreSQL and add its database login.")
 
 
 def test_another_servers_folder_is_the_wrong_mount(app, server, folder):
@@ -370,3 +401,65 @@ def test_restore_never_writes_through_a_link_in_seerrs_folder(app, server, folde
         app.restore_from_file(archive)
     assert (outside / "settings.json").read_text() == "Backuparr's login"
     assert (outside / "db.sqlite3").read_text() == "Backuparr's file"
+
+
+# --- the database this Seerr uses now (#301) ------------------------------------
+
+def stale(server, media=3, requests_made=1, email=OWNER[0]):
+    """Seerr answering from another database than the folder's: one it moved
+    to (PostgreSQL), where it has more since."""
+    server.routes["GET /api/v1/settings/about"] = (200, {"version": "3.5.1", "totalMediaItems": media,
+                                                         "totalRequests": requests_made})
+    server.routes["GET /api/v1/user/1"] = (200, {"id": 1, "email": email, "createdAt": "2026-12-06T18:19:38.000Z"})
+
+
+@pytest.mark.parametrize("change", [{"media": 3}, {"requests_made": 0}, {"email": "admin@other.local"}])
+def test_a_database_seerr_no_longer_uses_is_refused(app, server, folder, tmp_path, change):
+    """#301's probe: a Seerr moved to PostgreSQL keeps its old db.sqlite3, and
+    3.0.x backed that up as current."""
+    stale(server, **change)
+    says = (f"seerr: db/db.sqlite3 in {folder} isn't the database this Seerr uses now: if Seerr uses PostgreSQL, "
+            "turn on Uses PostgreSQL and add its database login.")
+    for attempt in (app.test_connection, lambda: app.backup(str(tmp_path / "work"))):
+        with pytest.raises(SeerrError) as exc:
+            attempt()
+        assert str(exc.value) == says
+
+
+def test_another_owner_creation_time_is_refused(app, server, folder):
+    server.routes["GET /api/v1/user/1"] = (200, {"id": 1, "email": OWNER[0], "createdAt": "2026-12-06T18:19:39.000Z"})
+    with pytest.raises(SeerrError, match="isn't the database this Seerr uses now"):
+        app.test_connection()
+
+
+def test_a_database_without_an_owner_is_refused(app, server, folder):
+    db = sqlite3.connect(folder / "db/db.sqlite3")
+    db.execute('DELETE FROM "user"')
+    db.commit()
+    db.close()
+    stale(server, media=2, requests_made=1)
+    with pytest.raises(SeerrError, match="isn't the database this Seerr uses now"):
+        app.test_connection()
+
+
+def test_counts_that_change_while_its_read_match_the_answer_after(app, server, folder, tmp_path):
+    """A request made between the API's answer and the copy: the answer just
+    after matches."""
+    # The version check's answer, then the one before the copy, then the one after.
+    answers = iter([(2, 1), (0, 1), (2, 1)])
+
+    def about():
+        media, requests_made = next(answers, (2, 1))
+        return 200, {"version": "3.5.1", "totalMediaItems": media, "totalRequests": requests_made}
+
+    server.routes["GET /api/v1/settings/about"] = about
+    with zipfile.ZipFile(make_backup(app, tmp_path)) as zf:
+        assert "db/db.sqlite3" in zf.namelist()
+
+
+def test_creation_times_are_compared_to_the_millisecond():
+    assert seerr.created_ms("2026-12-06T18:19:37.601Z") == 1796581177601
+    assert seerr.created_ms("2026-12-06 18:19:38") == seerr.created_ms("2026-12-06T18:19:38.000Z")
+    # Seerr's API drops anything finer, as JavaScript's dates do.
+    assert seerr.created_ms("2026-12-06T18:19:37.601999+00:00") == 1796581177601
+    assert seerr.created_ms("not a time") is None and seerr.created_ms(None) is None
