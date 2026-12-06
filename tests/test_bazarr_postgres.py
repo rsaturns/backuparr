@@ -41,7 +41,8 @@ def server(tmp_path):
     backup_dir.mkdir()
     state = {"engine": "Postgresql 17.12", "key": "card-key", "start": 100.0, "running": True, "requests": [],
              "files": [], "archive": own_zip(), "series": [{"sonarrSeriesId": 7, "title": "Severance"}],
-             "movies": [], "patched": [], "restored": None, "backup_dir": str(backup_dir)}
+             "movies": [], "patched": [], "restored": None, "backup_dir": str(backup_dir), "handed": {},
+             "deleted": []}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -100,6 +101,7 @@ def server(tmp_path):
             with zipfile.ZipFile(os.path.join(state["backup_dir"], name)) as placed:
                 names = placed.namelist()
                 config = placed.read("config.yaml").decode() if "config.yaml" in names else ""
+                state["handed"] = {member: placed.read(member) for member in names}
             # utilities/backup.py L138: both files, or "Cannot restore a partial backup".
             state["restored"] = "config.yaml" in names and "bazarr.db" in names
             if state["restored"]:
@@ -107,6 +109,15 @@ def server(tmp_path):
                 state["key"] = key.group(1) if key else state["key"]
             state["start"] += 1  # it restarts within the request
             self.close_connection = True
+
+        def do_DELETE(self):
+            parts = self.handle_one("DELETE")
+            if parts is None or not isinstance(parts, tuple):
+                return
+            name = parse_qs(parts.query)["filename"][0]
+            os.remove(os.path.join(state["backup_dir"], name))
+            state["deleted"].append(name)
+            return self.reply(204)
 
     http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=http.serve_forever, daemon=True)
@@ -279,6 +290,13 @@ def test_a_sqlite_bazarr_backup_without_its_database_fails_the_check(tmp_path):
     ("postgresql: {enabled: true, host: postgres}\n", True),
     ("postgresql:\n  enabled: True\n", True),
     ("postgresql:\n  enabled: false\nother:\n  enabled: true\n", False),
+    # Keys quoted by hand, which Bazarr reads the same (#328's review).
+    ('"postgresql":\n  "enabled": true\n', True),
+    ("'postgresql': {'enabled': true}\n", True),
+    ('"postgresql":\n  "enabled": false\n', False),
+    # A section whose setting can't be read counts as naming one.
+    ("postgresql:\n  host: postgres\n", True),
+    ("postgresql:\n", True),
 ])
 def test_settings_naming_a_database(tmp_path, config, names):
     path = tmp_path / "own.zip"
@@ -317,8 +335,9 @@ def test_database_first_then_bazarrs_own_restore_with_an_empty_database(server, 
         ("check_restore", "bazarr", "secret"), ("restore", 17)]
     # Bazarr restored its settings: it needs a bazarr.db, which Backuparr added.
     assert state["patched"] == ["bazarr_backup_vbazarr_20261205_182524.zip"] and state["restored"] is True
-    with zipfile.ZipFile(os.path.join(state["backup_dir"], state["patched"][0])) as placed:
-        assert sorted(placed.namelist()) == ["bazarr.db", "config.yaml"] and placed.read("bazarr.db") == b""
+    assert sorted(state["handed"]) == ["bazarr.db", "config.yaml"] and state["handed"]["bazarr.db"] == b""
+    # Then deleted from Bazarr's backups: it holds that empty bazarr.db (#328's review).
+    assert state["deleted"] == state["patched"] and os.listdir(state["backup_dir"]) == []
     assert restore_actions.restore_message("bazarr", result) == (
         "bazarr restore complete, its database restored and Bazarr restarted with the backup's settings")
 
@@ -327,8 +346,7 @@ def test_an_empty_database_from_environment_variables_goes_as_it_is(server, pg, 
     url, state = server
     state["running"] = False
     restore(url, state, tmp_path, database_backup(tmp_path, members=[("bazarr.db", b"")]))
-    with zipfile.ZipFile(os.path.join(state["backup_dir"], state["patched"][0])) as placed:
-        assert sorted(placed.namelist()) == ["bazarr.db", "config.yaml"]
+    assert sorted(state["handed"]) == ["bazarr.db", "config.yaml"]
 
 
 @pytest.mark.parametrize("answer", ["status", "key refused"])
@@ -353,6 +371,23 @@ def test_bazarr_not_started_in_time_keeps_its_settings(server, pg, tmp_path, mon
     assert result["settings"] == "not_started" and result["attention"] and state["patched"] == []
     assert restore_actions.restore_message("bazarr", result) == (
         "bazarr database restored, but the app didn't start within 15 minutes, so its settings were left as they were")
+
+
+def test_bazarr_back_on_sqlite_after_its_database_restore_keeps_its_settings(server, pg, tmp_path, monkeypatch):
+    """The empty bazarr.db would replace its database on SQLite: Bazarr's own
+    status decides when it's back, not the earlier check (#328's review)."""
+    url, state = server
+    state["running"] = False
+    real_restore = pg.restore
+
+    def restore_then_sqlite(*args):
+        real_restore(*args)
+        state["engine"] = "Sqlite 3.53.4"  # its container came back without POSTGRES_ENABLED
+    monkeypatch.setattr(postgres, "restore", restore_then_sqlite)
+    result = restore(url, state, tmp_path, database_backup(tmp_path))
+    assert result["settings"] == "not_postgresql" and result["attention"] and state["patched"] == []
+    assert restore_actions.restore_message("bazarr", result) == (
+        "bazarr database restored, but Bazarr came back on SQLite, so its settings were left as they were")
 
 
 def test_settings_naming_a_database_dont_go_to_a_different_target(server, pg, tmp_path):

@@ -80,6 +80,12 @@ class BazarrError(AppError):
     pass
 
 
+def _on_postgres(status):
+    """Whether Bazarr's status (/api/system/status's data) says it keeps its
+    data in PostgreSQL: "Postgresql 18.7". Bazarr before 1.4.5 doesn't say."""
+    return str(status.get("database_engine") or "").lower().startswith("postgres")
+
+
 class DatabaseLoginRequiredError(BazarrError):
     """Bazarr keeps its data in PostgreSQL and the card has no database
     login. Test connection then shows the card's database settings."""
@@ -137,13 +143,19 @@ def _config_yaml(path):
         return ""
 
 
+_SECTION = re.compile(r"""^["']?postgresql["']?\s*:\s*(.*)$""")
+_ENABLED = re.compile(r"""(?:^|[\s{,])["']?enabled["']?\s*:\s*["']?(\w+)""")
+
+
 def names_database(path):
     """Whether the config.yaml in Bazarr's backup zip at path turns PostgreSQL
     on, so it points Bazarr at the database it names: its postgresql
-    section's enabled setting (app/config.py), as Bazarr writes it."""
+    section's enabled setting (app/config.py), keys quoted or not. A section
+    whose setting can't be read counts as naming one: the safe side, as its
+    settings are then left alone."""
     lines = _config_yaml(path).splitlines()
     for index, line in enumerate(lines):
-        section = re.match(r"^postgresql:\s*(.*)$", line)
+        section = _SECTION.match(line)
         if not section:
             continue
         block = [section.group(1)]
@@ -151,8 +163,24 @@ def names_database(path):
             if following.strip() and not following[:1].isspace():
                 break
             block.append(following)
-        return any(re.search(r"\benabled:\s*(?:true|yes|on)\b", text, re.I) for text in block)
+        values = [match.group(1).lower() for match in map(_ENABLED.search, block) if match]
+        return not values or values[0] in ("true", "yes", "on")
     return False
+
+
+def _api_key_in(path):
+    """The API key in the config.yaml of Bazarr's backup zip at path, or None."""
+    lines = _config_yaml(path).splitlines()
+    for index, line in enumerate(lines):
+        if not re.match(r"""^["']?auth["']?\s*:\s*$""", line):
+            continue
+        for following in lines[index + 1:]:
+            if following.strip() and not following[:1].isspace():
+                break
+            key = re.match(r"""^\s+["']?apikey["']?\s*:\s*["']?([^\s'"#]+)""", following)
+            if key:
+                return key.group(1)
+    return None
 
 
 def _with_empty_database(path, work_dir):
@@ -214,8 +242,7 @@ class BazarrApp:
     def database_type(self):
         """"postgresql" or "sqlite": what Bazarr keeps its data in (#301). A
         Bazarr older than 1.4.5 doesn't say, and counts as SQLite."""
-        engine = str(self._status().get("database_engine") or "")
-        return "postgresql" if engine.lower().startswith("postgres") else "sqlite"
+        return "postgresql" if _on_postgres(self._status()) else "sqlite"
 
     # PostgreSQL (#301) ------------------------------------------------------
 
@@ -230,7 +257,7 @@ class BazarrApp:
         """The database settings when Bazarr keeps its data in PostgreSQL, None
         for SQLite. With PostgreSQL and no database login, Test connection and
         backups fail."""
-        if not str(status.get("database_engine") or "").lower().startswith("postgres"):
+        if not _on_postgres(status):
             return None
         settings = self._database_settings()
         if settings is None:
@@ -480,29 +507,63 @@ class BazarrApp:
                 res.raise_for_status()
         logger.info("bazarr: Bazarr restores the backup at its next start; waiting up to %d minutes for it",
                     BACK_UP_S // 60)
-        return self._wait_back(before)
+        back, key_ok = self._wait_back(before)
+        if back:
+            self._delete_handed_over(filename, key_ok, zip_path)
+        return back, key_ok
 
-    def restore_from_file(self, local_zip_path, bazarr_backup_dir, check=None, card_key=None):
+    def _delete_handed_over(self, filename, key_ok, zip_path):
+        """Deletes the copy Bazarr was given, through its own API, once it's
+        back: Bazarr lists it among its own backups, and one holding an empty
+        bazarr.db would replace its database if restored on SQLite. When the
+        restored settings brought another API key, that key - now Bazarr's,
+        at this same URL - deletes it."""
+        headers = None
+        if key_ok is False:
+            backup_key = _api_key_in(zip_path)
+            if not backup_key:
+                logger.warning("bazarr: couldn't delete %s from Bazarr's backups: delete it there", filename)
+                return
+            headers = {"X-API-KEY": backup_key}
+        try:
+            res = self.session.delete(f"{self.url}/api/system/backups", params={"filename": filename},
+                                      headers=headers, timeout=self.timeout)
+            res.raise_for_status()
+            logger.info("bazarr: deleted the copy Bazarr was given, %s", filename)
+        except requests.RequestException:
+            logger.warning("bazarr: couldn't delete %s from Bazarr's backups: delete it there", filename)
+
+    def restore_from_file(self, local_zip_path, bazarr_backup_dir, card_key=None, elsewhere=False):
         """Restores Bazarr's own backup (without a PostgreSQL dump) through
         Bazarr's restore: a SQLite backup onto Bazarr on SQLite, or one
         holding only settings onto Bazarr on PostgreSQL, with an empty
-        bazarr.db added. check: the Restore tab's version check ({"database"}
-        says what Bazarr used while it ran); card_key: the card's own API key,
-        None for another URL.
+        bazarr.db added. What Bazarr uses comes from its status now, not the
+        Restore tab's earlier check. card_key: the card's own API key, None
+        for another URL; elsewhere: another URL or database than the card's.
 
         Returns {"back": bool, "key_ok": bool | None, "settings_only": bool,
         "elsewhere": bool}."""
         # Check Bazarr answers before the restore request: after it, a dropped
         # connection or a proxy's gateway error means a restart, not an outage.
         status = self._status()
-        database = (check or {}).get("database") or self.database_type()
+        on_postgres = _on_postgres(status)
         tables = database_tables(local_zip_path)
         has_database = bool(tables) and _TABLES <= tables
-        if has_database and database == "postgresql":
+        if has_database and on_postgres:
             raise BazarrError("bazarr: this backup holds a SQLite database and Bazarr now uses PostgreSQL.")
-        if not has_database and database != "postgresql":
+        if not has_database and not on_postgres:
             raise BazarrError("bazarr: this backup holds no database, and Bazarr on SQLite restores its settings only "
                               "with one.")
+        if not has_database and elsewhere and names_database(local_zip_path):
+            # As restore_with_database's: they'd point that Bazarr at the original database.
+            raise BazarrError("bazarr: this backup's settings name a PostgreSQL database and would point that Bazarr "
+                              "at it, so they aren't restored to a different target.")
+        if tables is None and not names_database(local_zip_path):
+            # No bazarr.db at all, and PostgreSQL off: made while Bazarr used
+            # SQLite (its own backup failed). With its PostgreSQL settings in
+            # environment variables, Bazarr's backups hold an empty bazarr.db.
+            raise BazarrError("bazarr: this backup holds no database, and its settings would move Bazarr from "
+                              "PostgreSQL to SQLite.")
         work_dir = tempfile.mkdtemp(prefix="backuparr-bazarr-")
         try:
             zip_path = local_zip_path if tables is not None else _with_empty_database(local_zip_path, work_dir)
@@ -524,9 +585,9 @@ class BazarrApp:
         card's API key (None for another URL).
 
         Returns {"database": True, "settings": "restored" | "not_started" |
-        "names_database" | "upload_failed" (with "upload_error", the
-        exception) | "not_back", "restart_unanswered": False,
-        "key_changed": bool}."""
+        "not_postgresql" | "names_database" | "upload_failed" (with
+        "upload_error", the exception) | "not_back", "restart_unanswered":
+        False, "key_changed": bool}."""
         own, dump, info = postgres.unpack_backup(archive, work_dir)
         if self._responds():
             raise BazarrError("bazarr: stop Bazarr before restoring its database: it's still answering.")
@@ -548,6 +609,9 @@ class BazarrApp:
         result = {"database": True, "restart_unanswered": False, "key_changed": False}
         if status is None:
             return {**result, "settings": "not_started"}
+        if not _on_postgres(status):
+            # The empty bazarr.db would replace its database on SQLite.
+            return {**result, "settings": "not_postgresql"}
         if elsewhere and names_database(own):
             return {**result, "settings": "names_database"}
         try:

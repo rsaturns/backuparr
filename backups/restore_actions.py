@@ -224,7 +224,8 @@ def _bazarr(app, tmp_dir, local_zip, options):
         raise ValueError("bazarr restore requires bazarr_backup_dir")
     if archive_check.holds_postgresql(local_zip):
         return _with_database(app, tmp_dir, local_zip, options, backup_dir=backup_dir)
-    result = app.restore_from_file(local_zip, backup_dir, check=options.get("check"), card_key=options.get("card_key"))
+    result = app.restore_from_file(local_zip, backup_dir, card_key=options.get("card_key"),
+                                   elsewhere=bool(options.get("elsewhere")))
     key_lost = result["key_ok"] is False and not result["elsewhere"]
     return {**result, "attention": not result["back"] or key_lost or result["settings_only"]}
 
@@ -234,6 +235,8 @@ def _bazarr_done(result):
     start and restarts itself, also in Docker (apps/bazarr.py)."""
     if result.get("database"):
         settings = result.get("settings")
+        if settings == "not_postgresql":
+            return "{name} database restored, but Bazarr came back on SQLite, so its settings were left as they were"
         if settings == "not_back":
             return (f"{{name}} database restored and its settings handed to Bazarr, but Bazarr didn't answer within "
                     f"{BAZARR_BACK_UP_S // 60} minutes: check it's running")

@@ -20,6 +20,8 @@ from apps.bazarr import BazarrApp, BazarrError
 # Bazarr's own tables (apps/bazarr.py), as its database has them.
 TABLES = ("system", "table_shows", "table_movies", "table_settings_languages")
 CONFIG = "auth:\n  apikey: card-key\n"
+# Bazarr on PostgreSQL with its settings in config.yaml, as its wiki sets it up.
+PG_CONFIG = "auth:\n  apikey: card-key\npostgresql:\n  database: bazarr\n  enabled: true\n  host: postgres\n"
 
 
 def reply(status, data=None):
@@ -64,6 +66,7 @@ class FakeRestore:
         self.engine, self.patch_result, self.after, self.status_error = engine, patch_result, after, status_error
         self.no_start_time = no_start_time  # Bazarr before 1.1.0
         self.patched = []
+        self.deleted = []
         self.after_calls = 0
 
     def get(self, url, **kwargs):
@@ -84,6 +87,10 @@ class FakeRestore:
             del data["start_time"]
         return reply(200, {"data": data})
 
+    def delete(self, url, params=None, headers=None, **kwargs):
+        self.deleted.append((params["filename"], (headers or {}).get("X-API-KEY")))
+        return reply(204)
+
     def patch(self, url, params=None, **kwargs):
         self.patched.append(params["filename"])
         if isinstance(self.patch_result, Exception):
@@ -99,11 +106,12 @@ def restore(tmp_path, monkeypatch):
     # Never back: no 5-minute wait in a test.
     monkeypatch.setattr("apps.bazarr.BACK_UP_S", 0)
 
-    def run(database="sqlite", card_key="card-key", check=None, **fake):
-        source.write_bytes(backup_zip_bytes(database))
+    def run(database="sqlite", card_key="card-key", elsewhere=False, config=CONFIG, **fake):
+        source.write_bytes(backup_zip_bytes(database, config=config))
         app = BazarrApp("http://bazarr.example", "card-key")
         app.session = FakeRestore(**fake)
-        return app.restore_from_file(str(source), str(target_dir), check=check, card_key=card_key), app.session
+        return (app.restore_from_file(str(source), str(target_dir), card_key=card_key, elsewhere=elsewhere),
+                app.session)
 
     run.source, run.target_dir = source, target_dir
     run.placed = target_dir / "bazarr_backup_vbazarr_20261028_210819.zip"
@@ -188,26 +196,72 @@ def test_a_backup_without_a_database_onto_bazarr_on_sqlite_is_refused(restore, d
     assert list(restore.target_dir.iterdir()) == []
 
 
-def test_a_settings_only_backup_onto_bazarr_on_postgresql_gets_an_empty_database(restore):
+def test_a_settings_only_backup_onto_bazarr_on_postgresql_gets_an_empty_database(restore, monkeypatch):
     """As 3.0.x made of a Bazarr on PostgreSQL: Bazarr's restore needs a
     bazarr.db, and on PostgreSQL leaves it unused (#301)."""
-    result, _ = restore("none", engine="Postgresql 18.7")
+    seen = {}
+    real = BazarrApp._wait_back
+
+    def look(self, before):
+        with zipfile.ZipFile(restore.placed) as placed:
+            seen.update({name: placed.read(name) for name in placed.namelist()})
+        return real(self, before)
+
+    monkeypatch.setattr(BazarrApp, "_wait_back", look)
+    result, _ = restore("none", engine="Postgresql 18.7", config=PG_CONFIG)
     assert result["settings_only"] is True and result["back"] is True
-    with zipfile.ZipFile(restore.placed) as placed:
-        assert sorted(placed.namelist()) == ["bazarr.db", "config.yaml"]
-        assert placed.read("bazarr.db") == b"" and placed.read("config.yaml") == CONFIG.encode()
+    assert sorted(seen) == ["bazarr.db", "config.yaml"]
+    assert seen["bazarr.db"] == b"" and seen["config.yaml"] == PG_CONFIG.encode()
 
 
-def test_an_empty_database_from_environment_variables_is_placed_as_it_is(restore):
-    result, _ = restore("empty", check={"database": "postgresql"})
-    assert result["settings_only"] is True
-    assert restore.placed.read_bytes() == restore.source.read_bytes()
+def test_an_empty_database_from_environment_variables_is_handed_over_as_it_is(restore, monkeypatch):
+    seen = {}
+    real = BazarrApp._wait_back
+
+    def look(self, before):
+        seen["bytes"] = restore.placed.read_bytes()
+        return real(self, before)
+
+    monkeypatch.setattr(BazarrApp, "_wait_back", look)
+    result, _ = restore("empty", engine="Postgresql 18.7")
+    assert result["settings_only"] is True and seen["bytes"] == restore.source.read_bytes()
 
 
-def test_the_restore_tabs_check_says_which_database_bazarr_uses(restore):
-    """Asked while Bazarr still ran: it isn't asked again."""
+def test_a_settings_only_backup_naming_a_database_isnt_restored_to_a_different_target(restore):
+    """Its settings would point that Bazarr at the original database (#328's review)."""
+    with pytest.raises(BazarrError, match="name a PostgreSQL database and would point that Bazarr at it, so they "
+                                          "aren't restored to a different target"):
+        restore("none", engine="Postgresql 18.7", config=PG_CONFIG, card_key=None, elsewhere=True)
+    assert list(restore.target_dir.iterdir()) == []
+    # Without settings naming one (environment variables), it goes ahead.
+    result, _ = restore("empty", engine="Postgresql 18.7", card_key=None, elsewhere=True)
+    assert result["back"] is True
+
+
+def test_a_sqlite_era_settings_only_backup_onto_bazarr_on_postgresql_is_refused(restore):
+    """No bazarr.db at all, and PostgreSQL off: Bazarr's own SQLite backup
+    had failed. It would move Bazarr back to SQLite (#328's review)."""
+    with pytest.raises(BazarrError, match="its settings would move Bazarr from PostgreSQL to SQLite"):
+        restore("none", engine="Postgresql 18.7")
+    assert list(restore.target_dir.iterdir()) == []
+
+
+def test_the_live_status_decides_what_bazarr_uses(restore):
+    """Not the Restore tab's earlier check (#328's review)."""
     with pytest.raises(BazarrError, match="now uses PostgreSQL"):
-        restore(check={"database": "postgresql"})
+        restore(engine="Postgresql 18.7")
+
+
+def test_the_copy_bazarr_was_given_is_deleted_once_it_is_back(restore):
+    """Bazarr lists it among its own backups (#328's review)."""
+    _, fake = restore()
+    assert fake.deleted == [("bazarr_backup_vbazarr_20261028_210819.zip", None)]
+    # The restored settings brought another key: that one deletes it.
+    _, fake = restore(after="key refused", config="auth:\n  apikey: old-key\n")
+    assert fake.deleted == [("bazarr_backup_vbazarr_20261028_210819.zip", "old-key")]
+    # Not back: nothing to ask.
+    _, fake = restore(after="down")
+    assert fake.deleted == []
 
 
 def test_a_restore_to_another_url_says_so(restore):

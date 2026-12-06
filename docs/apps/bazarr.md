@@ -60,8 +60,8 @@ Settings.
 
 Backuparr copies the backup into that folder and asks Bazarr to restore it.
 Bazarr restores it at its next start and restarts itself, in Docker too.
-Backuparr waits up to 5 minutes for Bazarr to answer again, then checks the
-API key in Settings.
+Backuparr waits up to 5 minutes for Bazarr to answer again, checks the API
+key in Settings, and deletes the copy it gave Bazarr.
 
 On PostgreSQL, the database is restored first, with Bazarr stopped: see
 [Restoring](../postgresql.md#restoring). Start Bazarr again within 15
@@ -78,13 +78,15 @@ Good to know:
 - **An empty `bazarr.db`:** Bazarr's restore needs a `bazarr.db` beside its
   settings, which its backups on PostgreSQL don't have, so Backuparr adds an
   empty one. Bazarr leaves it in its `restore` folder, where it does nothing
-  while Bazarr uses PostgreSQL.
+  while Bazarr uses PostgreSQL. Delete it before moving Bazarr back to
+  SQLite.
 - **PostgreSQL 14,** which Bazarr's guide uses, is past its end of life:
   upgrade it to 16, 17 or 18.
 - **SQLite and PostgreSQL don't mix:** a SQLite backup onto Bazarr on
   PostgreSQL is refused, and the other way round. A backup from 3.0.x of a
   Bazarr on PostgreSQL holds only its settings: it restores them with a
-  warning, and is refused onto Bazarr on SQLite.
+  warning, and is refused onto Bazarr on SQLite, or onto a different target
+  when those settings name a database.
 
 Bazarr's own guides: [Backups](https://wiki.bazarr.media/Additional-Configuration/Settings/Application/#backups)
 in its Application settings, and
