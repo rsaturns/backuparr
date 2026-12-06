@@ -4,7 +4,7 @@ import stat
 
 import pytest
 
-import atomic_file
+from core import atomic_file
 
 
 def test_writes_text_or_bytes_readable_by_this_user_only(tmp_path):

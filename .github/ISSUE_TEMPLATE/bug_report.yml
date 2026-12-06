@@ -20,6 +20,7 @@ body:
         - Sonarr
         - Lidarr
         - Whisparr
+        - Bookshelf
         - Prowlarr
         - Profilarr
         - Bazarr
@@ -58,6 +59,7 @@ body:
         - Google Drive
         - OneDrive
         - Dropbox
+        - Cloud Storage
         - Not destination-specific
     validations:
       required: false

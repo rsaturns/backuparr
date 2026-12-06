@@ -1,0 +1,443 @@
+"""Restore logic for the web UI, one RESTORES entry per app type. See
+apps/*.py for the actual API mechanics; this module just wires config +
+rclone + zip handling around them. Each app is built by backup.build_app, exactly as a
+backup builds it, so headers and credentials can't drift between the two.
+"""
+import json
+import os
+import re
+import tempfile
+import zipfile
+from dataclasses import dataclass
+from typing import Callable
+
+from backups import archive_check, archive_crypto
+from destinations import rclone_util
+from apps import postgres
+from apps.bazarr import BACK_UP_S as BAZARR_BACK_UP_S
+from apps.bookshelf import BACK_UP_S as BOOKSHELF_BACK_UP_S
+from apps.sabnzbd import MASKED
+from apps.servarr import START_WAIT_S, ServarrError
+from backups.backup import build_app, humanize_error
+from core.config_store import instance_type
+from destinations.destination_util import is_backup_name
+
+# Restored by uploading the archive to the app, which then restarts.
+UPLOAD_RESTORE_APPS = {"radarr", "sonarr", "lidarr", "whisparr", "prowlarr"}
+
+# Backup filenames are always <app>_<timestamp>.<ext> (.zip, or an app's own
+# archive: Profilarr's .tar.gz, LazyLibrarian's .tgz). filename can come
+# straight from a request body, so reject
+# anything else to block path traversal into a local path.join() or remote
+# rclone path.
+SAFE_FILENAME = re.compile(r"^(?!\.)[A-Za-z0-9._-]+\Z")  # no leading dot: "." and ".." are directories
+
+
+def list_backups(rclone_remote, app_name):
+    """Backuparr's archives in app_name's folder, oldest first: never a
+    subfolder or another file kept there."""
+    remote_dir = f"{rclone_remote.rstrip('/')}/{app_name}/"
+    return sorted(name for name in rclone_util.lsf(remote_dir) if is_backup_name(app_name, name))
+
+
+def latest_backup(rclone_remote, app_name):
+    files = list_backups(rclone_remote, app_name)
+    if not files:
+        raise FileNotFoundError(f"no backups of {app_name} on this destination")
+    return files[-1]
+
+
+def fetch_backup(rclone_remote, app_name, filename=None):
+    remote_dir = f"{rclone_remote.rstrip('/')}/{app_name}/"
+    if not filename:
+        filename = latest_backup(rclone_remote, app_name)
+    elif not SAFE_FILENAME.match(filename):
+        raise ValueError(f"invalid backup filename: {filename!r}")
+
+    tmp_dir = tempfile.mkdtemp(prefix=f"arrrestore-{app_name}-")
+    local_zip = os.path.join(tmp_dir, filename)
+    rclone_util.copyto(f"{remote_dir}{filename}", local_zip)
+    return tmp_dir, local_zip, filename
+
+
+def decrypted(tmp_dir, local_path, key=None):
+    """The plain archive to restore from: local_path itself, or for an
+    encrypted backup (#147) its decrypted copy in tmp_dir, the encrypted one
+    removed. key is the key's text for a backup made with another key; None
+    uses this install's. Raises archive_crypto.WrongKeyError for a key that
+    doesn't open it."""
+    if not archive_crypto.is_encrypted(local_path):
+        return local_path
+    plain_path = os.path.join(tmp_dir, archive_crypto.plain_name(os.path.basename(local_path)))
+    if plain_path == local_path:
+        plain_path += ".plain"
+    archive_crypto.decrypt_file(local_path, plain_path, key)
+    os.remove(local_path)
+    return plain_path
+
+
+def extract_zip(local_zip, dest_dir):
+    """zipfile has no built-in Zip-Slip protection, so member paths are
+    checked by hand before anything is extracted."""
+    os.makedirs(dest_dir, exist_ok=True)
+    dest_root = os.path.realpath(dest_dir)
+    with zipfile.ZipFile(local_zip) as zf:
+        for member in zf.namelist():
+            target = os.path.realpath(os.path.join(dest_dir, member))
+            if target != dest_root and not target.startswith(dest_root + os.sep):
+                raise ValueError(f"unsafe path in zip: {member!r}")
+        zf.extractall(dest_dir)
+    return dest_dir
+
+
+def load_sabnzbd_config(tmp_dir, local_zip):
+    extract_dir = extract_zip(local_zip, os.path.join(tmp_dir, "extracted"))
+    with open(os.path.join(extract_dir, "sabnzbd_config.json")) as f:
+        return json.load(f)
+
+
+def sabnzbd_server_summary(config):
+    """Servers needing a password, for the UI to prompt for."""
+    servers = config.get("config", {}).get("servers", [])
+    return [
+        {"name": s.get("name"), "host": s.get("host"), "needs_password": s.get("password") == MASKED}
+        for s in servers
+    ]
+
+
+def _sqlite_onto_postgres(app, local_zip, options):
+    """For a backup without a PostgreSQL dump, onto a Servarr app that now
+    keeps its data in PostgreSQL (#301): refuses one holding a SQLite
+    database; True for one holding only the app's settings (as 3.0.x made
+    of an app on PostgreSQL), restored with a warning. The Restore tab's
+    check already asked the app, else it's asked here."""
+    if not hasattr(app, "database_type"):
+        return False
+    known = (options.get("check") or {}).get("database")
+    if (known or app.database_type()) != "postgresql":
+        return False
+    with zipfile.ZipFile(local_zip) as zf:
+        if any("/" not in name and name.lower().endswith(".db") for name in zf.namelist()):
+            raise ServarrError(f"{app.name}: this backup holds a SQLite database and {app.label} now uses PostgreSQL.")
+    return True
+
+
+def _with_database(app, tmp_dir, local_zip, options, **extra):
+    """A backup with a PostgreSQL dump (#301), database first (the driver's
+    restore_with_database, given extra too), with the app's own database
+    login: the saved one, or for another database the one Restore to a
+    different target gave (webui.backups._restore_target)."""
+    check = options.get("check") or {}
+    if check.get("database") == "sqlite":
+        raise ServarrError(f"{app.name}: this backup holds a PostgreSQL database and {app.label} now uses SQLite.")
+    app_cfg = options.get("app_cfg") or {}
+    elsewhere = bool(options.get("elsewhere"))
+    if not all(app_cfg.get(field) for field in ("db_host", "db_name", "db_username", "db_password")):
+        if elsewhere:
+            raise ServarrError(f"{app.name}: enter the database's host, port, name and login under Restore to a "
+                               "different target.")
+        raise ServarrError(f"{app.name}: add {app.label}'s database settings and login in Settings.")
+    database = postgres.make_settings(app.name, app_cfg.get("db_host"), app_cfg.get("db_port"), app_cfg.get("db_name"),
+                                      app_cfg.get("db_username"), app_cfg.get("db_password"), app_cfg.get("db_tls"),
+                                      app_cfg.get("db_trusted_cert"))
+    work = os.path.join(tmp_dir, "postgresql")
+    os.makedirs(work, exist_ok=True)
+    try:
+        result = app.restore_with_database(local_zip, work, database, elsewhere=elsewhere,
+                                           card_key=options.get("card_key"), **extra)
+    except postgres.DatabaseCertificateUntrusted:
+        if not elsewhere:
+            raise
+        # Only the saved database's certificate can be trusted (#326's review).
+        raise ServarrError(f"{app.name}: a restore to a different target can't trust that database's self-signed "
+                           "certificate: turn off Require TLS for this restore.") from None
+    if "upload_error" in result:
+        reason = humanize_error(result.pop("upload_error"), app_cfg.get("url"), app=app.name)
+        result["upload_error"] = reason.rstrip(".")
+    return {**result, "attention": result["settings"] != "restored" or result["restart_unanswered"]
+            or result["key_changed"]}
+
+
+def _database_done(result):
+    """The finished message of any app's restore with a PostgreSQL dump
+    (#301, postgres.restore_with_database's outcomes)."""
+    settings = result.get("settings")
+    if settings == "not_started":
+        return (f"{{name}} database restored, but the app didn't start within {START_WAIT_S // 60} minutes, so its "
+                "settings were left as they were")
+    if settings == "not_postgresql":
+        return "{name} database restored, but the app came back without PostgreSQL, so its settings were left as they were"
+    if settings == "names_database":
+        return ("{name} database restored; its settings were left as they were, as the backup's would point it at the "
+                "original database")
+    if settings == "upload_failed":
+        return (f"{{name}} database restored, but its settings couldn't be restored ({result.get('upload_error')}), so "
+                "they were left as they were")
+    if settings == "not_back":
+        return (f"{{name}} database restored and its settings handed to the app, but it didn't answer within "
+                f"{result.get('waited')} minutes: check it's running")
+    if settings == "restart_failed":
+        return ("{name} database and settings restored, but its restart request failed: restart it to finish the "
+                "restore")
+    if settings == "restart_container":
+        if result.get("key_changed"):
+            return ("{name} database and settings restored: restart its container to finish the restore, then enter "
+                    "the API key the backup was made with in Settings, as its settings bring that one back")
+        return "{name} database and settings restored: restart its container to finish the restore"
+    if result.get("restart_unanswered"):
+        return ("{name} database restored and settings uploaded, but the app didn't answer its restart request in "
+                "time: if it doesn't restart by itself, restart it to finish the restore")
+    if result.get("key_changed"):
+        return ("{name} restore complete, but the API key in Settings no longer works, as the backup brought back the "
+                "API key it was made with: enter that one in Settings")
+    # "back": the app was waited for until it answered again (Bazarr).
+    restarted = "restarted" if result.get("back") else "restarting"
+    return f"{{name}} restore complete, its database restored and the app {restarted} with the backup's settings"
+
+
+def _upload(app, tmp_dir, local_zip, options):
+    if archive_check.holds_postgresql(local_zip):
+        return _with_database(app, tmp_dir, local_zip, options)
+    settings_only = _sqlite_onto_postgres(app, local_zip, options)
+    app.restore_upload(local_zip)
+    flags = {"settings_only": True, "attention": True} if settings_only else {}
+    # No answer to the restart request: restarting, or hung with the restore staged.
+    if getattr(app, "restart_unanswered", False):
+        return {"restart_unanswered": True, "attention": True, **flags}
+    return flags or None
+
+
+def _upload_done(result):
+    if result.get("database"):
+        return _database_done(result)
+    if result.get("restart_unanswered"):
+        return ("{name} restore uploaded, but the app didn't answer its restart request in time: if it doesn't "
+                "restart by itself, restart it to finish the restore")
+    if result.get("settings_only"):
+        return "{name} restore uploaded, app is restarting: this backup holds only its settings, not its database"
+    return "{name} restore uploaded, app is restarting"
+
+
+def _from_file(app, tmp_dir, local_zip, options):
+    app.restore_from_file(local_zip)
+
+
+def _extracted(app, tmp_dir, local_zip, options):
+    return app.restore(extract_zip(local_zip, os.path.join(tmp_dir, "extracted")))
+
+
+def _bazarr(app, tmp_dir, local_zip, options):
+    backup_dir = options.get("bazarr_backup_dir")
+    if not backup_dir:
+        raise ValueError("bazarr restore requires bazarr_backup_dir")
+    if archive_check.holds_postgresql(local_zip):
+        return _with_database(app, tmp_dir, local_zip, options, backup_dir=backup_dir)
+    result = app.restore_from_file(local_zip, backup_dir, card_key=options.get("card_key"),
+                                   elsewhere=bool(options.get("elsewhere")))
+    key_lost = result["key_ok"] is False and not result["elsewhere"]
+    return {**result, "attention": not result["back"] or key_lost or result["settings_only"]}
+
+
+def _bazarr_done(result):
+    """Bazarr's finished message: it restores its own backup at its next
+    start and restarts itself, also in Docker (apps/bazarr.py)."""
+    if result.get("database"):
+        return _database_done(result)
+    if not result.get("back"):
+        return (f"{{name}} restore triggered, but Bazarr didn't answer within {BAZARR_BACK_UP_S // 60} minutes: check "
+                "it's running")
+    only = ": this backup holds only its settings, not its database" if result.get("settings_only") else ""
+    if result.get("key_ok") is False:
+        if result.get("elsewhere"):
+            return "{name} restore complete, Bazarr restarted with the API key from the backup" + only
+        return ("{name} restore complete, but the API key in Settings no longer works, as the backup brought back the "
+                "API key it was made with: enter that one in Settings" + (f" ({only[2:]})" if only else ""))
+    if only:
+        return "{name} settings restored and Bazarr restarted" + only
+    return "{name} restore complete, Bazarr restarted with the restored backup"
+
+
+def _nzbget(app, tmp_dir, local_zip, options):
+    return {"reloaded": app.restore_from_file(local_zip)}
+
+
+def _pihole(app, tmp_dir, local_zip, options):
+    result = app.restore_from_file(local_zip)
+    # Restored, but the card or Pi-hole needs a change before the next backup.
+    return {**result, "attention": not all(result.get(k) for k in ("back", "password_ok", "sudo_ok"))}
+
+
+def _pihole_done(result):
+    if not result.get("back"):
+        return "pihole restore imported, but Pi-hole didn't come back from its restart within 2 minutes - check it's running"
+    if result.get("password_ok") is False:
+        return ("pihole restore complete, but the app password in Settings no longer works: the backup brought back "
+                "the app password it was made with. Enter that one in Settings, or configure a new one in Pi-hole")
+    if result.get("sudo_ok") is False:
+        return ("pihole restore complete, but the backup turned webserver.api.app_sudo off, so backups will fail - "
+                "turn it on again under Settings > All settings > Webserver and API (Expert mode)")
+    return "pihole restore complete, Pi-hole restarted to apply it"
+
+
+def _immich(app, tmp_dir, local_zip, options):
+    result = app.restore_from_file(local_zip)
+    return {**result, "attention": not result.get("key_ok")}
+
+
+def _immich_done(result):
+    if not result.get("key_ok"):
+        return ("immich restore complete, but the API key in Settings no longer works: the restored database has the "
+                "API keys it was backed up with. Enter that one in Settings, or create a new one in Immich")
+    return "immich restore complete, Immich restarted with the restored database"
+
+
+def _homeassistant(app, tmp_dir, local_zip, options):
+    result = app.restore_from_file(local_zip)
+    return {**result, "attention": not result.get("token_ok")}
+
+
+def _homeassistant_done(result):
+    if not result.get("token_ok"):
+        # Its tokens are the backup's now, so the one in Settings is gone.
+        return "Restored. Make a new token."
+    return "homeassistant restore complete, Home Assistant restarted with the restored settings"
+
+
+def _bookshelf(app, tmp_dir, local_zip, options):
+    if archive_check.holds_postgresql(local_zip):
+        return _with_database(app, tmp_dir, local_zip, options)
+    # card_key: the card's own API key, None when the restore went to another
+    # URL (webui.backups._card_key).
+    elsewhere = options.get("card_key") is None
+    result = app.restore_upload(local_zip, card_key=options.get("card_key"))
+    unchecked = result["key_ok"] is None and not elsewhere
+    return {**result, "elsewhere": elsewhere,
+            "attention": not result["back"] or result["moved"] or result["key_ok"] is False or unchecked}
+
+
+def _bookshelf_done(result):
+    # {name}: the instance, as restore_message() fills it in.
+    if result.get("database"):
+        return _database_done(result)
+    if result.get("staged"):
+        # It kept answering as before: it swaps the backup in at its next start.
+        return "{name} restore staged, but Bookshelf didn't restart: restart it to finish the restore"
+    if not result.get("back"):
+        return (f"{{name}} restore uploaded, but Bookshelf didn't come back from its restart within "
+                f"{BOOKSHELF_BACK_UP_S // 60} minutes - check it's running, and whether the backup moved it to "
+                "another port or URL base")
+    if result.get("moved"):
+        # First: Test connection follows the redirect, but a backup's download doesn't.
+        return "{name} restore complete, but the backup gave Bookshelf another URL base: use its new URL from now on"
+    if result.get("key_ok") is False:
+        return ("{name} restore complete, but the API key in Settings no longer works, as the backup brought back the "
+                "API key it was made with: enter that one in Settings")
+    if result.get("elsewhere"):
+        if result.get("key_changed"):
+            return "{name} restore complete, Bookshelf restarted with the API key from the backup"
+        return "{name} restore complete, Bookshelf restarted with the restored backup"
+    if result.get("key_ok") is None:
+        return ("{name} restore complete, but Bookshelf didn't answer when Backuparr checked the API key in "
+                "Settings - test the connection there")
+    return "{name} restore complete, Bookshelf restarted with the restored backup"
+
+
+def _tautulli(app, tmp_dir, local_zip, options):
+    return {"summary": _extracted(app, tmp_dir, local_zip, options)}
+
+
+def _sabnzbd(app, tmp_dir, local_zip, options):
+    if options.get("sabnzbd_password_prompt") is None:
+        raise ValueError("sabnzbd restore requires sabnzbd_password_prompt")
+    config = options.get("sabnzbd_config")
+    if config is None:
+        config = load_sabnzbd_config(tmp_dir, local_zip)
+    return {"summary": app.restore(config, options["sabnzbd_password_prompt"])}
+
+
+@dataclass(frozen=True)
+class Restore:
+    """How one app restores. run(app, tmp_dir, local_zip, options) returns
+    None or extra result fields ("attention": True shows the finished
+    message as a warning); done is the finished message, or a function of
+    the result. {name} in either is the app or instance id."""
+    doing: str
+    run: Callable
+    done: str | Callable
+
+
+_UPLOAD = Restore("uploading backup to {name}, it will restart", _upload, _upload_done)
+
+
+def _mounted(label):
+    return Restore("writing the backup into {name}'s data folder", _from_file,
+                   f"{{name}} restore complete, start {label} again to load it")
+
+
+# Keyed by app type. An app missing here is restored by hand: its APP_META
+# entry has manual_restore (tests/test_restore_actions.py checks both ways).
+RESTORES = {
+    **{name: _UPLOAD for name in UPLOAD_RESTORE_APPS},
+    "bazarr": Restore("triggering bazarr restore", _bazarr, _bazarr_done),
+    "tdarr": Restore("restoring tdarr collections", _extracted, "tdarr restore complete"),
+    "jellyfin": Restore("copying the backup into jellyfin's backups folder", _from_file,
+                        "jellyfin restore started, Jellyfin is restarting to apply it"),
+    "emby": _mounted("Emby"),
+    "plex": _mounted("Plex"),
+    "seerr": _mounted("Seerr"),
+    "lazylibrarian": _mounted("LazyLibrarian"),
+    "vaultwarden": _mounted("Vaultwarden"),
+    "nzbget": Restore("restoring nzbget settings", _nzbget, lambda result: (
+        "nzbget restore complete, NZBGet is reloading to apply it" if result.get("reloaded")
+        else "nzbget settings restored, but NZBGet didn't confirm the reload - restart NZBGet to apply them")),
+    "tautulli": Restore("restoring tautulli", _tautulli, lambda result: (
+        "tautulli config staged, finish it in Tautulli" if (result.get("summary") or {}).get("config_staged")
+        else "tautulli restore uploaded")),
+    "sabnzbd": Restore("restoring sabnzbd config", _sabnzbd, "sabnzbd restore complete"),
+    "pihole": Restore("importing the backup into {name} with Teleporter", _pihole, _pihole_done),
+    "immich": Restore("restoring {name}'s database, Immich is in maintenance mode", _immich, _immich_done),
+    "homeassistant": Restore("restoring {name}, Home Assistant restarts to finish it", _homeassistant,
+                             _homeassistant_done),
+    "bookshelf": Restore("uploading backup to {name}, it will restart", _bookshelf, _bookshelf_done),
+}
+
+
+def _restore_for(app_name):
+    restore = RESTORES.get(instance_type(app_name))
+    if restore is None:
+        raise ValueError(f"no restore action for {app_name!r}")
+    return restore
+
+
+def restore_step(app_name, postgresql=False):
+    """What the log says while app_name's restore runs. postgresql: the
+    backup holds a PostgreSQL dump, restored first (#301)."""
+    if postgresql:
+        return f"restoring {app_name}'s database first, then its settings"
+    return _restore_for(app_name).doing.format(name=app_name)
+
+
+def restore_message(app_name, result):
+    """The finished message for a restore_app() result."""
+    done = _restore_for(app_name).done
+    # Only the literal {name} in a function's message: it isn't a format string.
+    return done(result).replace("{name}", app_name) if callable(done) else done.format(name=app_name)
+
+
+def restore_app(app_name, app_cfg, tmp_dir, local_zip, **options):
+    """Runs an app or instance id's restore. The caller owns the UX around
+    it (confirmation, progress reporting). options: bazarr_backup_dir for
+    Bazarr; sabnzbd_password_prompt (and optionally a pre-loaded
+    sabnzbd_config) for SABnzbd; card_key for Bookshelf, the card's own API
+    key when the restore goes to the card's URL, to check after it. For a
+    backup with a PostgreSQL dump (#301): check (the Restore tab's version
+    check, which says what database the app used while it still ran) and
+    elsewhere (the restore goes to another URL or database than the card's).
+    Its database login is app_cfg's.
+
+    Returns {"kind": "upload" or the app type, **whatever the restore adds}."""
+    restore = _restore_for(app_name)
+    options = {**options, "app_cfg": app_cfg}
+    extra = restore.run(build_app(app_name, app_cfg), tmp_dir, local_zip, options) or {}
+    kind = "upload" if restore is _UPLOAD else instance_type(app_name)
+    return {"kind": kind, **extra}

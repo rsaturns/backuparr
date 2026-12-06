@@ -8,26 +8,31 @@ preload_screenshot: run
 
 ## Schedule and Run now
 
-Set the schedule under **Settings → Schedule & Notifications**: daily, weekly,
-every few hours, or a 5-field cron schedule. Changes apply without a restart.
-If a saved schedule isn't valid, no scheduled backups run, and the Overview
-and Run & Status say so until you fix it in Settings.
-
-**Run & Status → Run backup now** backs up every app, or the one you pick
-(Backuparr itself included), and shows the run live. A backup and a restore
-never run at the same time.
+- **The schedule** is under **Settings → Schedule & Notifications**: daily,
+  weekly, every few hours, or a 5-field cron schedule. Changes apply without a
+  restart.
+- **A saved schedule that isn't valid** runs no scheduled backups. The Overview and
+  Run & Status say so until you fix it in Settings.
+- **Run & Status → Run backup now** backs up every app, or the one you pick
+  (Backuparr itself included), and shows the run live.
+- **A backup and a restore** never run at the same time.
 
 {% include screenshot.html name="run" alt="Run & Status tab: a backup of all apps in progress, with its live log" %}
 
 ## The Overview
 
 Under **At a Glance**, one line sums up the latest backup of every enabled
-app and instance, and of Backuparr itself: "All 17 backups succeeded", or
-"15 of 17 backups succeeded" with a line for each one that failed, its error
-included. Click a line to jump to that app's card, which has its log. A
-backup that failed on one destination counts as failed. An app with no backup
-yet isn't a failure: the line says how many aren't backed up yet. While a
-backup runs it says "Backing up...", and it updates when the run ends.
+app and instance, and of Backuparr itself:
+
+| When | The line says |
+|---|---|
+| Every backup worked | "All 17 backups succeeded" |
+| Some failed | "15 of 17 backups succeeded", with a line for each one that failed, its error included |
+| An app has no backup yet | How many aren't backed up yet. It isn't a failure. |
+| A backup is running | "Backing up...", until the run ends |
+
+- **Click a line** to jump to that app's card, which has its log.
+- **A backup that failed on one destination** counts as failed.
 
 **Each run** and **Storage needed** say how much room your backups take: see
 [How much room backups need](#how-much-room-backups-need).
@@ -35,34 +40,108 @@ backup runs it says "Backing up...", and it updates when the run ends.
 ## Retention
 
 **Default retention (days)** deletes each app's backups older than that,
-counted from when the run started, separately on each destination. Each app's newest backup is always kept, so a
-run of failed backups never removes the last good one. Backuparr only deletes
-its own archives (`<app>/<app>_<date>_<time>.<ext>`, the app's own file type,
-with `.enc` added when [encrypted](security.md#encrypted-backups)), so a
-destination folder can hold other files. On Google Drive and OneDrive,
-deleting is permanent: backups don't go to the trash or recycle bin, which
-would still count against your storage.
+counted from when the run started, separately on each destination.
 
-To keep backups longer or shorter on one destination, set **Retention (days)**
-on its card under Settings > Destinations - for example 28 days on Local
-Storage and 7 on Google Drive. Left blank, a destination uses the default. Once
-a destination has its own, the Overview shows each destination's retention.
+- **Each app's newest backup is always kept,** so a run of failed backups
+  never removes the last good one.
+- **Backuparr only deletes its own archives:**
+  `<app>/<app>_<date>_<time>.<ext>`, the app's own file type, with `.enc`
+  added when [encrypted](security.md#encrypted-backups). So a destination
+  folder can hold other files.
+- **On Google Drive and OneDrive, deleting is permanent:** backups don't go to
+  the trash or recycle bin, which would still count against your storage.
+
+**One destination's own retention:** to keep backups longer or shorter on one
+destination, set **Retention (days)** on its card under Settings >
+Destinations, for example 28 days on Local Storage and 7 on Google Drive.
+
+- **Left blank,** a destination uses the default.
+- **Once a destination has its own,** the Overview shows each destination's
+  retention.
+
+## The app's own copy
+
+Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf, Profilarr, Bazarr,
+Immich, Jellyfin, LazyLibrarian and Home Assistant keep a copy of each backup
+Backuparr asks them to make. Backuparr deletes that copy only once its own
+backup is confirmed good:
+
+- it passed Backuparr's check (and the encryption check, when it's
+  encrypted), and
+- it reached at least one destination.
+
+What happens to the copy otherwise:
+
+- **After a failed run** the copy stays in the app, and the run's log names
+  it. It's deleted after the next backup that works.
+- **At most one per app is kept.** If the next run fails too, its copy takes
+  the kept one's place if it passed the check, or if the kept one is no
+  longer in the app. The other is deleted. If the app can't be asked about the
+  kept copy, the newer one stays too, and the log names it.
+- **When Backuparr stops waiting**, or loses the connection, while the app may
+  still be making its backup:
+
+  | App | When no other copy is kept | When one is |
+  |---|---|---|
+  | Home Assistant | The next run finds that backup by the name Backuparr gave it, and deletes it once a backup works. | The log names it, for you to delete. |
+  | Other apps | The next run names any new backups in the log, for you to delete Backuparr's. | The log says to check the app's backups. |
+
+  Backuparr can't tell another app's backup from one made in the app, so it
+  never deletes it.
+- **A cancelled run:** if an upload had already worked, the backup is kept on
+  the destinations it reached and the app's copy is deleted; the run still
+  shows as cancelled. Otherwise the copy stays, as after a failed run.
+- **Only the right copy is deleted.** Before deleting one an earlier run left,
+  Backuparr checks that the app's URL (and folder) on its card hasn't changed,
+  and that the app still lists that copy with the same details, such as its
+  size and time. If not, the copy is left in the app and the log names it, for
+  you to delete.
+- **If deleting fails,** the log warns and the backup still counts as a
+  success. Backuparr tries again after the next backup that works. When it
+  can't keep tracking a copy, as it keeps only one per app, the log names that
+  copy, for you to delete.
+- **An app you turn off or remove** keeps its copy: the next run names it in
+  its log under Run & Status (not in the app's History), for you to delete.
+- **Backuparr's own backup** holds which copies it still has to delete, so a
+  [restore of Backuparr](restoring.md#restoring-backuparr-itself) brings that
+  back too. That record never stops a restore: any part of it Backuparr
+  can't read is left out, and the restore's warnings say so.
+- A kept copy counts toward the app's own limit on backups, where it has one,
+  such as Immich's **keep last** count.
+- **Radarr, Sonarr, Lidarr, Whisparr, Prowlarr and Bookshelf** keep a backup
+  Backuparr can't tell is only its own: one the app was already making when
+  Backuparr asked, or one that took the place of a backup with the same name.
+  See [Each backup run](apps/servarr.md#each-backup-run).
+- **Exceptions:** on Unraid before 7.4, Backuparr deletes the copy straight
+  after the download, even if that fails, as it can take about 1.2 GB of the
+  server's memory. Jellyfin's and LazyLibrarian's copies always stay when their
+  folder is mounted read-only.
 
 ## How much room backups need
 
-On the Overview, **Each run** is what one run uploads: each app's largest
-backup still kept, Backuparr's own included, added up. An app with no backup
-yet isn't counted; the tile says how many there are.
+Two tiles on the Overview:
 
-**Storage needed** is the room on each destination: each run times the most
-backups of each app its retention keeps, plus what it keeps there of each app
-that's switched off - its backups younger than the retention days, until they
-age out, and its newest for good. Retention keeps the scheduled runs within its
-days, and one more while a run uploads, before it deletes the oldest: a daily
-schedule with 7 days' retention keeps up to 8 backups of each app. Beside it
-are what Backuparr's backups use there now and the destination's
-free space, shown as "only ... free" when it isn't enough. On Google Drive,
-OneDrive and Dropbox, the free space is the whole account's.
+| Tile | What it is |
+|---|---|
+| **Each run** | What one run uploads: each app's largest backup still kept, Backuparr's own included, added up. An app with no backup yet isn't counted; the tile says how many there are. |
+| **Storage needed** | The room on each destination (below). |
+
+**Storage needed** adds up, for each destination:
+
+- **Each run, times the most backups of each app its retention keeps.**
+  Retention keeps the scheduled runs within its days, and one more while a
+  run uploads, before it deletes the oldest: a daily schedule with 7 days'
+  retention keeps up to 8 backups of each app.
+- **What it keeps there of each app that's switched off:** its backups
+  younger than the retention days, until they age out, and its newest for
+  good.
+
+Beside it are what Backuparr's backups use there now, and the destination's
+free space, shown as "only ... free" when it isn't enough.
+
+- **On Google Drive, OneDrive and Dropbox,** the free space is the whole
+  account's.
+- **For S3-compatible Cloud Storage,** free space is unknown.
 
 Under each retention field in Settings, a line says how many backups of each
 app it keeps and the room they need. It changes as you change the retention,
@@ -105,13 +184,15 @@ latest run is always kept.
 
 Pick a destination to list each app's backups there, with their size, date,
 the app version each one came from, and whether it's encrypted. You can
-download or delete any of them, or open its log. An encrypted backup downloads
-decrypted - see [Encrypted backups](security.md#encrypted-backups). Other files
-kept in Backuparr's folders aren't listed, so History never deletes them.
+download or delete any of them, or open its log.
 
-The apps are grouped under the same categories as on Settings, each with a
-header that folds it away; Backuparr's own backups are under Server. Which
-categories are folded is remembered in your browser.
+- **An encrypted backup downloads decrypted** - see
+  [Encrypted backups](security.md#encrypted-backups).
+- **Other files** kept in Backuparr's folders aren't listed, so History never
+  deletes them.
+- **Categories:** the apps are grouped under the same categories as on
+  Settings, each with a header that folds it away. Backuparr's own backups are
+  under Server. Which categories are folded is remembered in your browser.
 
 {% include screenshot.html name="history" alt="History tab: the categories folded except Server, which lists Backuparr's own backups with their version, size, date and Encrypted badge, and Select and Refresh buttons" %}
 
@@ -140,15 +221,17 @@ While the bar is busy, the selection can't change.
 - its size and SHA-256 checksum (of the file as stored, so of the encrypted
   file when it's encrypted), and whether it's encrypted
 
-Restores use it to check the app version and the download. Backuparr keeps it
-up to date; don't edit it.
+Restores use it to check the app version and the download.
+
+{: .important }
+Backuparr keeps `manifest.json` up to date: don't edit it.
 
 **Backups made before 2.5.0** are added in the background after updating, each
 read once:
 
 - Local Storage is read first. A cloud copy of a backup already read there
   isn't downloaded.
-- Any other backup on Google Drive, OneDrive or Dropbox is downloaded once.
+- Any other backup on a cloud destination is downloaded once.
 - This pauses while a backup or restore runs. Later startups only read backups
   that aren't recorded yet.
 - On a slow or metered connection, set

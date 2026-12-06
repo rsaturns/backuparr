@@ -17,9 +17,11 @@ or an extra instance's (`radarr-4k`).
 |---|---|
 | `enabled`, `url`, `api_key` | As on the Settings tab |
 | `encrypt` | Encrypt its backups (default `true`); ignored for an app that's always encrypted - see [Encrypted backups](security.md#encrypted-backups) |
-| `name` | An extra instance's name. Radarr, Sonarr, Lidarr, Whisparr, Pi-hole, OPNsense, pfSense, UniFi, Immich, Home Assistant, Unraid, Synology DSM and QNAP QuTS hero can have [extra instances](settings.md#more-than-one-instance), with the same fields as the first |
-| `username`, `password` | A login: Radarr's, Sonarr's, Lidarr's, Whisparr's and Prowlarr's own, only if it asks every address to log in ([note](apps/servarr.md)); Bazarr's, only if its web auth is `Basic`; NZBGet's Control user; the pfSense, UniFi, Synology DSM and QNAP QuTS hero account; Unraid's root `password`. Passwords are encrypted at rest |
+| `name` | An extra instance's name. Radarr, Sonarr, Lidarr, Whisparr, Bookshelf, Pi-hole, OPNsense, pfSense, UniFi, Immich, Home Assistant, Unraid, Synology DSM and QNAP QuTS hero can have [extra instances](settings.md#more-than-one-instance), with the same fields as the first |
+| `username`, `password` | A login: Radarr's, Sonarr's, Lidarr's, Whisparr's and Prowlarr's own, only if it asks every address to log in ([note](apps/servarr.md)); Bookshelf's own ([note](apps/bookshelf.md)); Bazarr's, only if its web auth is `Basic`; NZBGet's Control user; the pfSense, UniFi, Synology DSM and QNAP QuTS hero account; Unraid's root `password`. Passwords are encrypted at rest |
 | `trusted_cert` | The self-signed certificate trusted on the card, for OPNsense, pfSense, UniFi, Unraid, Synology DSM, QNAP QuTS hero, Home Assistant and Bitwarden: `{"sha256", "subject", "not_after"}`; set by **Trust** |
+| `db_host`, `db_port`, `db_name`, `db_username`, `db_password`, `db_tls` | The PostgreSQL database of Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf or Bazarr, when the app keeps its data there: see [PostgreSQL databases](postgresql.md). `db_password` is encrypted at rest; `db_tls` requires TLS (default `false`) |
+| `db_trusted_cert` | That database's self-signed certificate, trusted on the card: as `trusted_cert`, set by **Trust** |
 
 These are under `apps.<id>` too, for one app:
 
@@ -47,7 +49,7 @@ These are under `apps.<id>` too, for one app:
 ## Destinations
 
 Each destination's settings are under `destinations.<id>`: `local`,
-`gdrive`, `onedrive` or `dropbox`.
+`gdrive`, `onedrive`, `dropbox` or `s3`.
 
 | Field | Purpose |
 |---|---|
@@ -58,6 +60,10 @@ Each destination's settings are under `destinations.<id>`: `local`,
 | `gdrive.refresh_token`, `gdrive.folder_id`, `gdrive.folder_name` | Set by **Connect Google Drive** and **Choose folder** - don't edit |
 | `onedrive.token`, `onedrive.drive_id`, `onedrive.drive_type`, `onedrive.item_id` | Set by **Connect OneDrive** - don't edit |
 | `dropbox.token` | Set by **Connect Dropbox** - don't edit |
+| `s3.provider` | `aws`, `backblaze`, `cloudflare`, `wasabi`, `minio`, or `other` |
+| `s3.endpoint`, `s3.region` | Provider's S3 API endpoint and bucket region, where applicable |
+| `s3.bucket`, `s3.prefix` | Existing bucket and relative path within it. A blank prefix uses `Backuparr` |
+| `s3.access_key_id`, `s3.secret_access_key` | Bucket access key pair, encrypted at rest |
 
 ## Schedule and other settings
 
@@ -88,6 +94,10 @@ Each destination's settings are under `destinations.<id>`: `local`,
 
 ## Other files
 
-Beside `config.json`, Backuparr keeps `manifest.json`
-([the backup record](backups.md#the-backup-record)) and `run_logs.json`
-([run logs](backups.md#run-logs)). Don't edit them.
+Beside `config.json`, Backuparr keeps these. Don't edit them.
+
+| File | What it holds |
+|---|---|
+| `manifest.json` | [The backup record](backups.md#the-backup-record) |
+| `run_logs.json` | [Run logs](backups.md#run-logs) |
+| `app_copies.json` | The copies apps keep that Backuparr still has to delete: see [The app's own copy](backups.md#the-apps-own-copy). It's there only while there's one. |

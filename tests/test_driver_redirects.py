@@ -3,7 +3,7 @@ request body, to another host on a redirect."""
 import pytest
 
 from apps.servarr import ALLOW_CROSS_HOST_ENV, UnsafeRedirectError
-from backup import build_app
+from backups.backup import build_app
 from test_servarr_redirects import RedirectAdapter
 
 APPS = {

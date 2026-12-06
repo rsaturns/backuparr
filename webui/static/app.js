@@ -125,7 +125,7 @@ function destLabel(destId) {
 }
 
 // Short labels for the small icon row - destLabel()'s full names are too long there.
-const SHORT_DEST_LABEL = { local: "Local", gdrive: "Google Drive", onedrive: "OneDrive", dropbox: "Dropbox" };
+const SHORT_DEST_LABEL = { local: "Local", gdrive: "Google Drive", onedrive: "OneDrive", dropbox: "Dropbox", s3: "Cloud Storage" };
 
 function enabledDestinationIds(cfg) {
   // Order from DESTINATION_META, not Object.keys - jsonify() sorts keys
@@ -284,7 +284,10 @@ function storageDetails(id, d, details, separator) {
   used.textContent = `${fmtBytes(d.used)} used`;
   details.append(separator, used);
   apiFetch(`/api/storage/${id}/space`).then((space) => {
-    if (space.free == null) return;
+    if (space.free == null) {
+      if (id === "s3") details.append(" · ", "Free space unknown");
+      return;
+    }
     // Backuparr's own backups are already in "used", so they have
     // free + used to grow into.
     const short = d.needed != null && d.needed > space.free + d.used;
@@ -1071,8 +1074,10 @@ function fillAppCard(appId, cfg) {
   const encryptInput = card.querySelector(".f-encrypt");
   if (encryptInput) encryptInput.checked = cfg.encrypt !== false; // absent on always-encrypted apps
   if (appMeta(appId)?.pins_certificate) card.dataset.trustedCert = cfg.trusted_cert ? JSON.stringify(cfg.trusted_cert) : "";
+  if (appMeta(appId)?.postgres) card.dataset.dbTrustedCert = cfg.db_trusted_cert ? JSON.stringify(cfg.db_trusted_cert) : "";
   card.querySelector(".cert-trust")?.remove();
   showLoginFields(card, Array.from(card.querySelectorAll(".login-field .f-extra")).some((input) => input.value));
+  showDatabaseFields(card, Array.from(card.querySelectorAll('.database-field input:not([type="checkbox"])')).some((input) => input.value));
   const nameInput = card.querySelector(".f-name");
   if (nameInput) {
     nameInput.value = cfg.name || "";
@@ -1162,6 +1167,18 @@ function showLoginFields(card, show) {
   card.querySelectorAll(".login-field").forEach((field) => field.classList.toggle("hidden", !show));
 }
 
+// The database's settings (#301) stay hidden until a test finds the app
+// uses PostgreSQL, or once they hold a value.
+function showDatabaseFields(card, show) {
+  if (show) card.querySelectorAll(".database-field").forEach((field) => field.classList.remove("hidden"));
+}
+
+function revealDatabaseFields(card) {
+  const hidden = card.querySelector(".database-field.hidden");
+  showDatabaseFields(card, true);
+  if (hidden) card.querySelector('.database-field .f-extra[data-field="db_host"]')?.focus();
+}
+
 function revealLoginFields(card) {
   const hidden = card.querySelector(".login-field.hidden");
   showLoginFields(card, true);
@@ -1206,6 +1223,7 @@ function readAppCard(appId) {
   const nameInput = card.querySelector(".f-name");
   if (nameInput) out.name = nameInput.value.trim();
   if (appMeta(appId)?.pins_certificate) out.trusted_cert = card.dataset.trustedCert ? JSON.parse(card.dataset.trustedCert) : null;
+  if (appMeta(appId)?.postgres) out.db_trusted_cert = card.dataset.dbTrustedCert ? JSON.parse(card.dataset.dbTrustedCert) : null;
   return out;
 }
 
@@ -1777,6 +1795,90 @@ function destCard(destId) {
   return document.querySelector(`.dest-card[data-dest="${destId}"]`);
 }
 
+const S3_META = DESTINATION_META.find((dest) => dest.id === "s3");
+let S3_SAVED_CONNECTION = null;
+// Goes up with each change to the card, so a Test that was already running
+// doesn't show its result beside settings it didn't test.
+let S3_CARD_CHANGES = 0;
+
+function clearS3Test(card) {
+  S3_CARD_CHANGES += 1;
+  card.querySelector(".test-result").textContent = "";
+  card.querySelector(".status-dot").dataset.state = "idle";
+}
+
+function updateS3Provider(card) {
+  const provider = S3_META.providers[card.querySelector('[data-field="provider"]').value];
+  card.querySelector(".d-provider-fields").classList.toggle("hidden", !provider);
+  const { icon, icon_dark: dark } = provider || S3_META;
+  card.querySelector(".d-provider-icon").replaceChildren(
+    ...appIconImgs(`/static/icons/${icon}`, dark && `/static/icons/${dark}`),
+  );
+  for (const field of ["endpoint", "region"]) {
+    const input = card.querySelector(`[data-field="${field}"]`);
+    input.disabled = !provider?.[field];
+    input.closest(".field").classList.toggle("hidden", input.disabled);
+    const optional = field === "endpoint" ? provider?.endpoint_optional : provider?.default_region;
+    input.required = !input.disabled && !optional;
+    card.querySelector(`.d-${field}-optional`).classList.toggle("hidden", input.disabled || !optional);
+  }
+  updateS3LocationPlaceholders(card, provider);
+}
+
+function updateS3LocationPlaceholders(card, provider) {
+  const endpoint = card.querySelector('[data-field="endpoint"]');
+  const region = card.querySelector('[data-field="region"]');
+  const signingRegion = region.value.trim();
+  endpoint.placeholder = provider?.endpoint || "";
+  if (provider?.regional_host && signingRegion && signingRegion !== provider.default_region) {
+    endpoint.placeholder = `https://s3.${signingRegion}.${provider.regional_host}`;
+  }
+  region.placeholder = provider?.region ? provider.default_region : "";
+  if ((provider?.regional_host || provider === S3_META.providers.aws) && endpoint.value.trim()) {
+    region.placeholder = `From endpoint or ${provider.default_region}`;
+  }
+}
+
+function sameS3Connection(current, saved) {
+  if (!["provider", "endpoint", "access_key_id"].every((field) => (current[field] || "") === (saved[field] || ""))) {
+    return false;
+  }
+  const provider = S3_META.providers[current.provider];
+  if (!provider?.regional_host || current.endpoint) return true;
+  return (current.region || provider.default_region) === (saved.region || provider.default_region);
+}
+
+function updateS3Secret(card) {
+  const saved = S3_SAVED_CONNECTION && sameS3Connection(readDestCard("s3"), S3_SAVED_CONNECTION);
+  const input = card.querySelector('[data-field="secret_access_key"]');
+  // A display-only mask keeps the real key and its length out of the page.
+  input.placeholder = saved ? "\u2022".repeat(8) : "";
+  input.required = !saved;
+  if (saved) input.setAttribute("aria-describedby", "s3-secret-description");
+  else input.removeAttribute("aria-describedby");
+}
+
+function initS3Events() {
+  const card = destCard("s3");
+  if (!card) return;
+  card.querySelector('[data-field="provider"]').addEventListener("change", () => {
+    for (const field of ["endpoint", "region", "access_key_id", "secret_access_key"]) {
+      card.querySelector(`[data-field="${field}"]`).value = "";
+    }
+    updateS3Provider(card);
+    updateS3Secret(card);
+  });
+  card.addEventListener("input", (event) => {
+    const field = event.target.dataset.field;
+    if (field === "endpoint" || field === "region") {
+      const provider = S3_META.providers[card.querySelector('[data-field="provider"]').value];
+      updateS3LocationPlaceholders(card, provider);
+    }
+    if (["endpoint", "region", "access_key_id"].includes(field)) updateS3Secret(card);
+    clearS3Test(card);
+  });
+}
+
 function fillDestCard(destId, cfg) {
   const card = destCard(destId);
   if (!card) return;
@@ -1790,6 +1892,12 @@ function fillDestCard(destId, cfg) {
   if (body) body.classList.toggle("hidden", !cfg.enabled);
   if (destId === "gdrive") updateGdriveUI(cfg);
   if (TOKEN_DESTS[destId]) updateTokenDestUI(destId, cfg);
+  if (destId === "s3") {
+    S3_SAVED_CONNECTION = cfg.has_secret_access_key ? cfg : null;
+    updateS3Provider(card);
+    updateS3Secret(card);
+    clearS3Test(card);
+  }
 }
 
 function readDestCard(destId) {
@@ -1798,6 +1906,7 @@ function readDestCard(destId) {
   card.querySelectorAll(".d-field").forEach((input) => {
     out[input.dataset.field] = input.value.trim();
   });
+  if (destId === "s3" && !out.secret_access_key) delete out.secret_access_key;
   // Blank (or not a number) leaves it to the default retention.
   const retention = card.querySelector(".d-retention");
   if (retention) out.retention_days = retention.value.trim() === "" || Number.isNaN(Number(retention.value)) ? null : Number(retention.value);
@@ -2330,6 +2439,18 @@ async function saveSettings() {
       method: "POST",
       body: JSON.stringify(cfg),
     });
+    const savedS3 = cfg.destinations.s3;
+    if (savedS3) {
+      const { secret_access_key: newSecret, ...connection } = savedS3;
+      const card = destCard("s3");
+      const current = readDestCard("s3");
+      const keepsSavedSecret = S3_SAVED_CONNECTION && sameS3Connection(connection, S3_SAVED_CONNECTION);
+      S3_SAVED_CONNECTION = newSecret || keepsSavedSecret ? connection : null;
+      if (newSecret && current.secret_access_key === newSecret && sameS3Connection(current, connection)) {
+        card.querySelector('[data-field="secret_access_key"]').value = "";
+      }
+      updateS3Secret(card);
+    }
     REMOVED_INSTANCES.forEach((appId) => RETIRED_INSTANCES.add(appId));
     REMOVED_INSTANCES.clear();
     rememberSavedInstances(cfg.apps);
@@ -2350,18 +2471,22 @@ async function saveSettings() {
 // Shared by testApp/testDestination/testNotifyUrl: disable the button, show
 // a pending message, run `request()`, render ok/fail into resultEl (+ a
 // status dot's state where the card has one), then re-enable the button.
-async function runTest({ btn, resultEl, dot, pendingText, request }) {
+// outdated: whether what's being tested has changed since, so the result
+// isn't shown.
+async function runTest({ btn, resultEl, dot, pendingText, request, outdated = () => false }) {
   btn.disabled = true;
   resultEl.textContent = pendingText;
   resultEl.className = "test-result";
   if (dot) dot.dataset.state = "idle";
   try {
     const res = await request();
+    if (outdated()) return undefined;
     resultEl.textContent = sentence(res.message);
     resultEl.className = `test-result ${res.ok ? "ok" : "fail"}`;
     if (dot) dot.dataset.state = res.ok ? "ok" : "fail";
     return res;
   } catch (e) {
+    if (outdated()) return undefined;
     resultEl.textContent = sentence(e.message);
     resultEl.className = "test-result fail";
     if (dot) dot.dataset.state = "fail";
@@ -2387,6 +2512,8 @@ async function testApp(appId) {
       }),
   });
   if (res?.needs_login) revealLoginFields(card);
+  if (res?.needs_database) revealDatabaseFields(card);
+  if (res?.card?.database === "postgresql") showDatabaseFields(card, true);
   if (res?.card) applyCardInfo(card, res.card);
   if (res && "certificate" in res) renderCertTrust(card, appId, res);
 }
@@ -2443,8 +2570,10 @@ function certificateDetails(title, cert) {
 
 // A self-signed certificate (#153): what the app presents now, the one
 // trusted until then if it changed, and Trust. Trust checks it's still the
-// same certificate; the card keeps it, and Save stores it.
+// same certificate; the card keeps it, and Save stores it. The database's
+// (#301, certificate_field db_trusted_cert) is read from its host and port.
 function renderCertTrust(card, appId, res) {
+  const database = res.certificate_field === "db_trusted_cert";
   const block = document.createElement("div");
   block.className = "cert-trust";
   if (!res.certificate) {
@@ -2468,11 +2597,15 @@ function renderCertTrust(card, appId, res) {
     trust.addEventListener("click", async () => {
       trust.disabled = true;
       try {
+        const field = (name) => card.querySelector(`.f-extra[data-field="${name}"]`)?.value.trim() || "";
+        const target = database
+          ? { field: "db_trusted_cert", host: field("db_host"), port: field("db_port") || "5432" }
+          : { url: card.querySelector(".f-url").value.trim() };
         const { trusted_cert: trusted } = await apiFetch(`/api/trust-certificate/${appId}`, {
           method: "POST",
-          body: JSON.stringify({ url: card.querySelector(".f-url").value.trim(), sha256: res.certificate.sha256 }),
+          body: JSON.stringify({ ...target, sha256: res.certificate.sha256 }),
         });
-        card.dataset.trustedCert = JSON.stringify(trusted);
+        card.dataset[database ? "dbTrustedCert" : "trustedCert"] = JSON.stringify(trusted);
         await testApp(appId);
         toast("Certificate trusted. Save to keep it.", "ok");
       } catch (e) {
@@ -2522,7 +2655,9 @@ async function testDestination(destId) {
   // Pasted but not yet connected: lets the server say "click Connect first".
   const pasteBox = document.getElementById(`${destId}-token-input`);
   if (pasteBox && pasteBox.value.trim()) payload.token_pasted = true;
+  const changes = S3_CARD_CHANGES;
   await runTest({
+    outdated: () => destId === "s3" && changes !== S3_CARD_CHANGES,
     btn: card.querySelector(".test-dest-btn"),
     resultEl: card.querySelector(".test-result"),
     dot: card.querySelector(".status-dot"),
@@ -2958,6 +3093,7 @@ function initSettingsEvents() {
   document.getElementById("notify-test-btn").addEventListener("click", testNotifyUrl);
   initScheduleEvents();
   initStorageHintEvents();
+  initS3Events();
 
   document.querySelectorAll(".test-dest-btn").forEach((btn) => {
     btn.addEventListener("click", () => testDestination(btn.closest(".dest-card").dataset.dest));
@@ -3605,6 +3741,29 @@ function overrideField(caption, hint, inputProps) {
   return label;
 }
 
+// A switch for Restore to a different target, such as the database's TLS
+// (#301), starting at the saved value: it's sent whether on or off.
+function overrideSwitch(caption, hint, checked) {
+  const label = document.createElement("label");
+  label.className = "field toggle-field";
+  const toggle = document.createElement("span");
+  toggle.className = "switch";
+  const input = Object.assign(document.createElement("input"), { type: "checkbox", className: "r-ovr-extra", checked: !!checked });
+  const slider = document.createElement("span");
+  slider.className = "slider";
+  toggle.append(input, slider);
+  const text = document.createElement("span");
+  text.textContent = caption;
+  if (hint) {
+    const muted = document.createElement("span");
+    muted.className = "muted";
+    muted.textContent = `(${hint})`;
+    text.append(" ", muted);
+  }
+  label.append(toggle, text);
+  return label;
+}
+
 function renderRestoreOverride() {
   const appId = document.getElementById("r-app").value;
   const meta = appMeta(appId);
@@ -3615,15 +3774,23 @@ function renderRestoreOverride() {
   const block = document.createElement("div");
   block.className = "extra-field-block";
 
-  block.appendChild(overrideField("URL", "the saved key, passwords and headers only go to the app's own URL",
-    { type: "text", id: "r-ovr-url", placeholder: meta.url_placeholder || "" }));
+  // Blank keeps the app's own URL (#286): a new install's key at the same
+  // address. Its placeholder is that URL, as on the app's card.
+  const ownUrl = appCard(appId)?.querySelector(".f-url")?.value.trim();
+  block.appendChild(overrideField("URL", "blank keeps the app's own; the saved key, passwords and headers only go there",
+    { type: "text", id: "r-ovr-url", placeholder: ownUrl || meta.url_placeholder || "" }));
   if (!meta.no_api_key) {
     const hint = meta.key_required ? meta.key_help : `optional${meta.key_help ? ` \u2014 ${meta.key_help}` : ""}`;
     block.appendChild(overrideField(meta.key_label || "API key", hint, { type: "password", id: "r-ovr-api_key" }));
   }
-  // A restore never needs the app's web login (login_only fields).
+  // A restore never needs the app's web login (login_only fields). The
+  // database's login (#301) is given for another database: the saved one
+  // only goes to the app's own.
   (meta.extra_fields || []).filter((f) => !f.login_only && !f.option).forEach((f) => {
-    const field = overrideField(f.label, f.help, { type: f.type, className: "r-ovr-extra", placeholder: f.placeholder || "" });
+    const hint = f.name === "db_username" ? "blank keeps the saved one, which only goes to the app's own database" : f.help;
+    const field = f.type === "switch"
+      ? overrideSwitch(f.label, f.help, appCard(appId)?.querySelector(`.f-extra[data-field="${f.name}"]`)?.checked)
+      : overrideField(f.label, hint, { type: f.type, className: "r-ovr-extra", placeholder: f.placeholder || "" });
     field.querySelector("input").dataset.field = f.name;
     block.appendChild(field);
   });
@@ -3643,8 +3810,10 @@ function readRestoreOverride() {
     url: document.getElementById("r-ovr-url").value.trim(),
     api_key: document.getElementById("r-ovr-api_key")?.value.trim() || "",
   };
+  // Passwords as typed, as the app's card saves them.
   document.querySelectorAll("#r-override .r-ovr-extra").forEach((input) => {
-    override[input.dataset.field] = input.value.trim();
+    override[input.dataset.field] = input.type === "checkbox" ? input.checked
+      : input.type === "password" ? input.value : input.value.trim();
   });
   return override;
 }
@@ -3806,8 +3975,22 @@ async function renderRestoreExtra() {
   block.textContent = sentence(result.message);
   block.classList.add(result.status === "match" ? "ok" : "warn");
   if (typeof result.metadata === "boolean") extraRoot.appendChild(restoreMetadataNote(appId, result.metadata));
+  if (result.postgresql) extraRoot.appendChild(restoreDatabaseBlock(appId));
   renderRestoreDetails(appId, extraRoot);
   setRestoreReady(true);
+}
+
+// A backup with a PostgreSQL database (#301): restored with the app stopped,
+// with the app's own database login from Settings, or for another database
+// the one Restore to a different target gives.
+function restoreDatabaseBlock(appId) {
+  const block = document.createElement("div");
+  block.className = "extra-field-block";
+  const note = document.createElement("p");
+  note.className = "hint";
+  note.textContent = `Stop ${appLabel(appId)} before restoring: Backuparr restores its database, then waits up to 15 minutes for you to start it again.`;
+  block.append(note);
+  return block;
 }
 
 // What a Jellyfin, Emby or Plex backup holds of the app's metadata (#196).
@@ -3933,8 +4116,8 @@ async function doRestore() {
   if (restoreKey()) payload.key = restoreKey();
   const override = readRestoreOverride();
   if (override) {
-    if (!override.url) {
-      resultEl.textContent = "Enter a target URL for the override.";
+    if (!Object.values(override).some(Boolean)) {
+      resultEl.textContent = "Enter a URL or key for the different target.";
       resultEl.className = "save-result fail";
       return;
     }
@@ -4050,6 +4233,13 @@ function initRestoreEvents() {
   document.getElementById("r-override-toggle").addEventListener("change", updateRestoreOverrideVisibility);
   // The check runs against the restore's target, so a new target needs a new check.
   document.getElementById("r-override-toggle").addEventListener("change", renderRestoreExtra);
+  // An edited target too, unless its check passed (#286): a new install's key
+  // replaces the card's, which it refused. A passed check isn't redone, as
+  // that would clear what's typed below it (SABnzbd's passwords); the restore
+  // checks the version again against the target it's sent.
+  document.getElementById("r-override").addEventListener("change", () => {
+    if (!document.querySelector("#r-extra .restore-version.ok, #r-extra .restore-version.warn")) renderRestoreExtra();
+  });
   document.getElementById("restore-btn").addEventListener("click", doRestore);
 }
 

@@ -3,6 +3,22 @@
 All notable changes to this project are documented in this file. The
 format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+- Back up to S3-compatible Cloud Storage, including AWS S3, Backblaze B2, Cloudflare R2, Wasabi, and MinIO (#268). Thanks to @sschadwick for the contribution (#295).
+- The logo menu in the bottom-right corner of the web UI opens the report forms on https://backuparr.com, which need no GitHub account, and adds Report security issue, which stays private.
+- An app's own copy of each backup Backuparr asks it to make (Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Profilarr, Bazarr, Immich, Jellyfin, LazyLibrarian and Home Assistant) is deleted only once Backuparr's own backup has passed its check and reached a destination. After a failed run, one copy stays in the app until a backup works (#304).
+- A run cancelled between two uploads records the backup on the destinations it reached. Before, it had no record until Backuparr restarted, so a restore couldn't check its checksum and app version (#304).
+- Radarr, Sonarr, Lidarr, Whisparr and Prowlarr: each run uploads the one backup the app made during it, and a backup the app was already making when Backuparr asked stays in the app. A run that finds no new backup, or more than one, fails, and the wait for the app's backup is up to 15 minutes instead of 5 (#302).
+- Back up Bookshelf, the revival of Readarr, 0.4.19.39 or newer (#286). Its backups are always encrypted, and after a restore Backuparr checks that the API key in Settings still works. Readarr itself isn't supported. See https://docs.backuparr.com/apps/bookshelf/
+- Restore to a different target: leave the URL blank to keep the app's own, such as for a new install's key.
+- Back up and restore the PostgreSQL database of Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf and Bazarr, beside the app's own backup, with the app's own database login on its card. Restores replace the database first, with the app stopped, using the same login (#301). See https://docs.backuparr.com/postgresql/
+- Radarr, Sonarr, Lidarr, Whisparr, Prowlarr and Bazarr on PostgreSQL: backups fail until the database's login is added on the app's card. Until now they held only the app's settings, without its database (#301).
+- Bazarr on PostgreSQL: a restore brings back its settings too. Before, Bazarr restored nothing from them while Backuparr said the restore had started (#301).
+- Bazarr: a backup without Bazarr's database fails instead of being uploaded with its settings alone, as when Bazarr's own SQLite backup fails (#301).
+- Bazarr: a restore waits for Bazarr to answer again, checks the API key in Settings, and deletes the copy it gave Bazarr (#301).
+- New contributors: @sschadwick made their first contribution in #295.
+
 ## [3.0.3] - 2026-12-01
 
 - The image has Alpine's OpenSSL 3.5.10 (3.0.2 has 3.5.9), with fixes for CVE-2026-84785, CVE-2026-84786, CVE-2026-107493, CVE-2026-107494, CVE-2026-120666, CVE-2026-121482 and CVE-2026-124709. OpenSSL rates all seven low; image scanners rate CVE-2026-124709 high. Alpine's BusyBox and apk-tools are updated too.

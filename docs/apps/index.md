@@ -16,6 +16,7 @@ the details.
 |---|---|---|
 | [Radarr, Sonarr, Lidarr and Prowlarr](servarr.md) | Their own backup, over the API | From the web UI |
 | [Whisparr](whisparr.md) (v2 and v3) | Its own backup, over the API | From the web UI |
+| [Bookshelf](bookshelf.md) (0.4.19.39+) | Its own backup, over the API | From the web UI |
 | [Profilarr](profilarr.md) | Its own backup, over the API | By hand |
 | [Bazarr](bazarr.md) | Its own backup, over the API | From the web UI, with its backup folder mounted |
 | [Tdarr](tdarr.md) (2 and 3) | Its database, over the API | From the web UI |
@@ -23,7 +24,8 @@ the details.
 
 If Radarr, Sonarr, Lidarr, Whisparr or Prowlarr asks every address to log
 in, it needs its login on the card or **Disabled for Local Addresses** - see
-[the note](servarr.md).
+[the note](servarr.md). Bookshelf needs its login on the card - see
+[Bookshelf](bookshelf.md).
 
 ## Downloaders
 
@@ -75,8 +77,9 @@ in, it needs its login on the card or **Disabled for Local Addresses** - see
 
 ## Good to know
 
-- Backups of Pi-hole, Bitwarden, Vaultwarden, OPNsense, pfSense, UniFi, Home
-  Assistant, Unraid, Synology DSM and QNAP QuTS hero are always encrypted -
+- Backups of Bookshelf, Pi-hole, Bitwarden, Vaultwarden, OPNsense, pfSense,
+  UniFi, Home Assistant, Unraid, Synology DSM and QNAP QuTS hero are always
+  encrypted -
   see [Encrypted backups](../security.md#encrypted-backups).
 - [What each restore does](../restoring.md#what-each-restore-does) lists what
   happens when each app is restored.

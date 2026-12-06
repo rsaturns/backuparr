@@ -1,7 +1,7 @@
 ---
 title: pfSense
 parent: Apps
-nav_order: 10
+nav_order: 11
 ---
 
 # pfSense
@@ -10,8 +10,6 @@ pfSense (CE and Plus) has no official API, so Backuparr signs in to its web
 UI and downloads the configuration from **Diagnostics > Backup & Restore**,
 the way Netgate documents for [scripted
 backups](https://docs.netgate.com/pfsense/en/latest/backup/remote-backup.html).
-`config.xml` holds the firewall's whole setup, private keys and password
-hashes included, so pfSense's backups are always encrypted.
 
 ## Setting it up
 
@@ -31,13 +29,25 @@ Give Backuparr a user of its own:
 pfSense's guide: [User Management and
 Privileges](https://docs.netgate.com/pfsense/en/latest/usermanager/index.html).
 
-pfSense has no read-only backup privilege: the Backup & Restore page also
-restores a configuration, so pfSense warns that this privilege is as
-powerful as an administrator's. That's why the user is Backuparr's alone and
-its password is encrypted at rest. Keep the dashboard's **System
-Information** widget on that user's dashboard: the version comes from it.
-pfSense blocks an address after repeated failed logins, so a wrong password
-is reported once and not retried.
+Good to know:
+
+- **No read-only backup privilege:** the Backup & Restore page also restores
+  a configuration, so pfSense warns that this privilege is as powerful as an
+  administrator's. That's why the user is Backuparr's alone, and its password
+  is encrypted at rest.
+- **Keep the System Information widget** on that user's dashboard: the
+  version comes from it.
+- **Failed logins:** pfSense blocks an address after repeated ones, so a
+  wrong password is reported once and not retried.
+
+## What's in a backup
+
+| What | In the backup |
+|---|---|
+| `config.xml`: the firewall's whole setup, private keys and password hashes included | Yes |
+
+pfSense's backups are always encrypted, as `config.xml` holds private keys and
+password hashes.
 
 ## The certificate
 
@@ -47,7 +57,7 @@ pfSense's web UI uses a self-signed certificate: trust it on the card, as
 
 ## Restoring
 
-Pick pfSense and a backup on Backuparr's **Restore** tab: it shows a
+Pick pfSense and a backup on Backuparr's **Restore** tab. It shows a
 **Download** button (the backup comes back decrypted, as an `.xml` file) and
 these steps.
 
@@ -72,4 +82,5 @@ these steps.
 4. Remove the stick once the firewall is up: otherwise pfSense copies it
    again at every boot, and changes made since are lost.
 
+{: .warning }
 The download is decrypted: delete it once the firewall is back.

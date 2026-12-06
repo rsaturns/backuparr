@@ -31,10 +31,14 @@ later.
    [certificate](security.md#https). Compare it with the one on the Backuparr
    card (the **?** next to SHA-256) and submit if they match.
 
-It adds a Backuparr device with an **All backups** problem sensor, one for
-each app and for Backuparr's own backup, a **Failed backups** count and,
-switched off at first, the time of each app's last backup. Apps you add or
-remove in Backuparr follow. See the
+It adds a Backuparr device with:
+
+- an **All backups** problem sensor
+- a problem sensor for each app, and for Backuparr's own backup
+- a **Failed backups** count
+- the time of each app's last backup, switched off at first
+
+Apps you add or remove in Backuparr follow. See the
 [integration's README](https://github.com/rsaturns/ha-backuparr#readme).
 
 ## Turning it on
@@ -47,15 +51,17 @@ remove in Backuparr follow. See the
 3. Give the token to Home Assistant: in the [Backuparr integration](#the-backuparr-integration),
    or a [REST sensor](#example-a-rest-sensor) of your own.
 
-**New token** makes another one, and the old one stops working. Switching the
-integration off removes the token. Both take effect straight away, without
-**Save settings**.
+Good to know:
 
-The token is sent as `Authorization: Bearer <token>`. It opens only the two
-addresses below, and it's needed even when Backuparr's own login is turned
-off with `BACKUPARR_DISABLE_AUTH`. A wrong token counts towards the same
-lockout as a wrong password. While the integration is off, both addresses
-answer 404.
+- **New token** makes another one, and the old one stops working.
+- **Switching the integration off** removes the token, and both addresses
+  below answer 404.
+- **Straight away:** both take effect without **Save settings**.
+- **The token is sent as** `Authorization: Bearer <token>`. It opens only the
+  two addresses below.
+- **It's needed even when Backuparr's own login is turned off** with
+  `BACKUPARR_DISABLE_AUTH`.
+- **A wrong token** counts towards the same lockout as a wrong password.
 
 ## What Backuparr answers
 
@@ -95,11 +101,13 @@ Put the token in `secrets.yaml`:
 backuparr_auth: "Bearer <your token>"
 ```
 
-Then in `configuration.yaml`, with Backuparr's address. Over HTTPS (port
-8991), Home Assistant can't check Backuparr's self-signed certificate, so
-`verify_ssl: false` is needed, which also accepts anyone pretending to be
-Backuparr. The Backuparr integration for Home Assistant pins the certificate
-instead.
+Then in `configuration.yaml`, with Backuparr's address:
+
+{: .warning }
+Over HTTPS (port 8991), Home Assistant can't check Backuparr's self-signed
+certificate, so `verify_ssl: false` is needed, which also accepts anyone
+pretending to be Backuparr. The Backuparr integration for Home Assistant pins
+the certificate instead.
 
 {% raw %}
 ```yaml

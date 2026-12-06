@@ -27,8 +27,8 @@ import threading
 from hypercorn.asyncio import serve
 from hypercorn.config import Config
 
-import tls
-from config_store import ConfigError, stored_setting
+from core import tls
+from core.config_store import ConfigError, stored_setting
 from webui.forwarded import ForwardedHeaders
 from webui.wsgi_asgi import WsgiToAsgi, new_executor
 

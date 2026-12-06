@@ -37,7 +37,7 @@ If you like Backuparr, give it a ⭐ star - it helps the project grow.
 
 | Category | Apps |
 |---|---|
-| **Media Management** | <a href="https://docs.backuparr.com/apps/servarr/"><kbd><img src="webui/static/icons/radarr.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Radarr</kbd></a> <a href="https://docs.backuparr.com/apps/servarr/"><kbd><img src="webui/static/icons/sonarr.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Sonarr</kbd></a> <a href="https://docs.backuparr.com/apps/servarr/"><kbd><img src="webui/static/icons/lidarr.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Lidarr</kbd></a> <a href="https://docs.backuparr.com/apps/whisparr/"><kbd><img src="webui/static/icons/whisparr.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Whisparr</kbd></a> <a href="https://docs.backuparr.com/apps/servarr/"><kbd><img src="webui/static/icons/prowlarr.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Prowlarr</kbd></a> <a href="https://docs.backuparr.com/apps/profilarr/"><kbd><img src="webui/static/icons/profilarr.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Profilarr</kbd></a> <a href="https://docs.backuparr.com/apps/bazarr/"><kbd><img src="webui/static/icons/bazarr.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Bazarr</kbd></a> <a href="https://docs.backuparr.com/apps/tdarr/"><kbd><img src="webui/static/icons/tdarr.png" alt="" width="20" height="20" align="absmiddle">&nbsp;Tdarr</kbd></a> <a href="https://docs.backuparr.com/apps/lazylibrarian/"><kbd><img src="webui/static/icons/lazylibrarian.png" alt="" width="20" height="20" align="absmiddle">&nbsp;LazyLibrarian</kbd></a> |
+| **Media Management** | <a href="https://docs.backuparr.com/apps/servarr/"><kbd><img src="webui/static/icons/radarr.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Radarr</kbd></a> <a href="https://docs.backuparr.com/apps/servarr/"><kbd><img src="webui/static/icons/sonarr.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Sonarr</kbd></a> <a href="https://docs.backuparr.com/apps/servarr/"><kbd><img src="webui/static/icons/lidarr.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Lidarr</kbd></a> <a href="https://docs.backuparr.com/apps/whisparr/"><kbd><img src="webui/static/icons/whisparr.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Whisparr</kbd></a> <a href="https://docs.backuparr.com/apps/bookshelf/"><kbd><img src="webui/static/icons/bookshelf.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Bookshelf</kbd></a> <a href="https://docs.backuparr.com/apps/servarr/"><kbd><img src="webui/static/icons/prowlarr.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Prowlarr</kbd></a> <a href="https://docs.backuparr.com/apps/profilarr/"><kbd><img src="webui/static/icons/profilarr.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Profilarr</kbd></a> <a href="https://docs.backuparr.com/apps/bazarr/"><kbd><img src="webui/static/icons/bazarr.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Bazarr</kbd></a> <a href="https://docs.backuparr.com/apps/tdarr/"><kbd><img src="webui/static/icons/tdarr.png" alt="" width="20" height="20" align="absmiddle">&nbsp;Tdarr</kbd></a> <a href="https://docs.backuparr.com/apps/lazylibrarian/"><kbd><img src="webui/static/icons/lazylibrarian.png" alt="" width="20" height="20" align="absmiddle">&nbsp;LazyLibrarian</kbd></a> |
 | **Downloaders** | <a href="https://docs.backuparr.com/apps/sabnzbd/"><kbd><img src="webui/static/icons/sabnzbd.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;SABnzbd</kbd></a> <a href="https://docs.backuparr.com/apps/nzbget/"><kbd><img src="webui/static/icons/nzbget.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;NZBGet</kbd></a> |
 | **Media Servers** | <a href="https://docs.backuparr.com/apps/tautulli/"><kbd><img src="webui/static/icons/tautulli.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Tautulli</kbd></a> <a href="https://docs.backuparr.com/apps/jellyfin/"><kbd><img src="webui/static/icons/jellyfin.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Jellyfin</kbd></a> <a href="https://docs.backuparr.com/apps/emby/"><kbd><img src="webui/static/icons/emby.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Emby</kbd></a> <a href="https://docs.backuparr.com/apps/plex/"><kbd><img src="webui/static/icons/plex.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Plex</kbd></a> <a href="https://docs.backuparr.com/apps/seerr/"><kbd><img src="webui/static/icons/seerr.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Seerr</kbd></a> <a href="https://docs.backuparr.com/apps/immich/"><kbd><img src="webui/static/icons/immich.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Immich</kbd></a> |
 | **Network** | <a href="https://docs.backuparr.com/apps/pihole/"><kbd><img src="webui/static/icons/pi-hole.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Pi-hole</kbd></a> <a href="https://docs.backuparr.com/apps/opnsense/"><kbd><img src="webui/static/icons/opnsense.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;OPNsense</kbd></a> <a href="https://docs.backuparr.com/apps/pfsense/"><kbd><img src="webui/static/icons/pfsense.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;pfSense</kbd></a> <a href="https://docs.backuparr.com/apps/unifi/"><kbd><img src="webui/static/icons/ubiquiti-unifi.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;UniFi</kbd></a> |
@@ -46,12 +46,13 @@ If you like Backuparr, give it a ⭐ star - it helps the project grow.
 | **Server** | <a href="https://docs.backuparr.com/apps/qnap/"><kbd><picture><source media="(prefers-color-scheme: dark)" srcset="webui/static/icons/qnap-light.svg"><img src="webui/static/icons/qnap.svg" alt="" width="20" height="20" align="absmiddle"></picture>&nbsp;QNAP&nbsp;QuTS&nbsp;hero</kbd></a> <a href="https://docs.backuparr.com/apps/synology/"><kbd><img src="webui/static/icons/synology.png" alt="" width="20" height="20" align="absmiddle">&nbsp;Synology&nbsp;DSM</kbd></a> <a href="https://docs.backuparr.com/apps/unraid/"><kbd><img src="webui/static/icons/unraid.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Unraid</kbd></a> |
 
 Most apps are backed up through their own API or web UI; some also need
-their folder mounted into Backuparr. See the
+their folder mounted into Backuparr, and the PostgreSQL databases of the
+Servarr apps and Bazarr are included. See the
 [full list of apps](https://docs.backuparr.com/apps/). How your
 backups and credentials are kept safe:
 [Security principles](https://docs.backuparr.com/security-principles/).
 
-**Where backups go:** <kbd><img src="webui/static/icons/local.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Local&nbsp;Storage</kbd> <kbd><img src="webui/static/icons/google-drive.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Google&nbsp;Drive</kbd> <kbd><img src="webui/static/icons/microsoft-onedrive.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;OneDrive</kbd> <kbd><img src="webui/static/icons/dropbox.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Dropbox</kbd>
+**Where backups go:** <kbd><img src="webui/static/icons/local.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Local&nbsp;Storage</kbd> <kbd><img src="webui/static/icons/google-drive.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Google&nbsp;Drive</kbd> <kbd><img src="webui/static/icons/microsoft-onedrive.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;OneDrive</kbd> <kbd><img src="webui/static/icons/dropbox.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Dropbox</kbd> <kbd><img src="webui/static/icons/cloud-storage.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;S3-compatible&nbsp;Cloud&nbsp;Storage</kbd>
 
 ## Screenshots
 
@@ -80,7 +81,7 @@ in the web UI, not env vars.
     </td>
     <td width="50%" valign="top">
       <b>Every destination at once</b><br>
-      Local Storage, Google Drive, OneDrive and Dropbox, connected in the web UI, with retention set once or per destination.
+      Local Storage, Google Drive, OneDrive, Dropbox and S3-compatible Cloud Storage, set up in the web UI with retention set once or per destination.
     </td>
   </tr>
   <tr>
@@ -165,7 +166,7 @@ docker run -d --name backuparr --restart unless-stopped \
 - **Platforms:** published for `linux/amd64` and `linux/arm64`.
 - **Tags:** `latest` is the newest full release; a beta gets only its own tag,
   so `latest` never moves to one. Pin a version (such as
-  `rsaturns/backuparr:3.0.3`) to control upgrades.
+  `rsaturns/backuparr:3.5.0`) to control upgrades.
 - **Registries:** tags are on [Docker Hub](https://hub.docker.com/r/rsaturns/backuparr),
   and the same images are on GitHub Container Registry as
   [`ghcr.io/rsaturns/backuparr`](https://github.com/rsaturns/backuparr/pkgs/container/backuparr).
@@ -221,7 +222,7 @@ After that:
 | **[Features](https://docs.backuparr.com/features/)** | Everything Backuparr does, in one list |
 | **[Getting started](https://docs.backuparr.com/getting-started/)** | Docker, Unraid, building from source, the first run and updating |
 | **[Apps](https://docs.backuparr.com/apps/)** | How each app is backed up and restored |
-| **[Destinations](https://docs.backuparr.com/destinations/)** | Local Storage, Google Drive, OneDrive, Dropbox |
+| **[Destinations](https://docs.backuparr.com/destinations/)** | Local Storage, Google Drive, OneDrive, Dropbox and S3-compatible Cloud Storage |
 | **[Settings](https://docs.backuparr.com/settings/)** | Prowlarr discovery, multiple instances of an app, reverse-proxy headers |
 | **[Backups and history](https://docs.backuparr.com/backups/)** | Schedule, retention, run logs, History |
 | **[Restoring](https://docs.backuparr.com/restoring/)** | Apps, the version check, and Backuparr itself |
@@ -257,12 +258,17 @@ After that:
 
 ## Credits
 
-App icons (`webui/static/icons/`) are from the [selfh.st icon
+Most app and destination icons (`webui/static/icons/`) are from the [selfh.st icon
 collection](https://selfh.st/icons/) ([selfhst/icons on
 GitHub](https://github.com/selfhst/icons)), licensed
-[CC BY 4.0](https://github.com/selfhst/icons/blob/main/LICENSE), except
-Synology DSM's (`synology.png`), which is Synology's own icon from
-[synology.com](https://www.synology.com/).
+[CC BY 4.0](https://github.com/selfhst/icons/blob/main/LICENSE).
+The Synology DSM icon (`synology.png`) comes from [Synology](https://www.synology.com/).
+
+Cloud Storage uses the colored S3, Backblaze, Cloudflare, and MinIO marks from
+the selfh.st collection, with a light-colored MinIO stork for dark backgrounds.
+The Wasabi icon uses the brand's green.
+[Simple Icons artwork](https://github.com/simple-icons/simple-icons/blob/develop/icons/wasabi.svg),
+[Wasabi logo](https://a-us.storyblok.com/f/1019449/300x70/28cf78e9fb/secondary-logo-full-color-rgb.svg).
 
 The Server category's icons (`server-outline.png`, `server-filled.png`):
 <a href="https://www.flaticon.com/free-icons/server" title="server icons">Server icons created by Magnific - Flaticon</a>

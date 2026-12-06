@@ -8,11 +8,9 @@ from datetime import datetime, timedelta
 import pytest
 from croniter import croniter
 
-import backup
-import config_store
-import manifest
-import rclone_util
-import storage_estimate
+from backups import backup, manifest, storage_estimate
+from core import config_store
+from destinations import rclone_util
 
 NOW = datetime(2026, 11, 23, 12, 0)
 

@@ -1,15 +1,13 @@
 ---
 title: OPNsense
 parent: Apps
-nav_order: 9
+nav_order: 10
 ---
 
 # OPNsense
 
 OPNsense 24.7 or newer is backed up over its API: Backuparr downloads the
-firewall's current `config.xml`, the file that holds its whole setup (rules,
-interfaces, VLANs, DHCP, VPNs, users and their keys). OPNsense's backups are
-always encrypted, because `config.xml` holds private keys and password hashes.
+firewall's current `config.xml`, the file that holds its whole setup.
 
 ## Setting it up
 
@@ -29,10 +27,21 @@ Give Backuparr a user of its own with just two privileges:
 OPNsense's guides: [Users and groups](https://docs.opnsense.org/manual/users.html)
 and [API keys](https://docs.opnsense.org/development/how-tos/api.html#creating-keys).
 
-Neither privilege can change settings or update the firmware. OPNsense must
-keep a configuration history (**System > Configuration > Backups**, Backup
-Count above 0, the default): the download is its newest entry, which is the
-configuration in use.
+Good to know:
+
+- **Neither privilege** can change settings or update the firmware.
+- **OPNsense must keep a configuration history** (**System > Configuration >
+  Backups**, Backup Count above 0, the default). The download is its newest
+  entry, which is the configuration in use.
+
+## What's in a backup
+
+| What | In the backup |
+|---|---|
+| `config.xml`: rules, interfaces, VLANs, DHCP, VPNs, users and their keys | Yes |
+
+`config.xml` holds private keys and password hashes, so OPNsense's backups are
+always encrypted.
 
 ## The certificate
 
@@ -44,7 +53,7 @@ OPNsense's web UI uses a self-signed certificate: trust it on the card, as
 
 OPNsense's API can only roll back to the firewall's own history, not take a
 file, so a restore is done in OPNsense. Pick OPNsense and a backup on
-Backuparr's **Restore** tab: it shows a **Download** button (the backup comes
+Backuparr's **Restore** tab. It shows a **Download** button (the backup comes
 back decrypted, as an `.xml` file) and these steps.
 
 **Firewall still running** ([OPNsense's guide](https://docs.opnsense.org/manual/backups.html)):
@@ -72,4 +81,5 @@ back decrypted, as an `.xml` file) and these steps.
 5. Log in as `installer` with the **root password from the backup** and
    install.
 
+{: .warning }
 The download is decrypted: delete it once the firewall is back.
