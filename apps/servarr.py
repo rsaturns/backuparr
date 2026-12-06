@@ -291,45 +291,32 @@ class ServarrApp:
 
     def _database_settings(self):
         """The card's database settings, or None when none are filled in."""
-        host, port, name, username, password, tls, trusted = self._db
-        if not any((host, port, name, username, password)):
-            return None
-        return postgres.make_settings(self.name, host, port, name, username, password, tls, trusted)
+        return postgres.card_settings(self.name, self._db)
 
     def _postgres_for(self, status):
         """The database settings when the app keeps its data in PostgreSQL
         (its /system/status says so), None for SQLite. With PostgreSQL and no
         database login, Test connection and backups fail."""
-        if str(status.get("databaseType") or "").lower() != "postgresql":
-            return None
-        settings = self._database_settings()
-        if settings is None:
-            raise DatabaseLoginRequiredError(f"{self.name}: {self.label} uses PostgreSQL: add its database login.")
-        return settings
+        uses = str(status.get("databaseType") or "").lower() == "postgresql"
+        return postgres.settings_for(self.name, self.label, uses, self._db, DatabaseLoginRequiredError)
+
+    def _tables_problem(self, tables):
+        """Why these tables aren't the app's main database's, or None."""
+        if tables and tables <= _LOG_TABLES:
+            return f"this is {self.label}'s log database: enter its main database."
+        if tables and tables <= _CACHE_TABLES:
+            return f"this is {self.label}'s cache database: enter its main database."
+        if not _MAIN_TABLES <= tables:
+            return f"this database isn't {self.label}'s: enter its main database."
+        return None
 
     def _check_database(self, settings):
-        """Checks the login can read the whole database, and that it's this
-        app's main database, changing nothing. Returns the server's major
-        version."""
-        major = postgres.check_readable(self.name, settings)
-        tables = postgres.table_names(self.name, settings, major)
-        if tables and tables <= _LOG_TABLES:
-            raise ServarrError(f"{self.name}: this is {self.label}'s log database: enter its main database.")
-        if tables and tables <= _CACHE_TABLES:
-            raise ServarrError(f"{self.name}: this is {self.label}'s cache database: enter its main database.")
-        if not _MAIN_TABLES <= tables:
-            raise ServarrError(f"{self.name}: this database isn't {self.label}'s: enter its main database.")
-        # Only the app's own login reads its tables: what the app put in its
-        # database (a cast, an index's condition) runs with the reader's
-        # rights (#326's sixth review).
-        role = postgres.app_role(self.name, settings, major)
-        if role is None:
-            raise ServarrError(f"{self.name}: this database isn't {self.label}'s: enter its main database.")
-        if not postgres.is_apps_login(postgres.login_role(self.name, settings, major), role):
-            raise ServarrError(f"{self.name}: enter {self.label}'s own database login, {role[0]}, which owns its "
-                               "tables: Backuparr reads the database with no other.")
-        self._check_task_history(settings, major)
-        return major
+        """Checks the login can read the whole database, that it's the app's
+        own, and that this is the app's main database, changing nothing
+        (postgres.check_app_database). Returns the server's major version."""
+        return postgres.check_app_database(self.name, self.label, settings, ServarrError, self._tables_problem,
+                                           f"this database isn't {self.label}'s: enter its main database.",
+                                           self._check_task_history)
 
     def _check_task_history(self, settings, major):
         """Refuses a database whose scheduled tasks last ran at none of the
@@ -723,24 +710,9 @@ class ServarrApp:
         | "not_started" | "names_database" | "restart_failed" | "upload_failed" (with
         "upload_error", the exception), "restart_unanswered": bool,
         "key_changed": bool}."""
-        own, dump, info = postgres.unpack_backup(archive, work_dir)
-        if self._answering() is not None:
-            raise ServarrError(f"{self.name}: stop {self.label} before restoring its database: it's still answering.")
-        major = postgres.info_major(info)
-        if major is None:
-            raise ServarrError(f"{self.name}: this backup doesn't say which PostgreSQL version its database is from.")
-        postgres.check_supported(self.name, major)
-        contents = postgres.dump_contents(self.name, database, major, dump)
-        postgres.check_restore(self.name, database, contents)
-        logger.info("%s: restoring %s's database (PostgreSQL %d)...", self.name, self.label, major)
-        postgres.restore(self.name, database, major, dump)
-        logger.info("%s: the database is restored. Start %s now: Backuparr waits up to %d minutes to restore its "
-                    "settings", self.name, self.label, START_WAIT_S // 60)
-
-        def waiting(seconds):
-            logger.info("%s: waiting for %s to start (%ds)...", self.name, self.label, seconds)
-
-        status = poll_until(self._answering, START_WAIT_S, _START_POLL_S, on_wait=waiting)
+        own, status = postgres.restore_first(self.name, self.label, archive, work_dir, database, ServarrError,
+                                             lambda: self._answering() is not None, self._answering, START_WAIT_S,
+                                             _START_POLL_S)
         result = {"database": True, "restart_unanswered": False, "key_changed": False}
         if status is None:
             return {**result, "settings": "not_started"}

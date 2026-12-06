@@ -69,7 +69,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from apps import cert_pin
-from apps.base import AppError
+from apps.base import AppError, poll_until
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
@@ -1004,3 +1004,80 @@ def _leading_number(version):
     "18beta3"."""
     match = re.match(r"\d+", str(version or ""))
     return int(match.group(0)) if match else None
+
+
+# What the drivers of apps that can keep their data in PostgreSQL share
+# (#301). Each passes its own errors, messages and hooks, so an app adds only
+# how it says it uses PostgreSQL, its tables, its proof that a database is
+# this install's, and how its own settings come back.
+
+def card_settings(label, fields):
+    """Settings from a card's database fields (host, port, name, username,
+    password, tls, trusted certificate), or None when none of the first five
+    is filled in."""
+    host, port, name, username, password, tls, trusted = fields
+    if not any((host, port, name, username, password)):
+        return None
+    return make_settings(label, host, port, name, username, password, tls, trusted)
+
+
+def settings_for(label, app_label, uses_postgresql, fields, login_required):
+    """The card's settings when the app keeps its data in PostgreSQL, None
+    when it doesn't. With PostgreSQL and no login, raises login_required, the
+    driver's error with needs_database: Test connection and backups fail."""
+    if not uses_postgresql:
+        return None
+    settings = card_settings(label, fields)
+    if settings is None:
+        raise login_required(f"{label}: {app_label} uses PostgreSQL: add its database login.")
+    return settings
+
+
+def check_app_database(label, app_label, settings, error, tables_problem, not_theirs, prove):
+    """Test connection's and each backup's checks, changing nothing: the
+    login can read the whole database (check_readable()); its tables are the
+    app's (tables_problem(tables) says why not, or None); the login is the
+    app's own, the role owning them, as what the app put in its database runs
+    with the reader's rights (#326's sixth review); and prove(settings, major)
+    refuses another install's database. not_theirs: what to say when no role
+    owns any table. Raises error. Returns the server's major version."""
+    major = check_readable(label, settings)
+    problem = tables_problem(table_names(label, settings, major))
+    if problem:
+        raise error(f"{label}: {problem}")
+    role = app_role(label, settings, major)
+    if role is None:
+        raise error(f"{label}: {not_theirs}")
+    if not is_apps_login(login_role(label, settings, major), role):
+        raise error(f"{label}: enter {app_label}'s own database login, {role[0]}, which owns its tables: Backuparr "
+                    "reads the database with no other.")
+    prove(settings, major)
+    return major
+
+
+def restore_first(label, app_label, archive, work_dir, settings, error, still_running, answering, start_wait, poll):
+    """The first half of restoring a backup with a PostgreSQL dump: with the
+    app stopped (still_running() says whether it isn't), the database is
+    checked and replaced, all or nothing (check_restore(), restore()); then
+    the user starts the app, waited for up to start_wait seconds, polling
+    every poll (answering() returns its status, or None). Returns (the app's
+    own backup, extracted into work_dir, and its status - None when it didn't
+    start in time). Raises error, or PostgresError from the checks."""
+    own, dump_path, info = unpack_backup(archive, work_dir)
+    if still_running():
+        raise error(f"{label}: stop {app_label} before restoring its database: it's still answering.")
+    major = info_major(info)
+    if major is None:
+        raise error(f"{label}: this backup doesn't say which PostgreSQL version its database is from.")
+    check_supported(label, major)
+    contents = dump_contents(label, settings, major, dump_path)
+    check_restore(label, settings, contents)
+    logger.info("%s: restoring %s's database (PostgreSQL %d)...", label, app_label, major)
+    restore(label, settings, major, dump_path)
+    logger.info("%s: the database is restored. Start %s now: Backuparr waits up to %d minutes to restore its "
+                "settings", label, app_label, start_wait // 60)
+
+    def waiting(seconds):
+        logger.info("%s: waiting for %s to start (%ds)...", label, app_label, seconds)
+
+    return own, poll_until(answering, start_wait, poll, on_wait=waiting)

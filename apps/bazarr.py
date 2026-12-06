@@ -248,39 +248,22 @@ class BazarrApp:
 
     def _database_settings(self):
         """The card's database settings, or None when none are filled in."""
-        host, port, name, username, password, tls, trusted = self._db
-        if not any((host, port, name, username, password)):
-            return None
-        return postgres.make_settings("bazarr", host, port, name, username, password, tls, trusted)
+        return postgres.card_settings("bazarr", self._db)
 
     def _postgres_for(self, status):
         """The database settings when Bazarr keeps its data in PostgreSQL, None
         for SQLite. With PostgreSQL and no database login, Test connection and
         backups fail."""
-        if not _on_postgres(status):
-            return None
-        settings = self._database_settings()
-        if settings is None:
-            raise DatabaseLoginRequiredError("bazarr: Bazarr uses PostgreSQL: add its database login.")
-        return settings
+        return postgres.settings_for("bazarr", "Bazarr", _on_postgres(status), self._db, DatabaseLoginRequiredError)
 
     def _check_database(self, settings):
         """Checks the login can read the whole database, that it's Bazarr's own
-        login, and that the database is this Bazarr's, changing nothing.
-        Returns the server's major version."""
-        major = postgres.check_readable("bazarr", settings)
-        if not _TABLES <= postgres.table_names("bazarr", settings, major):
-            raise BazarrError("bazarr: this database isn't Bazarr's: enter Bazarr's database.")
-        # Only Bazarr's own login reads its tables: what an app puts in its
-        # database runs with the reader's rights (#326's sixth review).
-        role = postgres.app_role("bazarr", settings, major)
-        if role is None:
-            raise BazarrError("bazarr: this database isn't Bazarr's: enter Bazarr's database.")
-        if not postgres.is_apps_login(postgres.login_role("bazarr", settings, major), role):
-            raise BazarrError(f"bazarr: enter Bazarr's own database login, {role[0]}, which owns its tables: Backuparr "
-                              "reads the database with no other.")
-        self._check_library(settings, major)
-        return major
+        login, and that the database is this Bazarr's, changing nothing
+        (postgres.check_app_database). Returns the server's major version."""
+        not_bazarrs = "this database isn't Bazarr's: enter Bazarr's database."
+        return postgres.check_app_database("bazarr", "Bazarr", settings, BazarrError,
+                                           lambda tables: None if _TABLES <= tables else not_bazarrs, not_bazarrs,
+                                           self._check_library)
 
     def _listed(self, kind, id_field):
         """The first series or movies Bazarr's API lists, as (id, title)."""
@@ -588,24 +571,8 @@ class BazarrApp:
         "not_postgresql" | "names_database" | "upload_failed" (with
         "upload_error", the exception) | "not_back", "restart_unanswered":
         False, "key_changed": bool}."""
-        own, dump, info = postgres.unpack_backup(archive, work_dir)
-        if self._responds():
-            raise BazarrError("bazarr: stop Bazarr before restoring its database: it's still answering.")
-        major = postgres.info_major(info)
-        if major is None:
-            raise BazarrError("bazarr: this backup doesn't say which PostgreSQL version its database is from.")
-        postgres.check_supported("bazarr", major)
-        contents = postgres.dump_contents("bazarr", database, major, dump)
-        postgres.check_restore("bazarr", database, contents)
-        logger.info("bazarr: restoring Bazarr's database (PostgreSQL %d)...", major)
-        postgres.restore("bazarr", database, major, dump)
-        logger.info("bazarr: the database is restored. Start Bazarr now: Backuparr waits up to %d minutes to restore "
-                    "its settings", START_WAIT_S // 60)
-
-        def waiting(seconds):
-            logger.info("bazarr: waiting for Bazarr to start (%ds)...", seconds)
-
-        status = poll_until(self._answering, START_WAIT_S, _START_POLL_S, on_wait=waiting)
+        own, status = postgres.restore_first("bazarr", "Bazarr", archive, work_dir, database, BazarrError,
+                                             self._responds, self._answering, START_WAIT_S, _START_POLL_S)
         result = {"database": True, "restart_unanswered": False, "key_changed": False}
         if status is None:
             return {**result, "settings": "not_started"}
