@@ -159,20 +159,26 @@ def _with_database(app, tmp_dir, local_zip, options, **extra):
 
 
 def _database_done(result):
-    """The finished message of a restore with a PostgreSQL dump (#301)."""
+    """The finished message of any app's restore with a PostgreSQL dump
+    (#301, postgres.restore_with_database's outcomes)."""
     settings = result.get("settings")
     if settings == "not_started":
         return (f"{{name}} database restored, but the app didn't start within {START_WAIT_S // 60} minutes, so its "
                 "settings were left as they were")
-    if settings == "restart_failed":
-        return ("{name} database and settings restored, but its restart request failed: restart it to finish the "
-                "restore")
-    if settings == "upload_failed":
-        return (f"{{name}} database restored, but its settings couldn't be uploaded ({result.get('upload_error')}), so "
-                "they were left as they were")
+    if settings == "not_postgresql":
+        return "{name} database restored, but the app came back without PostgreSQL, so its settings were left as they were"
     if settings == "names_database":
         return ("{name} database restored; its settings were left as they were, as the backup's would point it at the "
                 "original database")
+    if settings == "upload_failed":
+        return (f"{{name}} database restored, but its settings couldn't be restored ({result.get('upload_error')}), so "
+                "they were left as they were")
+    if settings == "not_back":
+        return (f"{{name}} database restored and its settings handed to the app, but it didn't answer within "
+                f"{result.get('waited')} minutes: check it's running")
+    if settings == "restart_failed":
+        return ("{name} database and settings restored, but its restart request failed: restart it to finish the "
+                "restore")
     if settings == "restart_container":
         if result.get("key_changed"):
             return ("{name} database and settings restored: restart its container to finish the restore, then enter "
@@ -184,7 +190,9 @@ def _database_done(result):
     if result.get("key_changed"):
         return ("{name} restore complete, but the API key in Settings no longer works, as the backup brought back the "
                 "API key it was made with: enter that one in Settings")
-    return "{name} restore complete, its database restored and the app restarting with the backup's settings"
+    # "back": the app was waited for until it answered again (Bazarr).
+    restarted = "restarted" if result.get("back") else "restarting"
+    return f"{{name}} restore complete, its database restored and the app {restarted} with the backup's settings"
 
 
 def _upload(app, tmp_dir, local_zip, options):
@@ -234,20 +242,6 @@ def _bazarr_done(result):
     """Bazarr's finished message: it restores its own backup at its next
     start and restarts itself, also in Docker (apps/bazarr.py)."""
     if result.get("database"):
-        settings = result.get("settings")
-        if settings == "not_postgresql":
-            return "{name} database restored, but Bazarr came back on SQLite, so its settings were left as they were"
-        if settings == "not_back":
-            return (f"{{name}} database restored and its settings handed to Bazarr, but Bazarr didn't answer within "
-                    f"{BAZARR_BACK_UP_S // 60} minutes: check it's running")
-        if settings == "upload_failed":
-            return (f"{{name}} database restored, but Bazarr couldn't restore its settings ({result.get('upload_error')}), "
-                    "so they were left as they were")
-        if settings == "restored":
-            if result.get("key_changed"):
-                return ("{name} database and settings restored, but the API key in Settings no longer works, as the "
-                        "backup brought back the API key it was made with: enter that one in Settings")
-            return "{name} restore complete, its database restored and Bazarr restarted with the backup's settings"
         return _database_done(result)
     if not result.get("back"):
         return (f"{{name}} restore triggered, but Bazarr didn't answer within {BAZARR_BACK_UP_S // 60} minutes: check "

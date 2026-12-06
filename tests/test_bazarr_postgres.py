@@ -339,7 +339,7 @@ def test_database_first_then_bazarrs_own_restore_with_an_empty_database(server, 
     # Then deleted from Bazarr's backups: it holds that empty bazarr.db (#328's review).
     assert state["deleted"] == state["patched"] and os.listdir(state["backup_dir"]) == []
     assert restore_actions.restore_message("bazarr", result) == (
-        "bazarr restore complete, its database restored and Bazarr restarted with the backup's settings")
+        "bazarr restore complete, its database restored and the app restarted with the backup's settings")
 
 
 def test_an_empty_database_from_environment_variables_goes_as_it_is(server, pg, tmp_path):
@@ -387,7 +387,7 @@ def test_bazarr_back_on_sqlite_after_its_database_restore_keeps_its_settings(ser
     result = restore(url, state, tmp_path, database_backup(tmp_path))
     assert result["settings"] == "not_postgresql" and result["attention"] and state["patched"] == []
     assert restore_actions.restore_message("bazarr", result) == (
-        "bazarr database restored, but Bazarr came back on SQLite, so its settings were left as they were")
+        "bazarr database restored, but the app came back without PostgreSQL, so its settings were left as they were")
 
 
 def test_settings_naming_a_database_dont_go_to_a_different_target(server, pg, tmp_path):
@@ -411,7 +411,7 @@ def test_a_settings_step_that_fails_leaves_the_database_restored(server, pg, tmp
                      bazarr_backup_dir=str(tmp_path / "not-mounted"))
     assert result["settings"] == "upload_failed" and result["attention"]
     message = restore_actions.restore_message("bazarr", result)
-    assert message.startswith("bazarr database restored, but Bazarr couldn't restore its settings (")
+    assert message.startswith("bazarr database restored, but its settings couldn't be restored (")
     assert message.endswith("), so they were left as they were")
 
 
@@ -429,8 +429,8 @@ def test_bazarr_not_back_after_its_own_restore_says_so(server, pg, tmp_path, mon
     result = restore(url, state, tmp_path, database_backup(tmp_path))
     assert result["settings"] == "not_back" and result["attention"]
     assert restore_actions.restore_message("bazarr", result) == (
-        "bazarr database restored and its settings handed to Bazarr, but Bazarr didn't answer within 5 minutes: "
-        "check it's running")
+        "bazarr database restored and its settings handed to the app, but it didn't answer within 0 minutes: "
+        "check it's running")  # the wait it used: BACK_UP_S, set to 0 above
 
 
 @pytest.mark.parametrize("card_key, changed", [("card-key", True), (None, False)])

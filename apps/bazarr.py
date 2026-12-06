@@ -226,15 +226,11 @@ class BazarrApp:
             raise BazarrError("bazarr: unauthorized - check the API key")
         res.raise_for_status()
         count = len(res.json().get("data", []))
-        reached = f"bazarr reachable ({count} existing backup(s) on server)"
-        database = self._postgres_for(self._status())
-        if database is not None:
-            major = self._check_database(database)
-            self.card_info = {"database": "postgresql"}
-            return f"{reached}, its PostgreSQL {major} database readable"
-        if any(self._db[:5]):
-            return f"{reached}; it keeps its data in SQLite, so the database settings aren't used"
-        return reached
+        clause, card_info = postgres.describe_database(self._postgres_for(self._status()), self._check_database,
+                                                       self._db)
+        if card_info:
+            self.card_info = card_info
+        return f"bazarr reachable ({count} existing backup(s) on server){clause}"
 
     def app_version(self):
         return self._status().get("bazarr_version")
@@ -336,14 +332,14 @@ class BazarrApp:
     def backup(self, dest_dir, poll_interval=2, timeout_s=180):
         """Bazarr's own backup, downloaded. On PostgreSQL (#301) the database
         is checked first, then dumped beside it: a folder is returned."""
-        database = self._postgres_for(self._status())
-        major = self._check_database(database) if database is not None else None
-        path = self._own_backup(dest_dir, poll_interval, timeout_s)
-        if database is None:
+        def require_database(path):
             if not holds_database(path):
                 raise BazarrError(_NO_DATABASE)
-            return path
-        return postgres.backup_folder("bazarr", "Bazarr", database, major, path, dest_dir)
+
+        return postgres.backup_with_database("bazarr", "Bazarr", self._postgres_for(self._status()), dest_dir,
+                                             self._check_database,
+                                             lambda: self._own_backup(dest_dir, poll_interval, timeout_s),
+                                             on_sqlite=require_database)
 
     def _own_backup(self, dest_dir, poll_interval, timeout_s):
         before = {b["filename"] for b in self.list_backups()}
@@ -567,28 +563,22 @@ class BazarrApp:
         left out - they'd point Bazarr at the original one. card_key: the
         card's API key (None for another URL).
 
-        Returns {"database": True, "settings": "restored" | "not_started" |
-        "not_postgresql" | "names_database" | "upload_failed" (with
-        "upload_error", the exception) | "not_back", "restart_unanswered":
-        False, "key_changed": bool}."""
-        own, status = postgres.restore_first("bazarr", "Bazarr", archive, work_dir, database, BazarrError,
-                                             self._responds, self._answering, START_WAIT_S, _START_POLL_S)
-        result = {"database": True, "restart_unanswered": False, "key_changed": False}
-        if status is None:
-            return {**result, "settings": "not_started"}
-        if not _on_postgres(status):
-            # The empty bazarr.db would replace its database on SQLite.
-            return {**result, "settings": "not_postgresql"}
-        if elsewhere and names_database(own):
-            return {**result, "settings": "names_database"}
-        try:
+        Returns postgres.restore_with_database's result: "settings" is also
+        "restored" (with "back") or "not_back" (with "waited", in minutes)
+        here."""
+        def restore_settings(own, status):
+            """Bazarr's own restore of its backup, with an empty bazarr.db added
+            when it has none; it restarts itself and is waited for."""
             zip_path = own if database_tables(own) is not None else _with_empty_database(own, work_dir)
             stem = os.path.splitext(os.path.basename(archive))[0]
             back, key_ok = self._restore_own(zip_path, backup_dir, stem, status.get("start_time"))
-        except (requests.RequestException, AppError, OSError) as exc:
-            # The database is restored: say so, with why its settings aren't.
-            logger.warning("bazarr: the database is restored, but Bazarr's settings couldn't be restored")
-            return {**result, "settings": "upload_failed", "upload_error": exc}
-        if not back:
-            return {**result, "settings": "not_back"}
-        return {**result, "settings": "restored", "key_changed": key_ok is False and card_key is not None}
+            if not back:
+                return {"settings": "not_back", "waited": BACK_UP_S // 60}
+            return {"settings": "restored", "back": True, "key_changed": key_ok is False and card_key is not None}
+
+        # Bazarr's live status decides: on SQLite, the empty bazarr.db would
+        # replace its database.
+        return postgres.restore_with_database(
+            "bazarr", "Bazarr", archive, work_dir, database, error=BazarrError, still_running=self._responds,
+            answering=self._answering, start_wait=START_WAIT_S, poll=_START_POLL_S, uses_postgresql=_on_postgres,
+            elsewhere=elsewhere, names_database=names_database, restore_settings=restore_settings)

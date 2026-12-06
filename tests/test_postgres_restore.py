@@ -43,7 +43,7 @@ def radarr():
                 if not state["running"] and not (state["restored"] and state["starts"]):
                     return self.reply(503)
                 state["running"] = True
-                return self.reply(200, json.dumps({"version": "6.4.4.10685", "databaseType": "postgreSQL",
+                return self.reply(200, json.dumps({"version": "6.4.4.10685", "databaseType": state.get("type", "postgreSQL"),
                                                    "isDocker": state["docker"], "startTime": "t1"}).encode())
             return self.reply(404)
 
@@ -147,6 +147,18 @@ def test_an_app_not_started_in_time_keeps_its_settings(radarr, pg, tmp_path):
     assert [r for r in state["requests"] if r[0] == "POST"] == []
     assert restore_actions.restore_message("radarr", result) == (
         "radarr database restored, but the app didn't start within 15 minutes, so its settings were left as they were")
+
+
+def test_an_app_back_without_postgresql_keeps_its_settings(radarr, pg, tmp_path):
+    """Shared with Bazarr (postgres.restore_with_database): the app's own
+    status when it starts again decides, not the Restore tab's earlier check."""
+    url, state = radarr
+    state["type"] = "sqLite"  # its container came back on SQLite
+    result = restore(url, tmp_path, database_backup(tmp_path))
+    assert result["settings"] == "not_postgresql" and result["attention"]
+    assert [r for r in state["requests"] if r[0] == "POST"] == []
+    assert restore_actions.restore_message("radarr", result) == (
+        "radarr database restored, but the app came back without PostgreSQL, so its settings were left as they were")
 
 
 def test_a_running_app_is_refused_before_anything_changes(radarr, pg, tmp_path):
@@ -462,7 +474,7 @@ def test_settings_that_cant_be_uploaded_after_the_database_say_so(radarr, pg, tm
     result = restore(url, tmp_path, database_backup(tmp_path))
     assert state["restored"] and result["settings"] == "upload_failed" and result["attention"]
     assert restore_actions.restore_message("radarr", result) == (
-        "radarr database restored, but its settings couldn't be uploaded (Radarr answered HTTP 500 to the upload), so "
+        "radarr database restored, but its settings couldn't be restored (Radarr answered HTTP 500 to the upload), so "
         "they were left as they were")
 
 

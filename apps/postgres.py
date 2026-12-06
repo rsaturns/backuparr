@@ -68,6 +68,8 @@ import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+import requests
+
 from apps import cert_pin
 from apps.base import AppError, poll_until
 
@@ -1053,6 +1055,72 @@ def check_app_database(label, app_label, settings, error, tables_problem, not_th
                     "reads the database with no other.")
     prove(settings, major)
     return major
+
+
+def describe_database(settings, check, fields):
+    """What Test connection says about the database, and the card info that
+    shows its fields: (clause, card_info). settings: the card's, when the app
+    uses PostgreSQL (settings_for()), else None; check(settings) runs the
+    app's checks and returns the server's major version; fields: the card's
+    database fields (card_settings())."""
+    if settings is not None:
+        return f", its PostgreSQL {check(settings)} database readable", {"database": "postgresql"}
+    if any(fields[:5]):
+        return "; it keeps its data in SQLite, so the database settings aren't used", None
+    return "", None
+
+
+def backup_with_database(label, app_label, settings, dest_dir, check, own_backup, prove=None, on_sqlite=None):
+    """A backup run of an app that can keep its data in PostgreSQL. With
+    PostgreSQL (settings), the database is checked first (check(settings)
+    returns the major version), then the app makes its own backup
+    (own_backup() returns its path), prove(settings, major), if given,
+    refuses a database without this run's record, and the dump goes beside
+    the app's backup: a folder is returned (backup_folder()). On SQLite
+    (settings None), the app's own backup is returned, after on_sqlite(path)
+    if given."""
+    major = check(settings) if settings is not None else None
+    path = own_backup()
+    if settings is None:
+        if on_sqlite:
+            on_sqlite(path)
+        return path
+    if prove:
+        prove(settings, major)
+    return backup_folder(label, app_label, settings, major, path, dest_dir)
+
+
+def restore_with_database(label, app_label, archive, work_dir, settings, *, error, still_running, answering,
+                          start_wait, poll, uses_postgresql, elsewhere, names_database, restore_settings):
+    """A restore of a backup with a PostgreSQL dump, database first: the
+    database (restore_first()), then the app's own settings, through
+    restore_settings(own, status), which returns the rest of the result
+    ({"settings": ..., ...}). They're left as they were when the app didn't
+    start in time, came back without PostgreSQL (uses_postgresql(status)),
+    or, for a different target (elsewhere), when they name a database
+    (names_database(own)): they'd point the app at the original one. An
+    error from restore_settings means they weren't restored; the database
+    is, and the result says so.
+
+    Returns {"database": True, "settings": "not_started" | "not_postgresql"
+    | "names_database" | "upload_failed" (with "upload_error", the
+    exception) | what restore_settings says, "restart_unanswered": bool,
+    "key_changed": bool, ...}."""
+    own, status = restore_first(label, app_label, archive, work_dir, settings, error, still_running, answering,
+                                start_wait, poll)
+    result = {"database": True, "restart_unanswered": False, "key_changed": False}
+    if status is None:
+        return {**result, "settings": "not_started"}
+    if not uses_postgresql(status):
+        return {**result, "settings": "not_postgresql"}
+    if elsewhere and names_database(own):
+        return {**result, "settings": "names_database"}
+    try:
+        return {**result, **restore_settings(own, status)}
+    except (requests.RequestException, AppError, OSError) as exc:
+        # The database is restored: say so, with why its settings aren't.
+        logger.warning("%s: the database is restored, but %s's settings couldn't be restored", label, app_label)
+        return {**result, "settings": "upload_failed", "upload_error": exc}
 
 
 def restore_first(label, app_label, archive, work_dir, settings, error, still_running, answering, start_wait, poll):

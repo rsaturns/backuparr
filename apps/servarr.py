@@ -267,15 +267,10 @@ class ServarrApp:
     def test_connection(self):
         status = self._status()
         version = status.get("version", "?")
-        database = self._postgres_for(status)
-        if database is not None:
-            major = self._check_database(database)
-            self.card_info = {"database": "postgresql"}
-            reached = f"{self.name} {version} reachable, its PostgreSQL {major} database readable"
-        elif any(self._db[:5]):
-            reached = f"{self.name} {version} reachable; it keeps its data in SQLite, so the database settings aren't used"
-        else:
-            reached = f"{self.name} {version} reachable"
+        clause, card_info = postgres.describe_database(self._postgres_for(status), self._check_database, self._db)
+        if card_info:
+            self.card_info = card_info
+        reached = f"{self.name} {version} reachable{clause}"
         response = self._front_page()
         if response is not None and self._is_login(response):
             if not self.username:
@@ -297,8 +292,8 @@ class ServarrApp:
         """The database settings when the app keeps its data in PostgreSQL
         (its /system/status says so), None for SQLite. With PostgreSQL and no
         database login, Test connection and backups fail."""
-        uses = str(status.get("databaseType") or "").lower() == "postgresql"
-        return postgres.settings_for(self.name, self.label, uses, self._db, DatabaseLoginRequiredError)
+        return postgres.settings_for(self.name, self.label, _uses_postgresql(status), self._db,
+                                     DatabaseLoginRequiredError)
 
     def _tables_problem(self, tables):
         """Why these tables aren't the app's main database's, or None."""
@@ -358,11 +353,6 @@ class ServarrApp:
         if not rows or rows[0][0] != "1":
             raise ServarrError(f"{self.name}: this database has no record of the backup {self.label} just made, so "
                                "it isn't this one's: check the database's host and name.")
-
-    def _with_dump(self, settings, major, own_backup, dest_dir):
-        """A folder holding the app's own backup, unchanged, the database's
-        dump and backuparr-postgresql.json."""
-        return postgres.backup_folder(self.name, self.label, settings, major, own_backup, dest_dir)
 
     def _is_login(self, response):
         """Whether a response is the app's own login: a Basic challenge, or
@@ -629,13 +619,12 @@ class ServarrApp:
         dumped beside the app's backup: a folder is returned. status: the
         app's /system/status, if the caller just read it."""
         database = self._postgres_for(status if status is not None else self._status())
-        major = self._check_database(database) if database is not None else None
         marker = "Backuparr/" + secrets.token_urlsafe(24)
-        path = self._own_backup(dest_dir, marker)
-        if database is None:
-            return path
-        self._prove_database(database, major, self.command_seen.get("command") or {}, marker)
-        return self._with_dump(database, major, path, dest_dir)
+        return postgres.backup_with_database(
+            self.name, self.label, database, dest_dir, self._check_database,
+            lambda: self._own_backup(dest_dir, marker),
+            prove=lambda settings, major: self._prove_database(settings, major, self.command_seen.get("command") or {},
+                                                               marker))
 
     def _own_backup(self, dest_dir, marker):
         """The app's own backup, downloaded (backup())."""
@@ -681,8 +670,7 @@ class ServarrApp:
 
     def database_type(self):
         """"postgresql" or "sqlite": what the app keeps its data in (#301)."""
-        status = self._status()
-        return "postgresql" if str(status.get("databaseType") or "").lower() == "postgresql" else "sqlite"
+        return "postgresql" if _uses_postgresql(self._status()) else "sqlite"
 
     def _answering(self):
         """The app's /system/status while it answers with the card's key, else
@@ -706,37 +694,31 @@ class ServarrApp:
         card_key: the card's API key (None for another URL): when the
         backup's settings bring back another one, key_changed says so.
 
-        Returns {"database": True, "settings": "restored" | "restart_container"
-        | "not_started" | "names_database" | "restart_failed" | "upload_failed" (with
-        "upload_error", the exception), "restart_unanswered": bool,
-        "key_changed": bool}."""
-        own, status = postgres.restore_first(self.name, self.label, archive, work_dir, database, ServarrError,
-                                             lambda: self._answering() is not None, self._answering, START_WAIT_S,
-                                             _START_POLL_S)
-        result = {"database": True, "restart_unanswered": False, "key_changed": False}
-        if status is None:
-            return {**result, "settings": "not_started"}
-        if elsewhere and _names_database(own):
-            return {**result, "settings": "names_database"}
-        try:
+        Returns postgres.restore_with_database's result: "settings" is also
+        "restored", "restart_container" or "restart_failed" here."""
+        def restore_settings(own, status):
+            """The app's own backup, uploaded (config.xml is written at once);
+            in Docker the user restarts the container, else the app restarts."""
             self.upload_restore(own)
-        except (requests.RequestException, AppError) as exc:
-            # The database is restored: say so, with why its settings aren't.
-            logger.warning("%s: the database is restored, but uploading %s's settings failed", self.name, self.label)
-            return {**result, "settings": "upload_failed", "upload_error": exc}
-        backup_key = _api_key_in(own)
-        result["key_changed"] = bool(card_key and backup_key and backup_key != card_key)
-        if status.get("isDocker"):
-            return {**result, "settings": "restart_container"}
-        try:
-            self.restart()
-        except (requests.RequestException, AppError) as exc:
-            # The database and settings are in: the restart is all that's left.
-            # A request error's text can hold the URL: only its kind is logged.
-            logger.warning("%s: %s's restart request failed after the restore: %s", self.name, self.label,
-                           str(exc) if isinstance(exc, AppError) else type(exc).__name__)
-            return {**result, "settings": "restart_failed"}
-        return {**result, "settings": "restored", "restart_unanswered": self.restart_unanswered}
+            backup_key = _api_key_in(own)
+            changed = {"key_changed": bool(card_key and backup_key and backup_key != card_key)}
+            if status.get("isDocker"):
+                return {**changed, "settings": "restart_container"}
+            try:
+                self.restart()
+            except (requests.RequestException, AppError) as exc:
+                # The database and settings are in: the restart is all that's left.
+                # A request error's text can hold the URL: only its kind is logged.
+                logger.warning("%s: %s's restart request failed after the restore: %s", self.name, self.label,
+                               str(exc) if isinstance(exc, AppError) else type(exc).__name__)
+                return {**changed, "settings": "restart_failed"}
+            return {**changed, "settings": "restored", "restart_unanswered": self.restart_unanswered}
+
+        return postgres.restore_with_database(
+            self.name, self.label, archive, work_dir, database, error=ServarrError,
+            still_running=lambda: self._answering() is not None, answering=self._answering, start_wait=START_WAIT_S,
+            poll=_START_POLL_S, uses_postgresql=_uses_postgresql, elsewhere=elsewhere, names_database=_names_database,
+            restore_settings=restore_settings)
 
     def restart(self):
         """Asks the app to restart. restart_unanswered says whether its answer
@@ -760,6 +742,11 @@ class ServarrApp:
             self.restart_unanswered = True
             logger.warning("%s: %s didn't answer its restart request within %d s", self.name, self.label,
                            RESTART_TIMEOUT_S)
+
+
+def _uses_postgresql(status):
+    """Whether the app's /system/status says it keeps its data in PostgreSQL."""
+    return str(status.get("databaseType") or "").lower() == "postgresql"
 
 
 def _config_xml(own_backup):
