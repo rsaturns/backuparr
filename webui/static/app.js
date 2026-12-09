@@ -1,7 +1,14 @@
 "use strict";
 
 const AUTH_DISABLED = document.body.dataset.authDisabled === "true";
-const { apps: APP_META, categories: APP_CATEGORIES, destinations: DESTINATION_META, self_app: SELF_APP } = JSON.parse(document.body.dataset.uiMeta);
+const {
+  apps: APP_META,
+  categories: APP_CATEGORIES,
+  destinations: DESTINATION_META,
+  self_app: SELF_APP,
+  gdrive_redirect_uri: GDRIVE_REDIRECT_URI,
+  proxy_headers: PROXY_HEADERS,
+} = JSON.parse(document.body.dataset.uiMeta);
 let RUN_POLL_TIMER = null;
 let RESTORE_POLL_TIMER = null;
 let SETTINGS_SNAPSHOT = null;
@@ -2706,8 +2713,35 @@ async function testNotifyUrl() {
 }
 
 // ------------------------------------------------------------ gdrive ----
+// The redirect URI Connect sends Google, as the server built it for this
+// page (#330), or null when Backuparr couldn't use the page's Host header.
+// Not the browser's address: behind an HTTPS proxy without
+// BACKUPARR_FORCE_HTTPS, Backuparr sees http:// and sends that.
 function gdriveRedirectUri() {
-  return `${window.location.origin}/api/destinations/gdrive/oauth/callback`;
+  return GDRIVE_REDIRECT_URI;
+}
+
+// Why the Setup guide has no redirect URI to give (#330), or null. When
+// Backuparr sees this page at another address than the browser, Connect
+// would send Google that one, and its callback couldn't find this browser's
+// sign-in, so the guide says what to change instead. The address is read when
+// the page loads, so each sentence ends by saying to reload it.
+function gdriveRedirectProblem() {
+  let seen = null;
+  try {
+    seen = GDRIVE_REDIRECT_URI ? new URL(GDRIVE_REDIRECT_URI).origin : null;
+  } catch (e) {}
+  if (!seen) {
+    return "Backuparr can't use the Host header your proxy sends: make it pass on the browser's, then reload this page.";
+  }
+  if (seen === window.location.origin) return null;
+  if (PROXY_HEADERS === "ignored") {
+    return `Backuparr sees this page as ${seen}, as it didn't come from the address in BACKUPARR_TRUSTED_PROXY: set that to your proxy's IP address, recreate the container, then reload this page.`;
+  }
+  if (PROXY_HEADERS === "off" && window.location.protocol === "https:") {
+    return `Backuparr sees this page as ${seen}: behind an HTTPS reverse proxy, set BACKUPARR_FORCE_HTTPS=true, recreate the container, then reload this page.`;
+  }
+  return `Backuparr sees this page as ${seen}: your proxy must pass on the browser's Host and X-Forwarded-Proto headers, then reload this page.`;
 }
 
 async function connectGdrive() {
@@ -2915,7 +2949,14 @@ function openSetupGuide(destId) {
       li.appendChild(pre);
     }
     if (typeof step === "object" && step.redirect_uri) {
-      document.getElementById("setup-guide-redirect-input").value = gdriveRedirectUri();
+      // Nothing to register until Backuparr sees the browser's address.
+      const problem = gdriveRedirectProblem();
+      document.getElementById("setup-guide-redirect-input").value = problem ? "" : gdriveRedirectUri();
+      document.getElementById("setup-guide-redirect-label").classList.toggle("hidden", Boolean(problem));
+      document.getElementById("setup-guide-redirect-row").classList.toggle("hidden", Boolean(problem));
+      const warning = document.getElementById("setup-guide-redirect-warning");
+      warning.textContent = problem || "";
+      warning.classList.toggle("hidden", !problem);
       li.appendChild(redirectBlock);
       redirectBlock.classList.remove("hidden");
     }

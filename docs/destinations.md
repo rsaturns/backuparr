@@ -53,6 +53,13 @@ Set up from the Google Drive card, with no rclone config:
 An OAuth app left in Testing loses its connection every 7 days. Publishing it
 doesn't need Google's review, as `drive.file` isn't a sensitive scope.
 
+**Behind a reverse proxy that serves HTTPS,** set `BACKUPARR_FORCE_HTTPS=true`
+(see [Environment variables](environment-variables.md)) before you start, and
+open Backuparr at the proxy's `https://` address. The proxy must also pass on
+the browser's `Host` header (or `X-Forwarded-Host`) and `X-Forwarded-Proto`,
+as most do. Until Backuparr sees the page at the address in your browser, the
+guide shows no redirect URI and says what to change.
+
 Good to know:
 
 - **Access:** Backuparr only asks for `drive.file`: files it created or you
@@ -61,6 +68,12 @@ Good to know:
   Google Picker API. Leave its **Application restrictions** at **None**:
   restricted to websites, the picker can fail with "The API developer key is
   invalid". The API restriction already limits what the key can do.
+- **Error 400: redirect_uri_mismatch** means the redirect URI Backuparr sent
+  isn't the one registered in Google Cloud. Google's **error details** link
+  shows the one it sent. If it starts with `http://` while you open Backuparr
+  at `https://`, set `BACKUPARR_FORCE_HTTPS=true` as above, recreate the
+  container and click **Connect Google Drive** again. Nothing in Google Cloud
+  needs to change.
 
 ## OneDrive
 

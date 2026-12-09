@@ -478,18 +478,20 @@ def test_create_app_loads_the_session_key_and_starts_the_scheduler(isolated_webu
     assert calls == ["logging", "scheduler"] and isolated_webui.app.secret_key == isolated_webui.auth._load_or_create_secret_key()
 
 
-def ui_meta(client):
+def ui_meta(client, **request):
     """The metadata app.js reads from the dashboard page's data-ui-meta."""
     import html
     import json
     import re
-    page = client.get("/").get_data(as_text=True)
+    page = client.get("/", **request).get_data(as_text=True)
     return json.loads(html.unescape(re.search(r"data-ui-meta='([^']*)'", page).group(1)))
 
 
 def test_the_page_carries_the_ui_metadata_as_data(authed_client):
     assert ui_meta(authed_client) == {"apps": APP_META, "categories": APP_CATEGORIES, "destinations": DESTINATION_META,
-                                      "self_app": SELF_APP}
+                                      "self_app": SELF_APP,
+                                      "gdrive_redirect_uri": "http://localhost/api/destinations/gdrive/oauth/callback",
+                                      "proxy_headers": "off"}
 
 
 def test_the_overview_has_its_status_bar_under_at_a_glance(authed_client):

@@ -20,6 +20,7 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Seerr on PostgreSQL: turn on Uses PostgreSQL on its card and add its database login, as Seerr doesn't say which database it uses. Restores replace its database first, then its settings, with Seerr stopped (#301).
 - Seerr: a Seerr moved to PostgreSQL no longer gets backups of its old SQLite database, and a SQLite backup is no longer reported restored onto it while its data stays as it was. Both are refused until Uses PostgreSQL is turned on, as backups and the Restore tab now check the folder and database are the ones Seerr uses (#301).
 - Seerr's backups are always encrypted, as they hold its API key, other services' keys, users' password hashes and signed-in sessions. Its Encrypt backup switch is gone (#301).
+- Google Drive: the Setup guide gives the redirect URI Backuparr sends Google. When Backuparr sees the page at another address, as behind an HTTPS reverse proxy without BACKUPARR_FORCE_HTTPS=true, it gives none and says what to change. Before, it showed the browser's address, and Google refused the sign-in with redirect_uri_mismatch (#330).
 - New contributors: @sschadwick made their first contribution in #295.
 
 ## [3.0.3] - 2026-12-01

@@ -7,7 +7,7 @@ import pytest
 import requests
 
 from destinations import dropbox_oauth, gdrive_oauth, onedrive_oauth, rclone_token
-from conftest import sign_in
+from conftest import PASSWORD, sign_in
 
 
 def gdrive(webui):
@@ -30,6 +30,63 @@ def test_connecting_needs_a_client_id_and_secret_first(authed_client):
     assert query(response.headers["Location"])["gdrive_error"] == ["Save a Client ID and Client Secret first"]
     authed_client.post("/api/config", json={"destinations": {"gdrive": {"client_id": "only-id"}}})
     assert "gdrive_error" in response.headers["Location"]
+
+
+@pytest.mark.parametrize("base_url", ["http://localhost", "http://backup.example.com", "https://backup.example.com:8991"])
+def test_the_setup_guide_shows_the_redirect_uri_connect_sends(isolated_webui, base_url):
+    """#330: the guide showed the browser's address, while Connect sends the
+    one Backuparr sees: http:// behind an HTTPS proxy without
+    BACKUPARR_FORCE_HTTPS. The page now carries the one Connect sends, and
+    app.js warns when it isn't the browser's."""
+    from test_webui_settings import ui_meta
+    client = isolated_webui.app.test_client()
+    at = {"base_url": base_url}
+    assert client.post("/api/setup", json={"username": "admin", "password": PASSWORD}, **at).status_code == 200
+    assert client.post("/api/config", json={"destinations": {"gdrive": {"client_id": "id", "client_secret": "s"}}},
+                       **at).status_code == 200
+    shown = ui_meta(client, **at)["gdrive_redirect_uri"]
+    sent = query(client.get("/api/destinations/gdrive/oauth/start", **at).headers["Location"])["redirect_uri"]
+    assert [shown] == sent == [f"{base_url}/api/destinations/gdrive/oauth/callback"]
+
+
+@pytest.mark.parametrize("enabled, trusted_proxy, remote, expected, state", [
+    (False, "", "172.18.0.5", "http://backuparr:8990", "off"),
+    (True, "", "172.18.0.5", "https://backup.example.com", "used"),
+    (True, "172.18.0.5", "172.18.0.5", "https://backup.example.com", "used"),
+    (True, "10.9.9.9", "172.18.0.5", "http://backuparr:8990", "ignored"),
+])
+def test_behind_a_proxy_the_guide_and_connect_use_one_address(isolated_webui, monkeypatch,
+                                                               enabled, trusted_proxy, remote, expected, state):
+    """#330, through the proxy-header middleware serve.py puts in front of
+    the app: whatever it makes of an HTTPS proxy's headers, the page's
+    redirect URI is the one Connect sends, and the page knows why it isn't
+    https:// (no BACKUPARR_FORCE_HTTPS, or not from BACKUPARR_TRUSTED_PROXY)."""
+    from webui.forwarded import ForwardedHeaders
+    from test_webui_settings import ui_meta
+    # Both come from BACKUPARR_FORCE_HTTPS in the image.
+    monkeypatch.setattr(isolated_webui.cookies, "BEHIND_HTTPS_PROXY", enabled)
+    monkeypatch.setattr(isolated_webui.app, "wsgi_app",
+                        ForwardedHeaders(isolated_webui.app.wsgi_app, enabled=enabled, trusted_proxy=trusted_proxy))
+    client = isolated_webui.app.test_client()
+    # A proxy that reaches Backuparr by its container name and passes the
+    # browser's address on only in X-Forwarded-Proto and X-Forwarded-Host.
+    proxied = {"base_url": "http://backuparr:8990", "environ_base": {"REMOTE_ADDR": remote},
+               "headers": {"X-Forwarded-Proto": "https", "X-Forwarded-Host": "backup.example.com"}}
+    assert client.post("/api/setup", json={"username": "admin", "password": PASSWORD}, **proxied).status_code == 200
+    assert client.post("/api/config", json={"destinations": {"gdrive": {"client_id": "id", "client_secret": "s"}}},
+                       **proxied).status_code == 200
+    meta = ui_meta(client, **proxied)
+    sent = query(client.get("/api/destinations/gdrive/oauth/start", **proxied).headers["Location"])["redirect_uri"]
+    assert [meta["gdrive_redirect_uri"]] == sent == [f"{expected}/api/destinations/gdrive/oauth/callback"]
+    assert meta["proxy_headers"] == state
+
+
+def test_the_page_has_no_redirect_uri_for_a_host_backuparr_cant_use(authed_client):
+    """#330: Werkzeug leaves a Host with an underscore (a container name a
+    proxy passed on) empty. The guide then says so, instead of showing
+    http:/api/... (which a browser reads as the address http://api)."""
+    from test_webui_settings import ui_meta
+    assert ui_meta(authed_client, headers={"Host": "back_up:8990"})["gdrive_redirect_uri"] is None
 
 
 def test_start_sends_the_user_to_google_with_a_fresh_state(authed_client, isolated_webui):

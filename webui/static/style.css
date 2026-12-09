@@ -1457,6 +1457,8 @@ code {
 
 /* Larger than the app-wide hint size - this modal's text is read as instructions. */
 .modal-body .hint { font-size: 16px; line-height: 1.5; }
+/* Why the Setup guide has no redirect URI to give (#330). */
+#setup-guide-redirect-warning { color: var(--warn); margin: 8px 0 0; overflow-wrap: anywhere; }
 .modal-body .field-label { font-size: 16px; }
 
 .guide-steps {
