@@ -490,7 +490,8 @@ def ui_meta(client, **request):
 def test_the_page_carries_the_ui_metadata_as_data(authed_client):
     assert ui_meta(authed_client) == {"apps": APP_META, "categories": APP_CATEGORIES, "destinations": DESTINATION_META,
                                       "self_app": SELF_APP,
-                                      "gdrive_redirect_uri": "http://localhost/api/destinations/gdrive/oauth/callback"}
+                                      "gdrive_redirect_uri": "http://localhost/api/destinations/gdrive/oauth/callback",
+                                      "proxy_headers": "off"}
 
 
 def test_the_overview_has_its_status_bar_under_at_a_glance(authed_client):

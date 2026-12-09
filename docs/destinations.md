@@ -55,9 +55,10 @@ doesn't need Google's review, as `drive.file` isn't a sensitive scope.
 
 **Behind a reverse proxy that serves HTTPS,** set `BACKUPARR_FORCE_HTTPS=true`
 (see [Environment variables](environment-variables.md)) before you start, and
-open Backuparr at the proxy's `https://` address. Without it, Backuparr only
-sees the proxy's plain HTTP, so its redirect URI starts with `http://`, and
-the guide warns that Backuparr sees the page at another address.
+open Backuparr at the proxy's `https://` address. The proxy must also pass on
+the browser's `Host` header (or `X-Forwarded-Host`) and `X-Forwarded-Proto`,
+as most do. Until Backuparr sees the page at the address in your browser, the
+guide shows no redirect URI and says what to change.
 
 Good to know:
 
