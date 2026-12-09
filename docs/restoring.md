@@ -67,7 +67,7 @@ Every restore also checks the file itself:
 
 - **Checksum:** each download is checked against the checksum recorded when
   the backup was made. A backup with a PostgreSQL database is only restored
-  when it was recorded and matches.
+  when it was recorded, with the app's version, and matches.
 - **Encryption:** an [encrypted backup](security.md#encrypted-backups) is
   decrypted after that check. One made with another encryption key asks for
   that key on the Restore tab: enter it and restore again.

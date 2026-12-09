@@ -11,8 +11,8 @@ A backup with a PostgreSQL dump (#301) is restored with the app stopped,
 so its check runs on the Restore tab while the app still runs, and also
 says which database the app uses: a PostgreSQL backup is refused onto an
 app now on SQLite. As a restore can run code from the dump, only such
-backups recorded when they were made, with a matching checksum, are
-restored (require_recorded).
+backups recorded when they were made, with the app's version and a
+matching checksum, are restored (require_recorded).
 
 An app whose driver has check_restore_target() (Seerr) also has the folder
 and database a restore will replace checked here, while it still runs: a
@@ -105,6 +105,11 @@ def _check_target(app, app_cfg):
         raise RestoreVersionError(f"{app}: {humanize_error(exc, app_cfg.get('url'), app=app)}") from None
 
 
+def _no_version(app, label):
+    return (f"{app}: this backup holds a PostgreSQL database and its record doesn't say which {label} version made "
+            "it, so it isn't restored.")
+
+
 def check(app, file, app_cfg):
     """Compares a backup with the installed app. Returns
     {"status": "match" | "unknown", "backup_version", "installed_version",
@@ -128,6 +133,9 @@ def check(app, file, app_cfg):
             raise RestoreVersionError(f"{app}: this backup holds a PostgreSQL database and {label} now uses SQLite.")
         _check_target(app, app_cfg)
         return {"postgresql": postgresql, "database": kind}
+    if postgresql and not backup_version:
+        # Its version is the only check that the dump suits this app's schema.
+        raise RestoreVersionError(_no_version(app, label))
     if not backup_version:
         reason = ("This backup doesn't record " + label + "'s version" if entry
                   else "This backup's version hasn't been read yet")
@@ -161,10 +169,14 @@ def require_recorded(app, file, checksum_matched):
     """Refuses a backup with a PostgreSQL dump that wasn't recorded when it
     was made, with the mark of one Backuparr made itself, or whose download
     didn't match that record's checksum (#301): restoring a dump can run
-    code of its maker's choosing. One found on a destination at startup is
+    code of its maker's choosing. Its record must also hold the app's
+    version, as that's the only check the dump suits the app's schema (a
+    run records none when it can't read it after the backup). One found on a destination at startup is
     recorded without Backuparr's version, and its checksum taken from the
     file itself; an app's own file is never marked (#326's review)."""
     entry = manifest.get(app, file)
     if not (entry and entry.get("backuparr_version") and entry.get("postgresql") and checksum_matched):
         raise RestoreVersionError(f"{app}: this backup holds a PostgreSQL database and wasn't recorded when it was "
                                   "made, so it isn't restored, as a restore can run code from it.")
+    if not entry.get("app_version"):
+        raise RestoreVersionError(_no_version(app, app_label(app)))

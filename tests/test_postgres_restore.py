@@ -259,6 +259,18 @@ def test_only_backups_recorded_when_made_with_a_matching_checksum_are_restored()
         restore_version.require_recorded("radarr", "radarr_4.zip", True)
 
 
+def test_a_postgresql_backup_recorded_without_the_apps_version_isnt_restored():
+    """#332's review: a run records no version when it can't read it after
+    the backup, and the version is the only check the dump suits the app's
+    schema."""
+    record("radarr_5.zip", app_version=None)
+    says = ("radarr: this backup holds a PostgreSQL database and its record doesn't say which Radarr version made it, "
+            "so it isn't restored.")
+    with pytest.raises(restore_version.RestoreVersionError) as exc:
+        restore_version.require_recorded("radarr", "radarr_5.zip", True)
+    assert str(exc.value) == says
+
+
 def test_a_postgresql_backup_is_restored_with_the_app_stopped():
     record("radarr_1.zip")
     record("radarr_2.zip", postgresql=False)

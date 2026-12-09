@@ -168,8 +168,9 @@ any superuser's login works. Into a database without tables yet, the app's
 login is the one that owns the backup's objects.
 
 {: .warning }
-Only backups recorded when they were made, and still matching their
-checksum, are restored, as a restore can run code from the dump. If
+Only backups recorded when they were made, with the app's version, and
+still matching their checksum, are restored, as a restore can run code from
+the dump. If
 Backuparr's records are lost, those backups can't be restored here.
 Restoring [Backuparr's own backup](restoring.md#restoring-backuparr-itself)
 brings the records back.

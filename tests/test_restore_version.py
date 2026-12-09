@@ -40,6 +40,18 @@ def record(app, file, version, sha256=hashlib.sha256(DOWNLOAD).hexdigest()):
 
 # ---------------------------------------------------------------- check ----
 
+def test_a_postgresql_backup_without_a_recorded_version_is_refused(installed):
+    """#332's review: its version is the only check the dump suits the app's
+    schema, so "unknown" isn't enough for one."""
+    installed["radarr"] = "6.4.4.10685"
+    manifest.record("radarr", "radarr_1.zip", ["local"], app_version=None, sha256="a", size=1,
+                    backuparr_version="3.5.0", postgresql=True)
+    with pytest.raises(rv.RestoreVersionError) as exc:
+        rv.check("radarr", "radarr_1.zip", {"url": "http://radarr:7878"})
+    assert str(exc.value) == ("radarr: this backup holds a PostgreSQL database and its record doesn't say which "
+                              "Radarr version made it, so it isn't restored.")
+
+
 class TargetApp(FakeApp):
     """An app whose driver checks the folder and database a restore will
     replace (Seerr, #301)."""
