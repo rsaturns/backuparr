@@ -43,7 +43,9 @@ Set up from the Google Drive card, with no rclone config:
 (see [Environment variables](environment-variables.md)) before you start, and
 open Backuparr at the proxy's `https://` address. Without it, Backuparr only
 sees the proxy's plain HTTP, so it sends Google an `http://` redirect URI that
-doesn't match the `https://` one the guide shows.
+doesn't match the `https://` one the guide shows. The proxy must also pass on
+the browser's `Host` header (or `X-Forwarded-Host`) and `X-Forwarded-Proto`,
+as most do.
 
 Good to know:
 
@@ -58,8 +60,7 @@ Good to know:
   shows the one it sent. If it starts with `http://` while you open Backuparr
   at `https://`, set `BACKUPARR_FORCE_HTTPS=true` as above, recreate the
   container and click **Connect Google Drive** again. Nothing in Google Cloud
-  needs to change. Pointing the proxy at `https://backuparr:8991` instead of
-  port 8990 also works, if the proxy accepts Backuparr's certificate.
+  needs to change.
 
 ## OneDrive
 
