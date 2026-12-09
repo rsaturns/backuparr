@@ -20,7 +20,7 @@ or an extra instance's (`radarr-4k`).
 | `name` | An extra instance's name. Radarr, Sonarr, Lidarr, Whisparr, Bookshelf, Pi-hole, OPNsense, pfSense, UniFi, Immich, Home Assistant, Unraid, Synology DSM and QNAP QuTS hero can have [extra instances](settings.md#more-than-one-instance), with the same fields as the first |
 | `username`, `password` | A login: Radarr's, Sonarr's, Lidarr's, Whisparr's and Prowlarr's own, only if it asks every address to log in ([note](apps/servarr.md)); Bookshelf's own ([note](apps/bookshelf.md)); Bazarr's, only if its web auth is `Basic`; NZBGet's Control user; the pfSense, UniFi, Synology DSM and QNAP QuTS hero account; Unraid's root `password`. Passwords are encrypted at rest |
 | `trusted_cert` | The self-signed certificate trusted on the card, for OPNsense, pfSense, UniFi, Unraid, Synology DSM, QNAP QuTS hero, Home Assistant and Bitwarden: `{"sha256", "subject", "not_after"}`; set by **Trust** |
-| `db_host`, `db_port`, `db_name`, `db_username`, `db_password`, `db_tls` | The PostgreSQL database of Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf or Bazarr, when the app keeps its data there: see [PostgreSQL databases](postgresql.md). `db_password` is encrypted at rest; `db_tls` requires TLS (default `false`) |
+| `db_host`, `db_port`, `db_name`, `db_username`, `db_password`, `db_tls` | The PostgreSQL database of Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf, Bazarr or Seerr, when the app keeps its data there: see [PostgreSQL databases](postgresql.md). `db_password` is encrypted at rest; `db_tls` requires TLS (default `false`) |
 | `db_trusted_cert` | That database's self-signed certificate, trusted on the card: as `trusted_cert`, set by **Trust** |
 
 These are under `apps.<id>` too, for one app:
@@ -32,6 +32,7 @@ These are under `apps.<id>` too, for one app:
 | `plex.data_dir` | Plex's mounted `Plex Media Server` folder - required |
 | `jellyfin.metadata`, `emby.metadata`, `plex.metadata` | Include metadata: `true` adds the app's metadata (posters and artwork) to its backups; default `false` |
 | `seerr.data_dir` | Seerr's mounted config folder (its `/app/config`) - required |
+| `seerr.db_postgresql` | Uses PostgreSQL: `true` when Seerr keeps its data in PostgreSQL (its `DB_TYPE` is `postgres`), as Seerr doesn't say; default `false` |
 | `lazylibrarian.data_dir` | LazyLibrarian's mounted data folder (its `/config`) - required |
 | `bitwarden.data_dir` | Bitwarden's mounted `bwdata` folder (standard install) or lite's mounted backups folder - required |
 | `vaultwarden.data_dir` | Vaultwarden's mounted data folder (its `/data`) - required |

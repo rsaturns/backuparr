@@ -109,8 +109,9 @@ this:
   anything the app puts in its database runs with no more rights than the
   app's own, and its queries ignore the database's settings.
 - **PostgreSQL restores** can run code from the dump, so only backups
-  Backuparr made itself, recorded when they were made and still matching
-  their checksum, are restored, and only with the app's own login.
+  Backuparr made itself, recorded when they were made with the app's
+  version and still matching their checksum, are restored, and only with
+  the app's own login.
 - **Restores are checked first**: against the backup's recorded checksum and
   the app's version. A backup is unpacked with guards against paths that
   point outside its folder.

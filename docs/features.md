@@ -45,8 +45,8 @@ See [Apps](apps/index.md) for how each one is backed up and restored.
   LazyLibrarian, Bitwarden and Vaultwarden also need a folder mounted into
   Backuparr.
 - **PostgreSQL databases** of Radarr, Sonarr, Lidarr, Whisparr, Prowlarr,
-  Bookshelf and Bazarr are backed up and restored with the app's own backup. See
-  [PostgreSQL databases](postgresql.md).
+  Bookshelf, Bazarr and Seerr are backed up and restored with the app's
+  settings. See [PostgreSQL databases](postgresql.md).
 - **Include metadata** on Jellyfin, Emby and Plex adds their posters, artwork
   and saved metadata, custom artwork too. History shows which backups have it.
 - **Up to 10 extra instances** each of Radarr, Sonarr, Lidarr, Whisparr,

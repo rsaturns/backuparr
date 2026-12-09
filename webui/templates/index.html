@@ -184,13 +184,13 @@
                   {% endif %}
                   {% for f in m.extra_fields %}
                   {% set install_cls = ' only-install' if f.only_install else '' %}
-                  {# The database's settings (#301): shown once a test finds PostgreSQL, or once they hold a value. #}
+                  {# The database's settings (#301): shown once a test finds PostgreSQL, a reveals_database switch is on, or once they hold a value. #}
                   {% set database_cls = ' database-field hidden' if f.database else '' %}
                   {% if f.name == 'db_host' %}<p class="field-group-label database-field hidden">PostgreSQL database</p>{% endif %}
                   {% if f.type == 'switch' %}
                   {# A backup option (#155); a locked one is always on and saves nothing. #}
                   <label class="field toggle-field{{ install_cls }}{{ database_cls }}"{% if f.only_install %} data-only-install="{{ f.only_install }}"{% endif %}>
-                    <span class="switch">{% if f.locked %}<input type="checkbox" checked disabled>{% else %}<input type="checkbox" class="f-extra" data-field="{{ f.name }}" data-default="{{ 'true' if f.default else 'false' }}">{% endif %}<span class="slider"></span></span>
+                    <span class="switch">{% if f.locked %}<input type="checkbox" checked disabled>{% else %}<input type="checkbox" class="f-extra" data-field="{{ f.name }}" data-default="{{ 'true' if f.default else 'false' }}"{% if f.reveals_database %} data-reveals-database{% endif %}>{% endif %}<span class="slider"></span></span>
                     <span>{{ f.label }}{% if f.help %} <span class="muted">({{ f.help }})</span>{% endif %}</span>
                   </label>
                   {% elif f.type == 'select' %}

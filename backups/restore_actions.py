@@ -170,9 +170,19 @@ def _database_done(result):
     if settings == "names_database":
         return ("{name} database restored; its settings were left as they were, as the backup's would point it at the "
                 "original database")
+    # "start": the app was restored while stopped (Seerr), and the user starts it.
+    start = f": start {result['start']} again" if result.get("start") else ""
     if settings == "upload_failed":
         return (f"{{name}} database restored, but its settings couldn't be restored ({result.get('upload_error')}), so "
-                "they were left as they were")
+                f"they were left as they were{start}")
+    if settings == "app_running":
+        return (f"{{name}} database restored, but {result.get('start')} may have started again before its settings "
+                f"were written, so they were left as they were: stop {result.get('start')} and restore again")
+    if settings == "damaged":
+        return (f"{{name}} database restored, but its settings couldn't be written ({result.get('upload_error')}) "
+                f"and may be damaged: restore again before starting {result.get('start')}")
+    if start:
+        return f"{{name}} restore complete, its database and settings restored{start} to load them"
     if settings == "not_back":
         return (f"{{name}} database restored and its settings handed to the app, but it didn't answer within "
                 f"{result.get('waited')} minutes: check it's running")
@@ -255,6 +265,21 @@ def _bazarr_done(result):
     if only:
         return "{name} settings restored and Bazarr restarted" + only
     return "{name} restore complete, Bazarr restarted with the restored backup"
+
+
+def _seerr(app, tmp_dir, local_zip, options):
+    """Seerr's restore, while it's stopped: its database and settings.json,
+    or on PostgreSQL its database first, then settings.json (#301)."""
+    if archive_check.holds_postgresql(local_zip):
+        return _with_database(app, tmp_dir, local_zip, options)
+    app.restore_from_file(local_zip)
+    return None
+
+
+def _seerr_done(result):
+    if result.get("database"):
+        return _database_done(result)
+    return "{name} restore complete, start Seerr again to load it"
 
 
 def _nzbget(app, tmp_dir, local_zip, options):
@@ -384,7 +409,7 @@ RESTORES = {
                         "jellyfin restore started, Jellyfin is restarting to apply it"),
     "emby": _mounted("Emby"),
     "plex": _mounted("Plex"),
-    "seerr": _mounted("Seerr"),
+    "seerr": Restore("writing the backup into {name}'s data folder", _seerr, _seerr_done),
     "lazylibrarian": _mounted("LazyLibrarian"),
     "vaultwarden": _mounted("Vaultwarden"),
     "nzbget": Restore("restoring nzbget settings", _nzbget, lambda result: (

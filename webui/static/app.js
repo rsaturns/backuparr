@@ -1084,7 +1084,7 @@ function fillAppCard(appId, cfg) {
   if (appMeta(appId)?.postgres) card.dataset.dbTrustedCert = cfg.db_trusted_cert ? JSON.stringify(cfg.db_trusted_cert) : "";
   card.querySelector(".cert-trust")?.remove();
   showLoginFields(card, Array.from(card.querySelectorAll(".login-field .f-extra")).some((input) => input.value));
-  showDatabaseFields(card, Array.from(card.querySelectorAll('.database-field input:not([type="checkbox"])')).some((input) => input.value));
+  applyDatabaseSwitch(card);
   const nameInput = card.querySelector(".f-name");
   if (nameInput) {
     nameInput.value = cfg.name || "";
@@ -1178,6 +1178,18 @@ function showLoginFields(card, show) {
 // uses PostgreSQL, or once they hold a value.
 function showDatabaseFields(card, show) {
   if (show) card.querySelectorAll(".database-field").forEach((field) => field.classList.remove("hidden"));
+}
+
+// An app whose API doesn't say it uses PostgreSQL (Seerr) has a switch for
+// it: on, its database's settings show; off, they hide again while empty.
+function applyDatabaseSwitch(card) {
+  const filled = Array.from(card.querySelectorAll('.database-field input:not([type="checkbox"])')).some((input) => input.value);
+  const toggle = card.querySelector(".f-extra[data-reveals-database]");
+  if (!toggle) {
+    showDatabaseFields(card, filled);
+    return;
+  }
+  card.querySelectorAll(".database-field").forEach((field) => field.classList.toggle("hidden", !(toggle.checked || filled)));
 }
 
 function revealDatabaseFields(card) {
@@ -3099,6 +3111,7 @@ function bindAppCard(card) {
   });
   card.querySelector(".test-btn")?.addEventListener("click", () => testApp(card.dataset.app));
   card.querySelectorAll("select.f-extra").forEach((select) => select.addEventListener("change", () => showInstallOptions(card)));
+  card.querySelector(".f-extra[data-reveals-database]")?.addEventListener("change", () => applyDatabaseSwitch(card));
   card.querySelector(".f-enabled").addEventListener("change", (event) => setAppCardExpanded(card, event.target.checked));
   card.querySelector(".f-name")?.addEventListener("input", () => {
     updateInstanceCardLabel(card);
