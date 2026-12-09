@@ -64,6 +64,7 @@ import struct
 import subprocess
 import tempfile
 import threading
+import time
 import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -1160,14 +1161,70 @@ def restore_with_database(label, app_label, archive, work_dir, settings, *, erro
         return {**result, "settings": "upload_failed", "upload_error": exc}
 
 
-def restore_first(label, app_label, archive, work_dir, settings, error, still_running, answering, start_wait, poll):
-    """The first half of restoring a backup with a PostgreSQL dump: with the
-    app stopped (still_running() says whether it isn't), the database is
-    checked and replaced, all or nothing (check_restore(), restore()); then
-    the user starts the app, waited for up to start_wait seconds, polling
-    every poll (answering() returns its status, or None). Returns (the app's
-    own backup, extracted into work_dir, and its status - None when it didn't
-    start in time). Raises error, or PostgresError from the checks."""
+# How often a restore while stopped looks for other sessions before it
+# writes the app's settings (_sessions_left()).
+_SESSIONS_TRIES = 5
+_SESSIONS_WAIT_S = 2
+
+
+def restore_while_stopped(label, app_label, archive, work_dir, settings, *, error, still_running, ready,
+                          restore_settings):
+    """A restore of a backup with a PostgreSQL dump for an app whose own
+    files Backuparr writes while it's stopped (Seerr), database first:
+    ready(own) refuses before anything changes, such as settings that can't
+    be written; the database is checked and replaced, all or nothing
+    (restore_database()); then restore_settings(own) puts the app's own
+    settings back from own, its own backup, extracted into work_dir, unless
+    the app may have started again by then: it answers (still_running()),
+    or another session is on its database, as while it starts, before it
+    answers (#332's review). It would keep its old settings and write them
+    back. The user starts the app afterwards. An error from
+    restore_settings means they weren't restored; the database is, and the
+    result says so, or that they may be damaged when the error has
+    settings_damaged set.
+
+    Returns {"database": True, "settings": "restored" | "app_running" |
+    "upload_failed" | "damaged" (both with "upload_error", the exception),
+    "restart_unanswered": False, "key_changed": False, "start": app_label}:
+    the app to start."""
+    own = restore_database(label, app_label, archive, work_dir, settings, error, still_running, ready)
+    result = {"database": True, "restart_unanswered": False, "key_changed": False, "start": app_label}
+    if still_running() or _sessions_left(label, settings):
+        logger.warning("%s: the database is restored, but %s may have started again before its settings were "
+                       "written", label, app_label)
+        return {**result, "settings": "app_running"}
+    try:
+        restore_settings(own)
+    except (AppError, OSError, ValueError, zipfile.BadZipFile) as exc:
+        logger.warning("%s: the database is restored, but %s's settings couldn't be restored", label, app_label)
+        damaged = getattr(exc, "settings_damaged", False)
+        return {**result, "settings": "damaged" if damaged else "upload_failed", "upload_error": exc}
+    return {**result, "settings": "restored"}
+
+
+def _sessions_left(label, settings):
+    """Whether another session is on the database once it's restored, or
+    that can't be told. Read up to _SESSIONS_TRIES times, _SESSIONS_WAIT_S
+    apart: the restore's own sessions can be listed for a moment after
+    they close."""
+    for attempt in range(_SESSIONS_TRIES):
+        try:
+            if other_sessions(label, settings) == 0:
+                return False
+        except (AppError, OSError):  # PostgresError, or a certificate it can't read or trust
+            return True
+        if attempt + 1 < _SESSIONS_TRIES:
+            time.sleep(_SESSIONS_WAIT_S)
+    return True
+
+
+def restore_database(label, app_label, archive, work_dir, settings, error, still_running, ready=None):
+    """Restores the database of a backup with a PostgreSQL dump, with the
+    app stopped (still_running() says whether it isn't): ready(own), if
+    given, refuses before anything changes, own being the app's own backup;
+    then the database is checked and replaced, all or nothing
+    (check_restore(), restore()). Returns the app's own backup, extracted
+    into work_dir. Raises error, or PostgresError from the checks."""
     own, dump_path, info = unpack_backup(archive, work_dir)
     if still_running():
         raise error(f"{label}: stop {app_label} before restoring its database: it's still answering.")
@@ -1175,10 +1232,23 @@ def restore_first(label, app_label, archive, work_dir, settings, error, still_ru
     if major is None:
         raise error(f"{label}: this backup doesn't say which PostgreSQL version its database is from.")
     check_supported(label, major)
+    if ready:
+        ready(own)
     contents = dump_contents(label, settings, major, dump_path)
     check_restore(label, settings, contents)
     logger.info("%s: restoring %s's database (PostgreSQL %d)...", label, app_label, major)
     restore(label, settings, major, dump_path)
+    return own
+
+
+def restore_first(label, app_label, archive, work_dir, settings, error, still_running, answering, start_wait, poll):
+    """The first half of restoring a backup with a PostgreSQL dump: with the
+    app stopped, its database is restored (restore_database()); then the
+    user starts the app, waited for up to start_wait seconds, polling every
+    poll (answering() returns its status, or None). Returns (the app's own
+    backup, extracted into work_dir, and its status - None when it didn't
+    start in time). Raises error, or PostgresError from the checks."""
+    own = restore_database(label, app_label, archive, work_dir, settings, error, still_running)
     logger.info("%s: the database is restored. Start %s now: Backuparr waits up to %d minutes to restore its "
                 "settings", label, app_label, start_wait // 60)
 

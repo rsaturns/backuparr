@@ -6,7 +6,7 @@ it stopped.
 
 Where each app's archive keeps its version (checked against real backups):
 the *arrs' INFO file (in the app's own zip, for a backup with a PostgreSQL
-dump, #301); Profilarr's data/INFO.json; Jellyfin's manifest.json;
+dump, #301, as is Seerr's backuparr-seerr.json); Profilarr's data/INFO.json; Jellyfin's manifest.json;
 Tautulli's version_info table; LazyLibrarian's config.ini (a commit);
 Pi-hole's pihole.toml header (FTL's version, as apps/pihole.py records it); and
 for Plex, Emby, Seerr, NZBGet, Vaultwarden and a standard Bitwarden the
@@ -70,19 +70,20 @@ def _zip_text(archive, name):
         return z.read(info).decode("utf-8", "replace")
 
 
-def _servarr_info(archive):
-    """The *arrs' INFO text: in the archive, or for a backup with a
-    PostgreSQL dump (#301) in the app's own zip inside it."""
+def _own_text(archive, name):
+    """A file's text: in the archive, or for a backup with a PostgreSQL dump
+    (#301) in the app's own zip inside it (the *arrs' INFO, Seerr's
+    backuparr-seerr.json)."""
     with zipfile.ZipFile(archive) as z:
         names = z.namelist()
         if postgres.INFO_NAME not in names:
-            return _zip_text(archive, "INFO")
+            return _zip_text(archive, name)
         inner = [n for n in names if n.endswith(".zip") and "/" not in n]
-        # The app's own backup on PostgreSQL holds only config.xml and INFO.
+        # The app's own backup on PostgreSQL holds only its settings and version.
         if len(inner) != 1 or z.getinfo(inner[0]).file_size > _MAX_MEMBER:
             return None
         with z.open(inner[0]) as f:
-            return _zip_text(io.BytesIO(f.read()), "INFO")
+            return _zip_text(io.BytesIO(f.read()), name)
 
 
 def _tar_text(archive, name):
@@ -141,7 +142,7 @@ def read_version(app_type, archive):
     or None when it has none (or it can't be read)."""
     try:
         if app_type in _SERVARR:
-            text = _servarr_info(archive)
+            text = _own_text(archive, "INFO")
             return text.splitlines()[0] if text and text.strip() else None
         if app_type == "profilarr":
             text = _tar_text(archive, "data/INFO.json")
@@ -169,7 +170,7 @@ def read_version(app_type, archive):
                 return json.loads(text).get("bitwarden_version") if text else None
             return bitwarden.lite_image_tag(bitwarden.read_lite_manifest(archive))
         if app_type in _OWN_MANIFEST:
-            text = _zip_text(archive, f"backuparr-{app_type}.json")
+            text = _own_text(archive, f"backuparr-{app_type}.json")
             return json.loads(text).get(f"{app_type}_version") if text else None
     except (OSError, ValueError, AttributeError, zipfile.BadZipFile, tarfile.TarError, sqlite3.Error,
             configparser.Error, AppError) as exc:

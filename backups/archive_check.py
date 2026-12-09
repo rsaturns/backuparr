@@ -10,8 +10,9 @@ is required; a database is checked whenever one is there. Bookshelf's and
 Bazarr's backups without a dump always hold their SQLite database: Bazarr
 writes its zip without one when its own SQLite backup fails (#301).
 
-A backup of an app on PostgreSQL (#301) is a zip of the app's own backup,
-the database's dump and backuparr-postgresql.json, and nothing else. The
+A backup of an app on PostgreSQL (#301) is a zip of the app's own backup
+(Seerr's: Backuparr's zip of its settings), the database's dump and
+backuparr-postgresql.json, and nothing else. The
 app's backup is checked as above, but without its database, and the dump
 is read whole with PostgreSQL's own pg_restore, without connecting: a
 contents list alone passes a dump with half its data missing."""
@@ -56,7 +57,9 @@ _REQUIRED = {
 # Apps whose backup can carry a PostgreSQL dump (#301), and what their own
 # backup needs beside it: its settings, as the database is in the dump.
 _POSTGRES_REQUIRED = {**{app: [["config.xml"]] for app in (*_SERVARR, "bookshelf")},
-                      "bazarr": [["config.yaml", "config.ini"]]}
+                      "bazarr": [["config.yaml", "config.ini"]],
+                      # Seerr has no backup of its own: Backuparr's zip of its settings.
+                      "seerr": [["backuparr-seerr.json"], ["settings.json"]]}
 _SQLITE_SUFFIXES = (".db", ".sqlite", ".sqlite3")
 _CHUNK = 1024 * 1024
 

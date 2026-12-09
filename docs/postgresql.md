@@ -5,10 +5,10 @@ nav_order: 4.5
 
 # PostgreSQL databases
 
-Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf and Bazarr can keep
-their data in PostgreSQL instead of SQLite. Their own backups then hold only their
-settings, so Backuparr also dumps the app's database and keeps both in one
-backup.
+Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf, Bazarr and Seerr can
+keep their data in PostgreSQL instead of SQLite. Their own backups, and
+Seerr's folder, then hold only their settings, so Backuparr also dumps the
+app's database and keeps both in one backup.
 
 ## Setting it up
 
@@ -16,7 +16,8 @@ backup.
 2. Find the app's own database login: see
    [The database login](#the-database-login).
 3. On the app's card, click **Test connection**. It says the app uses
-   PostgreSQL and shows the database's fields.
+   PostgreSQL and shows the database's fields. Seerr's API doesn't say:
+   turn on **Uses PostgreSQL** on its card instead.
 4. Fill them in, then click **Test connection** again. It should say the
    database is readable.
 5. Click **Save settings**.
@@ -25,7 +26,7 @@ backup.
 |---|---|
 | Database host | PostgreSQL's host name or address, such as `postgres` |
 | Database port | Its port: `5432` unless you changed it |
-| Database name | The app's main database, such as `radarr-main` (not its log database) or Bazarr's `bazarr` |
+| Database name | The app's main database, such as `radarr-main` (not its log database), Bazarr's `bazarr` or Seerr's `seerr` |
 | Database username and password | The app's own database login. The password is encrypted at rest |
 | Require TLS | Off, unless PostgreSQL has TLS set up: see [TLS](#tls) |
 
@@ -69,8 +70,9 @@ PostgreSQL's `pg_hba.conf`, and turn on TLS.
 
 Backups and restores use the app's own database login, the role that owns
 its tables: the one in the app's `config.xml` or Bazarr's `config.yaml`, or
-in its environment variables, such as `RADARR__POSTGRES__USER` or Bazarr's
-`POSTGRES_USERNAME`. Test connection refuses another, naming the one to use.
+in its environment variables, such as `RADARR__POSTGRES__USER`, Bazarr's
+`POSTGRES_USERNAME` or Seerr's `DB_USER`. Test connection refuses another,
+naming the one to use.
 
 The app's login can put code in its own database, such as a function an
 index or a table's check calls. With any other login, a superuser's say,
@@ -78,8 +80,9 @@ that code would run with more rights than the app's own.
 
 Good to know:
 
-- **In the Servarr and Bazarr wikis' setups** the app's login is
-  PostgreSQL's superuser: then any superuser's login works.
+- **In the Servarr and Bazarr wikis' setups,** and Seerr's compose example,
+  the app's login is PostgreSQL's superuser: then any superuser's login
+  works.
 - **Row-level security** that binds a table's owner too stops the dump, so
   Test connection refuses it. None of these apps uses it.
 - **SCRAM only:** Backuparr signs in only with SCRAM, PostgreSQL's default
@@ -120,6 +123,7 @@ version is dropped in the Backuparr release after its
 | What | In the backup |
 |---|---|
 | The app's own backup, `config.xml` or Bazarr's `config.yaml` included | Yes, unchanged |
+| Seerr's `settings.json` | Yes, in `seerr.zip` |
 | The app's main database | Yes: `postgresql.dump`, made by `pg_dump` |
 | The log database, and Bookshelf's cache database | No |
 | PostgreSQL's logins and its other databases | No |
@@ -129,6 +133,10 @@ database is refused, and so is one without a record of the backup the app
 just made. Bazarr keeps no such record, so its database must have Bazarr's
 tables and, when Bazarr lists any, some of its series and movies. Before
 it's uploaded, the dump is read whole.
+
+Seerr keeps no such record either: its owner account and its counts of
+media, requests by status, users and issues must match what Seerr's API
+says.
 
 ## Restoring
 
@@ -140,6 +148,10 @@ it's uploaded, the dump is read whole.
 4. In Docker, restart the app's container when the restore says so, to apply
    its settings. Outside Docker, Backuparr restarts the app. Bazarr restarts
    itself, in Docker too: see [Bazarr](apps/bazarr.md#restoring).
+
+Seerr is restored while it's stopped, its database first, then its
+`settings.json`: start it again once the restore is done. See
+[Seerr](apps/seerr.md#restoring).
 
 Before changing anything, Backuparr refuses another PostgreSQL version than
 the backup's, any other session on the database, another login than the
@@ -156,8 +168,9 @@ any superuser's login works. Into a database without tables yet, the app's
 login is the one that owns the backup's objects.
 
 {: .warning }
-Only backups recorded when they were made, and still matching their
-checksum, are restored, as a restore can run code from the dump. If
+Only backups recorded when they were made, with the app's version, and
+still matching their checksum, are restored, as a restore can run code from
+the dump. If
 Backuparr's records are lost, those backups can't be restored here.
 Restoring [Backuparr's own backup](restoring.md#restoring-backuparr-itself)
 brings the records back.
