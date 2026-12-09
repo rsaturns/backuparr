@@ -1167,15 +1167,22 @@ def restore_while_stopped(label, app_label, archive, work_dir, settings, *, erro
     ready(own) refuses before anything changes, such as settings that can't
     be written; the database is checked and replaced, all or nothing
     (restore_database()); then restore_settings(own) puts the app's own
-    settings back from own, its own backup, extracted into work_dir. The user
-    starts the app afterwards. An error from restore_settings means they
-    weren't restored; the database is, and the result says so.
+    settings back from own, its own backup, extracted into work_dir, unless
+    the app answers again by then (still_running()): it would keep its old
+    settings and write them back. The user starts the app afterwards. An
+    error from restore_settings means they weren't restored; the database
+    is, and the result says so.
 
-    Returns {"database": True, "settings": "restored" | "upload_failed"
-    (with "upload_error", the exception), "restart_unanswered": False,
-    "key_changed": False, "start": app_label}: the app to start."""
+    Returns {"database": True, "settings": "restored" | "app_running" |
+    "upload_failed" (with "upload_error", the exception),
+    "restart_unanswered": False, "key_changed": False, "start": app_label}:
+    the app to start."""
     own = restore_database(label, app_label, archive, work_dir, settings, error, still_running, ready)
     result = {"database": True, "restart_unanswered": False, "key_changed": False, "start": app_label}
+    if still_running():
+        logger.warning("%s: the database is restored, but %s answered again before its settings were written",
+                       label, app_label)
+        return {**result, "settings": "app_running"}
     try:
         restore_settings(own)
     except (AppError, OSError, ValueError, zipfile.BadZipFile) as exc:

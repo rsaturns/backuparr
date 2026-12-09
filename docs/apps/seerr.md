@@ -46,9 +46,9 @@ lists:
 It holds those credentials and sessions, so leave **Encrypt backup** on (the default).
 
 Each backup checks the database is the one Seerr uses now: its owner account
-and its media and request counts must match what Seerr's API says. A Seerr
-moved to PostgreSQL keeps its old `db.sqlite3`, so its backups fail until you
-turn on **Uses PostgreSQL**.
+and its counts of media, requests by status, users and issues must match
+what Seerr's API says. A Seerr moved to PostgreSQL keeps its old
+`db.sqlite3`, so its backups fail until you turn on **Uses PostgreSQL**.
 
 ## Restoring
 
@@ -58,7 +58,9 @@ it's running. The backup must come from the same Seerr version.
 
 A restore replaces the database and `settings.json`, then you start Seerr.
 On PostgreSQL, the database is restored first, all or nothing, then
-`settings.json`: see [Restoring](../postgresql.md#restoring).
+`settings.json`: see [Restoring](../postgresql.md#restoring). When you pick
+the backup on the Restore tab, while Seerr still runs, Backuparr also checks
+the data folder and database are that Seerr's, as for a backup.
 
 - **Run Backuparr as `1000:1000`,** Seerr's user in the official image.
 - **Rebuilding:** start the new Seerr once (no need to finish setup), stop

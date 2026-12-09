@@ -40,6 +40,34 @@ def record(app, file, version, sha256=hashlib.sha256(DOWNLOAD).hexdigest()):
 
 # ---------------------------------------------------------------- check ----
 
+class TargetApp(FakeApp):
+    """An app whose driver checks the folder and database a restore will
+    replace (Seerr, #301)."""
+
+    def __init__(self, version, problem=None):
+        super().__init__(version)
+        self.problem, self.checked = problem, 0
+
+    def check_restore_target(self):
+        self.checked += 1
+        if self.problem:
+            raise self.problem
+
+
+def test_an_apps_restore_target_is_checked_while_it_runs(monkeypatch):
+    record("seerr", "seerr_1.zip", "3.5.2")
+    app = TargetApp("3.5.2")
+    monkeypatch.setattr(rv, "build_app", lambda name, app_cfg: app)
+    assert rv.check("seerr", "seerr_1.zip", {"url": "http://seerr:5055"})["status"] == "match"
+    assert app.checked == 1
+    from apps.seerr import SeerrError
+    app.problem = SeerrError("seerr: db/db.sqlite3 in /mnt/seerr isn't the database this Seerr uses now: if Seerr "
+                             "uses PostgreSQL, turn on Uses PostgreSQL and add its database login.")
+    with pytest.raises(rv.RestoreVersionError) as exc:
+        rv.check("seerr", "seerr_1.zip", {"url": "http://seerr:5055"})
+    assert str(exc.value) == ("seerr: db/db.sqlite3 in /mnt/seerr isn't the database this Seerr uses now: if Seerr "
+                              "uses PostgreSQL, turn on Uses PostgreSQL and add its database login.")
+
 def test_matching_versions_pass(installed):
     installed["radarr"] = "6.4.4.10685"
     record("radarr", "radarr_1.zip", "6.4.4.10685")
@@ -252,6 +280,19 @@ def test_a_check_for_another_backup_does_not_count(authed_client, restores, inst
     authed_client.post("/api/restore/local/plex/check", json={"file": "plex_2.zip"})
     del installed["plex"]
     assert restore_result(authed_client, "plex", file="plex_1.zip")["ok"] is False
+
+
+def test_a_check_of_another_folder_at_the_same_url_does_not_count(authed_client, restores, installed):
+    """#332's review: Seerr's check proves the folder and database are the
+    app's at that URL, so it stands only for that folder and database."""
+    record("plex", "plex_1.zip", "1.43")
+    installed["plex"] = "1.43"
+    checked = {"file": "plex_1.zip", "override": {"url": "", "data_dir": "/mnt/plex-a"}}
+    assert authed_client.post("/api/restore/local/plex/check", json=checked).get_json()["status"] == "match"
+    del installed["plex"]
+    assert restore_result(authed_client, "plex", file="plex_1.zip", override={"data_dir": "/mnt/plex-b"})["ok"] is False
+    assert restores == []
+    assert restore_result(authed_client, "plex", file="plex_1.zip", override={"data_dir": "/mnt/plex-a"})["ok"] is True
 
 
 def test_a_stopped_app_still_running_with_another_version_is_refused(authed_client, restores, installed):

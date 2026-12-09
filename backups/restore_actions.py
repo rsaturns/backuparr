@@ -175,6 +175,9 @@ def _database_done(result):
     if settings == "upload_failed":
         return (f"{{name}} database restored, but its settings couldn't be restored ({result.get('upload_error')}), so "
                 f"they were left as they were{start}")
+    if settings == "app_running":
+        return (f"{{name}} database restored, but {result.get('start')} answered again before its settings were "
+                f"written, so they were left as they were: stop {result.get('start')} and restore again")
     if start:
         return f"{{name}} restore complete, its database and settings restored{start} to load them"
     if settings == "not_back":

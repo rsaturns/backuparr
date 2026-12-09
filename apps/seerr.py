@@ -26,12 +26,16 @@ database settings are only ever environment variables, never in
 settings.json, so its settings go back to any target.
 
 The database must be the one this Seerr uses now, on SQLite too: its owner
-account (user 1, which Seerr never deletes: its email and creation time)
-must be the one Seerr's API shows, and its media and request counts those
-the API gives just before or just after reading it. A Seerr moved to
-PostgreSQL keeps its old db/db.sqlite3 in its folder: backing that up
-would miss everything since the move. An unchanged copy of the same Seerr
-can't be told apart.
+account (user 1, which Seerr never deletes: its email, which Seerr
+lowercases, and its creation time) must be the one Seerr's API shows, and
+its counts - media, requests, pending, approved and declined requests,
+users, issues and open issues - within what the API gives just before and
+just after reading it. A Seerr moved to PostgreSQL keeps its old
+db/db.sqlite3 in its folder: backing that up would miss everything since
+the move. A copy of the same Seerr none of whose counts have changed can't
+be told apart. The Restore tab's check, run while Seerr is still up, runs
+the same checks on the folder and database a restore will replace, so the
+restore's check that Seerr is stopped is about that Seerr.
 
 A restore writes the files back, and is only possible while Seerr is
 stopped: overwriting the database of a running server would corrupt it.
@@ -75,6 +79,13 @@ _OWN_MEMBERS = {MANIFEST, SETTINGS}
 _TABLES = {"user", "media", "media_request", "season_request", "migrations"}
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _TURN_ON = "if Seerr uses PostgreSQL, turn on Uses PostgreSQL and add its database login."
+# How often the right-database check reads Seerr's API and the database
+# again before refusing: a request or scan can change a count in between.
+_DATA_TRIES = 3
+# Seerr's request and issue statuses (server/constants/media.ts and
+# issue.ts at 18a90b4ed962): PENDING 1, APPROVED 2, DECLINED 3; OPEN 1.
+_REQUEST_STATUSES = (1, 2, 3)
+_OPEN_ISSUE = 1
 
 
 class SeerrError(AppError):
@@ -124,17 +135,53 @@ def _number(value):
         return None
 
 
+def _email(value):
+    """An email as Seerr's API gives it: Seerr lowercases it when reading it
+    (server/entity/User.ts L61-67 at 18a90b4ed962), and an owner row from
+    before that can still hold capitals."""
+    return str(value or "").lower()
+
+
+def _counts_sql(table):
+    """The counts the right-database check compares, as one SELECT of
+    columns c1..c8, the same order as Seerr's API gives them (_api_data()).
+    table(name) names a table for the database's engine. Requests by status
+    count only those with their media, as Seerr's /request/count does."""
+    requests = f'{table("media_request")} AS r JOIN {table("media")} AS m ON m.id = r."mediaId"'
+    parts = [f'SELECT count(*) FROM {table("media")}', f'SELECT count(*) FROM {table("media_request")}',
+             *(f"SELECT count(*) FROM {requests} WHERE r.status = {status}" for status in _REQUEST_STATUSES),
+             f'SELECT count(*) FROM {table("user")}', f'SELECT count(*) FROM {table("issue")}',
+             f'SELECT count(*) FROM {table("issue")} WHERE status = {_OPEN_ISSUE}']
+    return "SELECT " + ", ".join(f"({part}) AS c{index}" for index, part in enumerate(parts, 1))
+
+
 def sqlite_data(path):
     """What the right-database check compares in the SQLite database at
-    path: ((the owner's email, its creation time), media, requests)."""
+    path: ((the owner's email, its creation time) or None, (the counts))."""
     db = sqlite_snapshot.open_ro(path)
     try:
         owner = db.execute('SELECT email, "createdAt" FROM "user" WHERE id = 1').fetchone()
-        media = db.execute("SELECT count(*) FROM media").fetchone()[0]
-        requests_made = db.execute("SELECT count(*) FROM media_request").fetchone()[0]
+        counts = db.execute(_counts_sql(lambda name: f'"{name}"')).fetchone()
     finally:
         db.close()
-    return ((owner[0], created_ms(owner[1])) if owner else None), media, requests_made
+    return ((_email(owner[0]), created_ms(owner[1])) if owner else None), tuple(counts)
+
+
+def same_data(found, before, after=None):
+    """Whether a database's data (sqlite_data()'s form) is that of the Seerr
+    whose API gave before, and after if given: its owner is the one either
+    answer shows, and each count lies within the two answers. A count the
+    API didn't give isn't compared."""
+    answers = [before] if after is None else [before, after]
+    if found[0] is None or found[0] not in [answer[0] for answer in answers]:
+        return False
+    for index, count in enumerate(found[1]):
+        given = [answer[1][index] for answer in answers]
+        if None in given:
+            continue
+        if count is None or not min(given) <= count <= max(given):
+            return False
+    return True
 
 
 class SeerrApp(postgres.AppDatabase):
@@ -156,8 +203,8 @@ class SeerrApp(postgres.AppDatabase):
         self.uses_postgresql = bool(db_postgresql)
         self._db = (db_host, db_port, db_name, db_username, db_password, bool(db_tls), db_trusted_cert)
 
-    def _get(self, path):
-        res = self.session.get(f"{self.url}/api/v1/{path}", timeout=10)
+    def _get(self, path, params=None):
+        res = self.session.get(f"{self.url}/api/v1/{path}", params=params, timeout=10)
         if res.status_code in (401, 403):
             raise SeerrError(
                 "seerr: unauthorized - check the API key (Settings > General), "
@@ -220,27 +267,51 @@ class SeerrApp(postgres.AppDatabase):
     # The database this Seerr uses now (#301) --------------------------------
 
     def _api_data(self):
-        """What Seerr's API says the right-database check compares:
-        ((the owner's email, its creation time), media, requests)."""
+        """What Seerr's API says the right-database check compares, in
+        sqlite_data()'s form."""
         owner = self._get("user/1")
         about = self._get("settings/about")
-        return ((owner.get("email"), created_ms(owner.get("createdAt"))),
-                _number(about.get("totalMediaItems")), _number(about.get("totalRequests")))
+        requests_by_status = self._get("request/count")
+        issues = self._get("issue/count")
+        users = self._get("user", {"take": 1, "skip": 0}).get("pageInfo")
+        users = users if isinstance(users, dict) else {}
+        counts = (about.get("totalMediaItems"), about.get("totalRequests"), requests_by_status.get("pending"),
+                  requests_by_status.get("approved"), requests_by_status.get("declined"), users.get("results"),
+                  issues.get("total"), issues.get("open"))
+        return (_email(owner.get("email")), created_ms(owner.get("createdAt"))), tuple(_number(c) for c in counts)
 
     def _check_data(self, read, refusal, before=None):
-        """Refuses a database that isn't the one this Seerr uses now: its
-        owner account must be the one Seerr's API shows, and its media and
-        request counts those the API gives just before (before, if given,
-        else read now) or just after read() returns the database's own, as
-        sqlite_data() does. Raises SeerrError("seerr: " + refusal)."""
-        before = before or self._api_data()
-        found = read()
-        if found[0] is None or (found != before and found != self._api_data()):
-            raise SeerrError(f"seerr: {refusal}")
+        """Refuses a database that isn't the one this Seerr uses now
+        (same_data()): read() returns the database's data, compared with
+        Seerr's API just before (before, if given) and just after. Tried
+        _DATA_TRIES times, as a request or scan can change a count in
+        between. Raises SeerrError("seerr: " + refusal)."""
+        for _try in range(_DATA_TRIES):
+            before = before or self._api_data()
+            found = read()
+            if same_data(found, before):
+                return
+            after = self._api_data()
+            if same_data(found, before, after):
+                return
+            before = after
+        raise SeerrError(f"seerr: {refusal}")
+
+    def _sqlite_error(self, exc):
+        """A SeerrError for an error reading Seerr's SQLite database."""
+        if "no such table" in str(exc):
+            return SeerrError(f"seerr: {DATABASE} in {self.data_dir} isn't Seerr's database ({exc}).")
+        return SeerrError(f"seerr: can't read {DATABASE} in {self.data_dir} ({exc}) - check its permissions")
 
     def _check_sqlite(self, path, before=None):
-        self._check_data(lambda: sqlite_data(path),
-                         f"{DATABASE} in {self.data_dir} isn't the database this Seerr uses now: {_TURN_ON}", before)
+        def read():
+            try:
+                return sqlite_data(path)
+            except sqlite3.Error as exc:
+                raise self._sqlite_error(exc) from exc
+
+        self._check_data(read, f"{DATABASE} in {self.data_dir} isn't the database this Seerr uses now: {_TURN_ON}",
+                         before)
 
     # PostgreSQL (#301): what postgres.AppDatabase needs ---------------------
 
@@ -255,13 +326,14 @@ class SeerrApp(postgres.AppDatabase):
 
     def _postgres_data(self, settings, major):
         """sqlite_data()'s values from Seerr's PostgreSQL database."""
-        rows = postgres.query("seerr", settings, """
-            SELECT u.id, u.email, floor(extract(epoch FROM u."createdAt") * 1000)::bigint,
-                   (SELECT count(*) FROM ONLY public.media), (SELECT count(*) FROM ONLY public.media_request)
-            FROM (SELECT 1) AS one LEFT JOIN ONLY public."user" AS u ON u.id = 1""", major=major)
-        owner_id, email, created, media, requests_made = rows[0] if rows and len(rows[0]) == 5 else (None,) * 5
-        owner = (email, _number(created)) if owner_id is not None else None
-        return owner, _number(media), _number(requests_made)
+        counts = _counts_sql(lambda name: f'ONLY public."{name}"')
+        rows = postgres.query("seerr", settings, f"""
+            SELECT u.id, u.email, floor(extract(epoch FROM u."createdAt") * 1000)::bigint, c.*
+            FROM (SELECT 1) AS one LEFT JOIN ONLY public."user" AS u ON u.id = 1 CROSS JOIN ({counts}) AS c""",
+                              major=major)
+        row = rows[0] if rows and len(rows[0]) == 11 else [None] * 11
+        owner = (_email(row[1]), _number(row[2])) if row[0] is not None else None
+        return owner, tuple(_number(count) for count in row[3:])
 
     def _prove_its_own(self, settings, major):
         """Test connection's and each backup's proof (postgres.AppDatabase):
@@ -271,16 +343,31 @@ class SeerrApp(postgres.AppDatabase):
 
     # Test connection and backups --------------------------------------------
 
-    def test_connection(self):
+    def _checked(self):
+        """Test connection's checks, which change nothing: the folder is this
+        Seerr's, and so is the database it uses now, SQLite or PostgreSQL.
+        Returns (Seerr's version, the database's clause for the message)."""
         version, client_id = self.identity()
         self._require_folder(client_id, database=not self.uses_postgresql)
         if not self.uses_postgresql:
+            database = self._path(*DATABASE.split("/"))
             try:
-                migration_level(self._path(*DATABASE.split("/")))
-                self._check_sqlite(self._path(*DATABASE.split("/")))
+                migration_level(database)
             except sqlite3.Error as exc:
-                raise SeerrError(f"seerr: can't read {DATABASE} in {self.data_dir} ({exc}) - check its permissions") from exc
-        clause = self._database_clause(None)
+                raise self._sqlite_error(exc) from exc
+            self._check_sqlite(database)
+        return version, self._database_clause(None)
+
+    def check_restore_target(self):
+        """The Restore tab's check, while Seerr still runs (#301): the folder
+        and the database a restore will replace are this Seerr's, as for a
+        backup. A restore then refuses while this Seerr answers. On
+        PostgreSQL that's the only sign it runs: its connection pool closes
+        idle sessions after about 10 seconds."""
+        self._checked()
+
+    def test_connection(self):
+        version, clause = self._checked()
         if not os.access(self.data_dir, os.W_OK):
             return f"seerr {version or '?'} reachable{clause}; data folder is read-only, so backups work but restores won't"
         return f"seerr {version or '?'} reachable, data folder OK{clause}"
@@ -302,11 +389,15 @@ class SeerrApp(postgres.AppDatabase):
             raise SeerrError(f"seerr: the copy of {DATABASE} failed SQLite's integrity check "
                              f"({'; '.join(problems[:3])})")
         self._check_sqlite(database, before)
+        try:
+            migration = migration_level(database)
+        except sqlite3.Error as exc:
+            raise self._sqlite_error(exc) from exc
         settings = os.path.join(dest_dir, SETTINGS)
         shutil.copyfile(self._path(SETTINGS), settings)
         self._settings(settings)
 
-        manifest = {"seerr_version": version, "client_id": client_id, "migration": migration_level(database)}
+        manifest = {"seerr_version": version, "client_id": client_id, "migration": migration}
         with open(os.path.join(dest_dir, MANIFEST), "w") as f:
             json.dump(manifest, f, indent=2)
         logger.info("seerr: backed up the database and settings from Seerr %s", version or "?")

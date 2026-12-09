@@ -12,7 +12,11 @@ so its check runs on the Restore tab while the app still runs, and also
 says which database the app uses: a PostgreSQL backup is refused onto an
 app now on SQLite. As a restore can run code from the dump, only such
 backups recorded when they were made, with a matching checksum, are
-restored (require_recorded)."""
+restored (require_recorded).
+
+An app whose driver has check_restore_target() (Seerr) also has the folder
+and database a restore will replace checked here, while it still runs: a
+restore then refuses while that app answers."""
 from backups import manifest
 from apps.base import AppError
 from backups.backup import build_app, humanize_error
@@ -88,6 +92,19 @@ def _database(app, app_cfg):
         raise RestoreVersionError(f"{app}: couldn't ask {app_label(app)} which database it uses - {detail}") from None
 
 
+def _check_target(app, app_cfg):
+    """The driver's check_restore_target(), if it has one: the folder and
+    database a restore will replace belong to the app at this URL (#301)."""
+    driver = build_app(app, app_cfg)
+    check_target = getattr(driver, "check_restore_target", None)
+    if check_target is None:
+        return
+    try:
+        check_target()
+    except Exception as exc:
+        raise RestoreVersionError(f"{app}: {humanize_error(exc, app_cfg.get('url'), app=app)}") from None
+
+
 def check(app, file, app_cfg):
     """Compares a backup with the installed app. Returns
     {"status": "match" | "unknown", "backup_version", "installed_version",
@@ -109,6 +126,7 @@ def check(app, file, app_cfg):
         kind = _database(app, app_cfg)
         if postgresql and kind == "sqlite":
             raise RestoreVersionError(f"{app}: this backup holds a PostgreSQL database and {label} now uses SQLite.")
+        _check_target(app, app_cfg)
         return {"postgresql": postgresql, "database": kind}
     if not backup_version:
         reason = ("This backup doesn't record " + label + "'s version" if entry

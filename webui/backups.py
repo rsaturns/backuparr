@@ -517,17 +517,26 @@ _VERSION_CHECKS_LOCK = threading.Lock()
 VERSION_CHECK_TTL = 6 * 3600
 
 
+def _checked_target(app_cfg):
+    """What a remembered check is about: the URL, and the folder and
+    database a restore replaces (#301: Seerr's check proves they're the
+    app's at that URL), so a check of one target never stands in for
+    another."""
+    return (app_cfg.get("url"), app_cfg.get("data_dir"), bool(app_cfg.get("db_postgresql")), app_cfg.get("db_host"),
+            str(app_cfg.get("db_port") or ""), app_cfg.get("db_name"))
+
+
 def _remember_check(app_name, file, app_cfg, result):
     with _VERSION_CHECKS_LOCK:
         now = time.monotonic()
         for key in [k for k, (at, _r) in _VERSION_CHECKS.items() if now - at > VERSION_CHECK_TTL]:
             del _VERSION_CHECKS[key]
-        _VERSION_CHECKS[(app_name, file, app_cfg.get("url"))] = (now, result)
+        _VERSION_CHECKS[(app_name, file, _checked_target(app_cfg))] = (now, result)
 
 
 def _remembered_check(app_name, file, app_cfg):
     with _VERSION_CHECKS_LOCK:
-        found = _VERSION_CHECKS.get((app_name, file, app_cfg.get("url")))
+        found = _VERSION_CHECKS.get((app_name, file, _checked_target(app_cfg)))
     if found and time.monotonic() - found[0] <= VERSION_CHECK_TTL:
         return found[1]
     return None

@@ -131,9 +131,12 @@ version is dropped in the Backuparr release after its
 Each backup checks the database is the app's own before dumping it: the log
 database is refused, and so is one without a record of the backup the app
 just made. Bazarr keeps no such record, so its database must have Bazarr's
-tables and, when Bazarr lists any, some of its series and movies. Seerr's
-owner account and its media and request counts must match what Seerr's API
-says. Before it's uploaded, the dump is read whole.
+tables and, when Bazarr lists any, some of its series and movies. Before
+it's uploaded, the dump is read whole.
+
+Seerr keeps no such record either: its owner account and its counts of
+media, requests by status, users and issues must match what Seerr's API
+says.
 
 ## Restoring
 

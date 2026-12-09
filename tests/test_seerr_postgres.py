@@ -35,13 +35,32 @@ def pg_folder(folder):
     return folder
 
 
+# The fake database's data as the driver's query returns it: user 1's id,
+# email and creation time, then 4 media, 2 requests (1 pending, 1 approved,
+# none declined), 3 users, 2 issues (1 open).
+DATA = ["1", OWNER[0], str(CREATED_MS), "4", "2", "1", "1", "0", "3", "2", "1"]
+
+
 @pytest.fixture
 def api(server):
-    """The Seerr using the fake database: its owner and counts."""
+    """The Seerr using the fake database: its owner and counts (DATA)."""
     server.routes["GET /api/v1/settings/about"] = (200, {"version": "3.5.2", "totalMediaItems": 4,
                                                          "totalRequests": 2})
     server.routes["GET /api/v1/user/1"] = (200, {"id": 1, "email": OWNER[0], "createdAt": "2026-12-06T18:19:38.000Z"})
+    server.routes["GET /api/v1/request/count"] = (200, {"total": 2, "pending": 1, "approved": 1, "declined": 0})
+    server.routes["GET /api/v1/issue/count"] = (200, {"total": 2, "open": 1, "closed": 1})
+    server.routes["GET /api/v1/user"] = (200, {"pageInfo": {"results": 3}, "results": []})
     return server
+
+
+def data(**change):
+    """DATA with values changed by position name."""
+    names = ["id", "email", "created", "media", "requests", "pending", "approved", "declined", "users", "issues",
+             "open_issues"]
+    row = list(DATA)
+    for name, value in change.items():
+        row[names.index(name)] = value
+    return row
 
 
 class FakePostgres:
@@ -50,7 +69,7 @@ class FakePostgres:
     def __init__(self):
         self.tables = {"user", "media", "media_request", "season_request", "migrations", "session", "blocklist"}
         self.role, self.login = ("seerr", False), ("seerr", False)
-        self.data = ["1", OWNER[0], str(CREATED_MS), "4", "2"]
+        self.data = list(DATA)
         self.calls = []
         self.on_restore = None
 
@@ -141,16 +160,12 @@ def test_seerr_on_sqlite_doesnt_use_the_database_settings(folder, server, pg):
     ({"role": None}, "this database isn't Seerr's: enter Seerr's database."),
     ({"login": ("postgres", True)},
      "enter Seerr's own database login, seerr, which owns its tables: Backuparr reads the database with no other."),
-    ({"data": ["1", "admin@other.local", str(CREATED_MS), "4", "2"]},
-     "this database isn't the one this Seerr uses now: check the database's host and name."),
-    ({"data": ["1", OWNER[0], str(CREATED_MS + 1), "4", "2"]},
-     "this database isn't the one this Seerr uses now: check the database's host and name."),
-    ({"data": [None, None, None, "4", "2"]},
-     "this database isn't the one this Seerr uses now: check the database's host and name."),
-    ({"data": ["1", OWNER[0], str(CREATED_MS), "3", "2"]},
-     "this database isn't the one this Seerr uses now: check the database's host and name."),
-    ({"data": ["1", OWNER[0], str(CREATED_MS), "4", "1"]},
-     "this database isn't the one this Seerr uses now: check the database's host and name."),
+    *(({"data": data(**change)}, "this database isn't the one this Seerr uses now: check the database's host and name.")
+      for change in ({"email": "admin@other.local"}, {"created": str(CREATED_MS + 1)},
+                     {"id": None, "email": None, "created": None}, {"media": "3"}, {"requests": "1"},
+                     # #332's review: what the media and request totals miss.
+                     {"users": "2"}, {"pending": "0", "approved": "2"}, {"declined": "1"}, {"issues": "3"},
+                     {"open_issues": "2"})),
 ])
 def test_another_database_or_login_is_refused_before_any_backup(pg_folder, api, pg, tmp_path, change, says):
     for name, value in change.items():
@@ -168,6 +183,12 @@ def test_counts_that_change_while_theyre_read_match_the_answer_after(pg_folder, 
     answers = iter([4, 3, 4])
     api.routes["GET /api/v1/settings/about"] = lambda: (200, {"version": "3.5.2", "totalMediaItems": next(answers, 4),
                                                               "totalRequests": 2})
+    seerr_app(pg_folder, **DB).test_connection()
+
+
+def test_an_owner_email_stored_with_capitals_is_seerrs_own(pg_folder, api, pg):
+    """#332's review: Seerr lowercases emails as it reads them."""
+    pg.data = data(email="Admin@Lab.Local")
     seerr_app(pg_folder, **DB).test_connection()
 
 
@@ -295,6 +316,27 @@ def test_settings_that_fail_once_the_database_is_restored_say_so(pg_folder, arch
     assert message.startswith("seerr database restored, but its settings couldn't be restored (")
     assert message.endswith("), so they were left as they were: start Seerr again")
     assert title(pg_folder) == "Changed since"
+
+
+def test_settings_arent_written_once_seerr_answers_again(pg_folder, archive, api, pg, tmp_path):
+    """#332's review: Seerr started during a long restore would keep its old
+    settings and write them back."""
+    pg.on_restore = lambda: api.routes.__setitem__("GET /api/v1/status", (200, {"version": "3.5.2"}))
+    result, message = restore(pg_folder, archive, tmp_path)
+    assert [call[0] for call in pg.calls] == ["check_restore", "restore"]
+    assert result["settings"] == "app_running" and result["attention"] and title(pg_folder) == "Changed since"
+    assert message == ("seerr database restored, but Seerr answered again before its settings were written, so they "
+                       "were left as they were: stop Seerr and restore again")
+
+
+def test_the_restore_tabs_check_reads_the_database_seerr_uses(pg_folder, api, pg):
+    """#332's review: on PostgreSQL a running Seerr may hold no session, so
+    the check made while it runs proves its database is the one restored."""
+    seerr_app(pg_folder, **DB).check_restore_target()
+    assert pg.calls[0] == ("check_readable", "seerr", "seerr")
+    pg.data = data(users="9")
+    with pytest.raises(SeerrError, match="this database isn't the one this Seerr uses now"):
+        seerr_app(pg_folder, **DB).check_restore_target()
 
 
 def test_a_postgresql_backup_onto_seerr_on_sqlite_is_refused(pg_folder, archive, pg, tmp_path):
