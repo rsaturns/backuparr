@@ -568,6 +568,18 @@ def test_a_seerr_that_times_out_isnt_restored_over(app, server, folder, tmp_path
     assert rows(folder / "db/db.sqlite3") == ["current"]
 
 
+def test_a_connection_that_never_opens_is_a_stopped_seerr(app, server, folder, tmp_path):
+    """#332's third review: a firewall that drops connections once Seerr's
+    port is gone gives a connect timeout, which isn't a Seerr that's slow
+    to answer."""
+    archive = make_backup(app, tmp_path)
+    make_db(folder / "db/db.sqlite3", rows=("current",)).close()
+    server.routes["GET /api/v1/status"] = (0, requests.ConnectTimeout("connect timed out"))
+    app.restore_from_file(archive)
+    assert rows(folder / "db/db.sqlite3") == ["request"]
+    assert len([r for r in server.sent if r.path_url == "/api/v1/status"]) == 1
+
+
 def test_a_count_that_changes_back_while_its_copied_is_copied_again(app, server, folder, tmp_path, monkeypatch):
     """#332's second review: each try takes a fresh copy, as a request made
     and approved during the copy leaves one count out of the answers."""

@@ -64,6 +64,7 @@ import struct
 import subprocess
 import tempfile
 import threading
+import time
 import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -1160,6 +1161,12 @@ def restore_with_database(label, app_label, archive, work_dir, settings, *, erro
         return {**result, "settings": "upload_failed", "upload_error": exc}
 
 
+# How often a restore while stopped looks for other sessions before it
+# writes the app's settings (_sessions_left()).
+_SESSIONS_TRIES = 3
+_SESSIONS_WAIT_S = 1
+
+
 def restore_while_stopped(label, app_label, archive, work_dir, settings, *, error, still_running, ready,
                           restore_settings):
     """A restore of a backup with a PostgreSQL dump for an app whose own
@@ -1197,11 +1204,18 @@ def restore_while_stopped(label, app_label, archive, work_dir, settings, *, erro
 
 def _sessions_left(label, settings):
     """Whether another session is on the database once it's restored, or
-    that can't be told."""
-    try:
-        return other_sessions(label, settings) > 0
-    except (AppError, OSError):  # PostgresError, or a certificate it can't read or trust
-        return True
+    that can't be told. Read up to _SESSIONS_TRIES times, _SESSIONS_WAIT_S
+    apart: the restore's own sessions can be listed for a moment after
+    they close."""
+    for attempt in range(_SESSIONS_TRIES):
+        try:
+            if other_sessions(label, settings) == 0:
+                return False
+        except (AppError, OSError):  # PostgresError, or a certificate it can't read or trust
+            return True
+        if attempt + 1 < _SESSIONS_TRIES:
+            time.sleep(_SESSIONS_WAIT_S)
+    return True
 
 
 def restore_database(label, app_label, archive, work_dir, settings, error, still_running, ready=None):

@@ -64,9 +64,12 @@ the backup on the Restore tab, while Seerr still runs, Backuparr also checks
 the data folder and database are that Seerr's, as for a backup.
 
 - **Run Backuparr as `1000:1000`,** Seerr's user in the official image.
-- **Rebuilding:** start the new Seerr once (no need to finish setup), stop
-  it, then restore. Its API key comes back too, so keep the original key in
-  Settings (unless Seerr's `API_KEY` environment variable sets it).
+- **Rebuilding:** start the new Seerr and finish its setup, as Seerr only
+  accepts its API key after that. On the Restore tab, use **Restore to a
+  different target** with the new install's API key (leave the URL blank),
+  pick the backup, then stop Seerr and restore. Its API key comes back too,
+  so keep the original key in Settings (unless Seerr's `API_KEY` environment
+  variable sets it).
 - **Restore to a different target:** Seerr's database settings are only
   environment variables, never in `settings.json`, so its settings are
   restored there too. On PostgreSQL, enter the other database's host, port,

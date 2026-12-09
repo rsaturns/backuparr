@@ -110,12 +110,16 @@ class FakePostgres:
             self.on_restore()
 
     def other_sessions(self, label, settings, major=None):
+        """sessions_after: a count, or the counts read in turn (then the last)."""
+        if isinstance(self.sessions_after, list):
+            return self.sessions_after.pop(0) if len(self.sessions_after) > 1 else self.sessions_after[0]
         return self.sessions_after
 
 
 @pytest.fixture
 def pg(monkeypatch):
     fake = FakePostgres()
+    monkeypatch.setattr(postgres, "_SESSIONS_WAIT_S", 0)
     for name in ("check_readable", "table_names", "app_role", "login_role", "query", "dump", "dump_contents",
                  "check_restore", "restore", "other_sessions"):
         monkeypatch.setattr(postgres, name, getattr(fake, name))
@@ -343,6 +347,14 @@ def test_settings_arent_written_while_seerr_starts(pg_folder, archive, pg, tmp_p
     assert "may have started again" in message
 
 
+def test_a_session_still_listed_after_the_restore_is_read_again(pg_folder, archive, pg, tmp_path):
+    """#332's third review: the restore's own sessions can be listed for a
+    moment after they close."""
+    pg.sessions_after = [1, 0]
+    result, _message = restore(pg_folder, archive, tmp_path)
+    assert result["settings"] == "restored" and title(pg_folder) == "Seerr"
+
+
 def test_a_seerr_that_times_out_is_never_taken_as_stopped(pg_folder, archive, api, pg, tmp_path):
     """#332's second review: a busy or hung Seerr still runs, and on
     PostgreSQL no session shows it (a paused Seerr in the probe)."""
@@ -387,6 +399,13 @@ def test_settings_that_cant_be_written_are_put_back(pg_folder, archive, pg, tmp_
     assert result["settings"] == "damaged" and result["attention"]
     assert message.startswith("seerr database restored, but its settings couldn't be written (")
     assert message.endswith("and may be damaged: restore again before starting Seerr")
+
+    # #332's third review: refused before the file was touched, it's still Seerr's own.
+    (pg_folder / "settings.json").write_bytes(original)
+    monkeypatch.setattr(seerr.mounted, "copy_in_place", broken)
+    result, message = restore(pg_folder, archive, tmp_path)
+    assert result["settings"] == "upload_failed" and (pg_folder / "settings.json").read_bytes() == original
+    assert message.endswith("so they were left as they were: start Seerr again")
 
 
 def test_the_restore_tabs_check_reads_the_database_seerr_uses(pg_folder, api, pg):

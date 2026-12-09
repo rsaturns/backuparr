@@ -436,12 +436,15 @@ class SeerrApp(postgres.AppDatabase):
     def _stopped(self):
         """For a restore: False while Seerr answers its status; True for any
         other answer or a request that never connects (refused, a name that
-        doesn't resolve). A request that times out says neither, as a busy
-        or hung Seerr still runs: it's asked again, and None is returned
-        after _STATUS_TRIES timeouts."""
+        doesn't resolve, a connection that times out: a firewall dropping
+        it once Seerr's port is gone). A connection made that gets no answer
+        in time says neither, as a busy or hung Seerr still runs: it's
+        asked again, and None is returned after _STATUS_TRIES of those."""
         for _try in range(_STATUS_TRIES):
             try:
                 return not self.session.get(f"{self.url}/api/v1/status", timeout=_STATUS_TIMEOUT_S).ok
+            except requests.ConnectTimeout:  # a Timeout too: never connected
+                return True
             except requests.Timeout:
                 continue
             except requests.RequestException:
@@ -459,6 +462,14 @@ class SeerrApp(postgres.AppDatabase):
     def _check_stopped(self):
         self._require_stopped()
         mounted.claim_database(self._path(*DATABASE.split("/")), SeerrError, "seerr", "Seerr")
+
+    def _holds(self, name, content):
+        """Whether the file name in the data folder still holds content."""
+        try:
+            with open(self._path(name), "rb") as f:
+                return f.read() == content
+        except OSError:
+            return False
 
     def _require_writable(self, paths):
         if not all(os.access(p, os.W_OK) for p in (self.data_dir, *paths)):
@@ -553,7 +564,7 @@ class SeerrApp(postgres.AppDatabase):
                     mounted.write_in_place(io.BytesIO(extracted["original"]), self.data_dir, SETTINGS, SeerrError,
                                            "seerr")
                 except (AppError, OSError):
-                    exc.settings_damaged = True
+                    exc.settings_damaged = not self._holds(SETTINGS, extracted["original"])
                 raise
             logger.info("seerr: restored the settings into %s - start Seerr to load them", self.data_dir)
 
