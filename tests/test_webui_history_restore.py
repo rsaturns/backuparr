@@ -390,6 +390,33 @@ def test_jellyfin_restore_needs_its_backups_folder(restore, authed_client):
     assert restore["calls"][-1][2]["backup_dir"] == "/mnt/other"
 
 
+@pytest.mark.parametrize("app, field, label", [("emby", "data_dir", "Data folder"), ("plex", "data_dir", "Data folder"),
+                                                ("jellyfin", "backup_dir", "Backups folder")])
+def test_the_saved_folder_never_goes_to_another_url(restore, authed_client, app, field, label):
+    """#301's review: a restore writes into the folder, and the app at the
+    saved URL may be running: another URL takes its own folder."""
+    refused = start(authed_client, app, override={"url": "http://other:1", "api_key": "other-key"})
+    assert refused.status_code == 400
+    assert refused.get_json()["error"] == f"{app}: enter the {label} for that URL - the saved one only goes to the app's own URL"
+    assert not [c for c in restore["calls"] if c[0] == "restore"]
+    assert start(authed_client, app, override={"url": "http://other:1", "api_key": "other-key",
+                                               field: "/mnt/other"}).status_code == 200
+    assert restore["calls"][-1][2][field] == "/mnt/other"
+    # Blank keeps the app's own URL, and with it the saved folder.
+    assert start(authed_client, app, override={"api_key": "new-key"}).status_code == 200
+    assert restore["calls"][-1][2][field] == f"/mnt/{app}"
+
+
+def test_bazarrs_saved_backup_folder_never_goes_to_another_url(restore, authed_client):
+    refused = start(authed_client, "bazarr", override={"url": "http://other:1", "api_key": "other-key"})
+    assert refused.status_code == 400
+    assert refused.get_json()["error"] == ("bazarr: enter the Bazarr backup folder for that URL - the saved one only "
+                                           "goes to the app's own URL")
+    assert start(authed_client, "bazarr", bazarr_backup_dir="/mnt/other-bazarr",
+                 override={"url": "http://other:1", "api_key": "other-key"}).status_code == 200
+    assert restore["calls"][-1][3]["bazarr_backup_dir"] == "/mnt/other-bazarr"
+
+
 def test_nzbget_restore_uses_its_credentials_and_says_it_reloads(restore, authed_client):
     restore["results"]["nzbget"] = {"kind": "nzbget", "reloaded": True}
     start(authed_client, "nzbget")

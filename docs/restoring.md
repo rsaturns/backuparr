@@ -39,7 +39,9 @@ install's key at the same address.
 With a different URL, enter that app's key too. The saved key, login and
 passwords only go to the app's own URL, and its
 [Service Authentication](settings.md#service-authentication-headers) headers
-aren't sent to a different scheme, host or port either.
+aren't sent to a different scheme, host or port either. Nor are its folders,
+as a restore writes into them: enter the other app's Data folder (Jellyfin's
+Backups folder, Bazarr's backup folder) too.
 
 For an app on PostgreSQL, a different URL also needs that app's database host,
 port, name and login: the saved database and its login are never used. See

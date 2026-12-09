@@ -73,8 +73,8 @@ the data folder and database are that Seerr's, as for a backup.
   variable sets it).
 - **Restore to a different target:** Seerr's database settings are only
   environment variables, never in `settings.json`, so its settings are
-  restored there too. On PostgreSQL, enter the other database's host, port,
-  name and login.
+  restored there too. Enter the other Seerr's Data folder, and on PostgreSQL
+  its database's host, port, name and login.
 - **SQLite and PostgreSQL don't mix:** a SQLite backup onto a Seerr with
   **Uses PostgreSQL** on is refused, and the other way round.
 

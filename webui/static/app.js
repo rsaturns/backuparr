@@ -3831,7 +3831,7 @@ function renderRestoreOverride() {
   // Blank keeps the app's own URL (#286): a new install's key at the same
   // address. Its placeholder is that URL, as on the app's card.
   const ownUrl = appCard(appId)?.querySelector(".f-url")?.value.trim();
-  block.appendChild(overrideField("URL", "blank keeps the app's own; the saved key, passwords and headers only go there",
+  block.appendChild(overrideField("URL", "blank keeps the app's own; the saved key, passwords, headers and folders only go there",
     { type: "text", id: "r-ovr-url", placeholder: ownUrl || meta.url_placeholder || "" }));
   if (!meta.no_api_key) {
     const hint = meta.key_required ? meta.key_help : `optional${meta.key_help ? ` \u2014 ${meta.key_help}` : ""}`;
