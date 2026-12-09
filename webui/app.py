@@ -105,7 +105,7 @@ def index():
                            destination_meta=DESTINATION_META, version=VERSION,
                            auth_disabled=auth._AUTH_DISABLED, username=auth.auth_store.username() or "",
                            ui_meta={"apps": APP_META, "categories": APP_CATEGORIES, "destinations": DESTINATION_META,
-                                    "self_app": SELF_APP})
+                                    "self_app": SELF_APP, "gdrive_redirect_uri": destinations.gdrive_redirect_uri()})
 
 
 # ------------------------------------------------------------- startup ----

@@ -91,7 +91,11 @@ def api_test_destination(dest_id):
 
 
 # ------------------------------------------------------- gdrive oauth ----
-def _gdrive_redirect_uri():
+def gdrive_redirect_uri():
+    """The redirect URI Connect sends Google, from the address this request
+    reached Backuparr at. The page's Setup guide shows this one (#330): behind
+    an HTTPS proxy without BACKUPARR_FORCE_HTTPS it's http://, unlike the
+    browser's address, and Google refuses it."""
     return request.host_url.rstrip("/") + "/api/destinations/gdrive/oauth/callback"
 
 
@@ -130,7 +134,7 @@ def api_gdrive_oauth_start():
     if not gdrive_cfg.get("client_id") or not gdrive_cfg.get("client_secret"):
         return _redirect_with_error("Save a Client ID and Client Secret first")
     state = _oauth_state_new()
-    url = gdrive_oauth.build_auth_url(gdrive_cfg["client_id"], _gdrive_redirect_uri(), state)
+    url = gdrive_oauth.build_auth_url(gdrive_cfg["client_id"], gdrive_redirect_uri(), state)
     return redirect(url)
 
 
@@ -149,7 +153,7 @@ def api_gdrive_oauth_callback():
     gdrive_cfg = cfg["destinations"]["gdrive"]
     try:
         tokens = gdrive_oauth.exchange_code(
-            gdrive_cfg["client_id"], gdrive_cfg["client_secret"], _gdrive_redirect_uri(), code
+            gdrive_cfg["client_id"], gdrive_cfg["client_secret"], gdrive_redirect_uri(), code
         )
     except Exception as exc:
         # Broad on purpose: a network failure here raises a raw requests

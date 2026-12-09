@@ -7,7 +7,7 @@ import pytest
 import requests
 
 from destinations import dropbox_oauth, gdrive_oauth, onedrive_oauth, rclone_token
-from conftest import sign_in
+from conftest import PASSWORD, sign_in
 
 
 def gdrive(webui):
@@ -30,6 +30,23 @@ def test_connecting_needs_a_client_id_and_secret_first(authed_client):
     assert query(response.headers["Location"])["gdrive_error"] == ["Save a Client ID and Client Secret first"]
     authed_client.post("/api/config", json={"destinations": {"gdrive": {"client_id": "only-id"}}})
     assert "gdrive_error" in response.headers["Location"]
+
+
+@pytest.mark.parametrize("base_url", ["http://localhost", "http://backup.example.com", "https://backup.example.com:8991"])
+def test_the_setup_guide_shows_the_redirect_uri_connect_sends(isolated_webui, base_url):
+    """#330: the guide showed the browser's address, while Connect sends the
+    one Backuparr sees: http:// behind an HTTPS proxy without
+    BACKUPARR_FORCE_HTTPS. The page now carries the one Connect sends, and
+    app.js warns when it isn't the browser's."""
+    from test_webui_settings import ui_meta
+    client = isolated_webui.app.test_client()
+    at = {"base_url": base_url}
+    assert client.post("/api/setup", json={"username": "admin", "password": PASSWORD}, **at).status_code == 200
+    assert client.post("/api/config", json={"destinations": {"gdrive": {"client_id": "id", "client_secret": "s"}}},
+                       **at).status_code == 200
+    shown = ui_meta(client, **at)["gdrive_redirect_uri"]
+    sent = query(client.get("/api/destinations/gdrive/oauth/start", **at).headers["Location"])["redirect_uri"]
+    assert [shown] == sent == [f"{base_url}/api/destinations/gdrive/oauth/callback"]
 
 
 def test_start_sends_the_user_to_google_with_a_fresh_state(authed_client, isolated_webui):

@@ -1,7 +1,13 @@
 "use strict";
 
 const AUTH_DISABLED = document.body.dataset.authDisabled === "true";
-const { apps: APP_META, categories: APP_CATEGORIES, destinations: DESTINATION_META, self_app: SELF_APP } = JSON.parse(document.body.dataset.uiMeta);
+const {
+  apps: APP_META,
+  categories: APP_CATEGORIES,
+  destinations: DESTINATION_META,
+  self_app: SELF_APP,
+  gdrive_redirect_uri: GDRIVE_REDIRECT_URI,
+} = JSON.parse(document.body.dataset.uiMeta);
 let RUN_POLL_TIMER = null;
 let RESTORE_POLL_TIMER = null;
 let SETTINGS_SNAPSHOT = null;
@@ -2694,8 +2700,17 @@ async function testNotifyUrl() {
 }
 
 // ------------------------------------------------------------ gdrive ----
+// The redirect URI Connect sends Google, as the server built it for this
+// page (#330). Not the browser's address: behind an HTTPS proxy without
+// BACKUPARR_FORCE_HTTPS, Backuparr sees http:// and sends that.
 function gdriveRedirectUri() {
-  return `${window.location.origin}/api/destinations/gdrive/oauth/callback`;
+  return GDRIVE_REDIRECT_URI;
+}
+
+// The address Backuparr sees this page at, when it isn't the browser's.
+function gdriveSeenOrigin() {
+  const seen = new URL(GDRIVE_REDIRECT_URI).origin;
+  return seen === window.location.origin ? null : seen;
 }
 
 async function connectGdrive() {
@@ -2904,6 +2919,12 @@ function openSetupGuide(destId) {
     }
     if (typeof step === "object" && step.redirect_uri) {
       document.getElementById("setup-guide-redirect-input").value = gdriveRedirectUri();
+      const seen = gdriveSeenOrigin();
+      const warning = document.getElementById("setup-guide-redirect-warning");
+      warning.textContent = seen
+        ? `Backuparr sees this page as ${seen}: behind an HTTPS reverse proxy, set BACKUPARR_FORCE_HTTPS=true and recreate the container first.`
+        : "";
+      warning.classList.toggle("hidden", !seen);
       li.appendChild(redirectBlock);
       redirectBlock.classList.remove("hidden");
     }
