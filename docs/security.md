@@ -56,10 +56,11 @@ switch; if you're ever locked out, set `BACKUPARR_HTTPS_ONLY=false` and
 recreate the container. Restoring [Backuparr's own backup](#backuparrs-own-backup)
 keeps this install's HTTPS only setting.
 
-**Behind a reverse proxy:** set `BACKUPARR_FORCE_HTTPS=true` and
-`BACKUPARR_TRUSTED_PROXY` (see [Environment variables](environment-variables.md)),
-and point the proxy at `http://backuparr:8990` or `https://backuparr:8991`. To
-switch on HTTPS only, the proxy must use 8991.
+**Behind a reverse proxy:** if it serves HTTPS, set `BACKUPARR_FORCE_HTTPS=true`
+and `BACKUPARR_TRUSTED_PROXY` (see [Environment variables](environment-variables.md)).
+If it serves plain HTTP, leave them unset, or login fails. Point the proxy at
+`http://backuparr:8990` or `https://backuparr:8991`. To switch on HTTPS only,
+the proxy must use 8991.
 
 Signing in over HTTP and over HTTPS are separate: each keeps its own login.
 
