@@ -89,7 +89,7 @@ Every restore also checks the file itself:
 | Immich | Immich restores in maintenance mode and restarts, also onto a new install. See the [Immich note](apps/immich.md). |
 | Home Assistant | Home Assistant restarts, and a token made after the backup stops working. See the [Home Assistant note](apps/homeassistant.md). |
 | Pi-hole | Pi-hole restarts, and the backup's passwords come back too. See the [Pi-hole note](apps/pihole.md). |
-| Emby, Plex, Seerr, LazyLibrarian and Vaultwarden | Stop the app, restore, then start it again. Seerr on PostgreSQL: its database comes first, with its own database login from its card. See the [Emby](apps/emby.md), [Plex](apps/plex.md), [Seerr](apps/seerr.md), [LazyLibrarian](apps/lazylibrarian.md) and [Vaultwarden](apps/vaultwarden.md) notes. |
+| Emby, Plex, Seerr, LazyLibrarian and Vaultwarden | Stop the app, restore, then start it again. Seerr and Vaultwarden on PostgreSQL: their database comes first, with the app's own database login from its card. See the [Emby](apps/emby.md), [Plex](apps/plex.md), [Seerr](apps/seerr.md), [LazyLibrarian](apps/lazylibrarian.md) and [Vaultwarden](apps/vaultwarden.md) notes. |
 
 **Restored by hand:** [Profilarr](apps/profilarr.md),
 [OPNsense](apps/opnsense.md), [pfSense](apps/pfsense.md),

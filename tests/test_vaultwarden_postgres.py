@@ -1,0 +1,476 @@
+"""Vaultwarden on PostgreSQL (#301): Test connection, the backup run and the
+restore against a fake Vaultwarden, with apps/postgres.py's calls stood in
+for (tests/test_postgres.py and tests/test_postgres_server.py cover those).
+Vaultwarden's API doesn't say which database it uses, so the card's switch
+does; on PostgreSQL its data folder holds no database, and the database is
+proved its own through /alive, which runs SELECT 1 on one of its
+connections (#301's probe, 1.37.5)."""
+import json
+import os
+import zipfile
+
+import pytest
+
+from apps import postgres, vaultwarden
+from apps.vaultwarden import VaultwardenError
+from backups import archive_check, backup, manifest_backfill, restore_actions, restore_version
+import test_driver_vaultwarden
+from test_driver_vaultwarden import RSA_KEY, stop
+
+# test_driver_vaultwarden's fixtures: a stopped Vaultwarden's /data, and the
+# Vaultwarden answering /api/version and /alive.
+folder = test_driver_vaultwarden.folder
+server = test_driver_vaultwarden.server
+
+DB = {"db_postgresql": True, "db_host": "postgres", "db_port": "5432", "db_name": "vaultwarden",
+      "db_username": "vaultwarden", "db_password": "secret"}
+FILES = ["attachments/cipher-1/file-1", "config.json", "rsa_key.pem", "sends/send-1/file-2"]
+
+
+@pytest.fixture
+def pg_folder(folder):
+    """A Vaultwarden on PostgreSQL's /data: no database."""
+    os.remove(folder / "db.sqlite3")
+    return folder
+
+
+class FakePostgres:
+    """Stands in for apps.postgres's calls the driver makes."""
+
+    def __init__(self, server):
+        self.server = server
+        self.tables = {"users", "ciphers", "devices", "organizations", "__diesel_schema_migrations", "sends"}
+        self.role, self.login = ("vaultwarden", False), ("vaultwarden", False)
+        self.calls = []
+        self.on_restore = None
+        # The right-database check: Vaultwarden's sessions that ran SELECT 1
+        # since the clock was read (a count, or the counts in turn), whether
+        # PostgreSQL tracks them, and Vaultwarden's tables in another schema.
+        self.alive_sessions = 1
+        self.tracking = "on"
+        self.other_schema = "0"
+        # Other sessions on the database once it's restored (a Vaultwarden starting).
+        self.sessions_after = 0
+        server.routes["GET /alive"] = self.alive
+
+    def alive(self):
+        self.calls.append(("alive",))
+        return 200, "2026-12-09T22:40:33Z"
+
+    def check_readable(self, label, settings):
+        self.calls.append(("check_readable", settings.database, settings.username))
+        return 17
+
+    def table_names(self, label, settings, major):
+        return set(self.tables)
+
+    def app_role(self, label, settings, major):
+        return self.role
+
+    def login_role(self, label, settings, major):
+        return self.login
+
+    def query(self, label, settings, sql, *, major=None, options=()):
+        sql = " ".join(sql.split())
+        if "clock_timestamp())" in sql and "pg_stat_activity" not in sql:
+            self.calls.append(("clock",))
+            return [["1765320033.25"]]
+        if "pg_stat_activity" in sql:
+            self.calls.append(("sessions", sql))
+            found = self.alive_sessions.pop(0) if isinstance(self.alive_sessions, list) else self.alive_sessions
+            return [[str(found), self.tracking]]
+        if "nspname <> 'public'" in sql:
+            self.calls.append(("other_schema",))
+            return [[self.other_schema]]
+        raise AssertionError(f"unexpected query: {sql}")
+
+    def dump(self, label, settings, major, path):
+        self.calls.append(("dump", major))
+        with open(path, "wb") as f:
+            f.write(b"PGDMP fake")
+
+    def dump_contents(self, label, settings, major, path):
+        return postgres.DumpContents("17.12", "17.12", (), frozenset())
+
+    def check_restore(self, label, settings, contents):
+        self.calls.append(("check_restore", settings.username, settings.password))
+        return 17
+
+    def restore(self, label, settings, major, path):
+        self.calls.append(("restore", major))
+        if self.on_restore:
+            self.on_restore()
+
+    def other_sessions(self, label, settings, major=None):
+        """sessions_after: a count, or the counts read in turn (then the last)."""
+        if isinstance(self.sessions_after, list):
+            return self.sessions_after.pop(0) if len(self.sessions_after) > 1 else self.sessions_after[0]
+        return self.sessions_after
+
+
+@pytest.fixture
+def pg(monkeypatch, server):
+    fake = FakePostgres(server)
+    monkeypatch.setattr(postgres, "_SESSIONS_WAIT_S", 0)
+    for name in ("check_readable", "table_names", "app_role", "login_role", "query", "dump", "dump_contents",
+                 "check_restore", "restore", "other_sessions"):
+        monkeypatch.setattr(postgres, name, getattr(fake, name))
+    return fake
+
+
+def vw_app(folder, **fields):
+    return backup.build_app("vaultwarden", {"url": "http://vaultwarden", "api_key": "", "data_dir": str(folder),
+                                            **fields})
+
+
+def make_archive(app, tmp_path):
+    archive = str(tmp_path / "vaultwarden_20261209_030000.zip")
+    backup.zip_dir(app.backup(str(tmp_path / "work")), archive)
+    return archive
+
+
+def steps(pg):
+    return [call[0] for call in pg.calls]
+
+
+# --- Test connection and backups ------------------------------------------------
+
+def test_without_a_database_login_test_connection_and_backups_ask_for_one(pg_folder, server, pg, tmp_path):
+    app = vw_app(pg_folder, db_postgresql=True)
+    for attempt in (app.test_connection, lambda: app.backup(str(tmp_path / "work"))):
+        with pytest.raises(vaultwarden.DatabaseLoginRequiredError) as exc:
+            attempt()
+        assert str(exc.value) == "vaultwarden: Vaultwarden uses PostgreSQL: add its database login."
+        assert exc.value.needs_database
+    assert pg.calls == []
+
+
+def test_with_the_switch_off_a_folder_without_sqlite_says_to_turn_it_on(pg_folder, server, pg):
+    with pytest.raises(VaultwardenError, match="if Vaultwarden uses PostgreSQL, turn on Uses PostgreSQL and add its "
+                                               r"database login \(MySQL isn't supported\)"):
+        vw_app(pg_folder).test_connection()
+
+
+def test_test_connection_proves_the_database_through_alive(pg_folder, server, pg):
+    app = vw_app(pg_folder, **DB)
+    assert app.test_connection() == ("vaultwarden 1.37.5 reachable, data folder OK, its PostgreSQL 17 database "
+                                     "readable")
+    assert app.card_info == {"database": "postgresql"}
+    assert pg.calls[0] == ("check_readable", "vaultwarden", "vaultwarden")
+    # The server's clock, then /alive, then the sessions that ran SELECT 1 since.
+    assert steps(pg)[1:] == ["clock", "alive", "sessions"]
+    sql = pg.calls[3][1]
+    assert "btrim(query, E' \\t\\r\\n;') = 'SELECT 1'" in sql and "query_start >= to_timestamp(1765320033.25)" in sql
+    assert "application_name IS DISTINCT FROM 'backuparr'" in sql and "pid <> pg_backend_pid()" in sql
+
+
+def test_vaultwarden_on_sqlite_doesnt_use_the_database_settings(folder, server, pg):
+    app = vw_app(folder, **{**DB, "db_postgresql": False})
+    assert app.test_connection() == ("vaultwarden 1.37.5 reachable, data folder OK; it keeps its data in SQLite, so "
+                                     "the database settings aren't used")
+    assert pg.calls == []
+
+
+@pytest.mark.parametrize("change, says", [
+    ({"tables": {"Movies", "Config"}}, "this database isn't Vaultwarden's: enter Vaultwarden's database."),
+    ({"tables": set(), "other_schema": "1"},
+     "Vaultwarden's tables aren't in the public schema, the only one Backuparr supports."),
+    ({"role": None}, "this database isn't Vaultwarden's: enter Vaultwarden's database."),
+    ({"login": ("postgres", True)}, "enter Vaultwarden's own database login, vaultwarden, which owns its tables: "
+                                    "Backuparr reads the database with no other."),
+    # An old copy, another Vaultwarden's database, or one on SQLite or MySQL.
+    ({"alive_sessions": 0}, "this database isn't the one this Vaultwarden uses now: check the database's host and "
+                            "name."),
+    ({"tracking": "off"}, "PostgreSQL's track_activities is off, so Backuparr can't tell this is the database "
+                          "Vaultwarden uses: turn it on."),
+])
+def test_another_database_or_login_is_refused_before_any_backup(pg_folder, server, pg, tmp_path, change, says):
+    for name, value in change.items():
+        setattr(pg, name, value)
+    app = vw_app(pg_folder, **DB)
+    for attempt in (app.test_connection, lambda: app.backup(str(tmp_path / "work"))):
+        with pytest.raises(VaultwardenError) as exc:
+            attempt()
+        assert str(exc.value) == f"vaultwarden: {says}"
+    assert "dump" not in steps(pg)
+
+
+def test_the_check_asks_alive_again_before_refusing(pg_folder, server, pg):
+    pg.alive_sessions = [0, 0, 1]
+    vw_app(pg_folder, **DB).test_connection()
+    assert steps(pg).count("alive") == vaultwarden._ALIVE_TRIES
+    pg.calls.clear()
+    pg.alive_sessions = 0
+    with pytest.raises(VaultwardenError, match="isn't the one this Vaultwarden uses now"):
+        vw_app(pg_folder, **DB).test_connection()
+    assert steps(pg).count("alive") == vaultwarden._ALIVE_TRIES
+
+
+def test_vaultwarden_not_answering_is_reported(pg_folder, server, pg):
+    stop(server)
+    with pytest.raises(Exception, match="502"):
+        vw_app(pg_folder, **DB)._prove_its_own(None, 17)
+
+
+def test_the_superuser_login_of_the_postgres_image_is_its_own(pg_folder, server, pg):
+    """A compose file's POSTGRES_USER, a superuser, as Vaultwarden's login: it
+    owns the tables, so it's Vaultwarden's own (#301's probe on 19)."""
+    pg.role, pg.login = ("vaultwarden", True), ("vaultwarden", True)
+    vw_app(pg_folder, **DB).test_connection()
+
+
+def test_the_backup_holds_vaultwardens_files_the_dump_and_the_versions(pg_folder, server, pg, tmp_path):
+    archive = make_archive(vw_app(pg_folder, **DB), tmp_path)
+    with zipfile.ZipFile(archive) as zf:
+        assert sorted(zf.namelist()) == [postgres.INFO_NAME, postgres.DUMP_NAME, vaultwarden.OWN_BACKUP]
+        assert zf.read(postgres.DUMP_NAME) == b"PGDMP fake"
+        assert json.loads(zf.read(postgres.INFO_NAME)) == {"server_version": "17.12", "client_version": "17.12"}
+        with zipfile.ZipFile(zf.open(vaultwarden.OWN_BACKUP)) as own:
+            # No icon cache or tmp, as on SQLite.
+            assert sorted(own.namelist()) == sorted([vaultwarden.MANIFEST, *FILES])
+            assert own.read("rsa_key.pem").decode() == RSA_KEY
+            assert json.loads(own.read(vaultwarden.MANIFEST)) == {"vaultwarden_version": "1.37.5"}
+            # Encrypted by Vaultwarden's clients already: stored as they are.
+            assert own.getinfo("attachments/cipher-1/file-1").compress_type == zipfile.ZIP_STORED
+    assert manifest_backfill.read_version("vaultwarden", archive) == "1.37.5"
+    # The check before the dump, then the dump.
+    assert steps(pg)[-1] == "dump" and "sessions" in steps(pg)
+
+
+def test_a_stale_sqlite_file_in_a_postgresql_vaultwardens_folder_is_left_out(folder, server, pg, tmp_path):
+    """A Vaultwarden moved to PostgreSQL keeps its old db.sqlite3: with the
+    switch on, it isn't backed up."""
+    with zipfile.ZipFile(make_archive(vw_app(folder, **DB), tmp_path)) as zf:
+        assert vaultwarden.DATABASE not in zf.namelist() and postgres.DUMP_NAME in zf.namelist()
+        with zipfile.ZipFile(zf.open(vaultwarden.OWN_BACKUP)) as own:
+            assert vaultwarden.DATABASE not in own.namelist()
+
+
+@pytest.mark.archive_check
+def test_the_archive_check_reads_the_files_and_the_dump(pg_folder, server, pg, tmp_path, monkeypatch):
+    checked = []
+    monkeypatch.setattr(postgres, "check_dump", lambda label, settings, major, path: checked.append(major))
+    archive_check.check("vaultwarden", make_archive(vw_app(pg_folder, **DB), tmp_path))
+    assert checked == [17]
+
+
+@pytest.mark.archive_check
+def test_the_archive_check_refuses_vaultwardens_files_without_its_manifest(tmp_path, monkeypatch):
+    monkeypatch.setattr(postgres, "check_dump", lambda *args: None)
+    archive = tmp_path / "vaultwarden_20261209_030000.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        with zf.open(vaultwarden.OWN_BACKUP, "w") as own_file, zipfile.ZipFile(own_file, "w") as own:
+            own.writestr("rsa_key.pem", RSA_KEY)
+        zf.writestr(postgres.DUMP_NAME, b"PGDMP fake")
+        zf.writestr(postgres.INFO_NAME, json.dumps({"server_version": "17.12", "client_version": "17.12"}))
+    with pytest.raises(archive_check.ArchiveCheckError, match="backuparr-vaultwarden.json is missing"):
+        archive_check.check("vaultwarden", str(archive))
+
+
+# --- Restores -------------------------------------------------------------------
+
+@pytest.fixture
+def archive(pg_folder, server, pg, tmp_path):
+    """A PostgreSQL backup, then files changed since, and Vaultwarden stopped."""
+    path = make_archive(vw_app(pg_folder, **DB), tmp_path)
+    (pg_folder / "rsa_key.pem").write_text("changed since")
+    (pg_folder / "config.json").write_text(json.dumps({"admin_token": "changed"}))
+    (pg_folder / "attachments/cipher-1/file-1").write_bytes(b"changed")
+    (pg_folder / "attachments/cipher-1/added-since").write_bytes(b"added since")
+    stop(server)
+    pg.calls.clear()
+    return path
+
+
+def restored(folder):
+    """Whether the folder holds the backup's files again."""
+    return ((folder / "rsa_key.pem").read_text() == RSA_KEY
+            and (folder / "attachments/cipher-1/file-1").read_bytes() == b"attachment")
+
+
+def restore(folder, archive, tmp_path, check="postgresql", **options_and_fields):
+    """restore_app()'s result and message for Vaultwarden's card (DB) with
+    fields changed; elsewhere is passed as the restore's option."""
+    elsewhere = options_and_fields.pop("elsewhere", False)
+    cfg = {"url": "http://vaultwarden", "api_key": "", "data_dir": str(folder), **DB, **options_and_fields}
+    work = tmp_path / "restore"
+    work.mkdir(exist_ok=True)
+    result = restore_actions.restore_app("vaultwarden", cfg, str(work), archive, check={"database": check},
+                                         elsewhere=elsewhere)
+    return result, restore_actions.restore_message("vaultwarden", result)
+
+
+def test_the_database_is_restored_then_the_files(pg_folder, archive, pg, tmp_path):
+    written = []
+    pg.on_restore = lambda: written.append((pg_folder / "rsa_key.pem").read_text())
+    result, message = restore(pg_folder, archive, tmp_path)
+    assert steps(pg) == ["check_restore", "restore"]
+    assert pg.calls[0] == ("check_restore", "vaultwarden", "secret")
+    assert written == ["changed since"] and restored(pg_folder)
+    assert json.loads((pg_folder / "config.json").read_text())["admin_token"] == "secret"
+    # Files the backup doesn't have are left, as on SQLite.
+    assert (pg_folder / "attachments/cipher-1/added-since").read_bytes() == b"added since"
+    assert result["database"] and result["settings"] == "restored" and not result["attention"]
+    assert message == ("vaultwarden restore complete, its database and files restored: start Vaultwarden again to "
+                       "load them")
+    assert (restore_actions.restore_step("vaultwarden", postgresql=True)
+            == "restoring vaultwarden's database first, then its files")
+
+
+def test_a_running_vaultwarden_is_refused_before_anything_changes(pg_folder, archive, server, pg, tmp_path):
+    server.routes["GET /alive"] = (200, "2026-12-09T22:40:33Z")
+    with pytest.raises(VaultwardenError) as exc:
+        restore(pg_folder, archive, tmp_path)
+    assert str(exc.value) == ("vaultwarden: stop Vaultwarden before restoring - it's still answering at "
+                              "http://vaultwarden")
+    assert pg.calls == [] and not restored(pg_folder)
+
+
+def test_files_that_cant_be_written_are_refused_before_the_database(pg_folder, archive, pg, tmp_path, monkeypatch):
+    locked = str(pg_folder / "rsa_key.pem")
+    monkeypatch.setattr(vaultwarden.os, "access", lambda path, mode: not (path == locked and mode == os.W_OK))
+    with pytest.raises(VaultwardenError, match="can't write .*rsa_key.pem - mount the data folder read-write"):
+        restore(pg_folder, archive, tmp_path)
+    assert pg.calls == []
+
+
+def test_a_link_among_the_files_is_refused_before_the_database(pg_folder, archive, pg, tmp_path):
+    outside = tmp_path / "backuparr-key.pem"
+    outside.write_text("Backuparr's own")
+    os.remove(pg_folder / "rsa_key.pem")
+    os.symlink(outside, pg_folder / "rsa_key.pem")
+    with pytest.raises(VaultwardenError, match="rsa_key.pem in .* is a link"):
+        restore(pg_folder, archive, tmp_path)
+    assert pg.calls == [] and outside.read_text() == "Backuparr's own"
+
+
+def test_files_that_fail_once_the_database_is_restored_say_so(pg_folder, archive, pg, tmp_path, monkeypatch):
+    def full(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(vaultwarden.mounted, "write_in_place", full)
+    result, message = restore(pg_folder, archive, tmp_path)
+    assert steps(pg) == ["check_restore", "restore"]
+    assert result["settings"] == "damaged" and result["attention"]
+    assert message.startswith("vaultwarden database restored, but its files couldn't be written (")
+    assert message.endswith("and may be damaged: restore again before starting Vaultwarden")
+
+
+def test_files_arent_written_once_vaultwarden_answers_again(pg_folder, archive, server, pg, tmp_path):
+    pg.on_restore = lambda: server.routes.__setitem__("GET /alive", (200, "2026-12-09T22:40:33Z"))
+    result, message = restore(pg_folder, archive, tmp_path)
+    assert steps(pg) == ["check_restore", "restore"]
+    assert result["settings"] == "app_running" and result["attention"] and not restored(pg_folder)
+    assert message == ("vaultwarden database restored, but Vaultwarden may have started again before its files were "
+                       "written, so they were left as they were: stop Vaultwarden and restore again")
+
+
+def test_files_arent_written_while_vaultwarden_starts(pg_folder, archive, pg, tmp_path):
+    """A Vaultwarden starting runs its migrations on a session of its own
+    before it answers."""
+    pg.sessions_after = 1
+    result, message = restore(pg_folder, archive, tmp_path)
+    assert result["settings"] == "app_running" and not restored(pg_folder)
+    assert "may have started again" in message
+
+
+def test_the_restore_tabs_check_proves_the_database_vaultwarden_uses(pg_folder, server, pg):
+    """Checked while Vaultwarden still runs: the database a restore will
+    replace is the one it uses now."""
+    vw_app(pg_folder, **DB).check_restore_target()
+    assert steps(pg) == ["check_readable", "clock", "alive", "sessions"]
+    pg.alive_sessions = 0
+    with pytest.raises(VaultwardenError, match="this database isn't the one this Vaultwarden uses now"):
+        vw_app(pg_folder, **DB).check_restore_target()
+
+
+def test_a_postgresql_backup_onto_vaultwarden_on_sqlite_is_refused(pg_folder, archive, pg, tmp_path):
+    with pytest.raises(Exception, match="this backup holds a PostgreSQL database and Vaultwarden now uses SQLite."):
+        restore(pg_folder, archive, tmp_path, check="sqlite", db_postgresql=False)
+    app = vw_app(pg_folder, **{**DB, "db_postgresql": False})
+    with pytest.raises(VaultwardenError, match="this backup holds a PostgreSQL database and Vaultwarden now uses "
+                                               "SQLite."):
+        app.restore_with_database(archive, str(tmp_path / "w"), None)
+    assert pg.calls == []
+
+
+def test_a_sqlite_backup_onto_vaultwarden_on_postgresql_is_refused(folder, server, pg, tmp_path):
+    archive = str(tmp_path / "vaultwarden_20261209_030000.zip")
+    backup.zip_dir(vw_app(folder).backup(str(tmp_path / "work")), archive)
+    stop(server)
+    before = (folder / "db.sqlite3").read_bytes()
+    with pytest.raises(VaultwardenError) as exc:
+        restore(folder, archive, tmp_path)
+    assert str(exc.value) == "vaultwarden: this backup holds a SQLite database and Vaultwarden now uses PostgreSQL."
+    assert (folder / "db.sqlite3").read_bytes() == before and pg.calls == []
+
+
+@pytest.mark.parametrize("member", ["../escape.json", "db.sqlite3", "icon_cache/example.com.png"])
+def test_files_vaultwarden_doesnt_have_are_refused_before_the_database(pg_folder, archive, pg, tmp_path, member):
+    tampered = tmp_path / "vaultwarden_20261209_040000.zip"
+    with zipfile.ZipFile(archive) as source, zipfile.ZipFile(tampered, "w") as zf:
+        for name in source.namelist():
+            if name != vaultwarden.OWN_BACKUP:
+                zf.writestr(name, source.read(name))
+        with zf.open(vaultwarden.OWN_BACKUP, "w") as own_file, zipfile.ZipFile(own_file, "w") as own:
+            own.writestr(vaultwarden.MANIFEST, "{}")
+            own.writestr("rsa_key.pem", RSA_KEY)
+            own.writestr(member, "{}")
+    with pytest.raises(VaultwardenError, match=f"unexpected contents in the backup's files: '{member}'"):
+        restore(pg_folder, str(tampered), tmp_path)
+    assert pg.calls == [] and not (tmp_path / "escape.json").exists()
+
+
+def test_a_different_target_keeps_its_config_when_the_backups_names_a_database(pg_folder, server, pg, tmp_path):
+    """config.json can hold database_url, which wins over Vaultwarden's
+    environment: the backup's would point another Vaultwarden at this one's
+    database."""
+    (pg_folder / "config.json").write_text(json.dumps({"database_url": "postgresql://vw@postgres/vaultwarden"}))
+    path = make_archive(vw_app(pg_folder, **DB), tmp_path)
+    (pg_folder / "config.json").write_text(json.dumps({"admin_token": "the target's"}))
+    (pg_folder / "rsa_key.pem").write_text("changed since")
+    stop(server)
+    pg.calls.clear()
+    result, message = restore(pg_folder, path, tmp_path, elsewhere=True)
+    assert steps(pg) == ["check_restore", "restore"]
+    assert json.loads((pg_folder / "config.json").read_text()) == {"admin_token": "the target's"}
+    assert (pg_folder / "rsa_key.pem").read_text() == RSA_KEY
+    assert result["settings"] == "names_database" and result["attention"]
+    assert message == ("vaultwarden database and files restored, except its config.json, as the backup's would point "
+                       "it at the original database: start Vaultwarden again to load them")
+    # Onto the card's own Vaultwarden, the backup's config.json comes back.
+    pg.calls.clear()
+    result, _message = restore(pg_folder, path, tmp_path)
+    assert result["settings"] == "restored" and "database_url" in (pg_folder / "config.json").read_text()
+
+
+def test_a_different_target_gets_a_config_that_names_no_database(pg_folder, archive, pg, tmp_path):
+    result, _message = restore(pg_folder, archive, tmp_path, elsewhere=True)
+    assert result["settings"] == "restored" and restored(pg_folder)
+    assert json.loads((pg_folder / "config.json").read_text())["admin_token"] == "secret"
+
+
+@pytest.mark.parametrize("text, names", [('{"database_url": "postgresql://x"}', True), ('{"database_url": ""}', False),
+                                         ('{"admin_token": "x"}', False), ("not json", True), ("[]", True)])
+def test_a_config_names_a_database_when_vaultwarden_would_use_one(tmp_path, text, names):
+    path = tmp_path / "config.json"
+    path.write_text(text)
+    assert vaultwarden.names_database(str(path)) is names
+
+
+def test_the_restore_tabs_check_reads_the_switch(folder):
+    assert vw_app(folder, **DB).database_type() == "postgresql"
+    assert vw_app(folder).database_type() == "sqlite"
+    assert restore_version.stopped_for_restore("vaultwarden", "vaultwarden_20261209_030000.zip")
+
+
+def test_files_without_vaultwardens_manifest_are_refused_before_the_database(pg_folder, archive, pg, tmp_path):
+    tampered = tmp_path / "vaultwarden_20261209_050000.zip"
+    with zipfile.ZipFile(archive) as source, zipfile.ZipFile(tampered, "w") as zf:
+        for name in source.namelist():
+            if name != vaultwarden.OWN_BACKUP:
+                zf.writestr(name, source.read(name))
+        with zf.open(vaultwarden.OWN_BACKUP, "w") as own_file, zipfile.ZipFile(own_file, "w") as own:
+            own.writestr("rsa_key.pem", RSA_KEY)
+    with pytest.raises(VaultwardenError, match="the backup's files have no backuparr-vaultwarden.json"):
+        restore(pg_folder, str(tampered), tmp_path)
+    assert pg.calls == []

@@ -747,3 +747,69 @@ def test_seerrs_owner_and_counts_are_read_as_its_api_gives_them(server):
                    major=major, read_only=False)
     # Seerr's API: {"email": "admin@lab.local", "createdAt": "2026-12-06T18:19:37.601Z"}.
     assert app._postgres_data(app_login, major) == (("admin@lab.local", 1796581177601), (4, 4, 1, 2, 0, 2, 2, 1))
+
+
+class _Session:
+    """A session that stays open and runs SQL on cue, named application_name
+    in pg_stat_activity: as Vaultwarden's pool keeps its connections."""
+
+    def __init__(self, settings, major, application_name):
+        self.private = postgres._Private(settings).__enter__()
+        info = postgres.conninfo(settings, self.private.passfile, application_name=application_name)
+        self.proc = subprocess.Popen([postgres.client(major, "psql"), "--no-password", "--dbname", info, "-XAtq"],
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                                     env=postgres._environment(self.private.folder))
+
+    def run(self, sql):
+        self.proc.stdin.write(sql + ";\n")
+        self.proc.stdin.flush()
+        return self.proc.stdout.readline().strip()
+
+    def close(self):
+        self.proc.stdin.close()
+        self.proc.wait(timeout=30)
+        self.private.__exit__(None, None, None)
+
+
+def test_vaultwardens_check_finds_its_own_select_1_since_the_clock_was_read(server):
+    """Vaultwarden's right-database check (#301): its /alive runs SELECT 1 on
+    one of its pooled sessions. Only a session that ran it since Backuparr
+    read the server's clock counts: not one that ran it before, nor
+    Backuparr's own."""
+    from apps.vaultwarden import VaultwardenApp, VaultwardenError
+    major, names = server
+    app_login = at(major, names["db"], names["app"])
+    vaultwarden = _Session(app_login, major, "")
+    lookalike = _Session(app_login, major, postgres.APPLICATION_NAME)
+    try:
+        assert vaultwarden.run("SELECT 1") == "1"
+        app = VaultwardenApp("http://vaultwarden")
+        app._alive = lambda: vaultwarden.run("SELECT 1")
+        app._prove_its_own(app_login, major)
+        # Its SELECT 1 from before the check doesn't count, nor one in a session named as Backuparr's.
+        for alive in (lambda: None, lambda: lookalike.run("SELECT 1")):
+            app._alive = alive
+            with pytest.raises(VaultwardenError, match="isn't the one this Vaultwarden uses now"):
+                app._prove_its_own(app_login, major)
+    finally:
+        vaultwarden.close()
+        lookalike.close()
+
+
+def test_vaultwardens_tables_in_another_schema_are_named(server):
+    """Vaultwarden's wiki shows search_path for another schema, which
+    Backuparr's PostgreSQL code doesn't read (#301)."""
+    from apps.vaultwarden import VaultwardenApp, VaultwardenError
+    major, names = server
+    app_login = at(major, names["db"], names["app"])
+    app = VaultwardenApp("http://vaultwarden")
+    with pytest.raises(VaultwardenError, match="this database isn't Vaultwarden's"):
+        app._check_database(app_login)
+    postgres.query("test", app_login, """
+        CREATE SCHEMA vw;
+        CREATE TABLE vw.__diesel_schema_migrations (version varchar(50) PRIMARY KEY);
+        CREATE TABLE vw.ciphers (uuid text PRIMARY KEY);
+    """, major=major, read_only=False)
+    with pytest.raises(VaultwardenError, match="Vaultwarden's tables aren't in the public schema, the only one "
+                                               "Backuparr supports."):
+        app._check_database(app_login)

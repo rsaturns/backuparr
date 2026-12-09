@@ -57,14 +57,16 @@ def folder(tmp_path):
 
 @pytest.fixture
 def server(monkeypatch):
-    """Answers each "METHOD /path" from `routes` (status, body); records requests."""
+    """Answers each "METHOD /path" from `routes` (status, body), or a function
+    returning them; records requests."""
     state = type("Server", (), {})()
     state.sent = []
     state.routes = {"GET /api/version": (200, "1.37.5"), "GET /alive": (200, "2026-11-11T05:24:48Z")}
 
     def send(_adapter, request, **kwargs):
         state.sent.append(request.copy())
-        status, body = state.routes.get(f"{request.method} {request.path_url.split('?')[0]}", (404, {}))
+        route = state.routes.get(f"{request.method} {request.path_url.split('?')[0]}", (404, {}))
+        status, body = route() if callable(route) else route
         if isinstance(body, Exception):
             raise body
         res = requests.Response()
@@ -122,7 +124,8 @@ def test_the_data_folder_must_be_set_and_exist(server, tmp_path):
 
 def test_a_folder_without_sqlite_is_explained(app, server, folder):
     os.remove(folder / "db.sqlite3")
-    with pytest.raises(VaultwardenError, match="no db.sqlite3 - mount the folder Vaultwarden has at /data.*PostgreSQL or MySQL"):
+    with pytest.raises(VaultwardenError, match="no db.sqlite3 - mount the folder Vaultwarden has at /data; if Vaultwarden "
+                                               "uses PostgreSQL, turn on Uses PostgreSQL.*MySQL isn't supported"):
         app.test_connection()
 
 

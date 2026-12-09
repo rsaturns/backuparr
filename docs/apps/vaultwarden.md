@@ -20,13 +20,27 @@ folder**: its `/data`.
 
 2. On Vaultwarden's card, enter the URL: the address Backuparr reaches it on,
    for example `http://vaultwarden`. No login is needed. The URL is only used
-   for Vaultwarden's version and, before a restore, to check that it's
-   stopped.
+   for Vaultwarden's version, to check that it's stopped before a restore,
+   and on PostgreSQL that the database is its own.
 3. Set **Data folder** to `/mnt/vaultwarden`.
+4. If Vaultwarden keeps its data in PostgreSQL (its `DATABASE_URL` starts
+   with `postgresql://`), turn on **Uses PostgreSQL**, as Vaultwarden's API
+   doesn't say which database it uses. Then enter the database's host, port
+   and name from that URL, and Vaultwarden's own database login, the user
+   in it: see [PostgreSQL databases](../postgresql.md).
+5. Click **Test connection**.
 
 {: .important }
-Only SQLite is supported (Vaultwarden's default). With PostgreSQL or MySQL,
-the database isn't in the folder: dump it as Vaultwarden's guide describes.
+SQLite (Vaultwarden's default) and PostgreSQL 17, 18 and 19 are supported.
+MySQL isn't: dump that database as Vaultwarden's guide describes. Vaultwarden's
+wiki mentions PostgreSQL 15 and 16, which Backuparr refuses: upgrade
+PostgreSQL first.
+
+{: .note }
+Backuparr connects to PostgreSQL over the network, so PostgreSQL must accept
+TCP connections from Backuparr even when Vaultwarden uses a Unix socket.
+Vaultwarden's tables must be in PostgreSQL's `public` schema, the default:
+one set up with another (`search_path` in `DATABASE_URL`) is refused.
 
 ## What's in a backup
 
@@ -36,7 +50,7 @@ lists:
 
 | What | In the backup |
 |---|---|
-| The database: users, organisations, every vault item, devices and 2FA | Yes |
+| The database: users, organisations, every vault item, devices and 2FA | Yes: `db.sqlite3`, or on PostgreSQL a dump beside the other files, as described in [PostgreSQL databases](../postgresql.md) |
 | The `rsa_key` files that sign logins | Yes |
 | `config.json`: the admin page's settings, including the admin token and SMTP password | Yes |
 | The `attachments` and `sends` folders | Yes |
@@ -45,6 +59,11 @@ lists:
 `config.json` and the RSA key are plain text in Vaultwarden's folder, so its
 backups are always encrypted with your
 [encryption key](../security.md#your-encryption-key).
+
+On PostgreSQL, each backup checks the database is the one Vaultwarden uses
+now: Backuparr asks Vaultwarden's `/alive`, which makes it check one of its
+database connections, and that connection must show on the database. An old
+copy, or another Vaultwarden's database, is refused.
 
 ## Restoring
 
@@ -55,7 +74,11 @@ version.
 
 A restore replaces the database and writes back the backup's other files,
 then you start Vaultwarden. Files the backup doesn't have (an attachment
-added since, say) are left alone.
+added since, say) are left alone. On PostgreSQL, the database is restored
+first, all or nothing, then the files: see
+[Restoring](../postgresql.md#restoring). When you pick the backup on the
+Restore tab, while Vaultwarden still runs, Backuparr also checks the
+database is that Vaultwarden's, as for a backup.
 
 - **Restoring from the web UI needs write access** to Vaultwarden's files.
   Vaultwarden runs as root by default, so its files are root's. Run it as
@@ -64,6 +87,15 @@ added since, say) are left alone.
   or restore by hand. Test connection says when Backuparr can't write them.
 - **Rebuilding:** start the new Vaultwarden once, so it creates its database,
   stop it, then restore.
+- **Restore to a different target:** on PostgreSQL, enter the other
+  database's host, port, name and login. If the backup's `config.json` names
+  a database (`database_url`, which `config.json` can hold and which then
+  wins over `DATABASE_URL`), it's left out there, as it would point the new
+  Vaultwarden at the original database. The rest is restored.
+- **Moved to PostgreSQL:** Vaultwarden keeps its old `db.sqlite3` in the
+  folder. Turn on **Uses PostgreSQL**, or its backups hold that old database.
+- **SQLite and PostgreSQL don't mix:** a SQLite backup onto a Vaultwarden
+  with **Uses PostgreSQL** on is refused, and the other way round.
 
 **To restore by hand:**
 
@@ -74,3 +106,12 @@ added since, say) are left alone.
 4. Put the `rsa_key` files, `config.json`, `attachments` and `sends` there
    too.
 5. Start Vaultwarden.
+
+On PostgreSQL, the files are in the backup's `vaultwarden.zip`. Instead of
+step 3, restore `postgresql.dump` with Vaultwarden's own login and the
+`pg_restore` of the PostgreSQL version that `backuparr-postgresql.json`
+names:
+
+```sh
+pg_restore --clean --if-exists --single-transaction -h <host> -U <login> -d <database> postgresql.dump
+```

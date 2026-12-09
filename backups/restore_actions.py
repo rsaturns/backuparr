@@ -167,22 +167,28 @@ def _database_done(result):
                 "settings were left as they were")
     if settings == "not_postgresql":
         return "{name} database restored, but the app came back without PostgreSQL, so its settings were left as they were"
+    # "start": the app was restored while stopped (Seerr, Vaultwarden), and
+    # the user starts it. "what": what's restored beside the database
+    # (Vaultwarden's files), its settings unless said.
+    start = f": start {result['start']} again" if result.get("start") else ""
+    what = result.get("what") or "settings"
     if settings == "names_database":
+        if start:
+            return (f"{{name}} database and {what} restored, except its config.json, as the backup's would point it "
+                    f"at the original database{start} to load them")
         return ("{name} database restored; its settings were left as they were, as the backup's would point it at the "
                 "original database")
-    # "start": the app was restored while stopped (Seerr), and the user starts it.
-    start = f": start {result['start']} again" if result.get("start") else ""
     if settings == "upload_failed":
-        return (f"{{name}} database restored, but its settings couldn't be restored ({result.get('upload_error')}), so "
+        return (f"{{name}} database restored, but its {what} couldn't be restored ({result.get('upload_error')}), so "
                 f"they were left as they were{start}")
     if settings == "app_running":
-        return (f"{{name}} database restored, but {result.get('start')} may have started again before its settings "
+        return (f"{{name}} database restored, but {result.get('start')} may have started again before its {what} "
                 f"were written, so they were left as they were: stop {result.get('start')} and restore again")
     if settings == "damaged":
-        return (f"{{name}} database restored, but its settings couldn't be written ({result.get('upload_error')}) "
+        return (f"{{name}} database restored, but its {what} couldn't be written ({result.get('upload_error')}) "
                 f"and may be damaged: restore again before starting {result.get('start')}")
     if start:
-        return f"{{name}} restore complete, its database and settings restored{start} to load them"
+        return f"{{name}} restore complete, its database and {what} restored{start} to load them"
     if settings == "not_back":
         return (f"{{name}} database restored and its settings handed to the app, but it didn't answer within "
                 f"{result.get('waited')} minutes: check it's running")
@@ -280,6 +286,21 @@ def _seerr_done(result):
     if result.get("database"):
         return _database_done(result)
     return "{name} restore complete, start Seerr again to load it"
+
+
+def _vaultwarden(app, tmp_dir, local_zip, options):
+    """Vaultwarden's restore, while it's stopped: its database and files, or
+    on PostgreSQL its database first, then its files (#301)."""
+    if archive_check.holds_postgresql(local_zip):
+        return _with_database(app, tmp_dir, local_zip, options)
+    app.restore_from_file(local_zip)
+    return None
+
+
+def _vaultwarden_done(result):
+    if result.get("database"):
+        return _database_done(result)
+    return "{name} restore complete, start Vaultwarden again to load it"
 
 
 def _nzbget(app, tmp_dir, local_zip, options):
@@ -411,7 +432,7 @@ RESTORES = {
     "plex": _mounted("Plex"),
     "seerr": Restore("writing the backup into {name}'s data folder", _seerr, _seerr_done),
     "lazylibrarian": _mounted("LazyLibrarian"),
-    "vaultwarden": _mounted("Vaultwarden"),
+    "vaultwarden": Restore("writing the backup into {name}'s data folder", _vaultwarden, _vaultwarden_done),
     "nzbget": Restore("restoring nzbget settings", _nzbget, lambda result: (
         "nzbget restore complete, NZBGet is reloading to apply it" if result.get("reloaded")
         else "nzbget settings restored, but NZBGet didn't confirm the reload - restart NZBGet to apply them")),
@@ -438,7 +459,9 @@ def restore_step(app_name, postgresql=False):
     """What the log says while app_name's restore runs. postgresql: the
     backup holds a PostgreSQL dump, restored first (#301)."""
     if postgresql:
-        return f"restoring {app_name}'s database first, then its settings"
+        # Vaultwarden's own backup is its files: RSA key, attachments, Sends and settings.
+        then = "files" if instance_type(app_name) == "vaultwarden" else "settings"
+        return f"restoring {app_name}'s database first, then its {then}"
     return _restore_for(app_name).doing.format(name=app_name)
 
 

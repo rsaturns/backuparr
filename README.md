@@ -47,7 +47,7 @@ If you like Backuparr, give it a ⭐ star - it helps the project grow.
 
 Most apps are backed up through their own API or web UI; some also need
 their folder mounted into Backuparr, and the PostgreSQL databases of the
-Servarr apps, Bazarr and Seerr are included. See the
+Servarr apps, Bazarr, Seerr and Vaultwarden are included. See the
 [full list of apps](https://docs.backuparr.com/apps/). How your
 backups and credentials are kept safe:
 [Security principles](https://docs.backuparr.com/security-principles/).

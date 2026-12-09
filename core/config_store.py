@@ -88,7 +88,7 @@ def postgres_fields(main_database, name_help="the app's main database, not its l
 # database's name in their guides (#301).
 POSTGRES_APPS = {"radarr": "radarr-main", "sonarr": "sonarr-main", "lidarr": "lidarr-main",
                  "whisparr": "whisparr-main", "prowlarr": "prowlarr-main", "bookshelf": "readarr-main",
-                 "bazarr": "bazarr", "seerr": "seerr"}
+                 "bazarr": "bazarr", "seerr": "seerr", "vaultwarden": "vaultwarden"}
 
 # Apps whose "password" extra field is encrypted at rest.
 PASSWORD_APPS = ("bazarr", "nzbget", "radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "bookshelf", "pfsense", "unifi", "unraid", "synology", "qnap")
@@ -150,8 +150,8 @@ _APP_CATEGORY = {
 # "only_install": shown once a Test connection (install_type) found that
 # kind of install.
 # "reveals_database": a switch saying the app keeps its data in PostgreSQL,
-# for an app that doesn't say so itself (Seerr, #301): turned on, its
-# database fields are shown.
+# for an app that doesn't say so itself (Seerr and Vaultwarden, #301):
+# turned on, its database fields are shown.
 APP_META = [
     {"id": "radarr", "label": "Radarr", "icon": "radarr.svg", "key_required": True, "url_placeholder": "http://radarr:7878", "extra_fields": SERVARR_LOGIN_FIELDS + postgres_fields("radarr-main"), "postgres": True, "multi_instance": True, "max_extra_instances": MAX_EXTRA_INSTANCES},
     {"id": "sonarr", "label": "Sonarr", "icon": "sonarr.svg", "key_required": True, "url_placeholder": "http://sonarr:8989", "extra_fields": SERVARR_LOGIN_FIELDS + postgres_fields("sonarr-main"), "postgres": True, "multi_instance": True, "max_extra_instances": MAX_EXTRA_INSTANCES},
@@ -523,7 +523,8 @@ APP_META = [
         # Vaultwarden has no backup API, so its data folder is mounted into
         # this container; the URL only gives its version and whether it's
         # running - see apps/vaultwarden.py. The backup holds its RSA key and
-        # config.json (admin token, SMTP password) in plain text.
+        # config.json (admin token, SMTP password) in plain text. Its API
+        # doesn't say which database it uses, so a switch does (#301).
         "key_required": False,
         "no_api_key": True,
         "url_placeholder": "http://vaultwarden",
@@ -531,7 +532,11 @@ APP_META = [
             {"name": "data_dir", "label": "Data folder", "type": "text", "required": True,
              "placeholder": "/mnt/vaultwarden",
              "help": "Vaultwarden's /data folder as mounted here; read-write to restore"},
+            {"name": "db_postgresql", "label": "Uses PostgreSQL", "type": "switch", "default": False,
+             "reveals_database": True, "help": "Vaultwarden's DATABASE_URL starts with postgresql://"},
+            *postgres_fields("vaultwarden", name_help="the database in Vaultwarden's DATABASE_URL"),
         ],
+        "postgres": True,
         "always_encrypted": True,
         "restore_warning": {"lead": "Stop Vaultwarden first", "text": "- the restore is refused while it's running. It replaces Vaultwarden's database with the backup's - users, organisations, every vault item, devices and 2FA - and writes back its RSA key, admin page settings, attachments and Send files. Anything added since is lost. Start Vaultwarden again afterwards."},
     },
