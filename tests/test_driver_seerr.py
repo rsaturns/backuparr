@@ -11,7 +11,7 @@ import requests
 from backups import backup, restore_actions
 from apps import seerr
 from apps.seerr import MANIFEST, SeerrApp, SeerrError
-from core.config_store import restore_supported
+from core.config_store import always_encrypted, restore_supported
 
 KEY = "seerr-secret-key"
 CLIENT_ID = "d6d9ae99-b67f-4729-b41d-cfa5b287eaaf"
@@ -247,6 +247,8 @@ def test_backup_is_built_through_the_app_registry(folder):
     app = backup.build_app("seerr", {"url": "http://seerr:5055", "api_key": KEY, "data_dir": str(folder)})
     assert isinstance(app, SeerrApp) and app.data_dir == str(folder)
     assert restore_supported("seerr")
+    # #332's review: password hashes, Plex and Jellyfin tokens, sessions, keys.
+    assert always_encrypted("seerr")
 
 
 # --- restore -----------------------------------------------------------------

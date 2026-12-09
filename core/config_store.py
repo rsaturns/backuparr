@@ -316,6 +316,9 @@ APP_META = [
             *postgres_fields("seerr", name_help="Seerr's DB_NAME, seerr unless it's set"),
         ],
         "postgres": True,
+        # Its database holds password hashes, Plex and Jellyfin tokens and
+        # signed-in sessions; settings.json its API key and other services'.
+        "always_encrypted": True,
         "restore_warning": {"lead": "Stop Seerr first", "text": "- the restore is refused while it's running. It replaces Seerr's database and settings with the backup's - users, requests, issues, the media server and Radarr/Sonarr connections, notifications and the API key. Anything added since is lost. Start Seerr again afterwards."},
     },
     {

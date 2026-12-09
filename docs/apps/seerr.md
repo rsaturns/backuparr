@@ -43,7 +43,7 @@ lists:
 | `settings.json`: every setting, including the media server, Radarr/Sonarr and notification credentials, and Seerr's API key | Yes |
 | The image cache and logs | No |
 
-It holds those credentials and sessions, so leave **Encrypt backup** on (the default).
+It holds those credentials, password hashes and sessions, so it's always encrypted.
 
 Each backup checks the database is the one Seerr uses now: its owner account
 and its counts of media, requests by status, users and issues must match
