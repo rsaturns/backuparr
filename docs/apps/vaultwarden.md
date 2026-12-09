@@ -24,7 +24,7 @@ folder**: its `/data`.
    and on PostgreSQL that the database is its own.
 3. Set **Data folder** to `/mnt/vaultwarden`.
 4. If Vaultwarden keeps its data in PostgreSQL (its `DATABASE_URL` starts
-   with `postgresql://`), turn on **Uses PostgreSQL**, as Vaultwarden's API
+   with `postgresql://` or `postgres://`), turn on **Uses PostgreSQL**, as Vaultwarden's API
    doesn't say which database it uses. Then enter the database's host, port
    and name from that URL, and Vaultwarden's own database login, the user
    in it: see [PostgreSQL databases](../postgresql.md).
@@ -63,7 +63,8 @@ backups are always encrypted with your
 On PostgreSQL, each backup checks the database is the one Vaultwarden uses
 now: Backuparr asks Vaultwarden's `/alive`, which makes it check one of its
 database connections, and that connection must show on the database. An old
-copy, or another Vaultwarden's database, is refused.
+copy is refused, and so is another Vaultwarden's database, unless that
+Vaultwarden happens to check its own in the same moment.
 
 ## Restoring
 
@@ -87,11 +88,14 @@ database is that Vaultwarden's, as for a backup.
   or restore by hand. Test connection says when Backuparr can't write them.
 - **Rebuilding:** start the new Vaultwarden once, so it creates its database,
   stop it, then restore.
-- **Restore to a different target:** on PostgreSQL, enter the other
-  database's host, port, name and login. If the backup's `config.json` names
-  a database (`database_url`, which `config.json` can hold and which then
-  wins over `DATABASE_URL`), it's left out there, as it would point the new
-  Vaultwarden at the original database. The rest is restored.
+- **Restore to a different target:** enter the other Vaultwarden's Data
+  folder, and on PostgreSQL its database's host, port, name and login.
+- **A `config.json` naming a database** (`database_url`, which `config.json`
+  can hold and which then wins over `DATABASE_URL`) is restored only when it
+  names the same database as Vaultwarden's own `config.json`, or neither
+  names one. Otherwise it's left as it is, so a restore never moves
+  Vaultwarden to another database, such as the original one on a different
+  target. The rest is restored.
 - **Moved to PostgreSQL:** Vaultwarden keeps its old `db.sqlite3` in the
   folder. Turn on **Uses PostgreSQL**, or its backups hold that old database.
 - **SQLite and PostgreSQL don't mix:** a SQLite backup onto a Vaultwarden

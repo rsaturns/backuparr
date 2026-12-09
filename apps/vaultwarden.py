@@ -49,10 +49,11 @@ over the restored one. Files the backup doesn't have are left alone. On
 PostgreSQL, the database is restored first, all or nothing, refused while
 any other session is on it - a running Vaultwarden always keeps one or more
 open (DATABASE_MIN_CONNS, never below 1) - then the files are written; the
-user starts Vaultwarden afterwards. On a different target, a backup's
-config.json naming a database (database_url, which config.json can hold
-and which then wins over the environment) is left out: it would point the
-restored Vaultwarden at the original database.
+user starts Vaultwarden afterwards. A backup's config.json naming another
+database than the target's own (database_url, which config.json can hold
+and which then wins over the environment) is left out: it would move the
+restored Vaultwarden to another database, such as the original one on a
+different target.
 """
 import json
 import logging
@@ -62,6 +63,7 @@ import shutil
 import sqlite3
 import stat
 import tempfile
+import time
 import zipfile
 
 import requests
@@ -89,6 +91,10 @@ _OTHER_SCHEMA = "Vaultwarden's tables aren't in the public schema, the only one 
 # The right-database check (#301): how often Backuparr asks /alive and looks
 # for the session that answered it before refusing the database.
 _ALIVE_TRIES = 3
+# Seconds between tries: Vaultwarden's pool hands /alive's connection to the
+# next request first, whose own query then shows instead (#301's review:
+# 6 of 10 checks passed at about 1,200 syncs a second, all at 185).
+_ALIVE_WAIT_S = 2
 # A session on this database, not Backuparr's, that ran Vaultwarden's
 # connection check (SELECT 1, give or take spaces and a semicolon) since
 # {since} (seconds since 1970, the server's clock), and whether PostgreSQL
@@ -130,16 +136,25 @@ def is_vaultwarden_backup(path):
     return mounted.is_backup_zip(path, {MANIFEST, DATABASE})
 
 
-def names_database(config_path):
-    """Whether a config.json names a database: database_url, which then wins
-    over Vaultwarden's environment (src/config.rs L1548-1550 at
-    6ed6921cc2b0). One that can't be parsed is taken to, to be safe."""
+# What config_database() gives for a config.json it can't read: equal to no
+# other, so a restore never swaps it either way.
+_UNREADABLE = object()
+
+
+def config_database(config):
+    """The database a config.json (a readable file object, or None when
+    there's none) names: its database_url, which then wins over
+    Vaultwarden's environment (src/config.rs L1548-1550 at 6ed6921cc2b0),
+    or None. _UNREADABLE for one that can't be parsed."""
+    if config is None:
+        return None
     try:
-        with open(config_path, encoding="utf-8") as f:
-            settings = json.load(f)
+        settings = json.load(config)
     except (OSError, ValueError):
-        return True
-    return not isinstance(settings, dict) or bool(settings.get("database_url"))
+        return _UNREADABLE
+    if not isinstance(settings, dict):
+        return _UNREADABLE
+    return settings.get("database_url") or None
 
 
 def _allowed_member(name):
@@ -192,6 +207,13 @@ class VaultwardenApp(postgres.AppDatabase):
         if database and not os.path.isfile(self._path(DATABASE)):
             raise VaultwardenError(
                 f"vaultwarden: {self.data_dir} has no {DATABASE} - mount the folder Vaultwarden has at /data; {_TURN_ON}")
+        # Vaultwarden makes its RSA key and tmp folder there at every start
+        # (src/auth.rs, src/main.rs L88 at 6ed6921cc2b0): without the
+        # database's file, they show it's its folder, not an empty mount.
+        names = os.listdir(self.data_dir)
+        if not database and not (any(_RSA_KEY.fullmatch(name) for name in names) or "tmp" in names):
+            raise VaultwardenError(f"vaultwarden: {self.data_dir} doesn't look like Vaultwarden's data folder (no "
+                                   "rsa_key.pem or tmp folder) - mount the folder Vaultwarden has at /data")
 
     def _writable(self):
         """Whether a restore could write Vaultwarden's files: its folder, its
@@ -239,7 +261,9 @@ class VaultwardenApp(postgres.AppDatabase):
         the Vaultwarden at the URL uses this database now. Reads the server's
         clock, asks /alive, then looks for a session that ran its SELECT 1
         since; up to _ALIVE_TRIES times. Changes nothing."""
-        for _try in range(_ALIVE_TRIES):
+        for attempt in range(_ALIVE_TRIES):
+            if attempt:
+                time.sleep(_ALIVE_WAIT_S)
             rows = postgres.query(self.name, settings, "SELECT extract(epoch FROM clock_timestamp())", major=major)
             try:
                 since = float(rows[0][0])
@@ -329,13 +353,8 @@ class VaultwardenApp(postgres.AppDatabase):
         if problems:
             raise VaultwardenError(f"vaultwarden: the copy of {DATABASE} failed SQLite's integrity check "
                                    f"({'; '.join(problems[:3])})")
-        files = self._files()
-        size = 0
-        for relative, path in files:
-            target = os.path.join(dest_dir, *relative.split("/"))
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            shutil.copyfile(path, target)
-            size += os.path.getsize(target)
+        files = self._copy_files(dest_dir)
+        size = sum(os.path.getsize(os.path.join(dest_dir, *relative.split("/"))) for relative, _path in files)
         if not any(_RSA_KEY.fullmatch(relative) for relative, _path in files):
             logger.warning("vaultwarden: no rsa_key.pem in %s - restoring this backup signs everyone out", self.data_dir)
 
@@ -347,6 +366,30 @@ class VaultwardenApp(postgres.AppDatabase):
                     "from Vaultwarden %s", len(files), attachments, size / 1e6, version or "?")
         return dest_dir
 
+    def _opened_files(self):
+        """(name, open file) for each of _files(), opened where it is
+        without following a link (mounted.open_in_place): one swapped for a
+        link since the folder was listed is left out (#301's review)."""
+        for relative, _path in self._files():
+            src = mounted.open_in_place(self.data_dir, relative)
+            if src is None:
+                logger.warning("vaultwarden: left out %s - it became a link or went away while backing up", relative)
+                continue
+            yield relative, src
+
+    def _copy_files(self, dest_dir):
+        """Copies _opened_files() into dest_dir; returns [(name, None)] of
+        those copied."""
+        copied = []
+        for relative, src in self._opened_files():
+            with src:
+                target = os.path.join(dest_dir, *relative.split("/"))
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with open(target, "wb") as dst:
+                    shutil.copyfileobj(src, dst, 1024 * 1024)
+            copied.append((relative, None))
+        return copied
+
     def _files_backup(self, dest_dir, version):
         """On PostgreSQL: a zip of the folder's files (_files()) and
         backuparr-vaultwarden.json, which goes beside the dump. Attachments
@@ -354,15 +397,23 @@ class VaultwardenApp(postgres.AppDatabase):
         as they are."""
         logger.info("vaultwarden: copying the RSA key, settings, attachments and Sends (the database is dumped next)...")
         os.makedirs(dest_dir, exist_ok=True)
-        files = self._files()
         path = os.path.join(dest_dir, OWN_BACKUP)
-        size = 0
-        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as zf:
+        files, size = [], 0
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
             zf.writestr(MANIFEST, json.dumps({"vaultwarden_version": version}, indent=2))
-            for relative, source in files:
-                stored = relative.startswith(tuple(f"{folder}/" for folder in FOLDERS))
-                zf.write(source, relative, compress_type=zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED)
-                size += os.path.getsize(source)
+            for relative, src in self._opened_files():
+                with src:
+                    info = os.fstat(src.fileno())
+                    # Zip can't hold times before 1980: clamped, as zip_dir does.
+                    entry = zipfile.ZipInfo(relative, max(time.localtime(info.st_mtime)[:6], (1980, 1, 1, 0, 0, 0)))
+                    entry.external_attr = (info.st_mode & 0xFFFF) << 16
+                    entry.file_size = info.st_size
+                    stored = relative.startswith(tuple(f"{folder}/" for folder in FOLDERS))
+                    entry.compress_type = zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED
+                    with zf.open(entry, "w") as dst:
+                        shutil.copyfileobj(src, dst, 1024 * 1024)
+                files.append((relative, None))
+                size += info.st_size
         if not any(_RSA_KEY.fullmatch(relative) for relative, _path in files):
             logger.warning("vaultwarden: no rsa_key.pem in %s - restoring this backup signs everyone out", self.data_dir)
         attachments = sum(1 for relative, _path in files if relative.startswith(tuple(f"{f}/" for f in FOLDERS)))
@@ -467,9 +518,10 @@ class VaultwardenApp(postgres.AppDatabase):
         other session is on its database, and before anything changes when
         its files can't be written; then the database is replaced, all or
         nothing, and the files written in place. database: Settings with
-        Vaultwarden's own login. On a different target (elsewhere), a
-        config.json that names a database is left out. card_key isn't
-        needed: Vaultwarden's card has no key.
+        Vaultwarden's own login. A config.json naming another database than
+        the target's own is left out (elsewhere, a different target, needs no
+        rule of its own). card_key isn't needed: Vaultwarden's card has no
+        key.
 
         Returns postgres.restore_while_stopped's result, with "what":
         "files" for its messages, and "settings": "names_database" when
@@ -481,14 +533,23 @@ class VaultwardenApp(postgres.AppDatabase):
 
         def ready(own):
             names = self._own_members(own)
-            if elsewhere and CONFIG in names:
-                with zipfile.ZipFile(own) as zf:
-                    config = zf.extract(CONFIG, os.path.join(work_dir, "config"))
-                if names_database(config):
-                    names.remove(CONFIG)
-                    chosen["kept_config"] = True
             self._require_folder(database=False)
             mounted.refuse_links(self.data_dir, names, VaultwardenError, "vaultwarden")
+            # config.json can name the database (database_url): the backup's
+            # goes back only when it names the one the target's own does, or
+            # neither names one, so the restore never moves Vaultwarden to
+            # another database (#301's review), such as the original on a
+            # different target.
+            with zipfile.ZipFile(own) as zf:
+                backup = config_database(zf.open(CONFIG)) if CONFIG in names else None
+            current = None
+            target = mounted.open_in_place(self.data_dir, CONFIG)
+            if target is not None:
+                with target:
+                    current = config_database(target)
+            if CONFIG in names and backup != current:
+                names.remove(CONFIG)
+                chosen["kept_config"] = True
             blocked = self._unwritable(names, database=False)
             if blocked:
                 raise VaultwardenError(
@@ -503,8 +564,13 @@ class VaultwardenApp(postgres.AppDatabase):
                     for name in chosen["names"]:
                         self._write(zf, zf.getinfo(name), name)
                         written += 1
-            except (AppError, OSError, zipfile.BadZipFile) as exc:
-                # Some of the backup's files may be written and others not.
+            except Exception as exc:
+                # Some of the backup's files may be written and others not:
+                # any error says so (#301's review), a zlib error too.
+                if not isinstance(exc, (AppError, OSError, ValueError, zipfile.BadZipFile)):
+                    failure = VaultwardenError(f"vaultwarden: {exc}")
+                    failure.settings_damaged = True
+                    raise failure from exc
                 exc.settings_damaged = True
                 raise
             logger.info("vaultwarden: restored %d files into %s - start Vaultwarden to load them", written,
@@ -515,7 +581,7 @@ class VaultwardenApp(postgres.AppDatabase):
                                                 restore_settings=restore_files)
         result["what"] = "files"
         if result["settings"] == "restored" and chosen.get("kept_config"):
-            logger.info("vaultwarden: left %s as it was: the backup's names a database, and this restore goes to a "
-                        "different target", CONFIG)
+            logger.info("vaultwarden: left %s as it was: the backup's names another database than Vaultwarden's own "
+                        "does", CONFIG)
             result["settings"] = "names_database"
         return result

@@ -5,9 +5,11 @@ Vaultwarden's API doesn't say which database it uses, so the card's switch
 does; on PostgreSQL its data folder holds no database, and the database is
 proved its own through /alive, which runs SELECT 1 on one of its
 connections (#301's probe, 1.37.5)."""
+import io
 import json
 import os
 import zipfile
+import zlib
 
 import pytest
 
@@ -112,6 +114,7 @@ class FakePostgres:
 def pg(monkeypatch, server):
     fake = FakePostgres(server)
     monkeypatch.setattr(postgres, "_SESSIONS_WAIT_S", 0)
+    monkeypatch.setattr(vaultwarden, "_ALIVE_WAIT_S", 0)
     for name in ("check_readable", "table_names", "app_role", "login_role", "query", "dump", "dump_contents",
                  "check_restore", "restore", "other_sessions"):
         monkeypatch.setattr(postgres, name, getattr(fake, name))
@@ -195,10 +198,15 @@ def test_another_database_or_login_is_refused_before_any_backup(pg_folder, serve
     assert "dump" not in steps(pg)
 
 
-def test_the_check_asks_alive_again_before_refusing(pg_folder, server, pg):
+def test_the_check_asks_alive_again_before_refusing(pg_folder, server, pg, monkeypatch):
+    """#301's review: Vaultwarden's pool hands /alive's connection to the next
+    request first, so a busy Vaultwarden is asked again a little later."""
+    waits = []
+    monkeypatch.setattr(vaultwarden.time, "sleep", waits.append)
+    monkeypatch.setattr(vaultwarden, "_ALIVE_WAIT_S", 2)
     pg.alive_sessions = [0, 0, 1]
     vw_app(pg_folder, **DB).test_connection()
-    assert steps(pg).count("alive") == vaultwarden._ALIVE_TRIES
+    assert steps(pg).count("alive") == vaultwarden._ALIVE_TRIES and waits == [2, 2]
     pg.calls.clear()
     pg.alive_sessions = 0
     with pytest.raises(VaultwardenError, match="isn't the one this Vaultwarden uses now"):
@@ -235,6 +243,47 @@ def test_the_backup_holds_vaultwardens_files_the_dump_and_the_versions(pg_folder
     assert manifest_backfill.read_version("vaultwarden", archive) == "1.37.5"
     # The check before the dump, then the dump.
     assert steps(pg)[-1] == "dump" and "sessions" in steps(pg)
+
+
+@pytest.mark.parametrize("left", [[], ["attachments"]])
+def test_a_folder_without_vaultwardens_key_or_tmp_folder_is_refused_on_postgresql(tmp_path, server, pg, left):
+    """#301's review: an empty or wrong mount would pass, as no database file
+    shows it. Vaultwarden makes rsa_key.pem and tmp/ at every start."""
+    folder = tmp_path / "mount"
+    folder.mkdir()
+    for name in left:
+        (folder / name).mkdir()
+    app = vw_app(folder, **DB)
+    for attempt in (app.test_connection, lambda: app.backup(str(tmp_path / "work"))):
+        with pytest.raises(VaultwardenError, match="doesn't look like Vaultwarden's data folder"):
+            attempt()
+    assert pg.calls == []
+    (folder / "tmp").mkdir()
+    app.test_connection()
+
+
+@pytest.mark.parametrize("postgresql", [True, False])
+def test_a_file_swapped_for_a_link_while_backing_up_is_left_out(folder, server, pg, tmp_path, postgresql, caplog):
+    """#301's review: a file listed for the backup, then swapped for a link
+    (a compromised Vaultwarden), never takes Backuparr's own files in."""
+    secret = tmp_path / "backuparr-secret"
+    secret.write_text("Backuparr's own")
+    app = vw_app(folder, **(DB if postgresql else {}))
+    listed = app._files()
+
+    def swapped():
+        os.remove(folder / "attachments/cipher-1/file-1")
+        os.symlink(secret, folder / "attachments/cipher-1/file-1")
+        return listed
+    app._files = swapped
+    archive = make_archive(app, tmp_path)
+    with zipfile.ZipFile(archive) as zf:
+        names = zf.namelist()
+        if postgresql:
+            with zipfile.ZipFile(zf.open(vaultwarden.OWN_BACKUP)) as own:
+                names = own.namelist()
+        assert "attachments/cipher-1/file-1" not in names and "rsa_key.pem" in names
+    assert "left out attachments/cipher-1/file-1" in caplog.text
 
 
 def test_a_stale_sqlite_file_in_a_postgresql_vaultwardens_folder_is_left_out(folder, server, pg, tmp_path):
@@ -344,10 +393,13 @@ def test_a_link_among_the_files_is_refused_before_the_database(pg_folder, archiv
     assert pg.calls == [] and outside.read_text() == "Backuparr's own"
 
 
-def test_files_that_fail_once_the_database_is_restored_say_so(pg_folder, archive, pg, tmp_path, monkeypatch):
-    def full(*args, **kwargs):
-        raise OSError(28, "No space left on device")
-    monkeypatch.setattr(vaultwarden.mounted, "write_in_place", full)
+@pytest.mark.parametrize("failure", [OSError(28, "No space left on device"),
+                                     # #301's review: a broken deflate stream, after the database is restored.
+                                     zlib.error("Error -3 while decompressing data: invalid stored block lengths")])
+def test_files_that_fail_once_the_database_is_restored_say_so(pg_folder, archive, pg, tmp_path, monkeypatch, failure):
+    def broken(*args, **kwargs):
+        raise failure
+    monkeypatch.setattr(vaultwarden.mounted, "write_in_place", broken)
     result, message = restore(pg_folder, archive, tmp_path)
     assert steps(pg) == ["check_restore", "restore"]
     assert result["settings"] == "damaged" and result["attention"]
@@ -423,11 +475,12 @@ def test_files_vaultwarden_doesnt_have_are_refused_before_the_database(pg_folder
 def test_a_different_target_keeps_its_config_when_the_backups_names_a_database(pg_folder, server, pg, tmp_path):
     """config.json can hold database_url, which wins over Vaultwarden's
     environment: the backup's would point another Vaultwarden at this one's
-    database."""
+    database. Onto Vaultwarden's own, naming the same database, it's restored."""
     (pg_folder / "config.json").write_text(json.dumps({"database_url": "postgresql://vw@postgres/vaultwarden"}))
     path = make_archive(vw_app(pg_folder, **DB), tmp_path)
     (pg_folder / "config.json").write_text(json.dumps({"admin_token": "the target's"}))
     (pg_folder / "rsa_key.pem").write_text("changed since")
+    original = (pg_folder / "config.json").read_text()
     stop(server)
     pg.calls.clear()
     result, message = restore(pg_folder, path, tmp_path, elsewhere=True)
@@ -435,12 +488,28 @@ def test_a_different_target_keeps_its_config_when_the_backups_names_a_database(p
     assert json.loads((pg_folder / "config.json").read_text()) == {"admin_token": "the target's"}
     assert (pg_folder / "rsa_key.pem").read_text() == RSA_KEY
     assert result["settings"] == "names_database" and result["attention"]
-    assert message == ("vaultwarden database and files restored, except its config.json, as the backup's would point "
-                       "it at the original database: start Vaultwarden again to load them")
-    # Onto the card's own Vaultwarden, the backup's config.json comes back.
+    assert message == ("vaultwarden database and files restored, except its config.json, as the backup's names "
+                       "another database than Vaultwarden's own: start Vaultwarden again to load them")
+    assert (pg_folder / "config.json").read_text() == original
+    # Onto a Vaultwarden whose own config.json names that database, it comes back.
+    (pg_folder / "config.json").write_text(json.dumps({"database_url": "postgresql://vw@postgres/vaultwarden",
+                                                       "admin_token": "changed"}))
     pg.calls.clear()
-    result, _message = restore(pg_folder, path, tmp_path)
-    assert result["settings"] == "restored" and "database_url" in (pg_folder / "config.json").read_text()
+    result, _message = restore(pg_folder, path, tmp_path, elsewhere=True)
+    assert result["settings"] == "restored"
+    assert json.loads((pg_folder / "config.json").read_text()) == {"database_url": "postgresql://vw@postgres/vaultwarden"}
+
+
+def test_a_target_whose_config_names_a_database_keeps_it(pg_folder, archive, pg, tmp_path):
+    """#301's review: the backup's config.json names none, the target's own
+    does: restoring the backup's would move Vaultwarden off the database just
+    restored, to its environment's or to SQLite."""
+    own = json.dumps({"database_url": "postgresql://vw@postgres/vaultwarden"})
+    for elsewhere in (True, False):
+        (pg_folder / "config.json").write_text(own)
+        result, _message = restore(pg_folder, archive, tmp_path, elsewhere=elsewhere)
+        assert result["settings"] == "names_database" and (pg_folder / "config.json").read_text() == own
+        assert restored(pg_folder)
 
 
 def test_a_different_target_gets_a_config_that_names_no_database(pg_folder, archive, pg, tmp_path):
@@ -449,12 +518,13 @@ def test_a_different_target_gets_a_config_that_names_no_database(pg_folder, arch
     assert json.loads((pg_folder / "config.json").read_text())["admin_token"] == "secret"
 
 
-@pytest.mark.parametrize("text, names", [('{"database_url": "postgresql://x"}', True), ('{"database_url": ""}', False),
-                                         ('{"admin_token": "x"}', False), ("not json", True), ("[]", True)])
-def test_a_config_names_a_database_when_vaultwarden_would_use_one(tmp_path, text, names):
-    path = tmp_path / "config.json"
-    path.write_text(text)
-    assert vaultwarden.names_database(str(path)) is names
+@pytest.mark.parametrize("text, database", [('{"database_url": "postgresql://x"}', "postgresql://x"),
+                                            ('{"database_url": ""}', None), ('{"admin_token": "x"}', None),
+                                            ("not json", vaultwarden._UNREADABLE), ("[]", vaultwarden._UNREADABLE)])
+def test_the_database_a_config_names(text, database):
+    assert vaultwarden.config_database(io.BytesIO(text.encode())) is database or \
+        vaultwarden.config_database(io.BytesIO(text.encode())) == database
+    assert vaultwarden.config_database(None) is None
 
 
 def test_the_restore_tabs_check_reads_the_switch(folder):

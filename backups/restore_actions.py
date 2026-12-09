@@ -174,8 +174,8 @@ def _database_done(result):
     what = result.get("what") or "settings"
     if settings == "names_database":
         if start:
-            return (f"{{name}} database and {what} restored, except its config.json, as the backup's would point it "
-                    f"at the original database{start} to load them")
+            return (f"{{name}} database and {what} restored, except its config.json, as the backup's names another "
+                    f"database than {result['start']}'s own{start} to load them")
         return ("{name} database restored; its settings were left as they were, as the backup's would point it at the "
                 "original database")
     if settings == "upload_failed":

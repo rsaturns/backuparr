@@ -756,9 +756,15 @@ class _Session:
     def __init__(self, settings, major, application_name):
         self.private = postgres._Private(settings).__enter__()
         info = postgres.conninfo(settings, self.private.passfile, application_name=application_name)
-        self.proc = subprocess.Popen([postgres.client(major, "psql"), "--no-password", "--dbname", info, "-XAtq"],
-                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-                                     env=postgres._environment(self.private.folder))
+        try:
+            # An error reaches stdout and stops psql, so run() never waits on a line that won't come.
+            self.proc = subprocess.Popen([postgres.client(major, "psql"), "--no-password", "--dbname", info, "-XAtq",
+                                          "--set", "ON_ERROR_STOP=1"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.STDOUT, text=True,
+                                         env=postgres._environment(self.private.folder))
+        except BaseException:
+            self.private.__exit__(None, None, None)
+            raise
 
     def run(self, sql):
         self.proc.stdin.write(sql + ";\n")
@@ -766,8 +772,14 @@ class _Session:
         return self.proc.stdout.readline().strip()
 
     def close(self):
-        self.proc.stdin.close()
-        self.proc.wait(timeout=30)
+        try:
+            self.proc.stdin.close()
+        except BrokenPipeError:
+            pass
+        try:
+            self.proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
         self.private.__exit__(None, None, None)
 
 
@@ -779,9 +791,12 @@ def test_vaultwardens_check_finds_its_own_select_1_since_the_clock_was_read(serv
     from apps.vaultwarden import VaultwardenApp, VaultwardenError
     major, names = server
     app_login = at(major, names["db"], names["app"])
-    vaultwarden = _Session(app_login, major, "")
-    lookalike = _Session(app_login, major, postgres.APPLICATION_NAME)
+    sessions = []
     try:
+        vaultwarden = _Session(app_login, major, "")
+        sessions.append(vaultwarden)
+        lookalike = _Session(app_login, major, postgres.APPLICATION_NAME)
+        sessions.append(lookalike)
         assert vaultwarden.run("SELECT 1") == "1"
         app = VaultwardenApp("http://vaultwarden")
         app._alive = lambda: vaultwarden.run("SELECT 1")
@@ -792,8 +807,8 @@ def test_vaultwardens_check_finds_its_own_select_1_since_the_clock_was_read(serv
             with pytest.raises(VaultwardenError, match="isn't the one this Vaultwarden uses now"):
                 app._prove_its_own(app_login, major)
     finally:
-        vaultwarden.close()
-        lookalike.close()
+        for session in sessions:
+            session.close()
 
 
 def test_vaultwardens_tables_in_another_schema_are_named(server):
