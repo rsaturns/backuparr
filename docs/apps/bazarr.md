@@ -81,7 +81,7 @@ Good to know:
   while Bazarr uses PostgreSQL. Delete it before moving Bazarr back to
   SQLite.
 - **PostgreSQL 14,** which Bazarr's guide uses, is past its end of life:
-  upgrade it to 16, 17 or 18.
+  upgrade it to 17, 18 or 19.
 - **SQLite and PostgreSQL don't mix:** a SQLite backup onto Bazarr on
   PostgreSQL is refused, and the other way round. A backup from 3.0.x of a
   Bazarr on PostgreSQL holds only its settings: it restores them with a

@@ -77,8 +77,10 @@ from apps.base import AppError, poll_until
 logger = logging.getLogger(f"backuparr.{__name__}")
 
 # The server versions Backuparr has a client for. A version goes in the
-# release after its end of life (https://www.postgresql.org/support/versioning/).
-SUPPORTED_MAJORS = (16, 17, 18)
+# release after its end of life (https://www.postgresql.org/support/versioning/),
+# or sooner when Alpine, which the image is built on, stops shipping its
+# client: Alpine 3.25 has none for 15 or 16.
+SUPPORTED_MAJORS = (17, 18, 19)
 # Versions up to this one are past their end of life (14 ended 2026-11-12).
 END_OF_LIFE_THROUGH = 14
 NEWEST = SUPPORTED_MAJORS[-1]
@@ -207,7 +209,7 @@ def client(major, tool):
 
 
 def supported_text():
-    """"16, 17 and 18"."""
+    """"17, 18 and 19"."""
     names = [str(major) for major in SUPPORTED_MAJORS]
     return ", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else names[0]
 
@@ -216,9 +218,11 @@ def check_supported(label, major):
     """Refuses, in one sentence, a server version Backuparr has no client for."""
     if major in SUPPORTED_MAJORS:
         return
+    upgrade = supported_text().replace(" and ", " or ")
     if major <= END_OF_LIFE_THROUGH:
-        raise PostgresError(f"{label}: PostgreSQL {major} is past its end of life: upgrade it to "
-                            f"{supported_text().replace(' and ', ' or ')}.")
+        raise PostgresError(f"{label}: PostgreSQL {major} is past its end of life: upgrade it to {upgrade}.")
+    if major < SUPPORTED_MAJORS[0]:
+        raise PostgresError(f"{label}: PostgreSQL {major} isn't supported: upgrade it to {upgrade}.")
     raise PostgresError(f"{label}: PostgreSQL {major} isn't supported yet: Backuparr works with "
                         f"PostgreSQL {supported_text()}.")
 

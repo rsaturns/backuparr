@@ -113,7 +113,7 @@ def test_the_connection_string_quotes_every_value(fake):
 
 
 def test_every_connection_needs_scram_and_is_named_backuparr(fake):
-    postgres.run("radarr", settings(), 16, "psql", [], timeout=5)
+    postgres.run("radarr", settings(), 19, "psql", [], timeout=5)
     info = fake.calls[0]["conninfo"]
     assert info["require_auth"] == "scram-sha-256"
     assert info["application_name"] == "backuparr"
@@ -322,10 +322,12 @@ def test_a_command_that_runs_too_long(fake):
 
 
 @pytest.mark.parametrize("major, message", [
-    (14, "radarr: PostgreSQL 14 is past its end of life: upgrade it to 16, 17 or 18."),
-    (13, "radarr: PostgreSQL 13 is past its end of life: upgrade it to 16, 17 or 18."),
-    (15, "radarr: PostgreSQL 15 isn't supported yet: Backuparr works with PostgreSQL 16, 17 and 18."),
-    (19, "radarr: PostgreSQL 19 isn't supported yet: Backuparr works with PostgreSQL 16, 17 and 18."),
+    (14, "radarr: PostgreSQL 14 is past its end of life: upgrade it to 17, 18 or 19."),
+    (13, "radarr: PostgreSQL 13 is past its end of life: upgrade it to 17, 18 or 19."),
+    # Still supported upstream, but Alpine 3.25 has no client for them.
+    (16, "radarr: PostgreSQL 16 isn't supported: upgrade it to 17, 18 or 19."),
+    (15, "radarr: PostgreSQL 15 isn't supported: upgrade it to 17, 18 or 19."),
+    (20, "radarr: PostgreSQL 20 isn't supported yet: Backuparr works with PostgreSQL 17, 18 and 19."),
 ])
 def test_unsupported_versions_are_refused_in_one_sentence(major, message):
     with pytest.raises(postgres.PostgresError) as exc:
@@ -467,9 +469,9 @@ def test_a_name_with_a_record_separator_keeps_its_owner(fake):
 
 
 def test_the_dump_is_custom_format_read_only_and_waits_for_locks_at_most_5_minutes(fake):
-    postgres.dump("radarr", settings(), 16, "/work/radarr/postgresql.dump")
+    postgres.dump("radarr", settings(), 19, "/work/radarr/postgresql.dump")
     call = fake.calls[0]
-    assert call["command"][0] == "/usr/libexec/postgresql16/pg_dump"
+    assert call["command"][0] == "/usr/libexec/postgresql19/pg_dump"
     assert call["command"][-4:] == ["--format=custom", "--lock-wait-timeout=300000", "--file",
                                     "/work/radarr/postgresql.dump"]
     assert call["conninfo"]["options"] == READ_ONLY
@@ -499,17 +501,17 @@ def test_what_the_backup_login_cant_read_is_refused(monkeypatch, answer, message
         postgres.check_readable("radarr", settings())
     assert str(exc.value) == message
     # Both read-only, the second with the server's own client.
-    assert [call["command"][0] for call in run.calls] == ["/usr/libexec/postgresql18/psql",
+    assert [call["command"][0] for call in run.calls] == ["/usr/libexec/postgresql19/psql",
                                                           "/usr/libexec/postgresql17/psql"]
     assert all(call["conninfo"]["options"] == READ_ONLY for call in run.calls)
 
 
 def test_a_readable_database_gives_its_major(monkeypatch):
-    answers = iter(["160016\0", "0\x1f0\x1f0\0"])
+    answers = iter(["190000\0", "0\x1f0\x1f0\0"])
     run = FakeRun()
     monkeypatch.setattr(postgres.subprocess, "run", lambda command, **kw: (
         setattr(run, "stdout", next(answers)), run(command, **kw))[1])
-    assert postgres.check_readable("radarr", settings()) == 16
+    assert postgres.check_readable("radarr", settings()) == 19
 
 
 def test_an_old_server_is_refused_before_the_read_check(fake):
@@ -900,5 +902,5 @@ def test_the_watcher_keeps_watching_after_any_error(monkeypatch):
 
 
 def test_a_missing_client_says_whose_restore_it_was(fake):
-    with pytest.raises(postgres.PostgresError, match=r"^radarr: there's no PostgreSQL 15 client\.$"):
-        postgres.run("radarr", settings(), 15, "pg_dump", [], timeout=5)
+    with pytest.raises(postgres.PostgresError, match=r"^radarr: there's no PostgreSQL 16 client\.$"):
+        postgres.run("radarr", settings(), 16, "pg_dump", [], timeout=5)

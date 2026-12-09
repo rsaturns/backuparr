@@ -44,7 +44,7 @@ jobs:
       - name: Run test suite
         run: scripts/test_in_image.sh -n auto
 
-  # The PostgreSQL driver (#301) against real PostgreSQL 16, 17 and 18, with
+  # The PostgreSQL driver (#301) against real PostgreSQL 17, 18 and 19, with
   # the clients the image ships: dumps, restores and the checks before one.
   postgres:
     name: postgres (${{ matrix.arch }})

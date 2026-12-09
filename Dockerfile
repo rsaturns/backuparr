@@ -23,7 +23,7 @@ ARG TARGETARCH
 ARG ALPINE_UPDATES=
 RUN apk upgrade --no-cache \
     && apk add --no-cache bash tzdata su-exec \
-        postgresql16-client postgresql17-client postgresql18-client \
+        postgresql17-client postgresql18-client postgresql19-client \
     && cd /tmp \
     && wget -q "https://downloads.rclone.org/v${RCLONE_VERSION}/rclone-v${RCLONE_VERSION}-linux-${TARGETARCH}.zip" \
     && wget -q "https://downloads.rclone.org/v${RCLONE_VERSION}/SHA256SUMS" \

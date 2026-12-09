@@ -509,6 +509,6 @@ def test_a_restart_that_fails_after_the_restore_says_whats_left(radarr, pg, tmp_
 def test_a_backup_from_a_version_without_a_client_is_refused_in_one_sentence(radarr, pg, tmp_path):
     url, _state = radarr
     with pytest.raises(postgres.PostgresError) as exc:
-        restore(url, tmp_path, database_backup(tmp_path, info={"server_version": "15.10", "client_version": "15.10"}))
-    assert str(exc.value).startswith("radarr: PostgreSQL 15 isn't supported yet")
+        restore(url, tmp_path, database_backup(tmp_path, info={"server_version": "16.16", "client_version": "16.16"}))
+    assert str(exc.value) == "radarr: PostgreSQL 16 isn't supported: upgrade it to 17, 18 or 19."
     assert pg.calls == []
