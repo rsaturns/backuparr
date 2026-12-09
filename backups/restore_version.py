@@ -38,6 +38,11 @@ class RestoreVersionError(AppError):
     pass
 
 
+class BackupRefused(RestoreVersionError):
+    """A refusal from the backup's own record, whatever the app says: the
+    restore gives it as it is, even with the app stopped."""
+
+
 def app_label(app):
     meta = app_meta(instance_type(app))
     return meta["label"] if meta else app
@@ -120,11 +125,14 @@ def check(app, file, app_cfg):
     holds a PostgreSQL dump (#301); "database": what the app uses now (None
     for an app that can't use PostgreSQL)."""
     label, app_type = app_label(app), instance_type(app)
-    installed = installed_version(app, app_cfg)
     entry = manifest.get(app, file)
     backup_version = entry.get("app_version") if entry else None
     metadata = recorded_metadata(app, entry)
     postgresql = bool(entry and entry.get("postgresql"))
+    if postgresql and not backup_version:
+        # Its version is the only check that the dump suits this app's schema.
+        raise BackupRefused(_no_version(app, label))
+    installed = installed_version(app, app_cfg)
 
     def database():
         """Asked only once the versions allow the restore."""
@@ -133,9 +141,6 @@ def check(app, file, app_cfg):
             raise RestoreVersionError(f"{app}: this backup holds a PostgreSQL database and {label} now uses SQLite.")
         _check_target(app, app_cfg)
         return {"postgresql": postgresql, "database": kind}
-    if postgresql and not backup_version:
-        # Its version is the only check that the dump suits this app's schema.
-        raise RestoreVersionError(_no_version(app, label))
     if not backup_version:
         reason = ("This backup doesn't record " + label + "'s version" if entry
                   else "This backup's version hasn't been read yet")
@@ -179,4 +184,4 @@ def require_recorded(app, file, checksum_matched):
         raise RestoreVersionError(f"{app}: this backup holds a PostgreSQL database and wasn't recorded when it was "
                                   "made, so it isn't restored, as a restore can run code from it.")
     if not entry.get("app_version"):
-        raise RestoreVersionError(_no_version(app, app_label(app)))
+        raise BackupRefused(_no_version(app, app_label(app)))

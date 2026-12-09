@@ -294,6 +294,17 @@ def test_a_check_for_another_backup_does_not_count(authed_client, restores, inst
     assert restore_result(authed_client, "plex", file="plex_1.zip")["ok"] is False
 
 
+def test_a_stopped_app_hears_why_a_backup_without_a_version_isnt_restored(authed_client, restores, installed):
+    """#332's second review: not "pick it on the Restore tab", which then
+    refuses it anyway, but the reason, at once."""
+    manifest.record("radarr", "radarr_1.zip", ["local"], app_version=None, sha256="a", size=1,
+                    backuparr_version="3.5.0", postgresql=True)
+    state = restore_result(authed_client, "radarr", file="radarr_1.zip")  # Radarr stopped: it doesn't answer
+    assert state["ok"] is False and restores == []
+    assert state["error"] == ("Radarr: this backup holds a PostgreSQL database and its record doesn't say which Radarr "
+                              "version made it, so it isn't restored.")
+
+
 def test_a_check_of_another_folder_at_the_same_url_does_not_count(authed_client, restores, installed):
     """#332's review: Seerr's check proves the folder and database are the
     app's at that URL, so it stands only for that folder and database."""

@@ -549,6 +549,8 @@ def _version_gate(app_name, file, app_cfg):
     log.info("restore: checking %s's version...", app_name)
     try:
         result = rv.check(app_name, file, app_cfg)
+    except rv.BackupRefused:
+        raise  # the backup's own record refuses it, whatever the app says
     except rv.RestoreVersionError:
         if not rv.stopped_for_restore(app_name, file):
             raise
