@@ -77,9 +77,10 @@ away.
 
 ### Behind a reverse proxy
 
-Nothing changes. Keep `BACKUPARR_FORCE_HTTPS` and `BACKUPARR_TRUSTED_PROXY`,
-and point the proxy at `http://backuparr:8990` or `https://backuparr:8991`. To
-switch on HTTPS only, the proxy must use 8991.
+Set `BACKUPARR_FORCE_HTTPS=true` and `BACKUPARR_TRUSTED_PROXY` (see
+[Environment variables](environment-variables.md)), and point the proxy at
+`http://backuparr:8990` or `https://backuparr:8991`. To switch on HTTPS only,
+the proxy must use 8991.
 
 ## Forgot your password?
 
