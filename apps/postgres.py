@@ -1163,8 +1163,8 @@ def restore_with_database(label, app_label, archive, work_dir, settings, *, erro
 
 # How often a restore while stopped looks for other sessions before it
 # writes the app's settings (_sessions_left()).
-_SESSIONS_TRIES = 3
-_SESSIONS_WAIT_S = 1
+_SESSIONS_TRIES = 5
+_SESSIONS_WAIT_S = 2
 
 
 def restore_while_stopped(label, app_label, archive, work_dir, settings, *, error, still_running, ready,

@@ -362,10 +362,36 @@ def test_a_seerr_that_times_out_is_never_taken_as_stopped(pg_folder, archive, ap
     api.routes["GET /api/v1/status"] = (0, requests.ReadTimeout("read timed out"))
     with pytest.raises(SeerrError) as exc:
         restore(pg_folder, archive, tmp_path)
-    assert str(exc.value) == ("seerr: Seerr didn't answer within 5 seconds, 3 times, so Backuparr can't tell it's "
-                              "stopped: stop it, then restore again.")
+    assert str(exc.value) == ("seerr: Seerr gave no clear answer in 3 tries, so Backuparr can't tell it's stopped: "
+                              "stop it, then restore again.")
     assert pg.calls == [] and title(pg_folder) == "Changed since"
     assert len([r for r in api.sent if r.path_url == "/api/v1/status"]) == seerr._STATUS_TRIES
+
+
+@pytest.mark.parametrize("answer", ["429", "tls", "redirect"])
+def test_an_answer_that_isnt_seerrs_is_never_taken_as_stopped(pg_folder, archive, api, pg, tmp_path, answer):
+    """#332's fourth review: a proxy's 429, a TLS error or a redirect to
+    another host comes from something in front of a Seerr that may run."""
+    import requests
+    from apps.servarr import UnsafeRedirectError
+    api.routes["GET /api/v1/status"] = {
+        "429": (429, {}), "tls": (0, requests.exceptions.SSLError("certificate verify failed")),
+        "redirect": (0, UnsafeRedirectError("redirected to another host"))}[answer]
+    with pytest.raises(SeerrError, match="can't tell it's stopped"):
+        restore(pg_folder, archive, tmp_path)
+    assert pg.calls == [] and title(pg_folder) == "Changed since"
+    assert len([r for r in api.sent if r.path_url == "/api/v1/status"]) == seerr._STATUS_TRIES
+
+
+def test_a_connect_timeout_once_is_asked_again(pg_folder, archive, api, pg, tmp_path):
+    """#332's fourth review: lost packets to a running Seerr aren't a stopped
+    one; only a connection that never opens on every try is."""
+    import requests
+    answers = iter([(0, requests.ConnectTimeout("connect timed out")), (200, {"version": "3.5.2"})])
+    api.routes["GET /api/v1/status"] = lambda: next(answers)
+    with pytest.raises(SeerrError, match="it's still answering"):
+        restore(pg_folder, archive, tmp_path)
+    assert pg.calls == []
 
 
 def test_a_timeout_after_the_database_leaves_the_settings(pg_folder, archive, api, pg, tmp_path):
@@ -399,6 +425,21 @@ def test_settings_that_cant_be_written_are_put_back(pg_folder, archive, pg, tmp_
     assert result["settings"] == "damaged" and result["attention"]
     assert message.startswith("seerr database restored, but its settings couldn't be written (")
     assert message.endswith("and may be damaged: restore again before starting Seerr")
+
+    # #332's fourth review: a link with the same bytes, which the writes refuse, isn't Seerr's file.
+    (pg_folder / "settings.json").write_bytes(original)
+
+    def linked(*args, **kwargs):
+        copy = tmp_path / "same-bytes.json"
+        copy.write_bytes(original)
+        os.remove(pg_folder / "settings.json")
+        os.symlink(copy, pg_folder / "settings.json")
+        raise OSError(40, "Too many levels of symbolic links")
+
+    monkeypatch.setattr(seerr.mounted, "copy_in_place", linked)
+    result, _message = restore(pg_folder, archive, tmp_path)
+    assert result["settings"] == "damaged"
+    os.remove(pg_folder / "settings.json")
 
     # #332's third review: refused before the file was touched, it's still Seerr's own.
     (pg_folder / "settings.json").write_bytes(original)

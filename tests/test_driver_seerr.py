@@ -562,8 +562,8 @@ def test_a_seerr_that_times_out_isnt_restored_over(app, server, folder, tmp_path
     archive = make_backup(app, tmp_path)
     make_db(folder / "db/db.sqlite3", rows=("current",)).close()
     server.routes["GET /api/v1/status"] = (0, requests.ReadTimeout("read timed out"))
-    with pytest.raises(SeerrError, match="didn't answer within 5 seconds, 3 times, so Backuparr can't tell it's "
-                                         "stopped: stop it, then restore again"):
+    with pytest.raises(SeerrError, match="gave no clear answer in 3 tries, so Backuparr can't tell it's stopped: "
+                                         "stop it, then restore again"):
         app.restore_from_file(archive)
     assert rows(folder / "db/db.sqlite3") == ["current"]
 
@@ -577,7 +577,8 @@ def test_a_connection_that_never_opens_is_a_stopped_seerr(app, server, folder, t
     server.routes["GET /api/v1/status"] = (0, requests.ConnectTimeout("connect timed out"))
     app.restore_from_file(archive)
     assert rows(folder / "db/db.sqlite3") == ["request"]
-    assert len([r for r in server.sent if r.path_url == "/api/v1/status"]) == 1
+    # #332's fourth review: on every try, as lost packets to a running Seerr look the same once.
+    assert len([r for r in server.sent if r.path_url == "/api/v1/status"]) == seerr._STATUS_TRIES
 
 
 def test_a_count_that_changes_back_while_its_copied_is_copied_again(app, server, folder, tmp_path, monkeypatch):

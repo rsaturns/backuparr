@@ -65,7 +65,7 @@ import requests
 
 from apps import mounted, postgres, sqlite_snapshot
 from apps.base import AppError
-from apps.servarr import SameHostSession
+from apps.servarr import SameHostSession, UnsafeRedirectError
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
@@ -436,26 +436,33 @@ class SeerrApp(postgres.AppDatabase):
     def _stopped(self):
         """For a restore: False while Seerr answers its status; True for any
         other answer or a request that never connects (refused, a name that
-        doesn't resolve, a connection that times out: a firewall dropping
-        it once Seerr's port is gone). A connection made that gets no answer
-        in time says neither, as a busy or hung Seerr still runs: it's
-        asked again, and None is returned after _STATUS_TRIES of those."""
+        doesn't resolve, or a connection that times out on every try: a
+        firewall dropping it once Seerr's port is gone). What says neither
+        is asked again, _STATUS_TRIES times in all, then None is returned:
+        a connection made that gets no answer in time (a busy or hung Seerr
+        still runs), a proxy's 429 (too many requests), a TLS error or a
+        redirect to another host (#332's reviews)."""
+        never_connected = 0
         for _try in range(_STATUS_TRIES):
             try:
-                return not self.session.get(f"{self.url}/api/v1/status", timeout=_STATUS_TIMEOUT_S).ok
-            except requests.ConnectTimeout:  # a Timeout too: never connected
-                return True
-            except requests.Timeout:
+                res = self.session.get(f"{self.url}/api/v1/status", timeout=_STATUS_TIMEOUT_S)
+            except requests.ConnectTimeout:  # a Timeout too: lost packets, or nothing there
+                never_connected += 1
+                continue
+            except (requests.Timeout, requests.exceptions.SSLError, UnsafeRedirectError):
                 continue
             except requests.RequestException:
                 return True
-        return None
+            if res.status_code == 429:
+                continue
+            return not res.ok
+        return True if never_connected == _STATUS_TRIES else None
 
     def _require_stopped(self):
         stopped = self._stopped()
         if stopped is None:
-            raise SeerrError(f"seerr: Seerr didn't answer within {_STATUS_TIMEOUT_S} seconds, {_STATUS_TRIES} times, so "
-                             "Backuparr can't tell it's stopped: stop it, then restore again.")
+            raise SeerrError(f"seerr: Seerr gave no clear answer in {_STATUS_TRIES} tries, so Backuparr can't tell it's "
+                             "stopped: stop it, then restore again.")
         if not stopped:
             raise SeerrError("seerr: stop Seerr before restoring - it's still answering at " + self.url)
 
@@ -464,12 +471,14 @@ class SeerrApp(postgres.AppDatabase):
         mounted.claim_database(self._path(*DATABASE.split("/")), SeerrError, "seerr", "Seerr")
 
     def _holds(self, name, content):
-        """Whether the file name in the data folder still holds content."""
+        """Whether the file name in the data folder still holds content: a
+        link, which the writes refuse, never does."""
         try:
-            with open(self._path(name), "rb") as f:
-                return f.read() == content
+            fd = os.open(self._path(name), os.O_RDONLY | os.O_NOFOLLOW)
         except OSError:
             return False
+        with os.fdopen(fd, "rb") as f:
+            return f.read() == content
 
     def _require_writable(self, paths):
         if not all(os.access(p, os.W_OK) for p in (self.data_dir, *paths)):
