@@ -5,6 +5,9 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- The image has Alpine's SQLite 3.54.1 (3.0.3 has 3.53.4), with fixes for CVE-2026-119371, CVE-2026-119372, CVE-2026-119373, CVE-2026-119374, CVE-2026-119375, CVE-2026-119376, CVE-2026-119377, CVE-2026-119378, CVE-2026-119379 and CVE-2026-119591. Image scanners rate CVE-2026-119373, CVE-2026-119374 and CVE-2026-119379 high. Alpine's libffi and xz are updated too.
+- The cryptography package is 51.0.1 (3.0.3 has 50.0.2). Its own copy of OpenSSL is 4.1.1 instead of 4.0.3, which has the seven vulnerabilities 3.0.3 fixed in Alpine's OpenSSL.
+
 ## [3.0.3] - 2026-12-01
 
 - The image has Alpine's OpenSSL 3.5.10 (3.0.2 has 3.5.9), with fixes for CVE-2026-84785, CVE-2026-84786, CVE-2026-107493, CVE-2026-107494, CVE-2026-120666, CVE-2026-121482 and CVE-2026-124709. OpenSSL rates all seven low; image scanners rate CVE-2026-124709 high. Alpine's BusyBox and apk-tools are updated too.
