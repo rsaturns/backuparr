@@ -12,8 +12,8 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Radarr, Sonarr, Lidarr, Whisparr and Prowlarr: each run uploads the one backup the app made during it, and a backup the app was already making when Backuparr asked stays in the app. A run that finds no new backup, or more than one, fails, and the wait for the app's backup is up to 15 minutes instead of 5 (#302).
 - Back up Bookshelf, the revival of Readarr, 0.4.19.39 or newer (#286). Its backups are always encrypted, and after a restore Backuparr checks that the API key in Settings still works. Readarr itself isn't supported. See https://docs.backuparr.com/apps/bookshelf/
 - Restore to a different target: leave the URL blank to keep the app's own, such as for a new install's key.
-- Back up and restore the PostgreSQL database of Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf, Bazarr and Seerr, beside the app's own backup, with the app's own database login on its card. Restores replace the database first, with the app stopped, using the same login, and only backups recorded with the app's version when they were made are restored (#301). See https://docs.backuparr.com/postgresql/
-- Radarr, Sonarr, Lidarr, Whisparr, Prowlarr and Bazarr on PostgreSQL: backups fail until the database's login is added on the app's card. Until now they held only the app's settings, without its database (#301).
+- Back up and restore the PostgreSQL 17, 18 or 19 database of Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf, Bazarr and Seerr, beside the app's own backup, with the app's own database login on its card. Restores replace the database first, with the app stopped, using the same login, and only backups recorded with the app's version when they were made are restored (#301). See https://docs.backuparr.com/postgresql/
+- Radarr, Sonarr, Lidarr, Whisparr, Prowlarr and Bazarr on PostgreSQL: backups fail until the database's login is added on the app's card, and on PostgreSQL 16 or older until PostgreSQL is upgraded. Until now they held only the app's settings, without its database (#301).
 - Bazarr on PostgreSQL: a restore brings back its settings too. Before, Bazarr restored nothing from them while Backuparr said the restore had started (#301).
 - Bazarr: a backup without Bazarr's database fails instead of being uploaded with its settings alone, as when Bazarr's own SQLite backup fails (#301).
 - Bazarr: a restore waits for Bazarr to answer again, checks the API key in Settings, and deletes the copy it gave Bazarr (#301).
@@ -22,6 +22,13 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Seerr's backups are always encrypted, as they hold its API key, other services' keys, users' password hashes and signed-in sessions. Its Encrypt backup switch is gone (#301).
 - Google Drive: the Setup guide gives the redirect URI Backuparr sends Google. When Backuparr sees the page at another address, as behind an HTTPS reverse proxy without BACKUPARR_FORCE_HTTPS=true, it gives none and says what to change. Before, it showed the browser's address, and Google refused the sign-in with redirect_uri_mismatch (#330).
 - New contributors: @sschadwick made their first contribution in #295.
+
+## [3.0.4] - 2026-12-09
+
+- The image has Alpine's SQLite 3.54.1 (3.0.3 has 3.53.4), with fixes for CVE-2026-119371, CVE-2026-119372, CVE-2026-119373, CVE-2026-119374, CVE-2026-119375, CVE-2026-119376, CVE-2026-119377, CVE-2026-119378, CVE-2026-119379 and CVE-2026-119591. Image scanners rate CVE-2026-119373, CVE-2026-119374 and CVE-2026-119379 high.
+- The image has Python 3.15.3 (3.0.3 has 3.15.2), with its security fixes. One fixes unbounded memory growth in TLS connections, which a client of Backuparr's HTTPS port could cause.
+- The image is based on Alpine 3.25 (3.0.3 is on 3.24), which updates BusyBox to 1.38, and musl, bash, libffi, xz and other packages to their latest builds.
+- The cryptography package is 51.0.1 (3.0.3 has 50.0.2). Its own copy of OpenSSL is 4.1.1 instead of 4.0.3, which has the seven vulnerabilities 3.0.3 fixed in Alpine's OpenSSL. The idna package is 3.21 (3.0.3 has 3.20).
 
 ## [3.0.3] - 2026-12-01
 

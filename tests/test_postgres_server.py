@@ -1,7 +1,7 @@
 """apps/postgres.py against real PostgreSQL servers (#301), with the clients
-the image ships. scripts/test_postgres.sh starts PostgreSQL 16, 17 and 18
+the image ships. scripts/test_postgres.sh starts PostgreSQL 17, 18 and 19
 and runs these in the test image (CI's postgres job); anywhere else they're
-skipped. BACKUPARR_TEST_POSTGRES names the servers ("16=host,17=host,...")
+skipped. BACKUPARR_TEST_POSTGRES names the servers ("17=host,18=host,...")
 and BACKUPARR_TEST_POSTGRES_PASSWORD is their superuser's password. The
 servers ask for MD5 by pg_hba.conf, so a login stored as SCRAM signs in
 with SCRAM and one stored as MD5 is asked for MD5."""
@@ -326,8 +326,10 @@ def test_what_the_databases_owner_sets_never_reaches_backuparrs_queries(server, 
                                               FINALFUNC = public.planted);
             CREATE FUNCTION public.pg_has_role(text, text) RETURNS boolean LANGUAGE plpgsql AS $f$
               BEGIN RAISE EXCEPTION 'planted pg_has_role ran as %', current_user; END $f$;
-        ''' + f"ALTER DATABASE {names['db']} SET search_path = public, pg_catalog; "
-                 f"ALTER DATABASE {names['db']} SET standard_conforming_strings = off", major=major, read_only=False)
+        ''' + f"ALTER DATABASE {names['db']} SET search_path = public, pg_catalog"
+                 # PostgreSQL 19 forces standard_conforming_strings on: no owner can turn it off.
+                 + ("" if major >= 19 else f"; ALTER DATABASE {names['db']} SET standard_conforming_strings = off"),
+                 major=major, read_only=False)
         ro = at(major, names["db"], names["ro"])
         assert postgres.check_readable("radarr", ro) == major
         assert postgres.other_sessions("radarr", at(major, names["db"]), major) == 0

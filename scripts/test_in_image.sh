@@ -23,7 +23,7 @@ ARG BASE
 FROM ${BASE}
 ARG TEST_UID
 RUN apk upgrade --no-cache \
-    && apk add --no-cache bash postgresql16-client postgresql17-client postgresql18-client \
+    && apk add --no-cache bash postgresql17-client postgresql18-client postgresql19-client \
     && { grep -q "^[^:]*:[^:]*:${TEST_UID}:" /etc/passwd || adduser -D -u "${TEST_UID}" tester; }
 USER ${TEST_UID}
 EOF

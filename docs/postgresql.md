@@ -110,13 +110,14 @@ image comes with TLS off.
 
 | PostgreSQL | |
 |---|---|
-| 16, 17 and 18 | Supported |
-| 15 and 19 | Not yet: refused until Backuparr has a tested client for each |
+| 17, 18 and 19 | Supported |
+| 15 and 16 | Not supported: upgrade PostgreSQL. Backuparr's image has no client for them |
 | 14 and older | Past their end of life: upgrade PostgreSQL |
 
 A dump and its restore always use the client of the server's own version. A
 version is dropped in the Backuparr release after its
-[end of life](https://www.postgresql.org/support/versioning/).
+[end of life](https://www.postgresql.org/support/versioning/), or sooner when
+Alpine, which Backuparr's image is built on, no longer has its client.
 
 ## What's in a backup
 

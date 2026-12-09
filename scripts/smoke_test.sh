@@ -36,7 +36,7 @@ docker run --rm --entrypoint python "$IMAGE" -c \
     || fail "an application module is missing from the image (check the Dockerfile COPY lines)"
 # Each PostgreSQL client (#301), and that it's the version its folder says.
 CLIENTS="$(docker run --rm --entrypoint sh "$IMAGE" -c '
-    for v in 16 17 18; do for tool in pg_dump pg_restore psql; do
+    for v in 17 18 19; do for tool in pg_dump pg_restore psql; do
         out="$("/usr/libexec/postgresql$v/$tool" --version 2>&1)" || { echo "$v/$tool: $out"; continue; }
         case "$out" in *"(PostgreSQL) $v."*) ;; *) echo "$v/$tool: $out" ;; esac
     done; done')"

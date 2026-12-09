@@ -316,7 +316,7 @@ def own_zip(tmp_path, members=None):
 def postgres_backup(tmp_path, members=None, info=None, name="radarr_backup_v6.4.4.10685_2026.12.04_05.34.53.zip",
                     extra=None):
     contents = {name: own_zip(tmp_path, members), "postgresql.dump": b"PGDMP fake",
-                "backuparr-postgresql.json": json.dumps(info or {"server_version": "16.16", "client_version": "16.16"})}
+                "backuparr-postgresql.json": json.dumps(info or {"server_version": "17.12", "client_version": "17.12"})}
     contents.update(extra or {})
     return make_zip(tmp_path / "radarr_20261204_053453.zip", {k: v for k, v in contents.items() if v is not None})
 
@@ -339,7 +339,7 @@ def dumps(monkeypatch):
 
 def test_a_sound_postgresql_backup_passes(tmp_path, dumps):
     archive_check.check("radarr-4k", postgres_backup(tmp_path))
-    assert dumps[0] == [("radarr", None, 16, b"PGDMP fake")]
+    assert dumps[0] == [("radarr", None, 17, b"PGDMP fake")]
 
 
 def test_bookshelf_on_postgresql_needs_only_its_settings_beside_the_dump(tmp_path, dumps):
@@ -352,6 +352,7 @@ def test_bookshelf_on_postgresql_needs_only_its_settings_beside_the_dump(tmp_pat
     (lambda p: postgres_backup(p, extra={"other.txt": "x"}), "and nothing else"),
     (lambda p: postgres_backup(p, extra={"backuparr-postgresql.json": "{"}), "isn't valid JSON"),
     (lambda p: postgres_backup(p, info={"server_version": "15.10"}), "PostgreSQL 15, which this Backuparr has no client for"),
+    (lambda p: postgres_backup(p, info={"server_version": "16.16"}), "PostgreSQL 16, which this Backuparr has no client for"),
     (lambda p: postgres_backup(p, members={"INFO": "6.4\n"}), "the app's own backup in it: config.xml is missing from it"),
 ])
 def test_a_postgresql_backup_that_isnt_whole_is_refused(tmp_path, dumps, make, problem):
