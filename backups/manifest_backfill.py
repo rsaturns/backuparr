@@ -6,7 +6,7 @@ it stopped.
 
 Where each app's archive keeps its version (checked against real backups):
 the *arrs' INFO file (in the app's own zip, for a backup with a PostgreSQL
-dump, #301, as is Seerr's backuparr-seerr.json); Profilarr's data/INFO.json; Jellyfin's manifest.json;
+dump, #301, as are Seerr's and Vaultwarden's backuparr-<app>.json); Profilarr's data/INFO.json; Jellyfin's manifest.json;
 Tautulli's version_info table; LazyLibrarian's config.ini (a commit);
 Pi-hole's pihole.toml header (FTL's version, as apps/pihole.py records it); and
 for Plex, Emby, Seerr, NZBGet, Vaultwarden and a standard Bitwarden the
@@ -18,7 +18,6 @@ the app's metadata (#196): Jellyfin's manifest.json lists its options, and
 Backuparr's own manifest says it for the other two. An encrypted archive (#147) is decrypted with this install's key to
 read it; one made with another key is recorded with its version unknown."""
 import configparser
-import io
 import json
 import logging
 import os
@@ -72,18 +71,18 @@ def _zip_text(archive, name):
 
 def _own_text(archive, name):
     """A file's text: in the archive, or for a backup with a PostgreSQL dump
-    (#301) in the app's own zip inside it (the *arrs' INFO, Seerr's
-    backuparr-seerr.json)."""
+    (#301) in the app's own zip inside it (the *arrs' INFO, Seerr's and
+    Vaultwarden's backuparr-<app>.json). That zip is read where it is, not
+    in memory: Vaultwarden's holds its attachments."""
     with zipfile.ZipFile(archive) as z:
         names = z.namelist()
         if postgres.INFO_NAME not in names:
             return _zip_text(archive, name)
         inner = [n for n in names if n.endswith(".zip") and "/" not in n]
-        # The app's own backup on PostgreSQL holds only its settings and version.
-        if len(inner) != 1 or z.getinfo(inner[0]).file_size > _MAX_MEMBER:
+        if len(inner) != 1:
             return None
         with z.open(inner[0]) as f:
-            return _zip_text(io.BytesIO(f.read()), name)
+            return _zip_text(f, name)
 
 
 def _tar_text(archive, name):
