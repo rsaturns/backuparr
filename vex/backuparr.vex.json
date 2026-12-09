@@ -3,8 +3,8 @@
   "@id": "https://github.com/rsaturns/backuparr/blob/main/vex/backuparr.vex.json",
   "author": "Backuparr maintainers <https://github.com/rsaturns/backuparr>",
   "role": "Project maintainer",
-  "timestamp": "2026-12-01T00:00:00Z",
-  "version": 4,
+  "timestamp": "2026-12-09T00:00:00Z",
+  "version": 5,
   "statements": [
     {
       "vulnerability": {
@@ -72,6 +72,22 @@
         },
         {
           "@id": "pkg:docker/rsaturns/backuparr@sha256:a2f25d52af39f506d7c52e354bded83b22a447e5c211f223af16707fd97937d6",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/stdlib@1.27.3"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:docker/rsaturns/backuparr@sha256:f49751d4dbd17bd549ac3cac0e7ebbcfe8af84243775d98ba827811c788fe9c9",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/stdlib@1.27.3"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:docker/rsaturns/backuparr@sha256:23403efd819644b94273a6a77af57b8ff81571c5ae65d0209d7fe3d16ed2a570",
           "subcomponents": [
             {
               "@id": "pkg:golang/stdlib@1.27.3"
@@ -173,6 +189,22 @@
           ]
         },
         {
+          "@id": "pkg:docker/rsaturns/backuparr@sha256:f49751d4dbd17bd549ac3cac0e7ebbcfe8af84243775d98ba827811c788fe9c9",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/go.opentelemetry.io/otel/trace@1.45.0"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:docker/rsaturns/backuparr@sha256:23403efd819644b94273a6a77af57b8ff81571c5ae65d0209d7fe3d16ed2a570",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/go.opentelemetry.io/otel/trace@1.45.0"
+            }
+          ]
+        },
+        {
           "@id": "pkg:oci/backuparr?repository_url=index.docker.io%2Frsaturns%2Fbackuparr",
           "subcomponents": [
             {
@@ -267,6 +299,22 @@
           ]
         },
         {
+          "@id": "pkg:docker/rsaturns/backuparr@sha256:f49751d4dbd17bd549ac3cac0e7ebbcfe8af84243775d98ba827811c788fe9c9",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/go.opentelemetry.io/otel@1.45.0"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:docker/rsaturns/backuparr@sha256:23403efd819644b94273a6a77af57b8ff81571c5ae65d0209d7fe3d16ed2a570",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/go.opentelemetry.io/otel@1.45.0"
+            }
+          ]
+        },
+        {
           "@id": "pkg:oci/backuparr?repository_url=index.docker.io%2Frsaturns%2Fbackuparr",
           "subcomponents": [
             {
@@ -350,6 +398,22 @@
         },
         {
           "@id": "pkg:docker/rsaturns/backuparr@sha256:a2f25d52af39f506d7c52e354bded83b22a447e5c211f223af16707fd97937d6",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/crypto@0.58.0"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:docker/rsaturns/backuparr@sha256:f49751d4dbd17bd549ac3cac0e7ebbcfe8af84243775d98ba827811c788fe9c9",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/crypto@0.58.0"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:docker/rsaturns/backuparr@sha256:23403efd819644b94273a6a77af57b8ff81571c5ae65d0209d7fe3d16ed2a570",
           "subcomponents": [
             {
               "@id": "pkg:golang/golang.org/x/crypto@0.58.0"
