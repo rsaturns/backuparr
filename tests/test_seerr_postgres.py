@@ -446,3 +446,56 @@ def test_the_restore_tabs_check_reads_the_switch(folder):
     assert seerr_app(folder).database_type() == "sqlite"
     assert restore_version.stopped_for_restore("seerr", "seerr_20261206_030000.zip")
 
+
+# --- A backup's recorded version (#332's second review) --------------------------
+
+def postgres_folder(work_dir, own_name, own_members):
+    """What backup_with_database returns: the app's own zip, the dump and the
+    versions' file."""
+    folder = os.path.join(work_dir, "postgresql-backup")
+    os.makedirs(folder)
+    with zipfile.ZipFile(os.path.join(folder, own_name), "w") as own:
+        for name, data in own_members.items():
+            own.writestr(name, data)
+    with open(os.path.join(folder, postgres.DUMP_NAME), "wb") as f:
+        f.write(b"PGDMP fake")
+    with open(os.path.join(folder, postgres.INFO_NAME), "w") as f:
+        json.dump({"server_version": "17.12", "client_version": "17.12"}, f)
+    return folder
+
+
+@pytest.mark.parametrize("app, own_name, own_members, version", [
+    ("seerr", seerr.OWN_BACKUP, {seerr.SETTINGS: "{}", seerr.MANIFEST: json.dumps({"seerr_version": "3.5.2"})},
+     "3.5.2"),
+    # Bazarr's own backup carries no version: the run fails before uploading it.
+    ("bazarr", "bazarr_backup_v1.6.2.zip", {"config.yaml": "auth: {}\n"}, None),
+])
+def test_a_postgresql_backup_takes_its_version_from_the_archive(monkeypatch, app, own_name, own_members, version):
+    """A run records no version when the app can't say after the backup, and
+    a PostgreSQL backup is only restored with one: the archive's then, or
+    the run fails before uploading one that could never be restored."""
+    import requests
+
+    class Fake:
+        def backup(self, work_dir):
+            return postgres_folder(work_dir, own_name, own_members)
+
+        def app_version(self):
+            raise requests.ConnectionError("gone for a moment")
+
+    uploaded, recorded = [], {}
+    monkeypatch.setattr(backup, "enabled_apps", lambda cfg: [app])
+    monkeypatch.setattr(backup, "enabled_destinations", lambda cfg: ["local"])
+    monkeypatch.setattr(backup.destination_util, "sync", lambda cfg: None)
+    monkeypatch.setattr(backup.destination_util, "remote_root", lambda dest_id, cfg: "/dest")
+    monkeypatch.setattr(backup, "build_app", lambda name, cfg: Fake())
+    monkeypatch.setattr(backup.rclone_util, "copyto", lambda src, dst: uploaded.append(dst))
+    monkeypatch.setattr(backup, "apply_retention", lambda *args, **kwargs: None)
+    monkeypatch.setattr(backup.manifest, "record", lambda name, file, dests, **values: recorded.update(values))
+    ok, failed = backup.run_backup({"apps": {app: {}}, "destinations": {"local": {}}})
+    if version:
+        assert ok == [app] and recorded["app_version"] == version and recorded["postgresql"]
+    else:
+        assert ok == [] and uploaded == [] and not recorded
+        assert failed == [f"{app}: couldn't read Bazarr's version, and a PostgreSQL backup is only restored with it, "
+                          "so this one isn't uploaded: the next run tries again."]

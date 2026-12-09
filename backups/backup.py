@@ -594,6 +594,16 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
                 archive_check.check(name, archive_path, own_file=own_file)
                 metadata = manifest_backfill.read_metadata(instance_type(name), archive_path)
                 postgresql = not own_file and archive_check.holds_postgresql(archive_path)
+                app_version = run["app_version"] = _app_version(app, name, app_cfg.get("url"))
+                if postgresql and not app_version:
+                    # A PostgreSQL backup is only restored with its app's
+                    # version (#301): the archive's, when the app can't say.
+                    app_version = run["app_version"] = manifest.normalise_version(
+                        instance_type(name), manifest_backfill.read_version(instance_type(name), archive_path))
+                    if not app_version:
+                        raise AppError(f"{name}: couldn't read {app_label(name, app_cfg)}'s version, and a PostgreSQL "
+                                       "backup is only restored with it, so this one isn't uploaded: the next run "
+                                       "tries again.")
                 encrypted = encrypts(cfg, name)
                 if encrypted:
                     # The check reads the whole encrypted file, so it gives its SHA-256 too.
@@ -603,7 +613,6 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
                     sha256 = manifest.file_sha256(archive_path)
                 size = os.path.getsize(archive_path)
                 checked = True
-                app_version = run["app_version"] = _app_version(app, name, app_cfg.get("url"))
                 uploaded = []
                 dest_failures = []
                 stopped = False
