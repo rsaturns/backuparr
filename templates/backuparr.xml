@@ -20,7 +20,13 @@
   <Screenshot>https://raw.githubusercontent.com/rsaturns/backuparr/main/docs/screenshots/settings.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/rsaturns/backuparr/main/docs/screenshots/run.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/rsaturns/backuparr/main/docs/screenshots/history.png</Screenshot>
-  <Changes>### 3.0.3 (2026-12-01)
+  <Changes>### 3.0.4 (2026-12-09)
+- The image has Alpine's SQLite 3.54.1 (3.0.3 has 3.53.4), with fixes for CVE-2026-119371, CVE-2026-119372, CVE-2026-119373, CVE-2026-119374, CVE-2026-119375, CVE-2026-119376, CVE-2026-119377, CVE-2026-119378, CVE-2026-119379 and CVE-2026-119591. Image scanners rate CVE-2026-119373, CVE-2026-119374 and CVE-2026-119379 high.
+- The image has Python 3.15.3 (3.0.3 has 3.15.2), with its security fixes. One fixes unbounded memory growth in TLS connections, which a client of Backuparr's HTTPS port could cause.
+- The image is based on Alpine 3.25 (3.0.3 is on 3.24), which updates BusyBox to 1.38, and musl, bash, libffi, xz and other packages to their latest builds.
+- The cryptography package is 51.0.1 (3.0.3 has 50.0.2). Its own copy of OpenSSL is 4.1.1 instead of 4.0.3, which has the seven vulnerabilities 3.0.3 fixed in Alpine's OpenSSL. The idna package is 3.21 (3.0.3 has 3.20).
+
+### 3.0.3 (2026-12-01)
 - The image has Alpine's OpenSSL 3.5.10 (3.0.2 has 3.5.9), with fixes for CVE-2026-84785, CVE-2026-84786, CVE-2026-107493, CVE-2026-107494, CVE-2026-120666, CVE-2026-121482 and CVE-2026-124709. OpenSSL rates all seven low; image scanners rate CVE-2026-124709 high. Alpine's BusyBox and apk-tools are updated too.
 - The bug report form's version example is now a real image tag (#305). Thanks to @kannan3520 for the contribution (#306).
 - New contributors: @kannan3520 made their first contribution in #306.
@@ -28,13 +34,8 @@
 ### 3.0.2 (2026-11-28)
 - New contributors: @avaldivieso-meraki made their first contribution in #273.
 
-### 3.0.1 (2026-11-24)
-- After a restart with a config.json Backuparr can't read, the web UI says what's wrong with the file instead of showing the encryption key again and asking for it to be saved (#262).
-- Accessibility: screen readers name every switch and field in the web UI (each app's and destination's on/off switch, the schedule, History and Restore choices, SABnzbd's server passwords on restore), the account button's name starts with the name it shows, and all text in the light theme meets the WCAG AA contrast minimum - its grey, blue, red, green and amber text is a shade darker (#261).
-- The documentation moved to https://docs.backuparr.com (old links redirect), and the project has a website: https://backuparr.com.
-
 View all changes: https://github.com/rsaturns/backuparr/blob/main/CHANGELOG.md</Changes>
-  <Date>2026-12-01</Date>
+  <Date>2026-12-09</Date>
   <Config Name="WebUI" Target="8990" Default="8990" Mode="tcp" Description="HTTP port of the Backuparr web UI." Type="Port" Display="always" Required="true" Mask="false">8990</Config>
   <Config Name="WebUI HTTPS" Target="8991" Default="8991" Mode="tcp" Description="HTTPS port of the Backuparr web UI, with a self-signed certificate: your browser warns the first time. See https://docs.backuparr.com/security/#https" Type="Port" Display="always" Required="true" Mask="false">8991</Config>
   <Config Name="Appdata" Target="/config/backuparr" Default="/mnt/user/appdata/backuparr" Mode="rw" Description="Backuparr's settings, encrypted credentials and, with the Local destination, the backups themselves. Back this folder up or keep a cloud destination enabled." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/backuparr</Config>
