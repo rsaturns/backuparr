@@ -73,9 +73,7 @@ Good to know:
   shows the one it sent. If it starts with `http://` while you open Backuparr
   at `https://`, set `BACKUPARR_FORCE_HTTPS=true` as above, recreate the
   container and click **Connect Google Drive** again. Nothing in Google Cloud
-  needs to change. Pointing the proxy at `https://backuparr:8991` instead of
-  port 8990 also works, if it passes on the browser's `Host` header and
-  accepts Backuparr's certificate.
+  needs to change.
 
 ## OneDrive
 
