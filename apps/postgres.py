@@ -1168,27 +1168,40 @@ def restore_while_stopped(label, app_label, archive, work_dir, settings, *, erro
     be written; the database is checked and replaced, all or nothing
     (restore_database()); then restore_settings(own) puts the app's own
     settings back from own, its own backup, extracted into work_dir, unless
-    the app answers again by then (still_running()): it would keep its old
-    settings and write them back. The user starts the app afterwards. An
-    error from restore_settings means they weren't restored; the database
-    is, and the result says so.
+    the app may have started again by then: it answers (still_running()),
+    or another session is on its database, as while it starts, before it
+    answers (#332's review). It would keep its old settings and write them
+    back. The user starts the app afterwards. An error from
+    restore_settings means they weren't restored; the database is, and the
+    result says so, or that they may be damaged when the error has
+    settings_damaged set.
 
     Returns {"database": True, "settings": "restored" | "app_running" |
-    "upload_failed" (with "upload_error", the exception),
+    "upload_failed" | "damaged" (both with "upload_error", the exception),
     "restart_unanswered": False, "key_changed": False, "start": app_label}:
     the app to start."""
     own = restore_database(label, app_label, archive, work_dir, settings, error, still_running, ready)
     result = {"database": True, "restart_unanswered": False, "key_changed": False, "start": app_label}
-    if still_running():
-        logger.warning("%s: the database is restored, but %s answered again before its settings were written",
-                       label, app_label)
+    if still_running() or _sessions_left(label, settings):
+        logger.warning("%s: the database is restored, but %s may have started again before its settings were "
+                       "written", label, app_label)
         return {**result, "settings": "app_running"}
     try:
         restore_settings(own)
     except (AppError, OSError, ValueError, zipfile.BadZipFile) as exc:
         logger.warning("%s: the database is restored, but %s's settings couldn't be restored", label, app_label)
-        return {**result, "settings": "upload_failed", "upload_error": exc}
+        damaged = getattr(exc, "settings_damaged", False)
+        return {**result, "settings": "damaged" if damaged else "upload_failed", "upload_error": exc}
     return {**result, "settings": "restored"}
+
+
+def _sessions_left(label, settings):
+    """Whether another session is on the database once it's restored, or
+    that can't be told."""
+    try:
+        return other_sessions(label, settings) > 0
+    except (AppError, OSError):  # PostgresError, or a certificate it can't read or trust
+        return True
 
 
 def restore_database(label, app_label, archive, work_dir, settings, error, still_running, ready=None):

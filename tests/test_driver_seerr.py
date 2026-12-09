@@ -556,6 +556,39 @@ def test_the_restore_tabs_check_refuses_a_database_seerr_no_longer_uses(app, ser
         app.check_restore_target()
 
 
+def test_a_seerr_that_times_out_isnt_restored_over(app, server, folder, tmp_path):
+    """#332's second review: a status request that times out says Seerr may
+    still run (busy or hung), so the restore refuses after three tries."""
+    archive = make_backup(app, tmp_path)
+    make_db(folder / "db/db.sqlite3", rows=("current",)).close()
+    server.routes["GET /api/v1/status"] = (0, requests.ReadTimeout("read timed out"))
+    with pytest.raises(SeerrError, match="didn't answer within 5 seconds, 3 times, so Backuparr can't tell it's "
+                                         "stopped: stop it, then restore again"):
+        app.restore_from_file(archive)
+    assert rows(folder / "db/db.sqlite3") == ["current"]
+
+
+def test_a_count_that_changes_back_while_its_copied_is_copied_again(app, server, folder, tmp_path, monkeypatch):
+    """#332's second review: each try takes a fresh copy, as a request made
+    and approved during the copy leaves one count out of the answers."""
+    real, copies = seerr.sqlite_snapshot.snapshot, []
+
+    def snapshot(src, dest):
+        problems = real(src, dest)
+        copies.append(dest)
+        if len(copies) == 1:  # caught mid-change: one more pending request than either answer
+            db = sqlite3.connect(dest)
+            db.execute('INSERT INTO media_request (name, status, "mediaId") VALUES (\'passing\', 1, 1)')
+            db.commit()
+            db.close()
+        return problems
+
+    monkeypatch.setattr(seerr.sqlite_snapshot, "snapshot", snapshot)
+    with zipfile.ZipFile(make_backup(app, tmp_path)) as zf:
+        zf.extract("db/db.sqlite3", tmp_path / "out")
+    assert len(copies) == 2 and rows(tmp_path / "out/db/db.sqlite3") == ["request"]
+
+
 def test_creation_times_are_compared_to_the_millisecond():
     assert seerr.created_ms("2026-12-06T18:19:37.601Z") == 1796581177601
     assert seerr.created_ms("2026-12-06 18:19:38") == seerr.created_ms("2026-12-06T18:19:38.000Z")

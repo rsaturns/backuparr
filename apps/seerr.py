@@ -51,6 +51,7 @@ Auth: the API key goes in the X-Api-Key header, which leaves Authorization
 free for a reverse proxy's own credentials. Seerr only accepts it once its
 setup has created the admin account.
 """
+import io
 import json
 import logging
 import os
@@ -86,6 +87,11 @@ _DATA_TRIES = 3
 # issue.ts at 18a90b4ed962): PENDING 1, APPROVED 2, DECLINED 3; OPEN 1.
 _REQUEST_STATUSES = (1, 2, 3)
 _OPEN_ISSUE = 1
+# How often a restore asks Seerr's status again when the request times out:
+# a busy or hung Seerr still runs, and on PostgreSQL nothing else shows it
+# (#332's review).
+_STATUS_TRIES = 3
+_STATUS_TIMEOUT_S = 5
 
 
 class SeerrError(AppError):
@@ -303,9 +309,17 @@ class SeerrApp(postgres.AppDatabase):
             return SeerrError(f"seerr: {DATABASE} in {self.data_dir} isn't Seerr's database ({exc}).")
         return SeerrError(f"seerr: can't read {DATABASE} in {self.data_dir} ({exc}) - check its permissions")
 
-    def _check_sqlite(self, path, before=None):
+    def _check_sqlite(self, path, before=None, copy_from=None):
+        """_check_data() on the SQLite database at path. copy_from: the live
+        database, copied to path again for each try (a backup's snapshot),
+        as a count can change and change back while it's copied."""
         def read():
             try:
+                if copy_from:
+                    problems = sqlite_snapshot.snapshot(copy_from, path)
+                    if problems:
+                        raise SeerrError(f"seerr: the copy of {DATABASE} failed SQLite's integrity check "
+                                         f"({'; '.join(problems[:3])})")
                 return sqlite_data(path)
             except sqlite3.Error as exc:
                 raise self._sqlite_error(exc) from exc
@@ -384,11 +398,7 @@ class SeerrApp(postgres.AppDatabase):
 
         database = os.path.join(dest_dir, *DATABASE.split("/"))
         before = self._api_data()
-        problems = sqlite_snapshot.snapshot(self._path(*DATABASE.split("/")), database)
-        if problems:
-            raise SeerrError(f"seerr: the copy of {DATABASE} failed SQLite's integrity check "
-                             f"({'; '.join(problems[:3])})")
-        self._check_sqlite(database, before)
+        self._check_sqlite(database, before, copy_from=self._path(*DATABASE.split("/")))
         try:
             migration = migration_level(database)
         except sqlite3.Error as exc:
@@ -423,15 +433,31 @@ class SeerrApp(postgres.AppDatabase):
 
     # Restores ---------------------------------------------------------------
 
-    def _answering(self):
-        try:
-            return self.session.get(f"{self.url}/api/v1/status", timeout=5).ok
-        except requests.RequestException:
-            return False
+    def _stopped(self):
+        """For a restore: False while Seerr answers its status; True for any
+        other answer or a request that never connects (refused, a name that
+        doesn't resolve). A request that times out says neither, as a busy
+        or hung Seerr still runs: it's asked again, and None is returned
+        after _STATUS_TRIES timeouts."""
+        for _try in range(_STATUS_TRIES):
+            try:
+                return not self.session.get(f"{self.url}/api/v1/status", timeout=_STATUS_TIMEOUT_S).ok
+            except requests.Timeout:
+                continue
+            except requests.RequestException:
+                return True
+        return None
+
+    def _require_stopped(self):
+        stopped = self._stopped()
+        if stopped is None:
+            raise SeerrError(f"seerr: Seerr didn't answer within {_STATUS_TIMEOUT_S} seconds, {_STATUS_TRIES} times, so "
+                             "Backuparr can't tell it's stopped: stop it, then restore again.")
+        if not stopped:
+            raise SeerrError("seerr: stop Seerr before restoring - it's still answering at " + self.url)
 
     def _check_stopped(self):
-        if self._answering():
-            raise SeerrError("seerr: stop Seerr before restoring - it's still answering at " + self.url)
+        self._require_stopped()
         mounted.claim_database(self._path(*DATABASE.split("/")), SeerrError, "seerr", "Seerr")
 
     def _require_writable(self, paths):
@@ -507,6 +533,7 @@ class SeerrApp(postgres.AppDatabase):
         Returns postgres.restore_while_stopped's result."""
         if not self.uses_postgresql:
             raise SeerrError("seerr: this backup holds a PostgreSQL database and Seerr now uses SQLite.")
+        self._require_stopped()
         extracted = {}
 
         def ready(own):
@@ -514,11 +541,22 @@ class SeerrApp(postgres.AppDatabase):
             mounted.refuse_links(self.data_dir, [SETTINGS], SeerrError, "seerr")
             self._require_folder(database=False)
             self._require_writable((self._path(SETTINGS),))
+            with open(self._path(SETTINGS), "rb") as f:
+                extracted["original"] = f.read()
 
         def restore_settings(_own):
-            mounted.copy_in_place(extracted["settings"], self.data_dir, SETTINGS, SeerrError, "seerr")
+            try:
+                mounted.copy_in_place(extracted["settings"], self.data_dir, SETTINGS, SeerrError, "seerr")
+            except (AppError, OSError) as exc:
+                # The file was emptied before the copy: put Seerr's own back.
+                try:
+                    mounted.write_in_place(io.BytesIO(extracted["original"]), self.data_dir, SETTINGS, SeerrError,
+                                           "seerr")
+                except (AppError, OSError):
+                    exc.settings_damaged = True
+                raise
             logger.info("seerr: restored the settings into %s - start Seerr to load them", self.data_dir)
 
         return postgres.restore_while_stopped("seerr", "Seerr", archive, work_dir, database, error=SeerrError,
-                                              still_running=self._answering, ready=ready,
+                                              still_running=lambda: self._stopped() is not True, ready=ready,
                                               restore_settings=restore_settings)

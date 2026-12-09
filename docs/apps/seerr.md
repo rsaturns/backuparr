@@ -54,7 +54,8 @@ what Seerr's API says. A Seerr moved to PostgreSQL keeps its old
 
 {: .important }
 A restore needs Seerr stopped (`docker stop seerr`): Backuparr refuses while
-it's running. The backup must come from the same Seerr version.
+it's running, or when it doesn't answer in time, as it may still be running.
+The backup must come from the same Seerr version.
 
 A restore replaces the database and `settings.json`, then you start Seerr.
 On PostgreSQL, the database is restored first, all or nothing, then

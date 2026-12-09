@@ -72,6 +72,8 @@ class FakePostgres:
         self.data = list(DATA)
         self.calls = []
         self.on_restore = None
+        # Other sessions on the database once it's restored (a Seerr starting).
+        self.sessions_after = 0
 
     def check_readable(self, label, settings):
         self.calls.append(("check_readable", settings.database, settings.username))
@@ -107,12 +109,15 @@ class FakePostgres:
         if self.on_restore:
             self.on_restore()
 
+    def other_sessions(self, label, settings, major=None):
+        return self.sessions_after
+
 
 @pytest.fixture
 def pg(monkeypatch):
     fake = FakePostgres()
     for name in ("check_readable", "table_names", "app_role", "login_role", "query", "dump", "dump_contents",
-                 "check_restore", "restore"):
+                 "check_restore", "restore", "other_sessions"):
         monkeypatch.setattr(postgres, name, getattr(fake, name))
     return fake
 
@@ -284,7 +289,7 @@ def test_a_running_seerr_is_refused_before_anything_changes(pg_folder, archive, 
     api.routes["GET /api/v1/status"] = (200, {"version": "3.5.2"})
     with pytest.raises(SeerrError) as exc:
         restore(pg_folder, archive, tmp_path)
-    assert str(exc.value) == "seerr: stop Seerr before restoring its database: it's still answering."
+    assert str(exc.value) == "seerr: stop Seerr before restoring - it's still answering at http://seerr:5055"
     assert pg.calls == [] and title(pg_folder) == "Changed since"
 
 
@@ -325,8 +330,63 @@ def test_settings_arent_written_once_seerr_answers_again(pg_folder, archive, api
     result, message = restore(pg_folder, archive, tmp_path)
     assert [call[0] for call in pg.calls] == ["check_restore", "restore"]
     assert result["settings"] == "app_running" and result["attention"] and title(pg_folder) == "Changed since"
-    assert message == ("seerr database restored, but Seerr answered again before its settings were written, so they "
-                       "were left as they were: stop Seerr and restore again")
+    assert message == ("seerr database restored, but Seerr may have started again before its settings were written, "
+                       "so they were left as they were: stop Seerr and restore again")
+
+
+def test_settings_arent_written_while_seerr_starts(pg_folder, archive, pg, tmp_path):
+    """#332's second review: a Seerr starting reads settings.json before it
+    answers, but holds a session on its database while it opens it."""
+    pg.sessions_after = 1
+    result, message = restore(pg_folder, archive, tmp_path)
+    assert result["settings"] == "app_running" and title(pg_folder) == "Changed since"
+    assert "may have started again" in message
+
+
+def test_a_seerr_that_times_out_is_never_taken_as_stopped(pg_folder, archive, api, pg, tmp_path):
+    """#332's second review: a busy or hung Seerr still runs, and on
+    PostgreSQL no session shows it (a paused Seerr in the probe)."""
+    import requests
+    api.routes["GET /api/v1/status"] = (0, requests.ReadTimeout("read timed out"))
+    with pytest.raises(SeerrError) as exc:
+        restore(pg_folder, archive, tmp_path)
+    assert str(exc.value) == ("seerr: Seerr didn't answer within 5 seconds, 3 times, so Backuparr can't tell it's "
+                              "stopped: stop it, then restore again.")
+    assert pg.calls == [] and title(pg_folder) == "Changed since"
+    assert len([r for r in api.sent if r.path_url == "/api/v1/status"]) == seerr._STATUS_TRIES
+
+
+def test_a_timeout_after_the_database_leaves_the_settings(pg_folder, archive, api, pg, tmp_path):
+    import requests
+    pg.on_restore = lambda: api.routes.__setitem__("GET /api/v1/status", (0, requests.ReadTimeout("timed out")))
+    result, _message = restore(pg_folder, archive, tmp_path)
+    assert result["settings"] == "app_running" and title(pg_folder) == "Changed since"
+
+
+def test_settings_that_cant_be_written_are_put_back(pg_folder, archive, pg, tmp_path, monkeypatch):
+    """#332's second review: settings.json is emptied before it's written,
+    so a failed write puts Seerr's own back, and says when it couldn't."""
+    original = (pg_folder / "settings.json").read_bytes()
+
+    def full(*args, **kwargs):
+        with open(pg_folder / "settings.json", "wb"):
+            pass  # emptied, as write_in_place does first
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(seerr.mounted, "copy_in_place", full)
+    result, message = restore(pg_folder, archive, tmp_path)
+    assert result["settings"] == "upload_failed" and (pg_folder / "settings.json").read_bytes() == original
+    assert message.endswith("so they were left as they were: start Seerr again")
+
+    def broken(*args, **kwargs):
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(seerr.mounted, "copy_in_place", full)
+    monkeypatch.setattr(seerr.mounted, "write_in_place", broken)
+    result, message = restore(pg_folder, archive, tmp_path)
+    assert result["settings"] == "damaged" and result["attention"]
+    assert message.startswith("seerr database restored, but its settings couldn't be written (")
+    assert message.endswith("and may be damaged: restore again before starting Seerr")
 
 
 def test_the_restore_tabs_check_reads_the_database_seerr_uses(pg_folder, api, pg):
@@ -385,3 +445,4 @@ def test_the_restore_tabs_check_reads_the_switch(folder):
     assert seerr_app(folder, **DB).database_type() == "postgresql"
     assert seerr_app(folder).database_type() == "sqlite"
     assert restore_version.stopped_for_restore("seerr", "seerr_20261206_030000.zip")
+
