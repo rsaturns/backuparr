@@ -9,9 +9,6 @@ but that don't affect Backuparr, each with the reason (`impact_statement`):
 | CVE-2026-97054 | Go's `net/http`, in rclone | An HTTP/1 server crash; Backuparr runs rclone only as a client |
 | CVE-2026-128085, CVE-2026-128086 | OpenTelemetry, in rclone | Tracing code; rclone records and serves no traces here |
 | GO-2026-5932 | `golang.org/x/crypto/openpgp`, in rclone | Used by rclone backends Backuparr doesn't use |
-| CVE-2026-119586 | SQLite | The `sqlite3` shell's `.recover`; the image has only the library |
-| CVE-2026-107891 | musl | Already fixed in Alpine 3.24's musl 1.2.6-r3, which the image has |
-| CVE-2026-140044 | BusyBox | In `busybox-extras-openrc`, which the image doesn't have; also already fixed in Alpine 3.24's 1.37.0-r32, which 3.0.3 has |
 
 ## Checking an image against it
 
