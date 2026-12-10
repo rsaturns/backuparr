@@ -22,7 +22,9 @@ from backups.backup import build_app, humanize_error
 from core.config_store import instance_type
 from destinations.destination_util import is_backup_name
 
-# Restored by uploading the archive to the app, which then restarts.
+# Restored by uploading the archive to the app, which then restarts: by
+# itself, or when its own restart would loop, as its container is restarted
+# (#325, apps/servarr.py).
 UPLOAD_RESTORE_APPS = {"radarr", "sonarr", "lidarr", "whisparr", "prowlarr"}
 
 # Backup filenames are always <app>_<timestamp>.<ext> (.zip, or an app's own
@@ -155,7 +157,14 @@ def _with_database(app, tmp_dir, local_zip, options, **extra):
         reason = humanize_error(result.pop("upload_error"), app_cfg.get("url"), app=app.name)
         result["upload_error"] = reason.rstrip(".")
     return {**result, "attention": result["settings"] != "restored" or result["restart_unanswered"]
-            or result["key_changed"]}
+            or result["key_changed"] or bool(result.get("moved"))}
+
+
+def _then_key(result, word="then"):
+    """What a message that asks for something else adds when the backup
+    brings back another API key than the card's (#325's review)."""
+    return (f", {word} enter the API key the backup was made with in Settings, as its settings bring that one back"
+            if result.get("key_changed") else "")
 
 
 def _database_done(result):
@@ -191,18 +200,18 @@ def _database_done(result):
         return f"{{name}} restore complete, its database and {what} restored{start} to load them"
     if settings == "not_back":
         return (f"{{name}} database restored and its settings handed to the app, but it didn't answer within "
-                f"{result.get('waited')} minutes: check it's running")
+                f"{result.get('waited')} minutes: check it's running{_then_key(result)}")
     if settings == "restart_failed":
         return ("{name} database and settings restored, but its restart request failed: restart it to finish the "
-                "restore")
+                f"restore{_then_key(result)}")
     if settings == "restart_container":
-        if result.get("key_changed"):
-            return ("{name} database and settings restored: restart its container to finish the restore, then enter "
-                    "the API key the backup was made with in Settings, as its settings bring that one back")
-        return "{name} database and settings restored: restart its container to finish the restore"
+        return f"{{name}} database and settings restored: restart its container to finish the restore{_then_key(result)}"
     if result.get("restart_unanswered"):
         return ("{name} database restored and settings uploaded, but the app didn't answer its restart request in "
-                "time: if it doesn't restart by itself, restart it to finish the restore")
+                f"time: if it doesn't restart by itself, restart it to finish the restore{_then_key(result)}")
+    if result.get("moved"):
+        return ("{name} restore complete, its database restored, but the backup gave the app another URL base: use its "
+                f"new URL from now on{_then_key(result, 'and')}")
     if result.get("key_changed"):
         return ("{name} restore complete, but the API key in Settings no longer works, as the backup brought back the "
                 "API key it was made with: enter that one in Settings")
@@ -215,22 +224,58 @@ def _upload(app, tmp_dir, local_zip, options):
     if archive_check.holds_postgresql(local_zip):
         return _with_database(app, tmp_dir, local_zip, options)
     settings_only = _sqlite_onto_postgres(app, local_zip, options)
-    app.restore_upload(local_zip)
-    flags = {"settings_only": True, "attention": True} if settings_only else {}
+    # card_key: the card's own API key, None when the restore went to another
+    # URL (webui.backups._card_key).
+    result = app.restore_upload(local_zip, card_key=options.get("card_key"))
+    flags = {"settings_only": True} if settings_only else {}
+    if result["container"]:
+        # Its container was restarted for it, or not in time (#325).
+        return {**result, **flags, "label": app.label,
+                "attention": not result["back"] or result["moved"] or result["key_changed"] or settings_only}
     # No answer to the restart request: restarting, or hung with the restore staged.
-    if getattr(app, "restart_unanswered", False):
-        return {"restart_unanswered": True, "attention": True, **flags}
-    return flags or None
+    news = {key: True for key in ("restart_unanswered", "key_changed") if result[key]}
+    news.update(flags)
+    return {**news, "attention": True} if news else None
+
+
+def _not_restarted(result, label):
+    """The finished message of a restore whose wait for its container restart
+    ran out (#325)."""
+    if result.get("staged"):
+        return f"{{name}} restore uploaded: restart {label}'s container to finish the restore{_then_key(result)}"
+    return (f"{{name}} restore uploaded, but {label} didn't answer within {START_WAIT_S // 60} minutes: check its "
+            f"container is running, and whether the backup moved it to another port or URL base{_then_key(result)}")
+
+
+_KEY_BACK = ("but the API key in Settings no longer works, as the backup brought back the API key it was made with: "
+             "enter that one in Settings")
+_SETTINGS_ONLY = "this backup holds only its settings, not its database"
 
 
 def _upload_done(result):
     if result.get("database"):
         return _database_done(result)
+    only = f" ({_SETTINGS_ONLY})" if result.get("settings_only") else ""
+    if result.get("container"):
+        label = result.get("label") or "the app"
+        if not result.get("back"):
+            return _not_restarted(result, label)
+        if result.get("moved"):
+            return (f"{{name}} restore complete, but the backup gave {label} another URL base: use its new URL from now "
+                    f"on{_then_key(result, 'and')}")
+        if result.get("key_changed"):
+            return f"{{name}} restore complete, {_KEY_BACK}{only}"
+        if only:
+            return f"{{name}} settings restored and {label} restarted: {_SETTINGS_ONLY}"
+        return f"{{name}} restore complete, {label} restarted with the restored backup"
     if result.get("restart_unanswered"):
         return ("{name} restore uploaded, but the app didn't answer its restart request in time: if it doesn't "
-                "restart by itself, restart it to finish the restore")
-    if result.get("settings_only"):
-        return "{name} restore uploaded, app is restarting: this backup holds only its settings, not its database"
+                f"restart by itself, restart it to finish the restore{_then_key(result)}")
+    if result.get("key_changed"):
+        return ("{name} restore uploaded and the app is restarting, but the backup brings back the API key it was made "
+                f"with: enter that one in Settings{only}")
+    if only:
+        return f"{{name}} restore uploaded, app is restarting: {_SETTINGS_ONLY}"
     return "{name} restore uploaded, app is restarting"
 
 
@@ -369,21 +414,22 @@ def _bookshelf_done(result):
     # {name}: the instance, as restore_message() fills it in.
     if result.get("database"):
         return _database_done(result)
+    if result.get("container") and not result.get("back"):
+        return _not_restarted(result, "Bookshelf")
     if result.get("staged"):
         # It kept answering as before: it swaps the backup in at its next start.
-        return "{name} restore staged, but Bookshelf didn't restart: restart it to finish the restore"
+        return f"{{name}} restore staged, but Bookshelf didn't restart: restart it to finish the restore{_then_key(result)}"
     if not result.get("back"):
         return (f"{{name}} restore uploaded, but Bookshelf didn't come back from its restart within "
                 f"{BOOKSHELF_BACK_UP_S // 60} minutes - check it's running, and whether the backup moved it to "
-                "another port or URL base")
+                f"another port or URL base{_then_key(result)}")
     if result.get("moved"):
         # First: Test connection follows the redirect, but a backup's download doesn't.
         return "{name} restore complete, but the backup gave Bookshelf another URL base: use its new URL from now on"
     if result.get("key_ok") is False:
-        return ("{name} restore complete, but the API key in Settings no longer works, as the backup brought back the "
-                "API key it was made with: enter that one in Settings")
+        return f"{{name}} restore complete, {_KEY_BACK}"
     if result.get("elsewhere"):
-        if result.get("key_changed"):
+        if result.get("key_refused"):
             return "{name} restore complete, Bookshelf restarted with the API key from the backup"
         return "{name} restore complete, Bookshelf restarted with the restored backup"
     if result.get("key_ok") is None:
@@ -416,7 +462,7 @@ class Restore:
     done: str | Callable
 
 
-_UPLOAD = Restore("uploading backup to {name}, it will restart", _upload, _upload_done)
+_UPLOAD = Restore("uploading the backup to {name}", _upload, _upload_done)
 
 
 def _mounted(label):
@@ -448,7 +494,7 @@ RESTORES = {
     "immich": Restore("restoring {name}'s database, Immich is in maintenance mode", _immich, _immich_done),
     "homeassistant": Restore("restoring {name}, Home Assistant restarts to finish it", _homeassistant,
                              _homeassistant_done),
-    "bookshelf": Restore("uploading backup to {name}, it will restart", _bookshelf, _bookshelf_done),
+    "bookshelf": Restore("uploading the backup to {name}", _bookshelf, _bookshelf_done),
 }
 
 
@@ -480,8 +526,9 @@ def restore_app(app_name, app_cfg, tmp_dir, local_zip, **options):
     """Runs an app or instance id's restore. The caller owns the UX around
     it (confirmation, progress reporting). options: bazarr_backup_dir for
     Bazarr; sabnzbd_password_prompt (and optionally a pre-loaded
-    sabnzbd_config) for SABnzbd; card_key for Bookshelf, the card's own API
-    key when the restore goes to the card's URL, to check after it. For a
+    sabnzbd_config) for SABnzbd; card_key for the Servarr apps and Bookshelf,
+    the card's own API key when the restore goes to the card's URL, to check
+    after it. For a
     backup with a PostgreSQL dump (#301): check (the Restore tab's version
     check, which says what database the app used while it still ran) and
     elsewhere (the restore goes to another URL or database than the card's).

@@ -42,12 +42,24 @@ the database holds the Backup command it just ran: the app keeps every
 command in its main database's Commands table, with the marker this run
 sent (or, when a proxy dropped the marker, its id and time). Checked in
 #301's lab trial on all six apps.
+
+A restore (#325) uploads the app's own backup, which the app only stages:
+it swaps it in at its next start, so the app is asked to restart. Not when
+that restart would loop (own_restart_loops()): an app with the older
+restart starts a second copy of itself and exits, and in a container the
+image's supervisor (s6 in the linuxserver and hotio images) starts it
+again too, so two copies start at once and one keeps failing to bind the
+port. Then the user restarts the container, which the restore waits for
+(START_WAIT_S). Radarr, Lidarr, Prowlarr and Sonarr 5 restart in the same
+process (Sonarr PR #8239) and say so with isContainerized in their status;
+Sonarr 4, Whisparr and Bookshelf don't.
 """
 import logging
 import os
 import re
 import secrets
 import tempfile
+import threading
 from urllib.parse import urljoin, urlsplit
 import zipfile
 
@@ -97,8 +109,21 @@ RESTART_TIMEOUT_S = 10
 
 # A database restore (#301) waits this long for the user to start the app
 # again, then restores the app's own settings (at most 1 hour, #301's waits).
+# A restore waits as long for the user to restart the app's container (#325).
 START_WAIT_S = 15 * 60
 _START_POLL_S = 5
+# What a restarted app answering with a redirect means: the backup's
+# config.xml gave it another URL base (_restarted()).
+MOVED = "moved"
+
+# Restores whose wait for a container restart ran out (#325): the app's URL
+# -> the start time it still had then. Its backups fail until it answers
+# with another one: they'd pair the restored config.xml with the old
+# database, and the staged database replaces anything done meanwhile once
+# the app next starts. Kept in memory only (Tim, #325): Backuparr
+# restarting forgets them.
+_NOT_RESTARTED = {}
+_NOT_RESTARTED_LOCK = threading.Lock()
 # config.xml's PostgreSQL settings (Radarr's ConfigFileProvider): a backup
 # holding them points the app at the database they name.
 _CONFIG_DATABASE = re.compile(r"<Postgres(?:Host|Port|MainDb|MainDbConnectionString)>\s*[^<\s]")
@@ -205,6 +230,20 @@ def stopped(session, url, tries, timeout_s):
             continue
         return not res.ok
     return True if never_connected == tries else None
+
+
+def own_restart_loops(status):
+    """Whether asking the app to restart itself would loop (#325), from its
+    /system/status: it has the older restart, which starts a second process
+    (no isContainerized, which came with the in-process restart: Radarr's
+    SystemController), and runs in a container, whose supervisor starts the
+    app again too. isDocker alone misses Podman and Kubernetes (it reads
+    /.dockerenv and /proc/1/cgroup), so an image updated through Docker
+    counts too: the linuxserver, hotio and Bookshelf images say so in
+    packageUpdateMechanism."""
+    if not isinstance(status, dict) or "isContainerized" in status:
+        return False
+    return status.get("isDocker") is True or str(status.get("packageUpdateMechanism") or "").lower() == "docker"
 
 
 def _redirect_ok(source, target):
@@ -661,8 +700,12 @@ class ServarrApp(postgres.AppDatabase):
         Backuparr's copy stays in the app until the backup run deletes it
         (#304). On PostgreSQL (#301) the database is checked first, then
         dumped beside the app's backup: a folder is returned. status: the
-        app's /system/status, if the caller just read it."""
-        database = self._postgres_for(status if status is not None else self._status())
+        app's /system/status, if the caller just read it. Refused while
+        the app hasn't restarted since a restore's wait for its container
+        ran out (#325)."""
+        status = status if status is not None else self._status()
+        self._check_restarted(status)
+        database = self._postgres_for(status)
         marker = "Backuparr/" + secrets.token_urlsafe(24)
         return postgres.backup_with_database(
             self.name, self.label, database, dest_dir, self._check_database,
@@ -694,13 +737,114 @@ class ServarrApp(postgres.AppDatabase):
             raise
         return self.download_new(copy, dest_dir, before, started_by, started_by == marker)
 
-    def restore_upload(self, file_path):
+    def restore_upload(self, file_path, card_key=None):
         """Uploads the zip to /system/backup/restore/upload. That only stages
         it ({"RestartRequired": true}): the app swaps the staged files in on
-        startup, so it's restarted here, or the restore would never apply."""
-        result = self.upload_restore(file_path)
-        self.restart()
-        return result
+        startup, so it has to restart, or the restore would never apply. It's
+        asked to, unless its own restart would loop (own_restart_loops()):
+        then the user restarts its container, waited for here (#325).
+        card_key: the card's API key (None for another URL): key_changed
+        says whether the backup's config.xml brings back another one.
+
+        Returns {"container": False, "restart_unanswered": bool,
+        "key_changed": bool}, or after a container restart {"container":
+        True, "back": it restarted within START_WAIT_S, "staged": it didn't,
+        but kept answering as before, "moved": it came back on another URL
+        base, "key_changed": bool}."""
+        status = self._status()
+        key_changed = backup_key_changed(file_path, card_key)
+        if not own_restart_loops(status):
+            self.upload_restore(file_path)
+            self.restart()
+            return {"container": False, "restart_unanswered": self.restart_unanswered, "key_changed": key_changed}
+        follow = self._redirected()
+        self.upload_restore(file_path)
+        answer, staged = self._wait_for_container(status.get("startTime"), follow, self._brings_new_key(file_path))
+        return {"container": True, "back": answer is not None, "staged": staged, "moved": answer == MOVED,
+                "key_changed": key_changed}
+
+    def _redirected(self):
+        """Whether the URL's /system/status answers with a redirect: after a
+        restart, a new one then says nothing (_restarted())."""
+        try:
+            return self.session.get(self._api("/system/status"), timeout=10, allow_redirects=False).is_redirect
+        except requests.RequestException:
+            return False
+
+    def _brings_new_key(self, own_backup):
+        """Whether the app's own backup brings back another API key than the
+        one this restore uses, or one it can't tell: only then can a 401 be
+        the restarted app's (_restarted())."""
+        backup_key = _api_key_in(own_backup)
+        return backup_key is None or backup_key != self.session.headers.get("X-Api-Key")
+
+    def _restarted(self, started, follow, wait_s, poll_s, new_key=True, what=None):
+        """Waits up to wait_s, polling every poll_s, for the app to come back
+        from a restart. Returns (200 once it answers with a startTime of its
+        own other than started, 401 once it refuses the key this restore
+        used when the backup brings back another (new_key: only the
+        restarted one can then; otherwise it's something in front, such as
+        an auth proxy), MOVED once it redirects (unless follow: the URL
+        already did), or None if none of those happens in time; whether its
+        last answer was still the old one: it never restarted). what: what
+        the log says it waits for, the app unless given."""
+        seen_down = False
+        old = False
+
+        def answer():
+            nonlocal seen_down, old
+            old = False
+            try:
+                res = self.session.get(self._api("/system/status"), timeout=10, allow_redirects=follow)
+                body = res.json() if res.status_code == 200 else None
+            except (requests.RequestException, ValueError):
+                seen_down = True
+                return None
+            if res.status_code == 401:
+                return 401 if new_key else None
+            if res.is_redirect:
+                return MOVED  # the old one answered here, so it's the restarted one
+            start = body.get("startTime") if isinstance(body, dict) else None
+            # Something in front answering without a startTime isn't the app (#325's review).
+            if res.status_code == 200 and ((start is not None and start != started) or (started is None and seen_down)):
+                return 200
+            old = res.status_code == 200 and start is not None
+            return None
+
+        def waiting(seconds):
+            logger.info("%s: waiting for %s to restart (%ds)...", self.name, what or self.label, seconds)
+
+        result = poll_until(answer, wait_s, poll_s, on_wait=waiting)
+        return result, result is None and old
+
+    def _wait_for_container(self, started, follow, new_key=True):
+        """For an app whose own restart would loop (#325): asks the user to
+        restart its container, and waits up to START_WAIT_S for it
+        (_restarted(), given new_key). If the wait runs out, the app's
+        backups are refused until it answers with another start time
+        (_check_restarted())."""
+        logger.info("%s: restart %s's container now to finish the restore, as its own restart would loop there: "
+                    "Backuparr waits up to %d minutes", self.name, self.label, START_WAIT_S // 60)
+        answer, staged = self._restarted(started, follow, START_WAIT_S, _START_POLL_S, new_key=new_key,
+                                         what=f"{self.label}'s container")
+        with _NOT_RESTARTED_LOCK:
+            if answer is None and started is not None:
+                _NOT_RESTARTED[self.url] = started
+            else:
+                _NOT_RESTARTED.pop(self.url, None)
+        return answer, staged
+
+    def _check_restarted(self, status):
+        """Refuses a backup while the app still has the start time a
+        restore's wait for its container restart ended with (#325)."""
+        with _NOT_RESTARTED_LOCK:
+            started = _NOT_RESTARTED.get(self.url)
+            if started is None:
+                return
+            if (status.get("startTime") if isinstance(status, dict) else None) != started:
+                del _NOT_RESTARTED[self.url]
+                return
+        raise ServarrError(f"{self.name}: restart {self.label}'s container to finish its restore first")
 
     def upload_restore(self, file_path):
         """Uploads the zip to /system/backup/restore/upload, without the
@@ -729,25 +873,33 @@ class ServarrApp(postgres.AppDatabase):
         """Restores a backup with a PostgreSQL dump (#301), database first:
         with the app stopped, its database is checked and replaced, all or
         nothing; then, once the user starts the app (within START_WAIT_S),
-        its own backup is uploaded. In Docker the app isn't asked to restart
-        itself, which the images' supervisor can't follow (linuxserver's
-        docker-sonarr #300): the user restarts the container. database:
-        Settings with the app's own login. elsewhere: the restore goes to
-        another URL or database than the card's, so settings naming a
-        database are left out - they'd point the app at the original one.
-        card_key: the card's API key (None for another URL): when the
-        backup's settings bring back another one, key_changed says so.
+        its own backup is uploaded, and the app restarts to load it: by
+        itself, or when its own restart would loop (own_restart_loops(),
+        #325), the user restarts its container, waited for up to
+        START_WAIT_S. database: Settings with the app's own login.
+        elsewhere: the restore goes to another URL or database than the
+        card's, so settings naming a database are left out - they'd point
+        the app at the original one. card_key: the card's API key (None for
+        another URL): when the backup's settings bring back another one,
+        key_changed says so.
 
         Returns postgres.restore_with_database's result: "settings" is also
-        "restored", "restart_container" or "restart_failed" here."""
+        "restored" (with "back" and "moved" after a container restart),
+        "restart_container" (the container wasn't restarted in time),
+        "not_back" (the app didn't answer then) or "restart_failed" here."""
         def restore_settings(own, status):
-            """The app's own backup, uploaded (config.xml is written at once);
-            in Docker the user restarts the container, else the app restarts."""
+            """The app's own backup, uploaded (config.xml is written at once),
+            then the app restarted, or its container."""
+            container = own_restart_loops(status)
+            follow = self._redirected() if container else False
             self.upload_restore(own)
-            backup_key = _api_key_in(own)
-            changed = {"key_changed": bool(card_key and backup_key and backup_key != card_key)}
-            if status.get("isDocker"):
-                return {**changed, "settings": "restart_container"}
+            changed = {"key_changed": backup_key_changed(own, card_key)}
+            if container:
+                answer, staged = self._wait_for_container(status.get("startTime"), follow, self._brings_new_key(own))
+                if answer is None:
+                    return {**changed, "settings": "restart_container" if staged else "not_back",
+                            "waited": START_WAIT_S // 60}
+                return {**changed, "settings": "restored", "back": True, "moved": answer == MOVED}
             try:
                 self.restart()
             except (requests.RequestException, AppError) as exc:
@@ -807,6 +959,14 @@ def _api_key_in(own_backup):
     """The API key the app's own backup brings back with its config.xml."""
     match = re.search(r"<ApiKey>\s*([^<\s]+)\s*</ApiKey>", _config_xml(own_backup))
     return match.group(1) if match else None
+
+
+def backup_key_changed(own_backup, card_key):
+    """Whether the app's own backup brings back another API key than
+    card_key, the card's (None for a restore to another URL: not
+    compared)."""
+    backup_key = _api_key_in(own_backup)
+    return bool(card_key and backup_key and backup_key != card_key)
 
 
 def _names_database(own_backup):

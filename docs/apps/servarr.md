@@ -84,6 +84,22 @@ Good to know:
   headers unchanged, as they tell Backuparr's backup apart. If it drops or
   changes them, each backup stays in the app and the run's log warns.
 
+## Restoring
+
+Backuparr uploads the backup, and the app restarts to apply it. On
+PostgreSQL, the database is restored first: see
+[Restoring](../postgresql.md#restoring).
+
+- **In a container:** Sonarr 4 and Whisparr restart by starting a second copy
+  of themselves, which loops in a container, as the image starts the app
+  again too. So Backuparr doesn't ask them to: the log says to restart the
+  app's container, and Backuparr waits up to 15 minutes. Until you do, the
+  app runs as before and its backups fail. Radarr, Lidarr, Prowlarr and
+  Sonarr 5 restart themselves.
+- **The API key:** the restored `config.xml` brings back the key the backup
+  was made with. If that isn't the key on the card, Backuparr says so: put it
+  on the card.
+
 ## Option 1: enter the app's login
 
 Type the username and password you use to sign in to the app, then click

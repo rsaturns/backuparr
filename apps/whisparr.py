@@ -30,11 +30,11 @@ class WhisparrApp(ServarrApp):
     def __init__(self, url, api_key, **kwargs):
         super().__init__("whisparr", url, api_key, **kwargs)
 
-    def restore_upload(self, file_path):
+    def upload_restore(self, file_path):
         with zipfile.ZipFile(file_path) as source:
             names = {info.filename.lower() for info in source.infolist()}
             if _V3_DB not in names or _ACCEPTED_DB in names:
-                return super().restore_upload(file_path)
+                return super().upload_restore(file_path)
             # Same file name, so the upload looks exactly like the original.
             with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(file_path))) as tmp:
                 staged = os.path.join(tmp, os.path.basename(file_path))
@@ -44,4 +44,4 @@ class WhisparrApp(ServarrApp):
                         with source.open(info) as src, \
                                 out.open(name, "w", force_zip64=info.file_size >= 0x7FFFFFFF) as dst:
                             shutil.copyfileobj(src, dst, 1024 * 1024)
-                return super().restore_upload(staged)
+                return super().upload_restore(staged)

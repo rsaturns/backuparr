@@ -24,8 +24,11 @@ DB = {"db_host": "postgres", "db_port": "5432", "db_name": "radarr-main", "db_us
 @pytest.fixture
 def radarr():
     """A Radarr that's stopped until the database restore is done, then
-    starts (unless state["starts"] is False)."""
-    state = {"requests": [], "running": False, "starts": True, "docker": False, "restored": False}
+    starts (unless state["starts"] is False). docker: in an image whose own
+    restart would loop (#325), unless it has the in-process restart
+    (containerized); user_restarts: the user restarts its container after
+    the upload; never_back: it doesn't answer again then."""
+    state = {"requests": [], "running": False, "starts": True, "docker": False, "restored": False, "start": "t1"}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -40,11 +43,14 @@ def radarr():
             path = urlsplit(self.path).path
             state["requests"].append(("GET", path))
             if path == "/api/v3/system/status":
-                if not state["running"] and not (state["restored"] and state["starts"]):
+                if state.get("gone") or (not state["running"] and not (state["restored"] and state["starts"])):
                     return self.reply(503)
                 state["running"] = True
-                return self.reply(200, json.dumps({"version": "6.4.4.10685", "databaseType": state.get("type", "postgreSQL"),
-                                                   "isDocker": state["docker"], "startTime": "t1"}).encode())
+                status = {"version": "6.4.4.10685", "databaseType": state.get("type", "postgreSQL"),
+                          "isDocker": state["docker"], "startTime": state["start"]}
+                if "containerized" in state:
+                    status["isContainerized"] = state["containerized"]
+                return self.reply(200, json.dumps(status).encode())
             return self.reply(404)
 
         def do_POST(self):
@@ -54,6 +60,8 @@ def radarr():
             state["requests"].append(("POST", path))
             if path == "/api/v3/system/backup/restore/upload":
                 state["uploaded"] = body
+                if state.get("user_restarts"):
+                    state.update(start="t2", gone=state.get("never_back", False))
                 return self.reply(200, b'{"RestartRequired":true}')
             if path == "/api/v3/system/restart":
                 return self.reply(200, b"{}")
@@ -128,7 +136,27 @@ def test_database_first_then_the_settings_and_a_restart(radarr, pg, tmp_path):
         "radarr restore complete, its database restored and the app restarting with the backup's settings")
 
 
-def test_in_docker_the_container_is_restarted_by_the_user(radarr, pg, tmp_path):
+def test_in_docker_an_app_restarting_in_its_own_process_restarts_itself(radarr, pg, tmp_path):
+    """Radarr, Lidarr, Prowlarr and Sonarr 5 (#325)."""
+    url, state = radarr
+    state.update(docker=True, containerized=True)
+    result = restore(url, tmp_path, database_backup(tmp_path))
+    assert result["settings"] == "restored" and not result["attention"]
+    assert ("POST", "/api/v3/system/restart") in state["requests"]
+
+
+def test_in_its_image_an_app_whose_restart_would_loop_waits_for_its_container(radarr, pg, tmp_path):
+    """Sonarr 4, Whisparr and Bookshelf (#325)."""
+    url, state = radarr
+    state.update(docker=True, user_restarts=True)
+    result = restore(url, tmp_path, database_backup(tmp_path))
+    assert (result["settings"], result["back"], result["attention"]) == ("restored", True, False)
+    assert ("POST", "/api/v3/system/restart") not in state["requests"]
+    assert restore_actions.restore_message("radarr", result) == (
+        "radarr restore complete, its database restored and the app restarted with the backup's settings")
+
+
+def test_a_container_not_restarted_in_time_says_so_and_holds_backups(radarr, pg, tmp_path):
     url, state = radarr
     state["docker"] = True
     result = restore(url, tmp_path, database_backup(tmp_path))
@@ -137,6 +165,21 @@ def test_in_docker_the_container_is_restarted_by_the_user(radarr, pg, tmp_path):
     assert ("POST", "/api/v3/system/backup/restore/upload") in state["requests"]
     assert restore_actions.restore_message("radarr", result) == (
         "radarr database and settings restored: restart its container to finish the restore")
+    app = backup.build_app("radarr", {"url": url, "api_key": "card-key", **DB})
+    with pytest.raises(servarr.ServarrError, match="^radarr: restart Radarr's container to finish its restore first$"):
+        app.backup(str(tmp_path))
+    app._check_restarted({"startTime": "t2"})  # restarted: backups run again
+    assert servarr._NOT_RESTARTED == {}
+
+
+def test_a_container_that_doesnt_answer_after_the_restore_says_to_check_it(radarr, pg, tmp_path):
+    url, state = radarr
+    state.update(docker=True, user_restarts=True, never_back=True)
+    result = restore(url, tmp_path, database_backup(tmp_path))
+    assert result["settings"] == "not_back" and result["attention"]
+    assert restore_actions.restore_message("radarr", result) == (
+        "radarr database restored and its settings handed to the app, but it didn't answer within 0 minutes: check "
+        "it's running")
 
 
 def test_an_app_not_started_in_time_keeps_its_settings(radarr, pg, tmp_path):
@@ -408,7 +451,7 @@ def test_trust_pins_the_databases_certificate_as_it_is_now(authed_client, isolat
 
 def test_the_log_says_the_database_comes_first():
     assert restore_actions.restore_step("radarr-4k", postgresql=True) == "restoring radarr-4k's database first, then its settings"
-    assert restore_actions.restore_step("radarr-4k") == "uploading backup to radarr-4k, it will restart"
+    assert restore_actions.restore_step("radarr-4k") == "uploading the backup to radarr-4k"
 
 
 
