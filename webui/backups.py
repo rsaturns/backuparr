@@ -709,9 +709,18 @@ def api_restore(dest_id, app_name):
     if error:
         return error
 
+    saved = cfg["apps"][app_name]
     bazarr_backup_dir = None
     if app_name == "bazarr":
-        bazarr_backup_dir = data.get("bazarr_backup_dir") or cfg.get("bazarr_backup_dir")
+        # Bazarr reads its restore from this folder: the saved one only goes
+        # to the app's own URL, as the other folders (#301's review).
+        if app_cfg.get("url") != saved.get("url"):
+            bazarr_backup_dir = data.get("bazarr_backup_dir")
+            if not bazarr_backup_dir:
+                return jsonify({"error": "bazarr: enter the Bazarr backup folder for that URL - the saved one only "
+                                         "goes to the app's own URL"}), 400
+        else:
+            bazarr_backup_dir = data.get("bazarr_backup_dir") or cfg.get("bazarr_backup_dir")
         if not bazarr_backup_dir:
             return jsonify({"error": "bazarr_backup_dir is not configured"}), 400
 
@@ -724,7 +733,6 @@ def api_restore(dest_id, app_name):
             return jsonify({"error": f"{app_name}: enter both the database's username and password under Restore "
                                      "to a different target"}), 400
 
-    saved = cfg["apps"][app_name]
     # Another URL, or another database at the app's own (#326's review).
     elsewhere = app_cfg.get("url") != saved.get("url") or _other_database(saved, app_cfg)
     if not _start_restore_run(app_name, root, app_cfg, data, bazarr_backup_dir, _card_key(cfg, app_name, app_cfg),
@@ -775,6 +783,13 @@ def _card_key(cfg, app_name, app_cfg):
     return (saved.get("api_key") or None) if app_cfg.get("url") == saved.get("url") else None
 
 
+def _folder_fields(app_name):
+    """The app's mounted folders (Data folder, Jellyfin's Backups folder):
+    a restore writes into them, so the saved ones only go to the app's own
+    URL."""
+    return [f for f in (app_meta(app_name) or {}).get("extra_fields", []) if f["name"].endswith("_dir")]
+
+
 # The saved database settings that never go with a restore to another URL.
 _DATABASE_FIELDS = ("db_host", "db_port", "db_name", "db_username", "db_tls", "db_trusted_cert")
 # The database's login (#301): a restore uses the saved one for the saved
@@ -822,6 +837,11 @@ def _restore_target(dest_id, app_name, data):
             # Nor its database (#301): another app's is given with the override.
             for field in _DATABASE_FIELDS if (app_meta(app_name) or {}).get("postgres") else ():
                 app_cfg[field] = False if field == "db_tls" else ""
+            # Nor its folders: a restore writes there, and the app at the
+            # saved URL may be running (#301's review: on PostgreSQL no lock
+            # on its database file stops the write). The override gives them.
+            for field in _folder_fields(app_name):
+                app_cfg[field["name"]] = ""
             # Nor the Service Authentication headers to another scheme, host
             # or port (#225); a different path on the same one keeps them.
             if not same_origin(override["url"], app_cfg.get("url")):
@@ -852,6 +872,10 @@ def _restore_target(dest_id, app_name, data):
         label = (app_meta(app_name) or {}).get("key_label") or "API key"
         return None, None, None, (jsonify({"error": f"{app_name}: enter the {label} for that URL - the saved one "
                                                     "only goes to the app's own URL"}), 400)
+    missing_folder = next((f for f in _folder_fields(app_name) if elsewhere and not app_cfg.get(f["name"])), None)
+    if missing_folder:
+        return None, None, None, (jsonify({"error": f"{app_name}: enter the {missing_folder['label']} for that URL - "
+                                                    "the saved one only goes to the app's own URL"}), 400)
     if not app_cfg.get("url") or (key_required(app_name) and not app_cfg.get("api_key")):
         return None, None, None, (jsonify({"error": f"{app_name} is not configured"}), 400)
     missing = _missing_required_field(app_name, app_cfg)

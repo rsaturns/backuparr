@@ -1,6 +1,7 @@
 """apps.mounted: helpers shared by the drivers that work on a mounted folder."""
 import io
 import os
+import shutil
 import sqlite3
 import stat
 import zipfile
@@ -283,3 +284,25 @@ def test_a_link_swapped_in_after_the_check_is_still_refused(outside, monkeypatch
     with pytest.raises(Boom, match="is a link"):
         mounted.write_in_place(io.BytesIO(b"x"), str(root), "db/auth.json", Boom, "app")
     assert secret.read_text() == "Backuparr's login"
+
+
+def test_open_in_place_reads_a_file_but_never_through_a_link(tmp_path):
+    """#301's review: a file listed for a backup and swapped for a link, or a
+    folder on its way swapped for one, can't take Backuparr's files in."""
+    root = tmp_path / "app"
+    (root / "attachments" / "c1").mkdir(parents=True)
+    (root / "attachments" / "c1" / "f1").write_bytes(b"attachment")
+    outside = tmp_path / "outside"
+    (outside / "c1").mkdir(parents=True)
+    (outside / "c1" / "f1").write_bytes(b"Backuparr's own")
+    with mounted.open_in_place(str(root), "attachments/c1/f1") as f:
+        assert f.read() == b"attachment"
+    os.remove(root / "attachments" / "c1" / "f1")
+    os.symlink(outside / "c1" / "f1", root / "attachments" / "c1" / "f1")
+    assert mounted.open_in_place(str(root), "attachments/c1/f1") is None
+    shutil.rmtree(root / "attachments")
+    os.symlink(outside, root / "attachments")
+    assert mounted.open_in_place(str(root), "attachments/c1/f1") is None
+    assert mounted.open_in_place(str(root), "gone/f1") is None and mounted.open_in_place(str(root), "gone") is None
+    os.mkfifo(root / "fifo")
+    assert mounted.open_in_place(str(root), "fifo") is None

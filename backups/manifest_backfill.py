@@ -6,7 +6,7 @@ it stopped.
 
 Where each app's archive keeps its version (checked against real backups):
 the *arrs' INFO file (in the app's own zip, for a backup with a PostgreSQL
-dump, #301, as is Seerr's backuparr-seerr.json); Profilarr's data/INFO.json; Jellyfin's manifest.json;
+dump, #301, as are Seerr's and Vaultwarden's backuparr-<app>.json); Profilarr's data/INFO.json; Jellyfin's manifest.json;
 Tautulli's version_info table; LazyLibrarian's config.ini (a commit);
 Pi-hole's pihole.toml header (FTL's version, as apps/pihole.py records it); and
 for Plex, Emby, Seerr, NZBGet, Vaultwarden and a standard Bitwarden the
@@ -25,11 +25,13 @@ import os
 import re
 import shutil
 import sqlite3
+import struct
 import tarfile
 import tempfile
 import threading
 import time
 import zipfile
+import zlib
 
 from backups import archive_crypto, manifest
 from destinations import destination_util, rclone_util
@@ -70,17 +72,54 @@ def _zip_text(archive, name):
         return z.read(info).decode("utf-8", "replace")
 
 
+# Backuparr's zip of Vaultwarden's files (#301) holds its attachments, so
+# its manifest, which Backuparr writes first, is read from its first entry.
+_FIRST_ENTRY = {"backuparr-vaultwarden.json"}
+_LOCAL_HEADER = struct.Struct("<IHHHHHIIIHH")
+
+
+def _first_entry_text(f, name):
+    """The text of a zip's first entry, read from its local header as the
+    zip streams in from f, when it's name: bounded work whatever the zip's
+    size (#301's review: a deflate bomb). None for anything else."""
+    header = f.read(_LOCAL_HEADER.size)
+    if len(header) != _LOCAL_HEADER.size:
+        return None
+    signature, _version, flags, method, _time, _date, crc, packed, size, name_length, extra_length = \
+        _LOCAL_HEADER.unpack(header)
+    # Encrypted, or sizes only after the data: not what Backuparr writes.
+    if signature != 0x04034B50 or flags & 0x09 or packed > _MAX_MEMBER or size > _MAX_MEMBER:
+        return None
+    if f.read(name_length).decode("utf-8", "replace") != name:
+        return None
+    f.read(extra_length)
+    data = f.read(packed)
+    if method == zipfile.ZIP_DEFLATED:
+        data = zlib.decompressobj(-zlib.MAX_WBITS).decompress(data, _MAX_MEMBER + 1)
+    elif method != zipfile.ZIP_STORED:
+        return None
+    if len(data) != size or zlib.crc32(data) != crc:
+        return None
+    return data.decode("utf-8", "replace")
+
+
 def _own_text(archive, name):
     """A file's text: in the archive, or for a backup with a PostgreSQL dump
     (#301) in the app's own zip inside it (the *arrs' INFO, Seerr's
-    backuparr-seerr.json)."""
+    backuparr-seerr.json), up to _MAX_MEMBER; Vaultwarden's manifest from
+    the first entry of its zip, which holds its attachments, at any size."""
     with zipfile.ZipFile(archive) as z:
         names = z.namelist()
         if postgres.INFO_NAME not in names:
             return _zip_text(archive, name)
         inner = [n for n in names if n.endswith(".zip") and "/" not in n]
+        if len(inner) != 1:
+            return None
+        if name in _FIRST_ENTRY:
+            with z.open(inner[0]) as f:
+                return _first_entry_text(f, name)
         # The app's own backup on PostgreSQL holds only its settings and version.
-        if len(inner) != 1 or z.getinfo(inner[0]).file_size > _MAX_MEMBER:
+        if z.getinfo(inner[0]).file_size > _MAX_MEMBER:
             return None
         with z.open(inner[0]) as f:
             return _zip_text(io.BytesIO(f.read()), name)

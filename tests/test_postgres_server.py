@@ -747,3 +747,111 @@ def test_seerrs_owner_and_counts_are_read_as_its_api_gives_them(server):
                    major=major, read_only=False)
     # Seerr's API: {"email": "admin@lab.local", "createdAt": "2026-12-06T18:19:37.601Z"}.
     assert app._postgres_data(app_login, major) == (("admin@lab.local", 1796581177601), (4, 4, 1, 2, 0, 2, 2, 1))
+
+
+class _Session:
+    """A session that stays open and runs SQL on cue, named application_name
+    in pg_stat_activity: as Vaultwarden's pool keeps its connections."""
+
+    def __init__(self, settings, major, application_name):
+        self.private = postgres._Private(settings).__enter__()
+        info = postgres.conninfo(settings, self.private.passfile, application_name=application_name)
+        try:
+            # An error reaches stdout and stops psql, so run() never waits on a line that won't come.
+            self.proc = subprocess.Popen([postgres.client(major, "psql"), "--no-password", "--dbname", info, "-XAtq",
+                                          "--set", "ON_ERROR_STOP=1"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.STDOUT, text=True,
+                                         env=postgres._environment(self.private.folder))
+        except BaseException:
+            self.private.__exit__(None, None, None)
+            raise
+
+    def run(self, sql):
+        self.proc.stdin.write(sql + ";\n")
+        self.proc.stdin.flush()
+        return self.proc.stdout.readline().strip()
+
+    def close(self):
+        try:
+            self.proc.stdin.close()
+        except BrokenPipeError:
+            pass
+        try:
+            self.proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+        self.private.__exit__(None, None, None)
+
+
+def test_vaultwardens_check_finds_its_own_select_1_since_the_clock_was_read(server, tmp_path):
+    """Vaultwarden's right-database check (#301): its /alive runs SELECT 1 on
+    one of its pooled sessions. Only a session that ran it since Backuparr
+    read the server's clock counts: not one that ran it before, nor
+    Backuparr's own."""
+    from apps.vaultwarden import VaultwardenApp, VaultwardenError
+    major, names = server
+    app_login = at(major, names["db"], names["app"])
+    sessions = []
+    try:
+        vaultwarden = _Session(app_login, major, "")
+        sessions.append(vaultwarden)
+        lookalike = _Session(app_login, major, postgres.APPLICATION_NAME)
+        sessions.append(lookalike)
+        assert vaultwarden.run("SELECT 1") == "1"
+        app = VaultwardenApp("http://vaultwarden", data_dir=str(tmp_path))  # no attachments to compare
+        app._alive = lambda: vaultwarden.run("SELECT 1")
+        app._prove_its_own(app_login, major)
+        # Its SELECT 1 from before the check doesn't count, nor one in a session named as Backuparr's.
+        for alive in (lambda: None, lambda: lookalike.run("SELECT 1")):
+            app._alive = alive
+            with pytest.raises(VaultwardenError, match="isn't the one this Vaultwarden uses now"):
+                app._prove_its_own(app_login, major)
+    finally:
+        for session in sessions:
+            session.close()
+
+
+def test_vaultwardens_tables_in_another_schema_are_named(server):
+    """Vaultwarden's wiki shows search_path for another schema, which
+    Backuparr's PostgreSQL code doesn't read (#301)."""
+    from apps.vaultwarden import VaultwardenApp, VaultwardenError
+    major, names = server
+    app_login = at(major, names["db"], names["app"])
+    app = VaultwardenApp("http://vaultwarden")
+    with pytest.raises(VaultwardenError, match="this database isn't Vaultwarden's"):
+        app._check_database(app_login)
+    postgres.query("test", app_login, """
+        CREATE SCHEMA vw;
+        CREATE TABLE vw.__diesel_schema_migrations (version varchar(50) PRIMARY KEY);
+        CREATE TABLE vw.ciphers (uuid text PRIMARY KEY);
+    """, major=major, read_only=False)
+    with pytest.raises(VaultwardenError, match="Vaultwarden's tables aren't in the public schema, the only one "
+                                               "Backuparr supports."):
+        app._check_database(app_login)
+
+
+def test_vaultwardens_folder_check_asks_the_database_about_its_attachments(server, tmp_path):
+    """#301's review: the data folder's attachments/<cipher>/<id> files must be
+    ones the database knows, in Vaultwarden's own column types (its
+    migrations: id TEXT, cipher_uuid VARCHAR(40))."""
+    from apps.vaultwarden import VaultwardenApp, VaultwardenError
+    major, names = server
+    app_login = at(major, names["db"], names["app"])
+    postgres.query("test", app_login, """
+        CREATE TABLE public.attachments (id TEXT NOT NULL PRIMARY KEY, cipher_uuid VARCHAR(40) NOT NULL);
+        INSERT INTO public.attachments VALUES ('414b881a4a23e564c9b4', 'd62ced0a-ee52-466b-b118-8ca83b30ce85');
+    """, major=major, read_only=False)
+    folder = tmp_path / "data"
+    (folder / "attachments" / "d62ced0a-ee52-466b-b118-8ca83b30ce85").mkdir(parents=True)
+    (folder / "attachments" / "d62ced0a-ee52-466b-b118-8ca83b30ce85" / "414b881a4a23e564c9b4").write_bytes(b"x")
+    app = VaultwardenApp("http://vaultwarden", data_dir=str(folder), db_postgresql=True)
+    app._require_attachments_known(app_login, major)
+    (folder / "attachments" / "other-cipher").mkdir()
+    (folder / "attachments" / "other-cipher" / "other-file").write_bytes(b"x")
+    app._require_attachments_known(app_login, major)  # one known is enough
+    other = tmp_path / "other"
+    (other / "attachments" / "other-cipher").mkdir(parents=True)
+    (other / "attachments" / "other-cipher" / "other-file").write_bytes(b"x")
+    with pytest.raises(VaultwardenError, match="aren't this database's"):
+        VaultwardenApp("http://vaultwarden", data_dir=str(other), db_postgresql=True)._require_attachments_known(
+            app_login, major)

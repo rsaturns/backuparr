@@ -52,6 +52,7 @@ from urllib.parse import urljoin, urlsplit
 import zipfile
 
 import requests
+from urllib3.exceptions import MaxRetryError, NewConnectionError
 
 from apps import postgres
 from apps.base import AppError, listed, note_copy, note_late, poll_until, reached_app
@@ -157,6 +158,53 @@ class LoginRequiredError(ServarrError):
 
 class UnsafeRedirectError(requests.RequestException):
     """A redirect would send the service's API key to a different host."""
+
+
+# Answers from something in front of the app, which may still run: an auth
+# proxy refusing Backuparr (Service Authentication headers missing or
+# expired) or a proxy's rate limit (#301's review).
+_UNCLEAR_STATUSES = {401, 403, 407, 429}
+
+
+def _never_connected(exc):
+    """Whether a requests.ConnectionError never reached a server: refused,
+    or a name that doesn't resolve (Docker drops a stopped container's
+    name). A connection reset after connecting says nothing."""
+    reason = exc.args[0] if exc.args else None
+    if isinstance(reason, MaxRetryError):
+        reason = reason.reason
+    return isinstance(reason, NewConnectionError)
+
+
+def stopped(session, url, tries, timeout_s):
+    """For a restore of an app that must be stopped (Seerr, Vaultwarden):
+    False while url answers; True for any other answer, a proxy's 502, 503
+    or 504 included, or a request that never connects (refused, a name that
+    doesn't resolve, or a connection that times out on every try: a
+    firewall dropping it once the app's port is gone). What says neither is
+    asked again, tries times in all, then None is returned: a connection
+    made that gets no answer in time or is cut off (a busy or hung app
+    still runs), an auth proxy's 401, 403 or 407, a proxy's 429, a TLS
+    error or a redirect to another host (#332's and #301's reviews)."""
+    never_connected = 0
+    for _try in range(tries):
+        try:
+            res = session.get(url, timeout=timeout_s)
+        except requests.ConnectTimeout:  # a Timeout too: lost packets, or nothing there
+            never_connected += 1
+            continue
+        except (requests.Timeout, requests.exceptions.SSLError, UnsafeRedirectError):
+            continue
+        except requests.ConnectionError as exc:
+            if _never_connected(exc):
+                return True
+            continue
+        except requests.RequestException:  # cut off after connecting, too many redirects
+            continue
+        if res.status_code in _UNCLEAR_STATUSES:
+            continue
+        return not res.ok
+    return True if never_connected == tries else None
 
 
 def _redirect_ok(source, target):

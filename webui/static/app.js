@@ -2205,6 +2205,7 @@ async function loadConfig() {
   initSchedulePicker(cfg.cron_schedule);
   document.getElementById("s-notify_url").value = cfg.notify_url || "";
   document.getElementById("s-bazarr_backup_dir").value = cfg.bazarr_backup_dir || "";
+  SAVED_BAZARR_BACKUP_DIR = cfg.bazarr_backup_dir || "";
   document.getElementById("request-headers-list").replaceChildren();
   document.querySelectorAll(".instance-card").forEach((card) => card.remove());
   REMOVED_INSTANCES.clear();
@@ -2458,6 +2459,7 @@ async function saveSettings() {
       method: "POST",
       body: JSON.stringify(cfg),
     });
+    SAVED_BAZARR_BACKUP_DIR = cfg.bazarr_backup_dir;
     const savedS3 = cfg.destinations.s3;
     if (savedS3) {
       const { secret_access_key: newSecret, ...connection } = savedS3;
@@ -3764,6 +3766,9 @@ function showHistoryBulkError(text) {
 
 // ---------------------------------------------------------- restore tab ----
 let RESTORE_STATE = { app: null, file: null, servers: [] };
+// Bazarr's backup folder as last loaded or saved, not as edited in Settings:
+// the folder a restore uses when its own field is left blank.
+let SAVED_BAZARR_BACKUP_DIR = "";
 
 function initRestoreAppOptions() {
   const select = document.getElementById("r-app");
@@ -3831,7 +3836,7 @@ function renderRestoreOverride() {
   // Blank keeps the app's own URL (#286): a new install's key at the same
   // address. Its placeholder is that URL, as on the app's card.
   const ownUrl = appCard(appId)?.querySelector(".f-url")?.value.trim();
-  block.appendChild(overrideField("URL", "blank keeps the app's own; the saved key, passwords and headers only go there",
+  block.appendChild(overrideField("URL", "blank keeps the app's own; the saved key, passwords, headers and folders only go there",
     { type: "text", id: "r-ovr-url", placeholder: ownUrl || meta.url_placeholder || "" }));
   if (!meta.no_api_key) {
     const hint = meta.key_required ? meta.key_help : `optional${meta.key_help ? ` \u2014 ${meta.key_help}` : ""}`;
@@ -4086,7 +4091,9 @@ function renderRestoreDetails(appId, extraRoot) {
       '<label class="field"><span class="field-label">Bazarr backup folder (local path, overrides Settings value)</span>' +
       '<input type="text" id="r-bazarr-dir" placeholder="/mnt/bazarr-backup"></label>';
     extraRoot.appendChild(block);
-    document.getElementById("r-bazarr-dir").value = document.getElementById("s-bazarr_backup_dir").value;
+    // The saved folder as the placeholder, not the value: blank keeps it for
+    // Bazarr's own URL, and a different URL has to be given its own (#301).
+    if (SAVED_BAZARR_BACKUP_DIR) document.getElementById("r-bazarr-dir").placeholder = SAVED_BAZARR_BACKUP_DIR;
   } else if (appId === "sabnzbd") {
     const block = document.createElement("div");
     block.className = "extra-field-block";

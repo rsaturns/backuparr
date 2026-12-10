@@ -14,9 +14,9 @@ app now on SQLite. As a restore can run code from the dump, only such
 backups recorded when they were made, with the app's version and a
 matching checksum, are restored (require_recorded).
 
-An app whose driver has check_restore_target() (Seerr) also has the folder
-and database a restore will replace checked here, while it still runs: a
-restore then refuses while that app answers."""
+An app whose driver has check_restore_target() (Seerr, Vaultwarden) also
+has the folder and database a restore will replace checked here, while it
+still runs: a restore then refuses while that app answers."""
 from backups import manifest
 from apps.base import AppError
 from backups.backup import build_app, humanize_error

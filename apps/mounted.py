@@ -146,6 +146,34 @@ def write_in_place(src, root, name, error, app, mode=None):
         shutil.copyfileobj(src, dst, _MIB)
 
 
+def open_in_place(root, name):
+    """The file name ("/"-separated) in the app's folder at root, open for
+    reading, each folder on its way and the file opened without following a
+    link; None when one of them is a link, the file isn't a regular one, or
+    it's gone. A file listed for a backup and swapped for a link before it's
+    read can't take Backuparr's own files into the backup (#301's review)."""
+    parts = name.split("/")
+    folder = os.open(os.path.realpath(root), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        for part in parts[:-1]:
+            child = os.open(part, _FOLDER, dir_fd=folder)
+            os.close(folder)
+            folder = child
+        # O_NONBLOCK: a FIFO there can't hold the backup up; it isn't a regular file.
+        fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=folder)
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, errno.ENOTDIR, errno.ENOENT):
+            return None
+        raise
+    finally:
+        os.close(folder)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        return None
+    os.set_blocking(fd, True)
+    return os.fdopen(fd, "rb")
+
+
 def copy_in_place(src_path, root, name, error, app, mode=None):
     """write_in_place() from the file at src_path."""
     with open(src_path, "rb") as src:

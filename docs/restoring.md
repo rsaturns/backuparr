@@ -39,7 +39,9 @@ install's key at the same address.
 With a different URL, enter that app's key too. The saved key, login and
 passwords only go to the app's own URL, and its
 [Service Authentication](settings.md#service-authentication-headers) headers
-aren't sent to a different scheme, host or port either.
+aren't sent to a different scheme, host or port either. Nor are its folders,
+as a restore writes into them: enter the other app's Data folder (Jellyfin's
+Backups folder, Bazarr's backup folder) too.
 
 For an app on PostgreSQL, a different URL also needs that app's database host,
 port, name and login: the saved database and its login are never used. See
@@ -89,7 +91,7 @@ Every restore also checks the file itself:
 | Immich | Immich restores in maintenance mode and restarts, also onto a new install. See the [Immich note](apps/immich.md). |
 | Home Assistant | Home Assistant restarts, and a token made after the backup stops working. See the [Home Assistant note](apps/homeassistant.md). |
 | Pi-hole | Pi-hole restarts, and the backup's passwords come back too. See the [Pi-hole note](apps/pihole.md). |
-| Emby, Plex, Seerr, LazyLibrarian and Vaultwarden | Stop the app, restore, then start it again. Seerr on PostgreSQL: its database comes first, with its own database login from its card. See the [Emby](apps/emby.md), [Plex](apps/plex.md), [Seerr](apps/seerr.md), [LazyLibrarian](apps/lazylibrarian.md) and [Vaultwarden](apps/vaultwarden.md) notes. |
+| Emby, Plex, Seerr, LazyLibrarian and Vaultwarden | Stop the app, restore, then start it again. Seerr and Vaultwarden on PostgreSQL: their database comes first, with the app's own database login from its card. See the [Emby](apps/emby.md), [Plex](apps/plex.md), [Seerr](apps/seerr.md), [LazyLibrarian](apps/lazylibrarian.md) and [Vaultwarden](apps/vaultwarden.md) notes. |
 
 **Restored by hand:** [Profilarr](apps/profilarr.md),
 [OPNsense](apps/opnsense.md), [pfSense](apps/pfsense.md),

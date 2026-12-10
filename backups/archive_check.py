@@ -11,7 +11,8 @@ Bazarr's backups without a dump always hold their SQLite database: Bazarr
 writes its zip without one when its own SQLite backup fails (#301).
 
 A backup of an app on PostgreSQL (#301) is a zip of the app's own backup
-(Seerr's: Backuparr's zip of its settings), the database's dump and
+(Seerr's: Backuparr's zip of its settings; Vaultwarden's: of its files),
+the database's dump and
 backuparr-postgresql.json, and nothing else. The
 app's backup is checked as above, but without its database, and the dump
 is read whole with PostgreSQL's own pg_restore, without connecting: a
@@ -59,7 +60,9 @@ _REQUIRED = {
 _POSTGRES_REQUIRED = {**{app: [["config.xml"]] for app in (*_SERVARR, "bookshelf")},
                       "bazarr": [["config.yaml", "config.ini"]],
                       # Seerr has no backup of its own: Backuparr's zip of its settings.
-                      "seerr": [["backuparr-seerr.json"], ["settings.json"]]}
+                      "seerr": [["backuparr-seerr.json"], ["settings.json"]],
+                      # Nor Vaultwarden: Backuparr's zip of its files, its RSA key optional.
+                      "vaultwarden": [["backuparr-vaultwarden.json"]]}
 _SQLITE_SUFFIXES = (".db", ".sqlite", ".sqlite3")
 _CHUNK = 1024 * 1024
 

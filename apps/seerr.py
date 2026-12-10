@@ -61,11 +61,9 @@ import tempfile
 import zipfile
 from datetime import datetime, timedelta, timezone
 
-import requests
-
 from apps import mounted, postgres, sqlite_snapshot
 from apps.base import AppError
-from apps.servarr import SameHostSession, UnsafeRedirectError
+from apps.servarr import SameHostSession, stopped
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
@@ -434,29 +432,9 @@ class SeerrApp(postgres.AppDatabase):
     # Restores ---------------------------------------------------------------
 
     def _stopped(self):
-        """For a restore: False while Seerr answers its status; True for any
-        other answer or a request that never connects (refused, a name that
-        doesn't resolve, or a connection that times out on every try: a
-        firewall dropping it once Seerr's port is gone). What says neither
-        is asked again, _STATUS_TRIES times in all, then None is returned:
-        a connection made that gets no answer in time (a busy or hung Seerr
-        still runs), a proxy's 429 (too many requests), a TLS error or a
-        redirect to another host (#332's reviews)."""
-        never_connected = 0
-        for _try in range(_STATUS_TRIES):
-            try:
-                res = self.session.get(f"{self.url}/api/v1/status", timeout=_STATUS_TIMEOUT_S)
-            except requests.ConnectTimeout:  # a Timeout too: lost packets, or nothing there
-                never_connected += 1
-                continue
-            except (requests.Timeout, requests.exceptions.SSLError, UnsafeRedirectError):
-                continue
-            except requests.RequestException:
-                return True
-            if res.status_code == 429:
-                continue
-            return not res.ok
-        return True if never_connected == _STATUS_TRIES else None
+        """For a restore: whether Seerr is stopped, True, False or None when
+        it can't be told (servarr.stopped(), shared with Vaultwarden)."""
+        return stopped(self.session, f"{self.url}/api/v1/status", _STATUS_TRIES, _STATUS_TIMEOUT_S)
 
     def _require_stopped(self):
         stopped = self._stopped()

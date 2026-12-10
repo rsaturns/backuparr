@@ -5,10 +5,11 @@ nav_order: 4.5
 
 # PostgreSQL databases
 
-Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf, Bazarr and Seerr can
-keep their data in PostgreSQL instead of SQLite. Their own backups, and
-Seerr's folder, then hold only their settings, so Backuparr also dumps the
-app's database and keeps both in one backup.
+Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf, Bazarr, Seerr and
+Vaultwarden can keep their data in PostgreSQL instead of SQLite. Their own
+backups, and Seerr's and Vaultwarden's folders, then hold everything but the
+database, so Backuparr also dumps the app's database and keeps both in one
+backup.
 
 ## Setting it up
 
@@ -16,8 +17,9 @@ app's database and keeps both in one backup.
 2. Find the app's own database login: see
    [The database login](#the-database-login).
 3. On the app's card, click **Test connection**. It says the app uses
-   PostgreSQL and shows the database's fields. Seerr's API doesn't say:
-   turn on **Uses PostgreSQL** on its card instead.
+   PostgreSQL and shows the database's fields. Seerr's and Vaultwarden's
+   APIs don't say: turn on Seerr's **Uses PostgreSQL** or **Vaultwarden uses
+   PostgreSQL** on their cards instead.
 4. Fill them in, then click **Test connection** again. It should say the
    database is readable.
 5. Click **Save settings**.
@@ -26,7 +28,7 @@ app's database and keeps both in one backup.
 |---|---|
 | Database host | PostgreSQL's host name or address, such as `postgres` |
 | Database port | Its port: `5432` unless you changed it |
-| Database name | The app's main database, such as `radarr-main` (not its log database), Bazarr's `bazarr` or Seerr's `seerr` |
+| Database name | The app's main database, such as `radarr-main` (not its log database), Bazarr's `bazarr`, Seerr's `seerr` or the one in Vaultwarden's `DATABASE_URL` |
 | Database username and password | The app's own database login. The password is encrypted at rest |
 | Require TLS | Off, unless PostgreSQL has TLS set up: see [TLS](#tls) |
 
@@ -71,8 +73,8 @@ PostgreSQL's `pg_hba.conf`, and turn on TLS.
 Backups and restores use the app's own database login, the role that owns
 its tables: the one in the app's `config.xml` or Bazarr's `config.yaml`, or
 in its environment variables, such as `RADARR__POSTGRES__USER`, Bazarr's
-`POSTGRES_USERNAME` or Seerr's `DB_USER`. Test connection refuses another,
-naming the one to use.
+`POSTGRES_USERNAME`, Seerr's `DB_USER` or the user in Vaultwarden's
+`DATABASE_URL`. Test connection refuses another, naming the one to use.
 
 The app's login can put code in its own database, such as a function an
 index or a table's check calls. With any other login, a superuser's say,
@@ -85,6 +87,9 @@ Good to know:
   works.
 - **Row-level security** that binds a table's owner too stops the dump, so
   Test connection refuses it. None of these apps uses it.
+- **The `public` schema:** Backuparr reads the app's tables in PostgreSQL's
+  `public` schema, where they are by default. A Vaultwarden set up with
+  another schema (`search_path` in its `DATABASE_URL`) is refused.
 - **SCRAM only:** Backuparr signs in only with SCRAM, PostgreSQL's default
   since version 14. A login with an MD5 password is refused: set
   `password_encryption` to `scram-sha-256` and set its password again.
@@ -125,6 +130,7 @@ Alpine, which Backuparr's image is built on, no longer has its client.
 |---|---|
 | The app's own backup, `config.xml` or Bazarr's `config.yaml` included | Yes, unchanged |
 | Seerr's `settings.json` | Yes, in `seerr.zip` |
+| Vaultwarden's RSA key, `config.json`, attachments and Sends | Yes, in `vaultwarden.zip` |
 | The app's main database | Yes: `postgresql.dump`, made by `pg_dump` |
 | The log database, and Bookshelf's cache database | No |
 | PostgreSQL's logins and its other databases | No |
@@ -137,7 +143,9 @@ it's uploaded, the dump is read whole.
 
 Seerr keeps no such record either: its owner account and its counts of
 media, requests by status, users and issues must match what Seerr's API
-says.
+says. Vaultwarden's card has no login: Backuparr asks its `/alive`, which
+makes it check one of its database connections, and that connection must
+show on the database.
 
 ## Restoring
 
@@ -150,9 +158,10 @@ says.
    its settings. Outside Docker, Backuparr restarts the app. Bazarr restarts
    itself, in Docker too: see [Bazarr](apps/bazarr.md#restoring).
 
-Seerr is restored while it's stopped, its database first, then its
-`settings.json`: start it again once the restore is done. See
-[Seerr](apps/seerr.md#restoring).
+Seerr and Vaultwarden are restored while they're stopped, the database
+first, then Seerr's `settings.json` or Vaultwarden's files: start the app
+again once the restore is done. See [Seerr](apps/seerr.md#restoring) and
+[Vaultwarden](apps/vaultwarden.md#restoring).
 
 Before changing anything, Backuparr refuses another PostgreSQL version than
 the backup's, any other session on the database, another login than the
@@ -188,7 +197,9 @@ Good to know:
   name and login, as the saved ones are never used there. That login is used
   for that restore only, and never saved. If the backup's `config.xml` or
   `config.yaml` names a database, the app's settings aren't restored, as
-  they'd point it at the original database.
+  they'd point it at the original database; nor is Vaultwarden's
+  `config.json` when it names another database or storage than the
+  target's own, while its other files are.
 - **Database settings in `config.xml` or `config.yaml`,** as the apps' wikis
   set them up, travel in the app's own backup, password included.
   Environment variables, such as `RADARR__POSTGRES__HOST` or Bazarr's
