@@ -23,10 +23,13 @@ On PostgreSQL (#301; checked on Vaultwarden 1.37.5, source at
 6ed6921cc2b0, and in a probe on PostgreSQL 17, 18 and 19), the data is in
 the database, not the folder, and only its DATABASE_URL says so: no route
 says which database it uses, except the admin page's diagnostics behind the
-admin token. So the card's "Uses PostgreSQL" switch says it, and the run
+admin token. So the card's "Vaultwarden uses PostgreSQL" switch says it, and the run
 dumps the database with the card's database login (apps/postgres.py) beside
 a zip of the folder's other files and backuparr-vaultwarden.json: the same
-shape as every PostgreSQL backup. MySQL isn't supported.
+shape as every PostgreSQL backup. MySQL isn't supported. With the switch
+off, a Vaultwarden that answers must hold db.sqlite3 open (told from its
+lock on the -shm file, in WAL mode): one moved to PostgreSQL keeps its old
+file, which backups would otherwise copy.
 
 The database must be the one the Vaultwarden at the URL uses now. Its card
 has no login, so the proof is its /alive, which takes a pooled database
@@ -86,8 +89,13 @@ _FOLDER_FILE = re.compile(r"(attachments|sends)(/[A-Za-z0-9][A-Za-z0-9._-]*)+")
 OWN_BACKUP = "vaultwarden.zip"
 # Vaultwarden's own tables (#301's probe, 1.37.5): other apps' databases don't have them.
 _TABLES = {"users", "ciphers", "devices", "organizations", "__diesel_schema_migrations"}
-_TURN_ON = "if Vaultwarden uses PostgreSQL, turn on Uses PostgreSQL and add its database login (MySQL isn't supported)."
+_TURN_ON = ("if it uses PostgreSQL, turn on Vaultwarden uses PostgreSQL and add its database login (MySQL isn't "
+            "supported).")
 _OTHER_SCHEMA = "Vaultwarden's tables aren't in the public schema, the only one Backuparr supports."
+# A Vaultwarden moved to PostgreSQL keeps its old db.sqlite3 (#301): how
+# often Backuparr looks for its lock before saying nothing holds it open.
+_HELD_TRIES = 3
+_HELD_WAIT_S = 1
 # The right-database check (#301): how often Backuparr asks /alive and looks
 # for the session that answered it before refusing the database.
 _ALIVE_TRIES = 3
@@ -294,12 +302,26 @@ class VaultwardenApp(postgres.AppDatabase):
         version = self.app_version()
         self._require_folder(database=not self.uses_postgresql)
         if not self.uses_postgresql:
+            self._require_in_use()
             try:
                 migration_level(self._path(DATABASE))
             except sqlite3.Error as exc:
                 raise VaultwardenError(f"vaultwarden: can't read {DATABASE} in {self.data_dir} ({exc}) - check its "
                                        "permissions") from exc
         return version, self._database_clause(None)
+
+    def _require_in_use(self):
+        """On SQLite, while Vaultwarden answers: it keeps db.sqlite3 open. One
+        moved to PostgreSQL keeps its old file, which nothing holds (#301's
+        probe: a running Vaultwarden held it through 2,400 checks over 40
+        minutes). Told only in WAL mode, Vaultwarden's default."""
+        for attempt in range(_HELD_TRIES):
+            if attempt:
+                time.sleep(_HELD_WAIT_S)
+            if sqlite_snapshot.held_open(self._path(DATABASE)) is not False:
+                return
+        raise VaultwardenError(f"vaultwarden: Vaultwarden isn't using {DATABASE} in {self.data_dir} - turn on "
+                               "Vaultwarden uses PostgreSQL and add its database login.")
 
     def check_restore_target(self):
         """The Restore tab's check, while Vaultwarden still runs (#301): the
@@ -346,6 +368,7 @@ class VaultwardenApp(postgres.AppDatabase):
         if self.uses_postgresql:
             return postgres.backup_with_database("vaultwarden", "Vaultwarden", self._postgres_for(None), dest_dir,
                                                  self._check_database, lambda: self._files_backup(dest_dir, version))
+        self._require_in_use()
         logger.info("vaultwarden: copying the database, RSA key, settings, attachments and Sends (no icon cache)...")
         os.makedirs(dest_dir, exist_ok=True)
         database = os.path.join(dest_dir, DATABASE)

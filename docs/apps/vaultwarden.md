@@ -24,10 +24,11 @@ folder**: its `/data`.
    and on PostgreSQL that the database is its own.
 3. Set **Data folder** to `/mnt/vaultwarden`.
 4. If Vaultwarden keeps its data in PostgreSQL (its `DATABASE_URL` starts
-   with `postgresql://` or `postgres://`), turn on **Uses PostgreSQL**, as Vaultwarden's API
-   doesn't say which database it uses. Then enter the database's host, port
-   and name from that URL, and Vaultwarden's own database login, the user
-   in it: see [PostgreSQL databases](../postgresql.md).
+   with `postgresql://` or `postgres://`), turn on **Vaultwarden uses
+   PostgreSQL**, as Vaultwarden's API doesn't say which database it uses.
+   Then enter the database's host, port and name from that URL, and
+   Vaultwarden's own database login, the user in it: see
+   [PostgreSQL databases](../postgresql.md).
 5. Click **Test connection**.
 
 {: .important }
@@ -59,6 +60,14 @@ lists:
 `config.json` and the RSA key are plain text in Vaultwarden's folder, so its
 backups are always encrypted with your
 [encryption key](../security.md#your-encryption-key).
+
+A Vaultwarden moved to PostgreSQL keeps its old `db.sqlite3` in the folder.
+With the switch off, Test connection and backups check that Vaultwarden has
+that file open, from the lock it holds on `db.sqlite3-shm` while it runs, and
+fail until you turn on **Vaultwarden uses PostgreSQL**. Backuparr can tell
+only with WAL on, Vaultwarden's default (`ENABLE_DB_WAL`). On a network share
+that lock isn't seen, so backups fail there too: SQLite's WAL doesn't work
+over a network filesystem anyway.
 
 On PostgreSQL, each backup checks the database is the one Vaultwarden uses
 now: Backuparr asks Vaultwarden's `/alive`, which makes it check one of its
@@ -96,10 +105,9 @@ database is that Vaultwarden's, as for a backup.
   names one. Otherwise it's left as it is, so a restore never moves
   Vaultwarden to another database, such as the original one on a different
   target. The rest is restored.
-- **Moved to PostgreSQL:** Vaultwarden keeps its old `db.sqlite3` in the
-  folder. Turn on **Uses PostgreSQL**, or its backups hold that old database.
 - **SQLite and PostgreSQL don't mix:** a SQLite backup onto a Vaultwarden
-  with **Uses PostgreSQL** on is refused, and the other way round.
+  with **Vaultwarden uses PostgreSQL** on is refused, and the other way
+  round.
 
 **To restore by hand:**
 

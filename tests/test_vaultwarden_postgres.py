@@ -8,6 +8,8 @@ connections (#301's probe, 1.37.5)."""
 import io
 import json
 import os
+import time
+import types
 import zipfile
 import zlib
 
@@ -149,7 +151,7 @@ def test_without_a_database_login_test_connection_and_backups_ask_for_one(pg_fol
 
 
 def test_with_the_switch_off_a_folder_without_sqlite_says_to_turn_it_on(pg_folder, server, pg):
-    with pytest.raises(VaultwardenError, match="if Vaultwarden uses PostgreSQL, turn on Uses PostgreSQL and add its "
+    with pytest.raises(VaultwardenError, match="if it uses PostgreSQL, turn on Vaultwarden uses PostgreSQL and add its "
                                                r"database login \(MySQL isn't supported\)"):
         vw_app(pg_folder).test_connection()
 
@@ -202,7 +204,7 @@ def test_the_check_asks_alive_again_before_refusing(pg_folder, server, pg, monke
     """#301's review: Vaultwarden's pool hands /alive's connection to the next
     request first, so a busy Vaultwarden is asked again a little later."""
     waits = []
-    monkeypatch.setattr(vaultwarden.time, "sleep", waits.append)
+    monkeypatch.setattr(vaultwarden, "time", types.SimpleNamespace(sleep=waits.append, localtime=time.localtime))
     monkeypatch.setattr(vaultwarden, "_ALIVE_WAIT_S", 2)
     pg.alive_sessions = [0, 0, 1]
     vw_app(pg_folder, **DB).test_connection()

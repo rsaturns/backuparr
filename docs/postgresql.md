@@ -18,7 +18,8 @@ backup.
    [The database login](#the-database-login).
 3. On the app's card, click **Test connection**. It says the app uses
    PostgreSQL and shows the database's fields. Seerr's and Vaultwarden's
-   APIs don't say: turn on **Uses PostgreSQL** on their cards instead.
+   APIs don't say: turn on Seerr's **Uses PostgreSQL** or **Vaultwarden uses
+   PostgreSQL** on their cards instead.
 4. Fill them in, then click **Test connection** again. It should say the
    database is readable.
 5. Click **Save settings**.

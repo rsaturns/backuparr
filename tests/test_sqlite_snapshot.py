@@ -100,3 +100,26 @@ def test_type_notes_cannot_use_up_the_rows_quick_check_returns(tmp_path, monkeyp
         assert sqlite_snapshot.quick_check(db) == ["over 5 type notes, so the rest wasn't checked"]
     finally:
         db.close()
+
+
+def test_held_open_tells_a_database_in_use_and_never_drops_this_process_locks(tmp_path):
+    """#301: a moved app keeps its old database, which nothing holds open.
+    The question is asked in a child process: closing any descriptor of the
+    file here would drop this process's own SQLite locks on it (POSIX)."""
+    path = tmp_path / "db.sqlite3"
+    db = sqlite3.connect(path)
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("CREATE TABLE t (x)")
+    db.commit()
+    db.execute("SELECT * FROM t").fetchall()
+    assert sqlite_snapshot.held_open(str(path)) is True
+    assert sqlite_snapshot.held_open(str(path)) is True  # this process's lock is still there
+    db.close()  # the last connection: SQLite removes the -shm
+    assert sqlite_snapshot.held_open(str(path)) is False
+    (tmp_path / "db.sqlite3-shm").write_bytes(b"\0" * 32768)  # as a stopped or moved app leaves it
+    assert sqlite_snapshot.held_open(str(path)) is False
+    rollback = sqlite3.connect(tmp_path / "rollback.sqlite3")
+    rollback.execute("CREATE TABLE t (x)")
+    rollback.commit()
+    assert sqlite_snapshot.held_open(str(tmp_path / "rollback.sqlite3")) is None  # no sign outside WAL mode
+    rollback.close()

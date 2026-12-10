@@ -3,13 +3,17 @@ import json
 import os
 import shutil
 import sqlite3
+import subprocess
+import sys
+import time
+import types
 import zipfile
 
 import pytest
 import requests
 
 from backups import backup, restore_actions
-from apps import vaultwarden
+from apps import sqlite_snapshot, vaultwarden
 from apps.vaultwarden import MANIFEST, VaultwardenApp, VaultwardenError
 from core.config_store import always_encrypted, restore_supported
 
@@ -124,9 +128,59 @@ def test_the_data_folder_must_be_set_and_exist(server, tmp_path):
 
 def test_a_folder_without_sqlite_is_explained(app, server, folder):
     os.remove(folder / "db.sqlite3")
-    with pytest.raises(VaultwardenError, match="no db.sqlite3 - mount the folder Vaultwarden has at /data; if Vaultwarden "
-                                               "uses PostgreSQL, turn on Uses PostgreSQL.*MySQL isn't supported"):
+    with pytest.raises(VaultwardenError, match="no db.sqlite3 - mount the folder Vaultwarden has at /data; if it uses "
+                                               "PostgreSQL, turn on Vaultwarden uses PostgreSQL.*MySQL isn't supported"):
         app.test_connection()
+
+
+@pytest.fixture
+def wal_folder(folder):
+    """The folder's database in WAL mode, Vaultwarden's default, with an -shm
+    file as a stopped or moved Vaultwarden leaves it."""
+    os.remove(folder / "db.sqlite3")
+    make_db(folder / "db.sqlite3", wal=True).close()
+    (folder / "db.sqlite3-shm").write_bytes(b"\0" * 32768)
+    return folder
+
+
+def test_a_vaultwarden_moved_to_postgresql_isnt_backed_up_from_its_old_file(app, server, wal_folder, tmp_path,
+                                                                           monkeypatch):
+    """#301: a moved Vaultwarden keeps its old db.sqlite3, which nothing holds
+    open while Vaultwarden answers: Test connection, backups and the Restore
+    tab's check say to turn the switch on, after asking again."""
+    waits = []
+    # The driver's own clock: time.sleep itself also paces the child process's wait.
+    monkeypatch.setattr(vaultwarden, "time", types.SimpleNamespace(sleep=waits.append, localtime=time.localtime))
+    says = ("Vaultwarden isn't using db.sqlite3 in .* - turn on Vaultwarden uses PostgreSQL and add its database "
+            "login.")
+    for attempt in (app.test_connection, lambda: app.backup(str(tmp_path / "work")), app.check_restore_target):
+        with pytest.raises(VaultwardenError, match=says):
+            attempt()
+    assert waits == [vaultwarden._HELD_WAIT_S] * 2 * 3
+    assert not (tmp_path / "work" / "db.sqlite3").exists()
+
+
+def test_a_database_vaultwarden_holds_open_is_backed_up(app, server, wal_folder, tmp_path):
+    """A running Vaultwarden keeps a connection open: SQLite holds its lock
+    on the -shm file for as long as it is (another process here)."""
+    holder = subprocess.Popen([sys.executable, "-c", (
+        "import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); db.execute('SELECT count(*) FROM users').fetchone(); "
+        "print('open', flush=True); sys.stdin.read()"), str(wal_folder / "db.sqlite3")],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline().strip() == "open"
+        assert sqlite_snapshot.held_open(str(wal_folder / "db.sqlite3")) is True
+        assert app.test_connection() == "vaultwarden 1.37.5 reachable, data folder OK"
+        make_backup(app, tmp_path)
+    finally:
+        holder.stdin.close()
+        holder.wait(timeout=30)
+
+
+def test_a_database_outside_wal_mode_cant_tell_and_is_backed_up(app, server, folder, tmp_path):
+    """With ENABLE_DB_WAL off nothing shows the database is open: backed up as before."""
+    assert sqlite_snapshot.held_open(str(folder / "db.sqlite3")) is None
+    make_backup(app, tmp_path)
 
 
 def test_an_unreadable_database_is_reported(app, server, folder):
