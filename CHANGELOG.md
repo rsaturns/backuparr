@@ -26,6 +26,7 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Vaultwarden: a restore is refused while Vaultwarden gives no clear answer, such as a timeout, instead of taking it as stopped (#301).
 - Restore to a different target: with another URL, enter that app's Data folder too (Jellyfin's Backups folder, Bazarr's backup folder), as the saved one only goes to the app's own URL (#301).
 - Google Drive: the Setup guide gives the redirect URI Backuparr sends Google. When Backuparr sees the page at another address, as behind an HTTPS reverse proxy without BACKUPARR_FORCE_HTTPS=true, it gives none and says what to change. Before, it showed the browser's address, and Google refused the sign-in with redirect_uri_mismatch (#330).
+- rclone 1.76.1 (from 1.76.0), with its security fixes and Go 1.27.5: the image scan's findings in rclone go from 11 to 3.
 - New contributors: @sschadwick made their first contribution in #295.
 
 ## [3.0.4] - 2026-12-09
