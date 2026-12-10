@@ -49,6 +49,45 @@ def test_write_in_place_keeps_an_existing_files_mode_and_makes_a_new_one_readabl
     assert stat.S_IMODE((tmp_path / "created").stat().st_mode) == 0o644
 
 
+def test_write_in_place_sets_a_mode_before_emptying_the_file(tmp_path, monkeypatch):
+    existing = tmp_path / "script.sh"
+    existing.write_text("old")
+    existing.chmod(0o644)
+    sizes = []
+    real_fchmod = os.fchmod
+
+    def fchmod(fd, mode):
+        sizes.append(os.fstat(fd).st_size)
+        real_fchmod(fd, mode)
+    monkeypatch.setattr(mounted.os, "fchmod", fchmod)
+    assert mounted.write_in_place(io.BytesIO(b"new"), str(tmp_path), "script.sh", Boom, "app", mode=0o755) is True
+    assert sizes == [3]  # the old contents were still there
+    assert existing.read_text() == "new" and stat.S_IMODE(existing.stat().st_mode) == 0o755
+    # Already that mode: not set again.
+    assert mounted.write_in_place(io.BytesIO(b"newer"), str(tmp_path), "script.sh", Boom, "app", mode=0o755) is True
+    assert sizes == [3]
+
+
+def test_a_file_whose_mode_cant_be_changed_is_still_written_and_keeps_its_mode(tmp_path, monkeypatch, caplog):
+    """An existing file Backuparr may write but doesn't own: changing its
+    mode is refused, so it's replaced with its mode as it was, not left
+    empty."""
+    existing = tmp_path / "plugins/x/run.sh"
+    existing.parent.mkdir(parents=True)
+    existing.write_text("old")
+    existing.chmod(0o644)
+
+    def refused(fd, mode):
+        raise PermissionError(1, "Operation not permitted")
+    monkeypatch.setattr(mounted.os, "fchmod", refused)
+    caplog.set_level("WARNING", logger="backuparr.apps.mounted")
+    assert mounted.write_in_place(io.BytesIO(b"new"), str(tmp_path), "plugins/x/run.sh", Boom, "app",
+                                  mode=0o755) is False
+    assert existing.read_text() == "new" and stat.S_IMODE(existing.stat().st_mode) == 0o644
+    assert ("app: couldn't set plugins/x/run.sh to mode 755, as Backuparr's user doesn't own it - it keeps mode 644"
+            in caplog.text)
+
+
 def test_claim_database_is_refused_while_another_connection_writes(tmp_path):
     path = str(tmp_path / "app.db")
     db = sqlite3.connect(path, isolation_level=None)
