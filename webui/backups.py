@@ -590,8 +590,8 @@ def _restore_work(app_name, root, app_cfg, data, bazarr_backup_dir, card_key=Non
             log.info("restore: decrypting the backup...")
         local_zip = ra.decrypted(tmp_dir, local_zip, _key(data))
         postgresql = archive_check.holds_postgresql(local_zip)
-        if postgresql:
-            rv.require_recorded(app_name, filename, checksum_matched)
+        if postgresql or rv.recorded_only(app_name):
+            rv.require_recorded(app_name, filename, checksum_matched, postgresql=postgresql)
 
         passwords = data.get("passwords", {})
 
