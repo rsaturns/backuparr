@@ -112,13 +112,19 @@ def test_restore_warnings_have_a_lead_and_text():
     ("tautulli", {"summary": {"config_staged": "log in"}}, "tautulli config staged, finish it in Tautulli"),
     ("tautulli", {"summary": {"config": "ok"}}, "tautulli restore uploaded"),
     ("nzbget", {"reloaded": False}, "nzbget settings restored, but NZBGet didn't confirm the reload - restart NZBGet to apply them"),
+    # Back from a container restart on another URL base (#325).
+    ("sonarr", {"database": True, "settings": "restored", "back": True, "moved": True, "key_changed": True},
+     "sonarr restore complete, its database restored, but the backup gave the app another URL base: use its new URL "
+     "from now on"),
+    ("bookshelf", {"database": True, "settings": "restart_container", "key_changed": False},
+     "bookshelf database and settings restored: restart its container to finish the restore"),
 ])
 def test_restore_message(app, result, message):
     assert restore_actions.restore_message(app, result) == message
 
 
 def test_restore_step_names_the_instance():
-    assert restore_actions.restore_step("sonarr-anime") == "uploading backup to sonarr-anime, it will restart"
+    assert restore_actions.restore_step("sonarr-anime") == "uploading the backup to sonarr-anime"
     assert restore_actions.restore_step("plex") == "writing the backup into plex's data folder"
 
 

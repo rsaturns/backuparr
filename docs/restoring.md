@@ -15,7 +15,8 @@ preload_screenshot: restore
 3. Backuparr checks the backup against the installed app
    ([below](#the-version-check)). Once it passes, confirm the restore.
 
-The restore shows live progress and a log.
+The restore shows live progress and a log. No backup runs meanwhile: a
+scheduled one that falls during a restore is skipped, and the log says so.
 
 {% include screenshot.html name="restore" alt="Restore tab: Radarr and a backup picked, with the check saying the backup is from the installed Radarr version" %}
 
@@ -80,8 +81,8 @@ Every restore also checks the file itself:
 
 | App | What happens |
 |---|---|
-| Radarr, Sonarr, Lidarr, Whisparr and Prowlarr | The app restarts. On PostgreSQL, the database comes first, with the app's own database login from its card: see [PostgreSQL databases](postgresql.md#restoring). |
-| Bookshelf | Bookshelf restarts, then Backuparr checks the API key on the card. Restore onto the same image type. See the [Bookshelf note](apps/bookshelf.md#restoring). |
+| Radarr, Sonarr, Lidarr, Whisparr and Prowlarr | The app restarts. Sonarr 4 and Whisparr in a container restart when you restart the container, which Backuparr waits up to 15 minutes for. On PostgreSQL, the database comes first, with the app's own database login from its card: see [PostgreSQL databases](postgresql.md#restoring). See the [Radarr, Sonarr, Lidarr, Whisparr and Prowlarr note](apps/servarr.md#restoring). |
+| Bookshelf | Bookshelf restarts, in a container when you restart the container, then Backuparr checks the API key on the card. Restore onto the same image type. See the [Bookshelf note](apps/bookshelf.md#restoring). |
 | Bazarr | Needs Bazarr's config/backup folder mounted into Backuparr. Enter it under **Bazarr backup folder** unless it's set in Settings. Bazarr restarts itself; Backuparr waits up to 5 minutes for it, then checks the API key in Settings. On PostgreSQL, the database comes first. See the [Bazarr note](apps/bazarr.md#restoring). |
 | Tdarr | Wipes each database collection before refilling it; you're asked to confirm. |
 | SABnzbd | Asks for each Usenet server's password. Leave any blank and set it in SABnzbd later. See the [SABnzbd note](apps/sabnzbd.md). |

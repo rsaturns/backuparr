@@ -70,6 +70,9 @@ Good to know:
   (they hold `whisparr3.db`, but it only accepts `whisparr.db`) and still
   reports success. Backuparr renames the file when it uploads the backup, so
   the database is restored too.
-- **hotio image:** after Whisparr restarts, such as after a restore, the
-  container logs `address already in use` every few seconds. Whisparr keeps
-  working; restart the container to stop it.
+- **Restoring in a container:** Whisparr is restored when you restart its
+  container, which Backuparr waits up to 15 minutes for: see
+  [Restoring](servarr.md#restoring).
+- **In a container,** restart the container rather than using Whisparr's own
+  **Restart**, which starts a second copy that keeps failing (`address
+  already in use`).

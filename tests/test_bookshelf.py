@@ -118,6 +118,8 @@ def server(monkeypatch):
                 state["agent"] = self.headers.get("User-Agent")
                 return self.reply(201, b'{"id":12}')
             if path == "/api/v1/system/backup/restore/upload":
+                if state.get("user_restarts"):  # the user restarts its container (#325)
+                    state["restarting"] = True
                 return self.reply(200, b'{"restartRequired":true}')
             if path == "/api/v1/system/restart":
                 state["restarting"] = not state.get("ignore_restart")
@@ -243,9 +245,22 @@ def test_a_login_it_cant_use_points_to_forms_or_basic_not_local_addresses(server
     assert "Local Addresses" not in str(error.value)
 
 
+def backup_archive(state):
+    """The fixture's backup, its config.xml holding the key Bookshelf takes
+    once restarted (the restore compares it with the card's, #325)."""
+    keys = state["restored_keys"]
+    backup_key = next(iter(keys)) if len(keys) == 1 else "backup-key"
+    archive = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(state["archive"])) as source, zipfile.ZipFile(archive, "w") as output:
+        for name in source.namelist():
+            data = source.read(name)
+            output.writestr(name, f"<Config><ApiKey>{backup_key}</ApiKey></Config>" if name == "config.xml" else data)
+    return archive.getvalue()
+
+
 def restore(url, tmp_path, state, key="card-key", card_key="card-key"):
     archive = tmp_path / "bookshelf_20261203_152723.zip"
-    archive.write_bytes(state["archive"])
+    archive.write_bytes(backup_archive(state))
     options = {} if card_key is None else {"card_key": card_key}
     result = restore_actions.restore_app("bookshelf-audio", {"url": url, "api_key": key}, str(tmp_path),
                                          str(archive), **options)
@@ -256,11 +271,12 @@ def test_a_restore_waits_for_the_restart_and_finds_the_card_key_still_works(serv
     url, state = server
     state["restored_keys"] = {"card-key"}  # the backup has the key the card has
     result, message = restore(url, tmp_path, state)
-    assert result == {"kind": "bookshelf", "back": True, "staged": False, "moved": False, "key_ok": True,
-                      "key_changed": False, "elsewhere": False, "attention": False}
+    assert result == {"kind": "bookshelf", "container": False, "back": True, "staged": False, "moved": False,
+                      "key_ok": True, "key_refused": False, "key_changed": False, "elsewhere": False, "attention": False}
     assert message == "bookshelf-audio restore complete, Bookshelf restarted with the restored backup"
     assert state["start"] == NEW_START  # it waited past the old process's answer and the restart
     # Its checks, then whether the URL is already redirected (no: so a redirect after it means it moved).
+    # Not in a container (#325), so Bookshelf is asked to restart.
     assert calls(state)[:4] == [("GET", "/api/v1/system/status"), ("GET", "/api/v1/system/status"),
                                 ("POST", "/api/v1/system/backup/restore/upload"), ("POST", "/api/v1/system/restart")]
     assert b'filename="bookshelf_20261203_152723.zip"' in state["requests"][2][3]
@@ -342,14 +358,17 @@ def test_a_restart_request_answered_late_doesnt_fail_the_restore(server, tmp_pat
     monkeypatch.setattr(servarr, "RESTART_TIMEOUT_S", 0.2)
     state.update(restart_reply_s=1, restored_keys={"card-key"})
     archive = tmp_path / "bookshelf_20261203_152723.zip"
-    archive.write_bytes(state["archive"])
+    archive.write_bytes(backup_archive(state))
     made = make(url, "card-key")
     if make is BookshelfApp:
-        assert made.restore_upload(str(archive), card_key="card-key") == {"back": True, "staged": False, "moved": False,
-                                                                          "key_ok": True, "key_changed": False}
+        assert made.restore_upload(str(archive), card_key="card-key") == {
+            "container": False, "back": True, "staged": False, "moved": False, "key_ok": True, "key_refused": False,
+            "key_changed": False}
     else:
-        assert made.restore_upload(str(archive)) == {"restartRequired": True}
+        assert made.restore_upload(str(archive), card_key="card-key") == {
+            "container": False, "restart_unanswered": True, "key_changed": False}
         # The other Servarr apps don't check afterwards: the restore says so (review round 3).
+        state.update(restarting=False, old_answers=1, down=2)  # back from that restart
         result = restore_actions.restore_app("lidarr-flac", {"url": url, "api_key": "card-key"}, str(tmp_path),
                                              str(archive))
         assert result == {"kind": "upload", "restart_unanswered": True, "attention": True}
@@ -409,16 +428,76 @@ def test_a_status_that_isnt_an_object_is_another_app(server, raw):
         app(url).test_connection()
 
 
-@pytest.mark.parametrize("docker", [True, False])
-def test_a_restore_in_docker_says_to_restart_the_container(server, tmp_path, caplog, docker):
+@pytest.fixture
+def container(server, monkeypatch):
+    """Bookshelf in its image (#325): its own restart would loop, so the
+    restore waits for the user to restart the container."""
+    monkeypatch.setattr(servarr, "START_WAIT_S", 0.5)
+    monkeypatch.setattr(servarr, "_START_POLL_S", 0)
     url, state = server
-    state["status"]["isDocker"] = docker
+    state["status"].update(isDocker=True, packageUpdateMechanism="docker")
+    return url, state
+
+
+@pytest.mark.parametrize("signal", [{"isDocker": True}, {"isDocker": False, "packageUpdateMechanism": "docker"}])
+def test_in_a_container_the_restore_waits_for_its_restart_instead_of_asking(server, tmp_path, caplog, monkeypatch,
+                                                                              signal):
+    """Podman's isDocker is false; the image still says it's updated through Docker."""
+    monkeypatch.setattr(servarr, "START_WAIT_S", 5)
+    monkeypatch.setattr(servarr, "_START_POLL_S", 0)
+    url, state = server
+    state["status"].update(signal)
+    state.update(user_restarts=True, restored_keys={"card-key"})
+    with caplog.at_level("INFO", logger="backuparr.apps.servarr"):
+        result, message = restore(url, tmp_path, state)
+    assert ("POST", "/api/v1/system/restart") not in calls(state)
+    assert (result["container"], result["back"], result["key_ok"], result["attention"]) == (True, True, True, False)
+    assert message == "bookshelf-audio restore complete, Bookshelf restarted with the restored backup"
+    said = [r.getMessage() for r in caplog.records]
+    assert ("bookshelf: restart Bookshelf's container now to finish the restore, as its own restart would loop there: "
+            "Backuparr waits up to 0 minutes") in said
+    assert not any("address already in use" in line for line in said)  # the loop warning is gone
+
+
+def test_an_in_process_restart_is_asked_for_in_a_container_too(server, tmp_path, monkeypatch):
+    """A Bookshelf that gets the in-process restart says so with
+    isContainerized: then it restarts itself, as Radarr does."""
+    monkeypatch.setattr(servarr, "START_WAIT_S", 0.5)  # a wait would be the bug
+    url, state = server
+    state["status"].update(isDocker=True, packageUpdateMechanism="docker", isContainerized=True)
     state["restored_keys"] = {"card-key"}
-    with caplog.at_level("WARNING", logger="backuparr.apps.bookshelf"):
-        restore(url, tmp_path, state)
-    warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
-    assert warned == (['bookshelf: restart Bookshelf\'s container when you can: after its own restart, the container '
-                       'relaunches a second copy every few seconds ("address already in use") until then'] if docker else [])
+    result, message = restore(url, tmp_path, state)
+    assert ("POST", "/api/v1/system/restart") in calls(state)
+    assert (result["container"], result["back"], result["attention"]) == (False, True, False)
+
+
+@pytest.mark.parametrize("restored, says", [
+    ({"card-key"}, "bookshelf-audio restore uploaded: restart Bookshelf's container to finish the restore"),
+    ({"backup-key"}, "bookshelf-audio restore uploaded: restart Bookshelf's container to finish the restore, then "
+                     "enter the API key the backup was made with in Settings, as its settings bring that one back"),
+])
+def test_a_container_not_restarted_in_time_says_to_restart_it_and_holds_backups(container, tmp_path, restored, says):
+    url, state = container
+    state["restored_keys"] = restored
+    result, message = restore(url, tmp_path, state)
+    assert (result["back"], result["staged"], result["attention"]) == (False, True, True)
+    assert message == says
+    # Its backup would pair the restored config.xml with the old database.
+    with pytest.raises(ServarrError, match="^bookshelf: restart Bookshelf's container to finish its restore first$"):
+        app(url).backup(str(tmp_path))
+    assert not any(path == "/api/v1/command" for _method, path in calls(state))
+    state["start"] = NEW_START  # the container was restarted
+    app(url).backup(str(tmp_path))
+    assert servarr._NOT_RESTARTED == {}
+
+
+def test_a_container_that_doesnt_answer_says_to_check_it(container, tmp_path):
+    url, state = container
+    state.update(user_restarts=True, down=None, restored_keys={"card-key"})
+    result, message = restore(url, tmp_path, state)
+    assert (result["back"], result["staged"], result["attention"]) == (False, False, True)
+    assert message == ("bookshelf-audio restore uploaded, but Bookshelf didn't answer within 15 minutes: check its "
+                       "container is running, and whether the backup moved it to another port or URL base")
 
 
 @pytest.mark.parametrize("key, keys", [

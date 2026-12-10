@@ -92,9 +92,11 @@ Good to know:
 
 ## Restoring
 
-Backuparr uploads the backup, and Bookshelf restarts to apply it. Backuparr
-then waits up to 5 minutes for Bookshelf to come back, and checks that the
-API key on the card still works.
+Backuparr uploads the backup, and Bookshelf restarts to apply it. In its
+container, Bookshelf's own restart loops, so Backuparr doesn't ask for it:
+the log says to restart Bookshelf's container, and Backuparr waits up to 15
+minutes. Elsewhere, it asks Bookshelf to restart and waits up to 5 minutes.
+It then checks that the API key on the card still works.
 
 {: .warning }
 The restore replaces Bookshelf's database and settings, its API key and login
@@ -110,13 +112,13 @@ included. Anything added since the backup is gone.
 - **The API key:** the restored `config.xml` brings back the key the backup
   was made with. If that isn't the key on the card, Backuparr says so: put it
   on the card.
-- **If Bookshelf doesn't restart,** Backuparr says the restore is staged:
-  restart Bookshelf to finish it. It swaps in the backup's database only when
-  it starts, so until then it runs as before.
-- **After the restart,** the container logs `address already in use` every
-  few seconds and can use a lot of CPU, as after any restart from Bookshelf
-  itself. Bookshelf keeps working; restart the container to stop it. The
-  restore's log reminds you.
+- **If Bookshelf doesn't restart** in time, Backuparr says so: restart
+  Bookshelf, or its container, to finish the restore. It swaps in the
+  backup's database only when it starts, so until then it runs as before. In
+  a container, its backups fail until then.
+- **In a container,** restart the container rather than using Bookshelf's own
+  **Restart**, which starts a second copy that keeps failing (`address
+  already in use`).
 
 ### Onto a new install
 

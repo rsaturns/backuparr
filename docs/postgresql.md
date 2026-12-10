@@ -154,9 +154,10 @@ show on the database.
 2. Stop the app.
 3. Click **Restore**, and start the app again when the log says so. Backuparr
    waits up to 15 minutes.
-4. In Docker, restart the app's container when the restore says so, to apply
-   its settings. Outside Docker, Backuparr restarts the app. Bazarr restarts
-   itself, in Docker too: see [Bazarr](apps/bazarr.md#restoring).
+4. The app restarts to apply its settings. Sonarr 4, Whisparr and Bookshelf
+   in a container don't restart themselves: restart the app's container when
+   the log says so, and Backuparr waits up to 15 minutes. Backuparr restarts
+   the others, and Bazarr restarts itself: see [Bazarr](apps/bazarr.md#restoring).
 
 Seerr and Vaultwarden are restored while they're stopped, the database
 first, then Seerr's `settings.json` or Vaultwarden's files: start the app

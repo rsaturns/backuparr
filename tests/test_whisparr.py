@@ -127,10 +127,11 @@ def test_restore_uploads_the_archive_and_restarts_whisparr(whisparr, tmp_path):
     archive.write_bytes(state["archive"])
     assert restore_actions.restore_app("whisparr-v3", {"url": url, "api_key": "whisparr-key"}, str(tmp_path), str(archive)) == {"kind": "upload"}
     calls = [(method, path) for method, path, _key, _body in state["requests"]]
-    # Which database it uses (#301): the Restore tab's check says so, else the app is asked.
-    assert calls == [("GET", "/api/v3/system/status"), ("POST", "/api/v3/system/backup/restore/upload"),
-                     ("POST", "/api/v3/system/restart")]
-    assert b'filename="whisparr_20261103_080000.zip"' in state["requests"][1][3]
+    # Which database it uses (#301): the Restore tab's check says so, else the app is asked. Then
+    # whether its own restart would loop in a container (#325): not here, so it's asked to restart.
+    assert calls == [("GET", "/api/v3/system/status"), ("GET", "/api/v3/system/status"),
+                     ("POST", "/api/v3/system/backup/restore/upload"), ("POST", "/api/v3/system/restart")]
+    assert b'filename="whisparr_20261103_080000.zip"' in state["requests"][2][3]
 
 
 def _zip(path, members):
@@ -148,7 +149,7 @@ def _uploaded(monkeypatch):
             seen.append((os.path.basename(file_path), {n: archive.read(n) for n in archive.namelist()}))
         return {"RestartRequired": True}
 
-    monkeypatch.setattr(ServarrApp, "restore_upload", capture)
+    monkeypatch.setattr(ServarrApp, "upload_restore", capture)
     return seen
 
 
@@ -157,7 +158,7 @@ def test_v3_backup_is_uploaded_with_the_database_name_v3_accepts(monkeypatch, tm
     seen = _uploaded(monkeypatch)
     archive = _zip(tmp_path / "whisparr-v3_20261103_080000.zip",
                    {"config.xml": b"<Config />", "whisparr3.db": b"v3 database", "whisparr3.db-journal": b"", "INFO": b"v3"})
-    WhisparrApp("http://whisparr:6969", "k").restore_upload(archive)
+    WhisparrApp("http://whisparr:6969", "k").upload_restore(archive)
     name, members = seen[0]
     assert name == "whisparr-v3_20261103_080000.zip"
     assert members == {"config.xml": b"<Config />", "whisparr.db": b"v3 database", "whisparr3.db-journal": b"", "INFO": b"v3"}
@@ -171,5 +172,5 @@ def test_v3_backup_is_uploaded_with_the_database_name_v3_accepts(monkeypatch, tm
 def test_other_backups_are_uploaded_unchanged(monkeypatch, tmp_path, members):
     seen = _uploaded(monkeypatch)
     archive = _zip(tmp_path / "whisparr_20261103_080000.zip", members)
-    WhisparrApp("http://whisparr:6969", "k").restore_upload(archive)
+    WhisparrApp("http://whisparr:6969", "k").upload_restore(archive)
     assert seen == [("whisparr_20261103_080000.zip", members)]

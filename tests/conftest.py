@@ -36,6 +36,15 @@ def rclone_conf_synced_afresh(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_restore_waiting_for_a_restart(monkeypatch):
+    """No backup is held for a restore another test left waiting for its
+    container restart (#325): the record is by URL, and a later test's fake
+    app can get the same port and start time."""
+    from apps import servarr
+    monkeypatch.setattr(servarr, "_NOT_RESTARTED", {})
+
+
+@pytest.fixture(autouse=True)
 def secrets_key_in_tmp(tmp_path, monkeypatch):
     """Every test has its own encryption key in tmp_path - backups are
     encrypted by default (#147), so run_backup needs one - and never the

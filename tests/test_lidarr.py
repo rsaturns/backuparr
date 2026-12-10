@@ -125,7 +125,8 @@ def test_restore_uploads_the_archive_and_restarts_lidarr(lidarr, tmp_path):
     archive.write_bytes(state["archive"])
     assert restore_actions.restore_app("lidarr-flac", {"url": url, "api_key": "lidarr-key"}, str(tmp_path), str(archive)) == {"kind": "upload"}
     calls = [(method, path) for method, path, _key, _body in state["requests"]]
-    # Which database it uses (#301): the Restore tab's check says so, else the app is asked.
-    assert calls == [("GET", "/api/v1/system/status"), ("POST", "/api/v1/system/backup/restore/upload"),
-                     ("POST", "/api/v1/system/restart")]
-    assert b'filename="lidarr_20261103_080000.zip"' in state["requests"][1][3]
+    # Which database it uses (#301): the Restore tab's check says so, else the app is asked. Then
+    # whether its own restart would loop in a container (#325): not here, so it's asked to restart.
+    assert calls == [("GET", "/api/v1/system/status"), ("GET", "/api/v1/system/status"),
+                     ("POST", "/api/v1/system/backup/restore/upload"), ("POST", "/api/v1/system/restart")]
+    assert b'filename="lidarr_20261103_080000.zip"' in state["requests"][2][3]
