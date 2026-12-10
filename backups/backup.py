@@ -39,6 +39,7 @@ from apps.bookshelf import BookshelfApp
 from apps.emby import EmbyApp
 from apps.homeassistant import HomeAssistantApp
 from apps.http_headers import RequestHeadersError, app_connection_config, configure_app_headers, note_refusals, refusal_hint
+from apps.dispatcharr import DispatcharrApp
 from apps.immich import ImmichApp
 from apps.jellyfin import JellyfinApp
 from apps.lazylibrarian import LazyLibrarianApp
@@ -284,6 +285,7 @@ DRIVERS = {
     "synology": SynologyApp,
     "qnap": QnapApp,
     "bookshelf": BookshelfApp,
+    "dispatcharr": DispatcharrApp,
 }
 
 

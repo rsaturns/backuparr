@@ -98,7 +98,18 @@ def sound_archives(tmp_path):
                                                         "config/super.dat": b"\0" * 64, "bzimage": b"k"}),
         "synology-nas2": synology_backup(tmp_path / "synology-configuration.dss"),
         "qnap-hero": qnap_backup(tmp_path / "qnap-settings.bin"),
+        "dispatcharr-2": dispatcharr_backup(tmp_path, db),
     }
+
+
+def dispatcharr_backup(tmp_path, db, name="dispatcharr-backup-2026.12.10.03.00.15.zip"):
+    """Backuparr's zip of a Dispatcharr on SQLite with a Data folder (#292)."""
+    inner = make_zip(tmp_path / name, {"database.sqlite3": db, "metadata.json": json.dumps(
+        {"format": "dispatcharr-backup", "version": 2, "database_type": "sqlite", "database_file": "database.sqlite3"})})
+    return make_zip(tmp_path / "dispatcharr.zip", {
+        name: open(inner, "rb").read(), "data/logos/a.png": b"png", "data/plugins/_data/x/kv.db": db,
+        "backuparr-dispatcharr.json": json.dumps({"dispatcharr_version": "0.34.1", "backup": name,
+                                                  "data_folder": True, "files": 2})})
 
 
 def synology_backup(path, **kwargs):

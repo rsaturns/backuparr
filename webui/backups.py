@@ -872,7 +872,10 @@ def _restore_target(dest_id, app_name, data):
         label = (app_meta(app_name) or {}).get("key_label") or "API key"
         return None, None, None, (jsonify({"error": f"{app_name}: enter the {label} for that URL - the saved one "
                                                     "only goes to the app's own URL"}), 400)
-    missing_folder = next((f for f in _folder_fields(app_name) if elsewhere and not app_cfg.get(f["name"])), None)
+    # An optional folder (Dispatcharr's Data folder) may be left out: the
+    # restore then says it didn't write the files back.
+    missing_folder = next((f for f in _folder_fields(app_name)
+                           if f.get("required") and elsewhere and not app_cfg.get(f["name"])), None)
     if missing_folder:
         return None, None, None, (jsonify({"error": f"{app_name}: enter the {missing_folder['label']} for that URL - "
                                                     "the saved one only goes to the app's own URL"}), 400)

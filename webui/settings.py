@@ -8,7 +8,7 @@ from destinations import destination_util, s3_storage
 from apps import cert_pin, postgres
 from apps.http_headers import headers_for_app, refusal_hint, RequestHeadersError, validate_request_headers
 from backups.backup import branded, build_app, humanize_error, notify
-from core.config_store import acknowledge_encryption_notice, app_meta, APP_NAMES, CONFIG_LOCK, DEFAULT_APP, DEFAULT_INSTANCE, DEST_EDITABLE_FIELDS, DEST_NAMES, instance_ids, instance_type, key_required, load_config, MAX_EXTRA_INSTANCES, MULTI_INSTANCE_APPS, save_config, valid_schedule
+from core.config_store import acknowledge_encryption_notice, app_label, app_meta, APP_NAMES, CONFIG_LOCK, DEFAULT_APP, DEFAULT_INSTANCE, DEST_EDITABLE_FIELDS, DEST_NAMES, folder_in_use, instance_ids, instance_type, key_required, load_config, MAX_EXTRA_INSTANCES, MULTI_INSTANCE_APPS, save_config, valid_schedule
 from webui import runs
 from webui.body import json_object
 
@@ -360,6 +360,13 @@ def api_test(app_name):
     except RequestHeadersError as exc:
         return jsonify({"ok": False, "message": str(exc)}), 400
     app_cfg["request_headers"] = headers_for_app(headers, app_name)
+    # Each instance's mounted folder is its own: a restore writes there (#292).
+    for field in app_meta(app_name).get("extra_fields", []):
+        other = folder_in_use(cfg, app_name, field["name"], data.get(field["name"])) \
+            if field["name"].endswith("_dir") else None
+        if other:
+            return jsonify({"ok": False, "message": f"{app_name}: {data[field['name']]} is {app_label(other, cfg['apps'][other])}'s "
+                                                    f"{field['label']} too - give each instance its own"})
     instance = None
     try:
         instance = build_app(app_name, app_cfg)

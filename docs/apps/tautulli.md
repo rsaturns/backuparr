@@ -1,7 +1,7 @@
 ---
 title: Tautulli
 parent: Apps
-nav_order: 20
+nav_order: 21
 ---
 
 # Tautulli

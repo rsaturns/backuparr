@@ -386,6 +386,35 @@ def _immich_done(result):
     return "immich restore complete, Immich restarted with the restored database"
 
 
+def _dispatcharr(app, tmp_dir, local_zip, options):
+    result = app.restore_from_file(local_zip)
+    attention = (not result["key_ok"] or result["files_left"] or result["files_failed"] or result["files_unmoded"]
+                 or result.get("plugins_loaded") is False)
+    return {**result, "attention": bool(attention)}
+
+
+def _dispatcharr_done(result):
+    """Dispatcharr's finished message; the log has each file's name."""
+    message = "{name} restore complete"
+    if result.get("files"):
+        message += f", with {result['files']} files written back into its Data folder"
+    notes = []
+    if result.get("files_left"):
+        notes.append("its Data folder files weren't written back, as no Data folder was given")
+    if result.get("files_failed"):
+        notes.append(f"{len(result['files_failed'])} files couldn't be written (the log names them)")
+    if result.get("files_unmoded"):
+        notes.append(f"{len(result['files_unmoded'])} files kept their old mode, as Backuparr doesn't own them (the "
+                     "log names them)")
+    if result.get("plugins_loaded") is False:
+        notes.append("restart Dispatcharr if it lists the plugins written back as missing")
+    if not result.get("key_ok"):
+        notes.append(f"the API key it used no longer works, as the restored database has the keys it was backed up "
+                     f"with: add one from the restored Dispatcharr, and delete {result.get('uploaded')} on its Backup & "
+                     "Restore page")
+    return message + (": " + "; ".join(notes) if notes else "")
+
+
 def _homeassistant(app, tmp_dir, local_zip, options):
     result = app.restore_from_file(local_zip)
     return {**result, "attention": not result.get("token_ok")}
@@ -495,6 +524,8 @@ RESTORES = {
     "homeassistant": Restore("restoring {name}, Home Assistant restarts to finish it", _homeassistant,
                              _homeassistant_done),
     "bookshelf": Restore("uploading the backup to {name}", _bookshelf, _bookshelf_done),
+    "dispatcharr": Restore("restoring {name}: Dispatcharr makes a backup first, then replaces its database",
+                           _dispatcharr, _dispatcharr_done),
 }
 
 
