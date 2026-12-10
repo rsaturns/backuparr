@@ -33,6 +33,11 @@ Seerr on PostgreSQL: turn on **Uses PostgreSQL** on its card and add its
 database's login. A Seerr moved to PostgreSQL keeps its old SQLite database,
 which its backups held until now: they fail until the switch is on.
 
+Vaultwarden on PostgreSQL: turn on **Vaultwarden uses PostgreSQL** on its
+card and add its database's login. A Vaultwarden moved to PostgreSQL keeps
+its old SQLite database, which its backups hold: Test connection and backups
+now warn about it, and restores are refused, until the switch is on.
+
 <span id="updating-to-300-beta"></span>
 
 ## Updating to 3.0.0
