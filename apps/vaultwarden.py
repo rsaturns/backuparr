@@ -27,9 +27,9 @@ admin token. So the card's "Vaultwarden uses PostgreSQL" switch says it, and the
 dumps the database with the card's database login (apps/postgres.py) beside
 a zip of the folder's other files and backuparr-vaultwarden.json: the same
 shape as every PostgreSQL backup. MySQL isn't supported. With the switch
-off, a Vaultwarden that answers must hold db.sqlite3 open (told from its
-lock on the -shm file, in WAL mode): one moved to PostgreSQL keeps its old
-file, which backups would otherwise copy.
+off, Test connection and backups warn when a Vaultwarden that answers
+doesn't hold db.sqlite3 open (told from its lock on the -shm file, in WAL
+mode): one moved to PostgreSQL keeps its old file, which backups copy.
 
 The database must be the one the Vaultwarden at the URL uses now. Its card
 has no login, so the proof is its /alive, which takes a pooled database
@@ -394,35 +394,36 @@ class VaultwardenApp(postgres.AppDatabase):
         """Test connection's checks, which change nothing: the folder holds
         Vaultwarden's files, and on PostgreSQL the database is the one it
         uses now. Returns (Vaultwarden's version, the database's clause for
-        the message)."""
+        the message, a warning or None)."""
         version = self.app_version()
         self._require_folder(database=not self.uses_postgresql)
+        warning = None
         if not self.uses_postgresql:
-            self._require_in_use()
+            warning = self._in_use_warning()
             try:
                 migration_level(self._path(DATABASE))
             except sqlite3.Error as exc:
                 raise VaultwardenError(f"vaultwarden: can't read {DATABASE} in {self.data_dir} ({exc}) - check its "
                                        "permissions") from exc
-        return version, self._database_clause(None)
+        return version, self._database_clause(None), warning
 
-    def _require_in_use(self):
-        """On SQLite, while Vaultwarden answers: it keeps db.sqlite3 open. One
-        moved to PostgreSQL keeps its old file, which nothing holds (#301's
-        probe: a running Vaultwarden held it through 2,400 checks over 40
-        minutes). Told only in WAL mode, Vaultwarden's default, and not on a
-        FUSE or network filesystem (sqlite_snapshot.held_open). Vaultwarden
-        reaching the folder by another path through one of those (its disk,
-        while Backuparr goes through a share) can't be told from a moved
-        Vaultwarden: the message says both."""
+    def _in_use_warning(self):
+        """On SQLite, while Vaultwarden answers, a warning when nothing holds
+        db.sqlite3 open, or None. A running Vaultwarden keeps it open (#301's
+        probe: held through 2,400 checks over 40 minutes), and one moved to
+        PostgreSQL keeps its old file, which nothing holds. Told only in WAL
+        mode, Vaultwarden's default, and only on a local disk
+        (sqlite_snapshot.held_open). A warning, not a refusal (#301's
+        review): Vaultwarden reaching the folder through a share (Unraid's
+        /mnt/user) while Backuparr reads the disk under it looks the same,
+        and backs up fine."""
         for attempt in range(_HELD_TRIES):
             if attempt:
                 time.sleep(_HELD_WAIT_S)
             if sqlite_snapshot.held_open(self._path(DATABASE)) is not False:
-                return
-        raise VaultwardenError(f"vaultwarden: Vaultwarden isn't using {DATABASE} in {self.data_dir} - turn on "
-                               "Vaultwarden uses PostgreSQL and add its database login, or mount the folder "
-                               "Vaultwarden has, by the same path.")
+                return None
+        return (f"Vaultwarden may not be using {DATABASE} in {self.data_dir} - turn on Vaultwarden uses PostgreSQL "
+                "and add its database login, or mount the folder Vaultwarden has, by the same path")
 
     def check_restore_target(self):
         """The Restore tab's check, while Vaultwarden still runs (#301): the
@@ -432,16 +433,19 @@ class VaultwardenApp(postgres.AppDatabase):
         or while any other session is on its database."""
         self._for_restore = True
         try:
-            self._checked()
+            _version, _clause, warning = self._checked()
+            if warning:
+                logger.warning("vaultwarden: %s", warning)
         finally:
             self._for_restore = False
 
     def test_connection(self):
-        version, clause = self._checked()
+        version, clause, warning = self._checked()
+        note = f"; {warning}" if warning else ""
         if not self._writable():
             return (f"vaultwarden {version or '?'} reachable{clause}; Backuparr can't write its files, so backups work "
-                    "but restores won't (run Vaultwarden as Backuparr's user to restore here)")
-        return f"vaultwarden {version or '?'} reachable, data folder OK{clause}"
+                    f"but restores won't (run Vaultwarden as Backuparr's user to restore here){note}")
+        return f"vaultwarden {version or '?'} reachable, data folder OK{clause}{note}"
 
     def _files(self):
         """(path relative to the data folder, absolute path) of every file
@@ -474,7 +478,9 @@ class VaultwardenApp(postgres.AppDatabase):
         if self.uses_postgresql:
             return postgres.backup_with_database("vaultwarden", "Vaultwarden", self._postgres_for(None), dest_dir,
                                                  self._check_database, lambda: self._files_backup(dest_dir, version))
-        self._require_in_use()
+        warning = self._in_use_warning()
+        if warning:
+            logger.warning("vaultwarden: %s - backing it up anyway", warning)
         logger.info("vaultwarden: copying the database, RSA key, settings, attachments and Sends (no icon cache)...")
         os.makedirs(dest_dir, exist_ok=True)
         database = os.path.join(dest_dir, DATABASE)

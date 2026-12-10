@@ -145,21 +145,23 @@ def wal_folder(folder, monkeypatch):
     return folder
 
 
-def test_a_vaultwarden_moved_to_postgresql_isnt_backed_up_from_its_old_file(app, server, wal_folder, tmp_path,
-                                                                           monkeypatch):
+def test_a_sqlite_file_nothing_holds_open_is_backed_up_with_a_warning(app, server, wal_folder, tmp_path,
+                                                                      monkeypatch, caplog):
     """#301: a moved Vaultwarden keeps its old db.sqlite3, which nothing holds
-    open while Vaultwarden answers: Test connection, backups and the Restore
-    tab's check say to turn the switch on, after asking again."""
+    open while Vaultwarden answers. So does one reaching the folder through a
+    share while Backuparr reads the disk under it (Unraid's /mnt/user), which
+    backs up fine: Test connection, backups and the Restore tab's check
+    warn, after asking again, and go ahead (#301's review)."""
     waits = []
     # The driver's own clock: time.sleep itself also paces the child process's wait.
     monkeypatch.setattr(vaultwarden, "time", types.SimpleNamespace(sleep=waits.append, localtime=time.localtime))
-    says = (r"Vaultwarden isn't using db.sqlite3 in .* - turn on Vaultwarden uses PostgreSQL and add its database "
-            r"login, or mount the folder Vaultwarden has, by the same path\.")
-    for attempt in (app.test_connection, lambda: app.backup(str(tmp_path / "work")), app.check_restore_target):
-        with pytest.raises(VaultwardenError, match=says):
-            attempt()
+    says = ("Vaultwarden may not be using db.sqlite3 in {} - turn on Vaultwarden uses PostgreSQL and add its database "
+            "login, or mount the folder Vaultwarden has, by the same path").format(wal_folder)
+    assert app.test_connection() == f"vaultwarden 1.37.5 reachable, data folder OK; {says}"
+    make_backup(app, tmp_path)
+    app.check_restore_target()
     assert waits == [vaultwarden._HELD_WAIT_S] * 2 * 3
-    assert not (tmp_path / "work" / "db.sqlite3").exists()
+    assert f"{says} - backing it up anyway" in caplog.text
 
 
 def test_a_database_vaultwarden_holds_open_is_backed_up(app, server, wal_folder, tmp_path):

@@ -61,18 +61,20 @@ lists:
 backups are always encrypted with your
 [encryption key](../security.md#your-encryption-key).
 
-A Vaultwarden moved to PostgreSQL keeps its old `db.sqlite3` in the folder.
-With the switch off, Test connection and backups check that Vaultwarden has
-that file open, from the lock it holds on `db.sqlite3-shm` while it runs, and
-fail until you turn on **Vaultwarden uses PostgreSQL**.
+A Vaultwarden moved to PostgreSQL keeps its old `db.sqlite3` in the folder,
+and its backups copy that old file. With the switch off, Test connection and
+backups check that Vaultwarden has that file open, from the lock it holds on
+`db.sqlite3-shm` while it runs, and warn when it doesn't: turn on
+**Vaultwarden uses PostgreSQL**.
 
-- **Can't tell, so backed up as before:** with WAL off (Vaultwarden's
-  default is on, `ENABLE_DB_WAL`), or when Backuparr's own path to the
-  folder is a network share or a FUSE filesystem, such as Unraid's
-  `/mnt/user` or mergerfs.
-- **Mount it by Vaultwarden's path:** if Vaultwarden reaches the folder
-  through such a share while Backuparr reads the disk under it, the check
-  can fail.
+- **Can't tell, so no warning:** with WAL off (Vaultwarden's default is
+  on, `ENABLE_DB_WAL`), or when Backuparr's own path to the folder is a
+  network share or a FUSE filesystem, such as Unraid's `/mnt/user` or
+  mergerfs.
+- **A warning for a good backup:** if Vaultwarden reaches the folder
+  through such a share while Backuparr reads the disk under it, the warning
+  shows too, though the backup is fine. Mount the folder by Vaultwarden's
+  path to clear it.
 
 On PostgreSQL, each backup checks the database is the one Vaultwarden uses
 now: Backuparr asks Vaultwarden's `/alive`, which makes it check one of its
