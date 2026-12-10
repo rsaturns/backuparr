@@ -115,7 +115,7 @@ def test_restore_warnings_have_a_lead_and_text():
     # Back from a container restart on another URL base (#325).
     ("sonarr", {"database": True, "settings": "restored", "back": True, "moved": True, "key_changed": True},
      "sonarr restore complete, its database restored, but the backup gave the app another URL base: use its new URL "
-     "from now on"),
+     "from now on, and enter the API key the backup was made with in Settings, as its settings bring that one back"),
     ("bookshelf", {"database": True, "settings": "restart_container", "key_changed": False},
      "bookshelf database and settings restored: restart its container to finish the restore"),
 ])

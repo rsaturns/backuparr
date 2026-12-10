@@ -759,7 +759,7 @@ class ServarrApp(postgres.AppDatabase):
             return {"container": False, "restart_unanswered": self.restart_unanswered, "key_changed": key_changed}
         follow = self._redirected()
         self.upload_restore(file_path)
-        answer, staged = self._wait_for_container(status.get("startTime"), follow)
+        answer, staged = self._wait_for_container(status.get("startTime"), follow, self._brings_new_key(file_path))
         return {"container": True, "back": answer is not None, "staged": staged, "moved": answer == MOVED,
                 "key_changed": key_changed}
 
@@ -771,14 +771,23 @@ class ServarrApp(postgres.AppDatabase):
         except requests.RequestException:
             return False
 
-    def _restarted(self, started, follow, wait_s, poll_s):
+    def _brings_new_key(self, own_backup):
+        """Whether the app's own backup brings back another API key than the
+        one this restore uses, or one it can't tell: only then can a 401 be
+        the restarted app's (_restarted())."""
+        backup_key = _api_key_in(own_backup)
+        return backup_key is None or backup_key != self.session.headers.get("X-Api-Key")
+
+    def _restarted(self, started, follow, wait_s, poll_s, new_key=True, what=None):
         """Waits up to wait_s, polling every poll_s, for the app to come back
-        from a restart. Returns (200 once it answers with a startTime other
-        than started, 401 once it refuses the key this restore used - only
-        the restarted one can: the backup brought back another -, MOVED once
-        it redirects (unless follow: the URL already did), or None if none
-        of those happens in time; whether its last answer was still the old
-        one: it never restarted)."""
+        from a restart. Returns (200 once it answers with a startTime of its
+        own other than started, 401 once it refuses the key this restore
+        used when the backup brings back another (new_key: only the
+        restarted one can then; otherwise it's something in front, such as
+        an auth proxy), MOVED once it redirects (unless follow: the URL
+        already did), or None if none of those happens in time; whether its
+        last answer was still the old one: it never restarted). what: what
+        the log says it waits for, the app unless given."""
         seen_down = False
         old = False
 
@@ -792,29 +801,32 @@ class ServarrApp(postgres.AppDatabase):
                 seen_down = True
                 return None
             if res.status_code == 401:
-                return 401
+                return 401 if new_key else None
             if res.is_redirect:
                 return MOVED  # the old one answered here, so it's the restarted one
             start = body.get("startTime") if isinstance(body, dict) else None
-            if res.status_code == 200 and (start != started or (started is None and seen_down)):
+            # Something in front answering without a startTime isn't the app (#325's review).
+            if res.status_code == 200 and ((start is not None and start != started) or (started is None and seen_down)):
                 return 200
             old = res.status_code == 200 and start is not None
             return None
 
         def waiting(seconds):
-            logger.info("%s: waiting for %s to restart (%ds)...", self.name, self.label, seconds)
+            logger.info("%s: waiting for %s to restart (%ds)...", self.name, what or self.label, seconds)
 
         result = poll_until(answer, wait_s, poll_s, on_wait=waiting)
         return result, result is None and old
 
-    def _wait_for_container(self, started, follow):
+    def _wait_for_container(self, started, follow, new_key=True):
         """For an app whose own restart would loop (#325): asks the user to
         restart its container, and waits up to START_WAIT_S for it
-        (_restarted()). If the wait runs out, the app's backups are refused
-        until it answers with another start time (_check_restarted())."""
+        (_restarted(), given new_key). If the wait runs out, the app's
+        backups are refused until it answers with another start time
+        (_check_restarted())."""
         logger.info("%s: restart %s's container now to finish the restore, as its own restart would loop there: "
                     "Backuparr waits up to %d minutes", self.name, self.label, START_WAIT_S // 60)
-        answer, staged = self._restarted(started, follow, START_WAIT_S, _START_POLL_S)
+        answer, staged = self._restarted(started, follow, START_WAIT_S, _START_POLL_S, new_key=new_key,
+                                         what=f"{self.label}'s container")
         with _NOT_RESTARTED_LOCK:
             if answer is None and started is not None:
                 _NOT_RESTARTED[self.url] = started
@@ -883,7 +895,7 @@ class ServarrApp(postgres.AppDatabase):
             self.upload_restore(own)
             changed = {"key_changed": backup_key_changed(own, card_key)}
             if container:
-                answer, staged = self._wait_for_container(status.get("startTime"), follow)
+                answer, staged = self._wait_for_container(status.get("startTime"), follow, self._brings_new_key(own))
                 if answer is None:
                     return {**changed, "settings": "restart_container" if staged else "not_back",
                             "waited": START_WAIT_S // 60}

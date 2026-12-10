@@ -323,8 +323,10 @@ def test_a_restore_that_doesnt_come_back_says_to_check_it_is_running(server, tmp
     result, message = restore(url, tmp_path, state)
     assert (result["back"], result["key_ok"], result["attention"]) == (False, None, True)
     assert (result["staged"], result["attention"]) == (False, True)
+    # The backup brings back another key (#325's review).
     assert message == ("bookshelf-audio restore uploaded, but Bookshelf didn't come back from its restart within 5 minutes "
-                       "- check it's running, and whether the backup moved it to another port or URL base")
+                       "- check it's running, and whether the backup moved it to another port or URL base, then enter "
+                       "the API key the backup was made with in Settings, as its settings bring that one back")
 
 
 def test_a_card_key_check_that_gets_no_answer_says_so(server, tmp_path, monkeypatch):
@@ -401,7 +403,8 @@ def test_a_restart_that_never_happens_says_the_restore_is_staged(server, tmp_pat
     state["ignore_restart"] = True
     result, message = restore(url, tmp_path, state)
     assert (result["back"], result["staged"], result["attention"]) == (False, True, True)
-    assert message == "bookshelf-audio restore staged, but Bookshelf didn't restart: restart it to finish the restore"
+    assert message == ("bookshelf-audio restore staged, but Bookshelf didn't restart: restart it to finish the restore, "
+                       "then enter the API key the backup was made with in Settings, as its settings bring that one back")
 
 
 @pytest.mark.parametrize("make", [BookshelfApp, LidarrApp])

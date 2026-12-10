@@ -44,7 +44,9 @@ def sonarr(monkeypatch):
     startTime; in its image, the user restarting the container does that
     (user_restarts). After a restart it takes the restored key
     (restored_keys) and URL base (restored_base); never_back: it doesn't
-    answer again."""
+    answer again. After the upload, something in front of it can answer
+    instead: an auth proxy's 401 (proxy_refuses) or a 200 without a
+    startTime (stub_status)."""
     monkeypatch.setattr(servarr, "START_WAIT_S", 0.5)
     monkeypatch.setattr(servarr, "_START_POLL_S", 0)
     state = {"requests": [], "status": dict(IN_ITS_IMAGE), "start": OLD_START, "keys": {"card-key"},
@@ -71,6 +73,10 @@ def sonarr(monkeypatch):
             state["requests"].append((self.command, parts.path, self.headers.get("X-Api-Key"), body))
             if state.get("gone"):
                 return None, self.reply(503)
+            if "uploaded" in state and state.get("proxy_refuses"):
+                return None, self.reply(401)
+            if "uploaded" in state and state.get("stub_status") and parts.path.endswith("/system/status"):
+                return None, self.reply(200, b'{"status": "maintenance"}')
             if self.headers.get("X-Api-Key") not in state["keys"]:
                 return None, self.reply(401)
             path = parts.path
@@ -257,6 +263,54 @@ def test_an_app_restarting_itself_says_when_the_backup_brings_back_another_key(s
                            "it was made with: enter that one in Settings")
     else:
         assert result == {"kind": "upload"}
+
+
+@pytest.mark.parametrize("in_front", ["proxy_refuses", "stub_status"])
+def test_something_in_front_answering_isnt_taken_for_the_restart(sonarr, tmp_path, in_front):
+    """#325's review: an auth proxy's 401, while the backup has the key this
+    restore uses (only the restarted app could refuse it if it didn't), or
+    a 200 without a startTime: the container wasn't restarted, so its
+    backups are held."""
+    url, state = sonarr
+    state[in_front] = True
+    result, message = restore(url, tmp_path)
+    assert (result["back"], result["attention"]) == (False, True)
+    assert servarr._NOT_RESTARTED == {url: OLD_START}
+
+
+def test_the_wait_says_it_waits_for_the_container(sonarr, tmp_path, caplog, monkeypatch):
+    """#325's review: not that the app restarts by itself."""
+    from apps import base
+    monkeypatch.setattr(base, "_PROGRESS_EVERY", 0.1)
+    monkeypatch.setattr(servarr, "_START_POLL_S", 0.05)
+    url, _state = sonarr
+    with caplog.at_level("INFO", logger="backuparr.apps.servarr"):
+        restore(url, tmp_path)
+    waits = [r.getMessage() for r in caplog.records if "waiting for" in r.getMessage()]
+    assert waits and all(line.startswith("sonarr: waiting for Sonarr's container to restart (") for line in waits)
+
+
+THEN_KEY = "enter the API key the backup was made with in Settings, as its settings bring that one back"
+
+
+@pytest.mark.parametrize("app, result", [
+    ("sonarr", {"kind": "upload", "restart_unanswered": True}),
+    ("sonarr", {"kind": "upload", "container": True, "back": True, "moved": True, "label": "Sonarr"}),
+    ("sonarr", {"kind": "upload", "container": True, "back": False, "staged": True, "label": "Sonarr"}),
+    ("sonarr", {"kind": "upload", "container": True, "back": False, "staged": False, "label": "Sonarr"}),
+    ("radarr", {"database": True, "settings": "restored", "restart_unanswered": True}),
+    ("radarr", {"database": True, "settings": "restart_failed"}),
+    ("sonarr", {"database": True, "settings": "restored", "back": True, "moved": True}),
+    ("sonarr", {"database": True, "settings": "not_back", "waited": 15}),
+    ("sonarr", {"database": True, "settings": "restart_container"}),
+    ("bookshelf", {"kind": "bookshelf", "container": True, "back": False, "staged": False}),
+    ("bookshelf", {"kind": "bookshelf", "container": False, "back": False, "staged": True}),
+    ("bookshelf", {"kind": "bookshelf", "container": False, "back": False, "staged": False}),
+])
+def test_every_message_says_when_the_backup_brings_back_another_key(app, result):
+    """#325's review: also when the message asks for something else first."""
+    assert THEN_KEY in restore_actions.restore_message(app, {**result, "key_changed": True})
+    assert "API key" not in restore_actions.restore_message(app, {**result, "key_changed": False})
 
 
 def test_settings_only_onto_postgresql_in_a_container_say_so(sonarr, tmp_path):

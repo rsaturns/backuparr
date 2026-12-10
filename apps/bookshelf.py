@@ -130,12 +130,13 @@ class BookshelfApp(ServarrApp):
         follow = self._redirected()
         container = own_restart_loops(status)
         self.upload_restore(file_path)
+        new_key = self._brings_new_key(file_path)
         if container:
-            answer, staged = self._wait_for_container(status.get("startTime"), follow)
+            answer, staged = self._wait_for_container(status.get("startTime"), follow, new_key)
         else:
             self.restart()
             logger.info("bookshelf: waiting for Bookshelf to restart...")
-            answer, staged = self._restarted(status.get("startTime"), follow, BACK_UP_S, _POLL_S)
+            answer, staged = self._restarted(status.get("startTime"), follow, BACK_UP_S, _POLL_S, new_key=new_key)
         result = {"container": container, "key_changed": backup_key_changed(file_path, card_key)}
         if answer is None:
             return {**result, "back": False, "staged": staged, "moved": False, "key_ok": None, "key_refused": None}
