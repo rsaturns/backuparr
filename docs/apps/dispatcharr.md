@@ -8,8 +8,8 @@ nav_order: 4
 
 Dispatcharr 0.20.0 or newer is backed up over its API: Backuparr has
 Dispatcharr make a backup, downloads it, then deletes that copy from
-Dispatcharr once its own backup is confirmed good ([The app's own
-copy](../backups.md#the-apps-own-copy)). Its backups hold its database. With
+Dispatcharr once its own backup is confirmed good
+([The app's own copy](../backups.md#the-apps-own-copy)). Its backups hold its database. With
 a **Data folder**, Backuparr also copies the files they leave out: logos,
 uploaded and watched M3U and EPG files, plugins and scripts.
 
@@ -31,9 +31,15 @@ uploaded and watched M3U and EPG files, plugins and scripts.
          - /share/Container/dispatcharr/data:/mnt/dispatcharr:ro   # drop :ro to restore from the web UI
    ```
 
-With a Data folder, **Test connection** also checks that each file Dispatcharr
-lists (its logos, and its M3U and EPG sources' files) is in the folder, and
-that Backuparr can read it. It names the first one that isn't.
+With a Data folder, **Test connection** and each backup also check the files
+Dispatcharr lists (its logos, and its M3U and EPG sources' files) in the
+folder:
+
+- **One Backuparr can't read** stops it, named, as does **none of them being
+  there**: the folder isn't Dispatcharr's `/data`.
+- **Some not there** are named, and the backup goes ahead. Dispatcharr keeps a
+  logo whose file was deleted from its watched folder, so delete that logo in
+  Dispatcharr. A file that's a link isn't backed up either.
 
 Good to know:
 
@@ -41,6 +47,16 @@ Good to know:
   files: Dispatcharr's image gives its folders in `/data` to its `PUID` and
   `PGID` ([its start-up
   script](https://github.com/Dispatcharr/Dispatcharr/blob/7448c4ad4e39/docker/init/03-init-dispatcharr.sh#L14-L33)).
+- **The modular setup** runs Dispatcharr's background workers as root
+  ([their start-up
+  script](https://github.com/Dispatcharr/Dispatcharr/blob/7448c4ad4e39/docker/entrypoint.celery.sh)),
+  so the plugin data they make is root's. Backups read it, but a restore
+  can't replace it: Test connection names what Backuparr can't write. Give
+  those files to Dispatcharr's `PUID` and `PGID` before restoring.
+- **On Unraid,** mount the folder into Backuparr by the same kind of path
+  Dispatcharr has, such as `/mnt/user/appdata/dispatcharr` for both: the user
+  shares don't pass SQLite's locks on plugin databases between a `/mnt/user`
+  path and a disk or pool path.
 - **For a second Dispatcharr,** use **Add instance** on the card. Each
   instance has its own Data folder: Test connection refuses one another
   instance uses.
@@ -125,10 +141,8 @@ Good to know:
 - **API keys:** the restored database has the keys it was backed up with. If
   the key used no longer works, Backuparr says so and names the uploaded
   backup to delete on the **Backup & Restore** page: add a key from the
-  restored Dispatcharr to the card. Restart Dispatcharr too, so it lists the
-  plugins written back: until then it shows them as missing.
-- **SQLite and PostgreSQL don't mix:** Dispatcharr refuses a backup from the
-  other kind of database, and nothing changes.
+  restored Dispatcharr to the card, and restart Dispatcharr if it lists the
+  plugins written back as missing.
 
 ### If the restore fails
 

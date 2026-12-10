@@ -44,6 +44,7 @@ in, it needs its login on the card or **Disabled for Local Addresses** - see
 | [Tautulli](tautulli.md) | Its database and config, over the API | The config from the web UI, the database by hand |
 | [Seerr](seerr.md) | Its database and settings, from its mounted folder | From the web UI, while it's stopped |
 | [Immich](immich.md) (2.5.0+) | Its database, not photos, over the API | From the web UI |
+| [Dispatcharr](dispatcharr.md) (0.20.0+) | Its own backup over the API, and its files from its mounted Data folder (optional) | From the web UI |
 
 ## Network
 

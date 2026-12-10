@@ -19,7 +19,7 @@ adds a way in, such as a new app, destination or API route.
 | Cloud tokens | `rclone.conf`, encrypted | Your backups in the cloud, and for OneDrive and Dropbox more of the account |
 | Cloud Storage access keys | `config.json` and `rclone.conf`, encrypted | Read and write access to the bucket, subject to the key's permissions |
 | The encryption key | `secrets.key`, or `BACKUPARR_SECRETS_KEY` | Opens the stored credentials and every encrypted backup |
-| Backups | Your destinations | A full copy of each app: password vaults, firewall configs, your smart home, and the keys and logins apps such as Bookshelf keep for their indexers and download clients |
+| Backups | Your destinations | A full copy of each app: password vaults, firewall configs, your smart home, and the keys and logins apps such as Bookshelf keep for their indexers and download clients, or Dispatcharr for its M3U and EPG sources |
 | The admin login | `auth.json` (an Argon2id hash) and server-side sessions | Everything above, through the web UI |
 | Apps' mounted folders | Mounted into the container, read-write for restores | A restore writes there |
 
@@ -70,7 +70,8 @@ Each table's last column is the risk that's left, if any.
 | Reading or changing traffic to a PostgreSQL database | SCRAM logins only, so the password itself is never sent. With TLS on, the certificate must be publicly trusted or the pinned one. The database's settings never go to a different target's restore. | With TLS off (the default), traffic is unencrypted unless the server offers TLS, and its certificate isn't checked. A published PostgreSQL port can be reached by anything on that network. |
 | A forged database dump | A restore can run code from a dump, so only backups Backuparr made itself, recorded when they were made and matching that checksum, are restored. A restore uses the app's own login, from its card, or for a different target's database one given for that restore and never saved. | If Backuparr's records are lost, those backups can't be restored here. |
 | A compromised app's database login | Backups and restores connect only with the app's own login, the role that owns its tables on the server (into a database without tables yet, the backup's objects), so anything the app adds to its database runs with no more rights than its own. Backuparr's queries also ignore the database's settings. | Whatever the app's login could already do in its own database. |
-| A compromised app | Each backup is checked to be whole before it's uploaded. A restore is checked against the backup's recorded checksum and the app's version, and unpacked with guards against paths outside its folder. It stops if a symbolic link in the app's folder would send a write elsewhere (GHSA-r2gf-f7v8-j7g2). Error messages never repeat an app's address or key. | - |
+| Dispatcharr's admin key | Its backup API is for Admin-level users only, so the card's key can change anything in Dispatcharr: the docs ask for a dedicated user's. Before a restore Backuparr checks the backup and its whole database dump, has Dispatcharr make a backup of its own, and afterwards checks that it has an admin. | The key can do anything an admin can in Dispatcharr. |
+| A compromised app | Each backup is checked to be whole before it's uploaded. A restore is checked against the backup's recorded checksum and the app's version, and unpacked with guards against paths outside its folder. It stops if a symbolic link in the app's folder would send a write elsewhere (GHSA-r2gf-f7v8-j7g2). A backup reads a mounted folder's files without following a link, and a database it copies from one, such as a Dispatcharr plugin's, must be the very file it checked. Error messages never repeat an app's address or key. | - |
 
 ### Your backups
 

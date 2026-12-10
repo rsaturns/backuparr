@@ -17,9 +17,9 @@ or an extra instance's (`radarr-4k`).
 |---|---|
 | `enabled`, `url`, `api_key` | As on the Settings tab |
 | `encrypt` | Encrypt its backups (default `true`); ignored for an app that's always encrypted - see [Encrypted backups](security.md#encrypted-backups) |
-| `name` | An extra instance's name. Radarr, Sonarr, Lidarr, Whisparr, Bookshelf, Pi-hole, OPNsense, pfSense, UniFi, Immich, Home Assistant, Unraid, Synology DSM and QNAP QuTS hero can have [extra instances](settings.md#more-than-one-instance), with the same fields as the first |
+| `name` | An extra instance's name. Radarr, Sonarr, Lidarr, Whisparr, Bookshelf, Pi-hole, OPNsense, pfSense, UniFi, Immich, Dispatcharr, Home Assistant, Unraid, Synology DSM and QNAP QuTS hero can have [extra instances](settings.md#more-than-one-instance), with the same fields as the first |
 | `username`, `password` | A login: Radarr's, Sonarr's, Lidarr's, Whisparr's and Prowlarr's own, only if it asks every address to log in ([note](apps/servarr.md)); Bookshelf's own ([note](apps/bookshelf.md)); Bazarr's, only if its web auth is `Basic`; NZBGet's Control user; the pfSense, UniFi, Synology DSM and QNAP QuTS hero account; Unraid's root `password`. Passwords are encrypted at rest |
-| `trusted_cert` | The self-signed certificate trusted on the card, for OPNsense, pfSense, UniFi, Unraid, Synology DSM, QNAP QuTS hero, Home Assistant and Bitwarden: `{"sha256", "subject", "not_after"}`; set by **Trust** |
+| `trusted_cert` | The self-signed certificate trusted on the card, for OPNsense, pfSense, UniFi, Unraid, Synology DSM, QNAP QuTS hero, Home Assistant, Bitwarden and Dispatcharr: `{"sha256", "subject", "not_after"}`; set by **Trust** |
 | `db_host`, `db_port`, `db_name`, `db_username`, `db_password`, `db_tls` | The PostgreSQL database of Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf, Bazarr, Seerr or Vaultwarden, when the app keeps its data there: see [PostgreSQL databases](postgresql.md). `db_password` is encrypted at rest; `db_tls` requires TLS (default `false`) |
 | `db_trusted_cert` | That database's self-signed certificate, trusted on the card: as `trusted_cert`, set by **Trust** |
 
@@ -37,6 +37,7 @@ These are under `apps.<id>` too, for one app:
 | `bitwarden.data_dir` | Bitwarden's mounted `bwdata` folder (standard install) or lite's mounted backups folder - required |
 | `vaultwarden.data_dir` | Vaultwarden's mounted data folder (its `/data`) - required |
 | `vaultwarden.db_postgresql` | Vaultwarden uses PostgreSQL: `true` when Vaultwarden keeps its data in PostgreSQL (its `DATABASE_URL` starts with `postgresql://` or `postgres://`), as Vaultwarden doesn't say; default `false` |
+| `dispatcharr.data_dir` | Dispatcharr's mounted data folder (its `/data`), for the files its backups leave out - optional; each instance has its own |
 | `opnsense.api_secret` | The secret of OPNsense's API key (encrypted at rest) - required |
 | `unifi.backup` | On UniFi OS: `everything` (UniFi OS's own backup, the default; needs a Super Admin) or `network` (UniFi Network's) |
 | `unifi.history` | Statistics kept in a UniFi Network backup: `settings` (the default), `7`, `30`, `90`, `365` (days) or `all` |

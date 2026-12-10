@@ -47,6 +47,9 @@ services:
       # Needed to back up Vaultwarden - the folder Vaultwarden has at /data.
       # Read-only is enough for backups; read-write to restore.
       # - /share/Container/vaultwarden/data:/mnt/vaultwarden:ro
+      # Optional for Dispatcharr - the folder it has at /data, for the files its
+      # own backups leave out. Read-only is enough for backups; read-write to restore.
+      # - /share/Container/dispatcharr/data:/mnt/dispatcharr:ro
     # Optional: the private network of a PostgreSQL database that Radarr,
     # Sonarr, Lidarr, Whisparr, Prowlarr or Bookshelf use, so Backuparr can
     # back it up (https://docs.backuparr.com/postgresql/). Add "db" to the
