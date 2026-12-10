@@ -101,22 +101,26 @@ def shares_locks(path):
 
 
 def held_open(path):
-    """Whether a process has the SQLite database at path open: True or
-    False for a database in WAL mode, from the lock each connection holds on
-    its -shm file; None for one in another mode, which leaves no such sign,
-    or when it can't be told: on any but a local disk filesystem, where the
-    app's lock may be taken through another path (shares_locks()), an -shm
-    that's a link or not a regular file, a file it can't read. Asked in a
-    child process (_HELD_OPEN). A moved app keeps its old database, which
-    nothing holds open (#301)."""
-    if not shares_locks(path):
-        return None
+    """Whether a process has the SQLite database at path open, from the lock
+    each connection to a database in WAL mode holds on its -shm file: True
+    wherever that lock is seen, as a seen lock proves it; False only on a
+    local disk filesystem (shares_locks()), as elsewhere the app's lock may
+    be taken through another path (#301's reviews); None otherwise, for a
+    database in another mode, which leaves no such sign, or when it can't be
+    told (an -shm that's a link or not a regular file, a file it can't
+    read). Asked in a child process (_HELD_OPEN). A moved app keeps its old
+    database, which nothing holds open (#301)."""
     try:
         result = subprocess.run([sys.executable, "-I", "-c", _HELD_OPEN, path], capture_output=True, text=True,
                                 timeout=_HELD_OPEN_TIMEOUT_S, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return {"held": True, "free": False}.get(result.stdout.strip())
+    answer = result.stdout.strip()
+    if answer == "held":
+        return True
+    if answer == "free" and shares_locks(path):
+        return False
+    return None
 
 
 def open_ro(src):

@@ -174,3 +174,20 @@ def test_held_open_cant_tell_on_a_share_or_through_a_fifo(tmp_path, monkeypatch,
     os.remove(tmp_path / "db.sqlite3-shm")
     monkeypatch.setattr(sqlite_snapshot, "filesystem_type", lambda p: "fuse.shfs")
     assert sqlite_snapshot.held_open(str(path)) is None
+
+
+def test_a_lock_seen_on_a_share_still_shows_the_database_open(tmp_path, monkeypatch):
+    """#301's review: a seen lock proves the file is open on any filesystem;
+    only a free one can't be trusted on a share (Unraid's /mnt/user: a lock
+    taken through it sits on the share's own inode)."""
+    monkeypatch.setattr(sqlite_snapshot, "filesystem_type", lambda p: "fuse.shfs")
+    path = tmp_path / "db.sqlite3"
+    db = sqlite3.connect(path)
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("CREATE TABLE t (x)")
+    db.commit()
+    db.execute("SELECT * FROM t").fetchall()
+    try:
+        assert sqlite_snapshot.held_open(str(path)) is True
+    finally:
+        db.close()

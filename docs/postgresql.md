@@ -198,8 +198,8 @@ Good to know:
   for that restore only, and never saved. If the backup's `config.xml` or
   `config.yaml` names a database, the app's settings aren't restored, as
   they'd point it at the original database; nor is Vaultwarden's
-  `config.json` when it names another database than the target's own, while
-  its other files are.
+  `config.json` when it names another database or storage than the
+  target's own, while its other files are.
 - **Database settings in `config.xml` or `config.yaml`,** as the apps' wikis
   set them up, travel in the app's own backup, password included.
   Environment variables, such as `RADARR__POSTGRES__HOST` or Bazarr's

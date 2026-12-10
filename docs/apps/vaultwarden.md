@@ -110,12 +110,17 @@ database is that Vaultwarden's, as for a backup.
   stop it, then restore.
 - **Restore to a different target:** enter the other Vaultwarden's Data
   folder, and on PostgreSQL its database's host, port, name and login.
-- **A `config.json` naming a database** (`database_url`, which `config.json`
-  can hold and which then wins over `DATABASE_URL`) is restored only when it
-  names the same database as Vaultwarden's own `config.json`, or neither
-  names one. Otherwise it's left as it is, so a restore never moves
-  Vaultwarden to another database, such as the original one on a different
-  target. The rest is restored.
+- **A `config.json` naming where the data is:** `config.json` can hold
+  `database_url`, and `data_folder`, `attachments_folder`, `sends_folder`
+  and `rsa_key_filename`, which can be S3 storage, and these win over
+  Vaultwarden's environment. A backup's `config.json` is restored only when
+  it names the same as Vaultwarden's own, so a restore never moves
+  Vaultwarden to another database or storage, such as the original's on a
+  different target. Otherwise it's left as it is, and the rest is restored.
+- **A `config.json` Vaultwarden ignores** (a byte order mark, a setting
+  twice, `NaN`) counts as naming none of them, and one over 1 MiB is never
+  replaced. Backuparr doesn't check every setting's type, though: one of the
+  wrong type also makes Vaultwarden ignore the file.
 - **SQLite and PostgreSQL don't mix:** a SQLite backup onto a Vaultwarden
   with **Vaultwarden uses PostgreSQL** on is refused, and the other way
   round.

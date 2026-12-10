@@ -318,9 +318,15 @@ def test_restore_is_refused_while_something_has_the_database_open(app, server, f
     assert rows(folder / "db/db.sqlite3") == ["current"]
 
 
+def refused(url):
+    """A refused connection, as requests raises it: the app's port is gone."""
+    from urllib3.exceptions import MaxRetryError, NewConnectionError
+    return requests.ConnectionError(MaxRetryError(None, url, NewConnectionError(None, "Connection refused")))
+
+
 def test_an_unreachable_seerr_counts_as_stopped(app, server, folder, tmp_path):
     archive = make_backup(app, tmp_path)
-    server.routes["GET /api/v1/status"] = (0, requests.ConnectionError("refused"))
+    server.routes["GET /api/v1/status"] = (0, refused("/api/v1/status"))
     make_db(folder / "db/db.sqlite3", rows=("current",)).close()
     app.restore_from_file(archive)
     assert rows(folder / "db/db.sqlite3") == ["request"]

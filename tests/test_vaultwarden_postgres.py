@@ -501,7 +501,7 @@ def test_a_different_target_keeps_its_config_when_the_backups_names_a_database(p
     assert (pg_folder / "rsa_key.pem").read_text() == RSA_KEY
     assert result["settings"] == "names_database" and result["attention"]
     assert message == ("vaultwarden database and files restored, except its config.json, as the backup's names "
-                       "another database than Vaultwarden's own: start Vaultwarden again to load them")
+                       "another database or storage than Vaultwarden's own: start Vaultwarden again to load them")
     assert (pg_folder / "config.json").read_text() == original
     # Onto a Vaultwarden whose own config.json names that database, it comes back.
     (pg_folder / "config.json").write_text(json.dumps({"database_url": "postgresql://vw@postgres/vaultwarden",
@@ -572,6 +572,13 @@ def test_a_config_that_cant_be_read(pg_folder):
 @pytest.mark.parametrize("answer, says", [
     ((0, requests.ReadTimeout("read timed out")), "gave no clear answer in 3 tries"),
     ((429, {}), "gave no clear answer in 3 tries"),
+    # #301's review: an auth proxy refusing Backuparr, or a connection cut off once made.
+    ((401, {}), "gave no clear answer in 3 tries"),
+    ((403, {}), "gave no clear answer in 3 tries"),
+    ((407, {}), "gave no clear answer in 3 tries"),
+    ((0, requests.ConnectionError(requests.packages.urllib3.exceptions.ProtocolError(
+        "Connection aborted.", ConnectionResetError(104, "Connection reset by peer")))),
+     "gave no clear answer in 3 tries"),
     ((200, "2026-12-09T22:40:33Z"), "it's still answering"),
 ])
 def test_a_vaultwarden_that_may_run_is_never_taken_as_stopped(pg_folder, archive, server, pg, tmp_path, answer,
@@ -590,21 +597,61 @@ def test_a_vaultwarden_whose_port_never_connects_is_stopped(pg_folder, archive, 
     assert result["settings"] == "restored"
 
 
-def test_a_config_over_a_mib_isnt_read(tmp_path):
-    """#301's review: a target's config.json is read whole before a restore."""
-    big = io.BytesIO(b'{"admin_token": "' + b"x" * (1024 * 1024) + b'"}')
-    assert vaultwarden.config_database(big) is vaultwarden._UNREADABLE
-    padded = io.BytesIO(b'{"database_url": "postgresql://x"}' + b" " * (1024 * 1024))  # valid JSON, over a MiB
-    assert vaultwarden.config_database(padded) is vaultwarden._UNREADABLE
+def test_a_config_over_a_mib_isnt_judged(pg_folder):
+    """#301's reviews: a target's config.json is read before a restore, up to
+    a MiB; Vaultwarden may still use a bigger one, so it's never replaced,
+    and a backup's that big never goes back."""
+    big = b'{"admin_token": "' + b"x" * (1024 * 1024) + b'"}'
+    assert vaultwarden.config_locations(io.BytesIO(big)) is vaultwarden._UNJUDGED
+    padded = b'{"database_url": "postgresql://x"}' + b" " * (1024 * 1024)  # valid JSON, over a MiB
+    assert vaultwarden.config_locations(io.BytesIO(padded)) is vaultwarden._UNJUDGED
+    app = vw_app(pg_folder, **DB)
+    (pg_folder / "config.json").write_bytes(padded)
+    assert app._keeps_config(io.BytesIO(b'{"admin_token": "x"}'))
+    (pg_folder / "config.json").write_text("{}")
+    assert app._keeps_config(io.BytesIO(big))
 
 
-@pytest.mark.parametrize("text, database", [('{"database_url": "postgresql://x"}', "postgresql://x"),
-                                            ('{"database_url": ""}', None), ('{"admin_token": "x"}', None),
-                                            ("not json", vaultwarden._UNREADABLE), ("[]", vaultwarden._UNREADABLE)])
-def test_the_database_a_config_names(text, database):
-    assert vaultwarden.config_database(io.BytesIO(text.encode())) is database or \
-        vaultwarden.config_database(io.BytesIO(text.encode())) == database
-    assert vaultwarden.config_database(None) is None
+NOWHERE = (None,) * len(vaultwarden.LOCATIONS)
+
+
+@pytest.mark.parametrize("data, locations", [
+    (b'{"database_url": "postgresql://x"}', ("postgresql://x", None, None, None, None)),
+    (b'{"attachments_folder": "s3://prod/attachments"}', (None, None, "s3://prod/attachments", None, None)),
+    (b'{"admin_token": "x"}', NOWHERE),
+    (b'{"database_url": null}', NOWHERE),
+    # What Vaultwarden's own parser refuses, ignoring the whole file (#301's review).
+    (b"not json", vaultwarden._UNREADABLE), (b"[]", vaultwarden._UNREADABLE),
+    (b'\xef\xbb\xbf{"database_url": "postgresql://x"}', vaultwarden._UNREADABLE),
+    (b'{"database_url": "postgresql://a", "database_url": "postgresql://b"}', vaultwarden._UNREADABLE),
+    (b'{"admin_token": "x", "admin_token": "y"}', vaultwarden._UNREADABLE),
+    (b'{"database_url": "postgresql://x", "x": NaN}', vaultwarden._UNREADABLE),
+    (b'{"sends_folder": 5}', vaultwarden._UNREADABLE),
+])
+def test_where_a_config_says_vaultwardens_data_is(data, locations):
+    assert vaultwarden.config_locations(io.BytesIO(data)) == locations
+    assert vaultwarden.config_locations(None) == NOWHERE
+
+
+@pytest.mark.parametrize("key", ["data_folder", "attachments_folder", "sends_folder", "rsa_key_filename"])
+def test_a_config_naming_other_storage_doesnt_go_back(pg_folder, key):
+    """#301's review: Vaultwarden takes s3:// for these from config.json, over
+    its environment, so the backup's would point a copy at the original's."""
+    app = vw_app(pg_folder, **DB)
+    (pg_folder / "config.json").write_text('{"admin_token": "y"}')
+    assert app._keeps_config(io.BytesIO(json.dumps({key: "s3://prod-bucket/x"}).encode()))
+    (pg_folder / "config.json").write_text(json.dumps({key: "s3://prod-bucket/x", "admin_token": "y"}))
+    assert not app._keeps_config(io.BytesIO(json.dumps({key: "s3://prod-bucket/x"}).encode()))
+
+
+def test_a_target_config_vaultwarden_ignores_names_nothing(pg_folder):
+    """#301's review: a byte order mark makes Vaultwarden ignore the file (it
+    runs on its environment), so the target names no database: a backup's
+    naming one doesn't go back, one naming none does."""
+    app = vw_app(pg_folder, **DB)
+    (pg_folder / "config.json").write_bytes(b'\xef\xbb\xbf{"database_url": "postgresql://prod/x"}')
+    assert app._keeps_config(io.BytesIO(b'{"database_url": "postgresql://prod/x"}'))
+    assert not app._keeps_config(io.BytesIO(b'{"admin_token": "x"}'))
 
 
 def test_the_restore_tabs_check_reads_the_switch(folder):

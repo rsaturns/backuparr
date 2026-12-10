@@ -150,32 +150,64 @@ def is_vaultwarden_backup(path):
     return mounted.is_backup_zip(path, {MANIFEST, DATABASE})
 
 
-# What config_database() gives for a config.json it can't read: a backup's
-# never goes back, and a target's names no database (_keeps_config()).
+# The settings in config.json that say where Vaultwarden's data is: its
+# database, and folders that can be s3:// storage (src/config.rs L521-535,
+# src/storage.rs at 6ed6921cc2b0). config.json wins over the environment
+# (src/config.rs L1548-1550), so a backup's naming other places would point
+# the restored Vaultwarden at them, such as the original's on a different
+# target (#301's reviews).
+LOCATIONS = ("database_url", "data_folder", "attachments_folder", "sends_folder", "rsa_key_filename")
+# No config.json, or one naming none of them.
+_NOWHERE = (None,) * len(LOCATIONS)
+# What config_locations() gives for a config.json Vaultwarden itself
+# wouldn't use (src/config.rs L1530-1546): a backup's never goes back, and a
+# target's names none of them, as Vaultwarden ignores it.
 _UNREADABLE = object()
+# For one over _CONFIG_MAX, which Vaultwarden may still use: never replaced.
+_UNJUDGED = object()
 # The most of a config.json read: Vaultwarden's is a few kB, and a target's
-# is read whole before a restore (#301's review).
+# is read before a restore (#301's review).
 _CONFIG_MAX = 1024 * 1024
 
 
-def config_database(config):
-    """The database a config.json (a readable file object, or None when
-    there's none) names: its database_url, which then wins over
-    Vaultwarden's environment (src/config.rs L1548-1550 at 6ed6921cc2b0),
-    or None. _UNREADABLE for one that can't be parsed or is over
-    _CONFIG_MAX."""
+def _no_duplicates(pairs):
+    keys = [key for key, _value in pairs]
+    if len(keys) != len(set(keys)):
+        raise ValueError("a key twice")
+    return dict(pairs)
+
+
+def _no_constant(name):
+    raise ValueError(f"{name} isn't JSON")
+
+
+def config_locations(config):
+    """Where a config.json (a readable file object, or None when there's
+    none) says Vaultwarden's data is: LOCATIONS' values, None where unset.
+    Read as Vaultwarden's own parser does, which ignores the whole file for
+    a byte order mark, a key twice, NaN or Infinity, or a value of the
+    wrong type: _UNREADABLE then. One gap: a wrong type in any other
+    setting makes Vaultwarden ignore the file too, which isn't checked here.
+    _UNJUDGED for one over _CONFIG_MAX."""
     if config is None:
-        return None
+        return _NOWHERE
     try:
-        text = config.read(_CONFIG_MAX + 1)
-        if len(text) > _CONFIG_MAX:
+        data = config.read(_CONFIG_MAX + 1)
+        if len(data) > _CONFIG_MAX:
+            return _UNJUDGED
+        if isinstance(data, str):
+            data = data.encode("utf-8")
+        if data.startswith(b"\xef\xbb\xbf"):
             return _UNREADABLE
-        settings = json.loads(text)
-    except (OSError, ValueError):
+        settings = json.loads(data.decode("utf-8"), object_pairs_hook=_no_duplicates, parse_constant=_no_constant)
+    except (OSError, ValueError, UnicodeDecodeError):
         return _UNREADABLE
     if not isinstance(settings, dict):
         return _UNREADABLE
-    return settings.get("database_url") or None
+    values = tuple(settings.get(key) for key in LOCATIONS)
+    if any(value is not None and not isinstance(value, str) for value in values):
+        return _UNREADABLE
+    return values
 
 
 def _allowed_member(name):
@@ -612,28 +644,29 @@ class VaultwardenApp(postgres.AppDatabase):
         logger.info("vaultwarden: restored the database and %d other files into %s - start Vaultwarden to load them",
                     written, self.data_dir)
         if kept_config:
-            logger.info("vaultwarden: left %s as it was: the backup's names another database than Vaultwarden's own "
-                        "does", CONFIG)
+            logger.info("vaultwarden: left %s as it was: the backup's names other places for Vaultwarden's data than "
+                        "its own does", CONFIG)
             return {"kept_config": True}
         return None
 
     def _keeps_config(self, backup):
-        """Whether the target's config.json stays as it is on a restore: the
-        backup's (backup, a file object) names another database than the
-        target's own, so it would move Vaultwarden to another database, or
-        can't be read (#301's reviews), on PostgreSQL and SQLite alike. A
-        target's that can't be parsed is replaced, as Vaultwarden ignores it."""
-        named = config_database(backup)
-        current = None
+        """Whether the target's config.json stays as it is on a restore, on
+        PostgreSQL and SQLite alike (#301's reviews): the backup's (backup, a
+        file object) names other places for Vaultwarden's data (LOCATIONS)
+        than the target's own, so it would move Vaultwarden to another
+        database or storage, or can't be judged. A target's that Vaultwarden
+        wouldn't use is replaced: it names none of them."""
+        named = config_locations(backup)
+        current = _NOWHERE
         target = mounted.open_in_place(self.data_dir, CONFIG)
         if target is not None:
             with target:
-                current = config_database(target)
-        # Vaultwarden ignores a config.json it can't parse (src/config.rs
-        # L1530-1546 at 6ed6921cc2b0): it names no database (#301's review).
+                current = config_locations(target)
         if current is _UNREADABLE:
-            current = None
-        return named is _UNREADABLE or named != current
+            current = _NOWHERE
+        if named is _UNREADABLE or named is _UNJUDGED or current is _UNJUDGED:
+            return True
+        return named != current
 
     def _own_members(self, own):
         """The names in Backuparr's zip of Vaultwarden's files (own), checked:
@@ -655,8 +688,8 @@ class VaultwardenApp(postgres.AppDatabase):
         other session is on its database, and before anything changes when
         its files can't be written; then the database is replaced, all or
         nothing, and the files written in place. database: Settings with
-        Vaultwarden's own login. A config.json naming another database than
-        the target's own is left out (elsewhere, a different target, needs no
+        Vaultwarden's own login. A config.json naming other places for
+        Vaultwarden's data than the target's own is left out (elsewhere, a different target, needs no
         rule of its own). card_key isn't needed: Vaultwarden's card has no
         key.
 
@@ -714,7 +747,7 @@ class VaultwardenApp(postgres.AppDatabase):
                                                 restore_settings=restore_files)
         result["what"] = "files"
         if result["settings"] == "restored" and chosen.get("kept_config"):
-            logger.info("vaultwarden: left %s as it was: the backup's names another database than Vaultwarden's own "
-                        "does", CONFIG)
+            logger.info("vaultwarden: left %s as it was: the backup's names other places for Vaultwarden's data than "
+                        "its own does", CONFIG)
             result["settings"] = "names_database"
         return result

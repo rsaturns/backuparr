@@ -344,9 +344,20 @@ def test_restore_is_refused_while_something_has_the_database_open(app, server, f
     assert users(folder / "db.sqlite3") == ["current"]
 
 
-def test_an_unreachable_vaultwarden_counts_as_stopped(app, server, folder, tmp_path):
+def refused(url):
+    """A refused connection, as requests raises it: the app's port is gone."""
+    from urllib3.exceptions import MaxRetryError, NewConnectionError
+    return requests.ConnectionError(MaxRetryError(None, url, NewConnectionError(None, "Connection refused")))
+
+
+@pytest.mark.parametrize("answer", ["refused", "no such name", "502"])
+def test_an_unreachable_vaultwarden_counts_as_stopped(app, server, folder, tmp_path, answer):
     archive = make_backup(app, tmp_path)
-    server.routes["GET /alive"] = (0, requests.ConnectionError("refused"))
+    from urllib3.exceptions import MaxRetryError, NameResolutionError
+    server.routes["GET /alive"] = {
+        "refused": (0, refused("/alive")), "502": (502, {}),
+        "no such name": (0, requests.ConnectionError(MaxRetryError(None, "/alive", NameResolutionError(
+            "vaultwarden", None, "Name or service not known"))))}[answer]
     make_db(folder / "db.sqlite3", users=("current",)).close()
     app.restore_from_file(archive)
     assert users(folder / "db.sqlite3") == ["alice@lab.local"]
@@ -464,8 +475,8 @@ def test_a_sqlite_restore_keeps_a_config_that_names_another_database(app, server
     assert (folder / "config.json").read_text() == own and (folder / "rsa_key.pem").read_text() == RSA_KEY
     assert result["kept_config"] and result["attention"]
     assert restore_actions.restore_message("vaultwarden", result) == (
-        "vaultwarden restore complete, except its config.json, as the backup's names another database than "
-        "Vaultwarden's own: start Vaultwarden again to load it")
+        "vaultwarden restore complete, except its config.json, as the backup's names another database or storage "
+        "than Vaultwarden's own: start Vaultwarden again to load it")
     # Neither naming one: it goes back, as before.
     (folder / "config.json").write_text("{}")
     assert app.restore_from_file(archive) is None

@@ -175,7 +175,7 @@ def _database_done(result):
     if settings == "names_database":
         if start:
             return (f"{{name}} database and {what} restored, except its config.json, as the backup's names another "
-                    f"database than {result['start']}'s own{start} to load them")
+                    f"database or storage than {result['start']}'s own{start} to load them")
         return ("{name} database restored; its settings were left as they were, as the backup's would point it at the "
                 "original database")
     if settings == "upload_failed":
@@ -302,8 +302,8 @@ def _vaultwarden_done(result):
     if result.get("database"):
         return _database_done(result)
     if result.get("kept_config"):
-        return ("{name} restore complete, except its config.json, as the backup's names another database than "
-                "Vaultwarden's own: start Vaultwarden again to load it")
+        return ("{name} restore complete, except its config.json, as the backup's names another database or storage "
+                "than Vaultwarden's own: start Vaultwarden again to load it")
     return "{name} restore complete, start Vaultwarden again to load it"
 
 
