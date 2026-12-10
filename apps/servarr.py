@@ -159,6 +159,32 @@ class UnsafeRedirectError(requests.RequestException):
     """A redirect would send the service's API key to a different host."""
 
 
+def stopped(session, url, tries, timeout_s):
+    """For a restore of an app that must be stopped (Seerr, Vaultwarden):
+    False while url answers; True for any other answer or a request that
+    never connects (refused, a name that doesn't resolve, or a connection
+    that times out on every try: a firewall dropping it once the app's port
+    is gone). What says neither is asked again, tries times in all, then
+    None is returned: a connection made that gets no answer in time (a busy
+    or hung app still runs), a proxy's 429 (too many requests), a TLS error
+    or a redirect to another host (#332's reviews)."""
+    never_connected = 0
+    for _try in range(tries):
+        try:
+            res = session.get(url, timeout=timeout_s)
+        except requests.ConnectTimeout:  # a Timeout too: lost packets, or nothing there
+            never_connected += 1
+            continue
+        except (requests.Timeout, requests.exceptions.SSLError, UnsafeRedirectError):
+            continue
+        except requests.RequestException:
+            return True
+        if res.status_code == 429:
+            continue
+        return not res.ok
+    return True if never_connected == tries else None
+
+
 def _redirect_ok(source, target):
     """Whether a redirect to ``target`` can safely carry the API key.
 

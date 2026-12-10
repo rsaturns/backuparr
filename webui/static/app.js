@@ -2205,6 +2205,7 @@ async function loadConfig() {
   initSchedulePicker(cfg.cron_schedule);
   document.getElementById("s-notify_url").value = cfg.notify_url || "";
   document.getElementById("s-bazarr_backup_dir").value = cfg.bazarr_backup_dir || "";
+  SAVED_BAZARR_BACKUP_DIR = cfg.bazarr_backup_dir || "";
   document.getElementById("request-headers-list").replaceChildren();
   document.querySelectorAll(".instance-card").forEach((card) => card.remove());
   REMOVED_INSTANCES.clear();
@@ -2458,6 +2459,7 @@ async function saveSettings() {
       method: "POST",
       body: JSON.stringify(cfg),
     });
+    SAVED_BAZARR_BACKUP_DIR = cfg.bazarr_backup_dir;
     const savedS3 = cfg.destinations.s3;
     if (savedS3) {
       const { secret_access_key: newSecret, ...connection } = savedS3;
@@ -3764,6 +3766,9 @@ function showHistoryBulkError(text) {
 
 // ---------------------------------------------------------- restore tab ----
 let RESTORE_STATE = { app: null, file: null, servers: [] };
+// Bazarr's backup folder as last loaded or saved, not as edited in Settings:
+// the folder a restore uses when its own field is left blank.
+let SAVED_BAZARR_BACKUP_DIR = "";
 
 function initRestoreAppOptions() {
   const select = document.getElementById("r-app");
@@ -4088,8 +4093,7 @@ function renderRestoreDetails(appId, extraRoot) {
     extraRoot.appendChild(block);
     // The saved folder as the placeholder, not the value: blank keeps it for
     // Bazarr's own URL, and a different URL has to be given its own (#301).
-    const savedDir = document.getElementById("s-bazarr_backup_dir").value.trim();
-    if (savedDir) document.getElementById("r-bazarr-dir").placeholder = savedDir;
+    if (SAVED_BAZARR_BACKUP_DIR) document.getElementById("r-bazarr-dir").placeholder = SAVED_BAZARR_BACKUP_DIR;
   } else if (appId === "sabnzbd") {
     const block = document.createElement("div");
     block.className = "extra-field-block";

@@ -58,6 +58,7 @@ and which then wins over the environment) is left out: it would move the
 restored Vaultwarden to another database, such as the original one on a
 different target.
 """
+import collections
 import json
 import logging
 import os
@@ -69,11 +70,9 @@ import tempfile
 import time
 import zipfile
 
-import requests
-
 from apps import mounted, postgres, sqlite_snapshot
 from apps.base import AppError
-from apps.servarr import SameHostSession
+from apps.servarr import SameHostSession, stopped
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
@@ -96,9 +95,13 @@ _OTHER_SCHEMA = "Vaultwarden's tables aren't in the public schema, the only one 
 # often Backuparr looks for its lock before saying nothing holds it open.
 _HELD_TRIES = 3
 _HELD_WAIT_S = 1
-# How many of the data folder's attachment files the folder check asks the
-# database about (#301's review): any one it knows shows they belong together.
+# How many of the database's attachments the folder check looks for in the
+# data folder (#301's reviews): any one there shows they belong together.
 _FOLDER_SAMPLE = 200
+# A restore asks /alive this often before saying it can't tell Vaultwarden
+# is stopped (servarr.stopped(), #301's review).
+_STATUS_TRIES = 3
+_STATUS_TIMEOUT_S = 5
 # The right-database check (#301): how often Backuparr asks /alive and looks
 # for the session that answered it before refusing the database.
 _ALIVE_TRIES = 3
@@ -148,7 +151,7 @@ def is_vaultwarden_backup(path):
 
 
 # What config_database() gives for a config.json it can't read: a backup's
-# never goes back (_keeps_config()), and a target's never matches one.
+# never goes back, and a target's names no database (_keeps_config()).
 _UNREADABLE = object()
 # The most of a config.json read: Vaultwarden's is a few kB, and a target's
 # is read whole before a restore (#301's review).
@@ -311,46 +314,47 @@ class VaultwardenApp(postgres.AppDatabase):
         raise VaultwardenError("vaultwarden: this database isn't the one this Vaultwarden uses now: check the "
                                "database's host and name.")
 
-    def _attachment_files(self):
-        """Up to _FOLDER_SAMPLE (cipher, file id) of the data folder's
-        attachments/<cipher>/<id> files, links left out."""
-        found = []
+    def _has_attachment_files(self):
+        """Whether the data folder holds any attachments/<cipher>/<id> file,
+        links left out."""
         top = self._path("attachments")
         if not os.path.isdir(top) or os.path.islink(top):
-            return found
-        for cipher in sorted(os.listdir(top)):
+            return False
+        for cipher in os.listdir(top):
             folder = os.path.join(top, cipher)
             if os.path.islink(folder) or not os.path.isdir(folder):
                 continue
-            for name in sorted(os.listdir(folder)):
+            for name in os.listdir(folder):
                 path = os.path.join(folder, name)
-                if _FOLDER_FILE.fullmatch(f"attachments/{cipher}/{name}") and os.path.isfile(path) \
-                        and not os.path.islink(path):
-                    found.append((cipher, name))
-                    if len(found) == _FOLDER_SAMPLE:
-                        return found
-        return found
+                if os.path.isfile(path) and not os.path.islink(path):
+                    return True
+        return False
 
     def _require_attachments_known(self, settings, major):
         """Test connection's and each backup's check that the data folder is
-        this database's Vaultwarden's (#301's review): when it has attachment
-        files, the database must know one of them. A folder without any, or
-        attachments kept elsewhere, can't be told. Not for restores: a
-        recreated, empty database with the folder that survived is a
-        recovery. Changes nothing."""
-        files = self._attachment_files()
-        if not files:
+        this database's Vaultwarden's (#301's reviews): when the database has
+        attachments and the folder has attachment files, one of the
+        database's must be there. Files the database doesn't know never
+        count against the folder: a restore leaves those the backup doesn't
+        have, and Vaultwarden deletes a row before its file. A database
+        without attachments, or a folder without any (kept elsewhere, such as
+        S3), can't be told. Not for restores: a recreated, empty database
+        with the folder that survived is a recovery. Changes nothing."""
+        if not self._has_attachment_files():
             return
-        values = ", ".join(f"({postgres.literal(cipher)}, {postgres.literal(name)})" for cipher, name in files)
-        rows = postgres.query(self.name, settings, "SELECT count(*) FROM ONLY public.attachments "
-                                                   f"WHERE (cipher_uuid, id) IN (VALUES {values})", major=major)
-        try:
-            known = int(rows[0][0])
-        except (IndexError, TypeError, ValueError):
-            raise VaultwardenError("vaultwarden: PostgreSQL didn't answer the folder check.") from None
-        if not known:
-            raise VaultwardenError(f"vaultwarden: the attachments in {self.data_dir} aren't this database's - mount "
-                                   "the folder this Vaultwarden has at /data")
+        rows = postgres.query(self.name, settings, "SELECT cipher_uuid, id FROM ONLY public.attachments "
+                                                   f"LIMIT {_FOLDER_SAMPLE}", major=major)
+        names = [f"attachments/{row[0]}/{row[1]}" for row in rows if len(row) == 2 and row[0] and row[1]]
+        names = [name for name in names if _FOLDER_FILE.fullmatch(name) and ".." not in name.split("/")]
+        if not names:
+            return
+        for name in names:
+            found = mounted.open_in_place(self.data_dir, name)
+            if found is not None:
+                found.close()
+                return
+        raise VaultwardenError(f"vaultwarden: the attachments in {self.data_dir} aren't this database's - mount "
+                               "the folder this Vaultwarden has at /data")
 
     # Test connection and backups --------------------------------------------
 
@@ -395,7 +399,10 @@ class VaultwardenApp(postgres.AppDatabase):
         database may have none yet. A restore then refuses while it answers,
         or while any other session is on its database."""
         self._for_restore = True
-        self._checked()
+        try:
+            self._checked()
+        finally:
+            self._for_restore = False
 
     def test_connection(self):
         version, clause = self._checked()
@@ -528,15 +535,18 @@ class VaultwardenApp(postgres.AppDatabase):
                 return path
         return None
 
-    def _answering(self):
-        """Whether Vaultwarden answers its /alive: running."""
-        try:
-            return self.session.get(f"{self.url}/alive", timeout=5).ok
-        except requests.RequestException:
-            return False
+    def _stopped(self):
+        """For a restore: whether Vaultwarden is stopped, True, False or None
+        when it can't be told: a busy Vaultwarden that times out still runs
+        (servarr.stopped(), shared with Seerr; #301's review)."""
+        return stopped(self.session, f"{self.url}/alive", _STATUS_TRIES, _STATUS_TIMEOUT_S)
 
     def _require_stopped(self):
-        if self._answering():
+        state = self._stopped()
+        if state is None:
+            raise VaultwardenError(f"vaultwarden: Vaultwarden gave no clear answer in {_STATUS_TRIES} tries, so "
+                                   "Backuparr can't tell it's stopped: stop it, then restore again.")
+        if not state:
             raise VaultwardenError("vaultwarden: stop Vaultwarden before restoring - it's still answering at " + self.url)
 
     def _check_stopped(self):
@@ -611,13 +621,18 @@ class VaultwardenApp(postgres.AppDatabase):
         """Whether the target's config.json stays as it is on a restore: the
         backup's (backup, a file object) names another database than the
         target's own, so it would move Vaultwarden to another database, or
-        can't be read (#301's review), on PostgreSQL and SQLite alike."""
+        can't be read (#301's reviews), on PostgreSQL and SQLite alike. A
+        target's that can't be parsed is replaced, as Vaultwarden ignores it."""
         named = config_database(backup)
         current = None
         target = mounted.open_in_place(self.data_dir, CONFIG)
         if target is not None:
             with target:
                 current = config_database(target)
+        # Vaultwarden ignores a config.json it can't parse (src/config.rs
+        # L1530-1546 at 6ed6921cc2b0): it names no database (#301's review).
+        if current is _UNREADABLE:
+            current = None
         return named is _UNREADABLE or named != current
 
     def _own_members(self, own):
@@ -627,7 +642,7 @@ class VaultwardenApp(postgres.AppDatabase):
         with zipfile.ZipFile(own) as zf:
             names = [info.filename for info in zf.infolist() if not info.is_dir()]
         unexpected = sorted(name for name in names if name == DATABASE or not _allowed_member(name))
-        unexpected += sorted({name for name in names if names.count(name) > 1})  # #301's review
+        unexpected += sorted(name for name, count in collections.Counter(names).items() if count > 1)  # #301's review
         if unexpected:
             raise VaultwardenError(f"vaultwarden: unexpected contents in the backup's files: {unexpected[0]!r}")
         if MANIFEST not in names:
@@ -694,7 +709,8 @@ class VaultwardenApp(postgres.AppDatabase):
                         self.data_dir)
 
         result = postgres.restore_while_stopped("vaultwarden", "Vaultwarden", archive, work_dir, database,
-                                                error=VaultwardenError, still_running=self._answering, ready=ready,
+                                                error=VaultwardenError,
+                                                still_running=lambda: self._stopped() is not True, ready=ready,
                                                 restore_settings=restore_files)
         result["what"] = "files"
         if result["settings"] == "restored" and chosen.get("kept_config"):

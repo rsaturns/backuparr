@@ -104,7 +104,14 @@ def test_type_notes_cannot_use_up_the_rows_quick_check_returns(tmp_path, monkeyp
         db.close()
 
 
-def test_held_open_tells_a_database_in_use_and_never_drops_this_process_locks(tmp_path):
+@pytest.fixture
+def local_disk(monkeypatch):
+    """The test's folder as on a local disk, as a bind-mounted data folder
+    is: where the tests run, /tmp can be an overlay or tmpfs."""
+    monkeypatch.setattr(sqlite_snapshot, "filesystem_type", lambda path: "ext4")
+
+
+def test_held_open_tells_a_database_in_use_and_never_drops_this_process_locks(tmp_path, local_disk):
     """#301: a moved app keeps its old database, which nothing holds open.
     The question is asked in a child process: closing any descriptor of the
     file here would drop this process's own SQLite locks on it (POSIX)."""
@@ -142,11 +149,16 @@ def test_the_filesystem_type_is_the_longest_mount_holding_the_path(tmp_path, mon
     assert sqlite_snapshot.filesystem_type("/mnt/my disk/vw/db.sqlite3") == "xfs"
     assert sqlite_snapshot.filesystem_type("/mnt/username/db.sqlite3") == "btrfs"  # not under /mnt/user
     assert not sqlite_snapshot.shares_locks("/mnt/user/appdata/vaultwarden/db.sqlite3")
+    monkeypatch.setattr(sqlite_snapshot, "filesystem_type", lambda path: "vboxsf")  # #301's third review
+    assert not sqlite_snapshot.shares_locks("/media/sf_vaultwarden/db.sqlite3")
+    monkeypatch.undo()
+    monkeypatch.setattr(sqlite_snapshot, "_MOUNTINFO", str(mountinfo))
+    monkeypatch.setattr(sqlite_snapshot.os.path, "realpath", lambda path: path)
     assert not sqlite_snapshot.shares_locks("/mnt/nas/vw/db.sqlite3")
     assert sqlite_snapshot.shares_locks("/mnt/my disk/vw/db.sqlite3")
 
 
-def test_held_open_cant_tell_on_a_share_or_through_a_fifo(tmp_path, monkeypatch):
+def test_held_open_cant_tell_on_a_share_or_through_a_fifo(tmp_path, monkeypatch, local_disk):
     """#301's review: through a FUSE or network mount another path's lock
     isn't seen; a FIFO in place of the -shm mustn't hold the check up."""
     path = tmp_path / "db.sqlite3"

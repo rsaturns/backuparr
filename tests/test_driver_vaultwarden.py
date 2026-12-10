@@ -134,9 +134,11 @@ def test_a_folder_without_sqlite_is_explained(app, server, folder):
 
 
 @pytest.fixture
-def wal_folder(folder):
+def wal_folder(folder, monkeypatch):
     """The folder's database in WAL mode, Vaultwarden's default, with an -shm
-    file as a stopped or moved Vaultwarden leaves it."""
+    file as a stopped or moved Vaultwarden leaves it, on a local disk (a
+    bind-mounted data folder is; where the tests run, /tmp can be an overlay)."""
+    monkeypatch.setattr(sqlite_snapshot, "filesystem_type", lambda path: "ext4")
     os.remove(folder / "db.sqlite3")
     make_db(folder / "db.sqlite3", wal=True).close()
     (folder / "db.sqlite3-shm").write_bytes(b"\0" * 32768)
@@ -468,3 +470,14 @@ def test_a_sqlite_restore_keeps_a_config_that_names_another_database(app, server
     (folder / "config.json").write_text("{}")
     assert app.restore_from_file(archive) is None
     assert json.loads((folder / "config.json").read_text())["admin_token"] == "secret"
+
+
+def test_a_sqlite_restore_refuses_a_vaultwarden_that_may_run(app, server, folder, tmp_path):
+    """#301's review: a busy Vaultwarden that times out still runs; on a
+    share its database lock isn't seen, so its answer is the only sign."""
+    archive = make_backup(app, tmp_path)
+    before = (folder / "db.sqlite3").read_bytes()
+    server.routes["GET /alive"] = (0, requests.ReadTimeout("read timed out"))
+    with pytest.raises(VaultwardenError, match="gave no clear answer in 3 tries"):
+        app.restore_from_file(archive)
+    assert (folder / "db.sqlite3").read_bytes() == before

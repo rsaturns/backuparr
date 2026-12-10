@@ -56,12 +56,13 @@ query = struct.pack("hh4xqqi4x", fcntl.F_WRLCK, os.SEEK_SET, 128, 1, 0)
 held = struct.unpack("hh4xqqi4x", fcntl.fcntl(fd, fcntl.F_GETLK, query))[0] != fcntl.F_UNLCK
 print("held" if held else "free")
 """
-# Filesystems where a lock taken through another path to the same file
-# isn't seen (#301's review: through an rclone FUSE mount of the folder, a
-# running Vaultwarden's lock wasn't): FUSE ones, such as Unraid's /mnt/user
-# share and mergerfs, and network ones.
-_NO_SHARED_LOCKS = {"nfs", "nfs4", "cifs", "smb3", "smbfs", "9p", "virtiofs", "ceph", "glusterfs", "afs", "ncpfs",
-                    "davfs"}
+# Local disk filesystems, where every process on this host sees a lock taken
+# on the same file (#301's reviews). On any other type it can't be told: a
+# lock taken through another path isn't seen through a FUSE share (Unraid's
+# /mnt/user, mergerfs; checked on Unraid 7.4 and an rclone mount), nor
+# another machine's through a network or VM shared folder (vboxsf, prl_fs).
+_SHARES_LOCKS = {"ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "tmpfs", "bcachefs", "jfs", "reiserfs",
+                 "nilfs2"}
 _MOUNTINFO = "/proc/self/mountinfo"
 _HELD_OPEN_TIMEOUT_S = 30
 
@@ -95,16 +96,15 @@ def filesystem_type(path):
 
 def shares_locks(path):
     """Whether a lock on a file at path, taken through another path to it,
-    would be seen here: False on FUSE and network filesystems."""
-    kind = filesystem_type(path) or ""
-    return not (kind == "fuse" or kind.startswith(("fuse.", "fuseblk")) or kind in _NO_SHARED_LOCKS)
+    would be seen here: only on a local disk filesystem (_SHARES_LOCKS)."""
+    return filesystem_type(path) in _SHARES_LOCKS
 
 
 def held_open(path):
     """Whether a process has the SQLite database at path open: True or
     False for a database in WAL mode, from the lock each connection holds on
     its -shm file; None for one in another mode, which leaves no such sign,
-    or when it can't be told: on a FUSE or network filesystem, where the
+    or when it can't be told: on any but a local disk filesystem, where the
     app's lock may be taken through another path (shares_locks()), an -shm
     that's a link or not a regular file, a file it can't read. Asked in a
     child process (_HELD_OPEN). A moved app keeps its old database, which

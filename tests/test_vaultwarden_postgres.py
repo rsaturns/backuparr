@@ -15,6 +15,7 @@ import zipfile
 import zlib
 
 import pytest
+import requests
 
 from apps import postgres, vaultwarden
 from apps.vaultwarden import VaultwardenError
@@ -54,8 +55,8 @@ class FakePostgres:
         self.alive_sessions = 1
         self.tracking = "on"
         self.other_schema = "0"
-        # How many of the folder's attachment files the database knows.
-        self.attachments_known = "1"
+        # The database's attachments (cipher, file id): the folder's file.
+        self.attachment_rows = [["cipher-1", "file-1"]]
         # Other sessions on the database once it's restored (a Vaultwarden starting).
         self.sessions_after = 0
         server.routes["GET /alive"] = self.alive
@@ -91,7 +92,7 @@ class FakePostgres:
             return [[self.other_schema]]
         if "public.attachments" in sql:
             self.calls.append(("attachments", sql))
-            return [[self.attachments_known]]
+            return [list(row) for row in self.attachment_rows]
         raise AssertionError(f"unexpected query: {sql}")
 
     def dump(self, label, settings, major, path):
@@ -554,16 +555,39 @@ def test_a_file_dated_past_what_the_system_holds_is_backed_up(pg_folder, server,
             assert own.getinfo("attachments/cipher-1/file-1").date_time == (2107, 12, 31, 23, 59, 58)
 
 
-def test_a_config_that_cant_be_read_never_goes_back(pg_folder):
-    """#301's review: with the target's config.json unreadable too, the two
-    matched and the backup's went back."""
+def test_a_config_that_cant_be_read(pg_folder):
+    """#301's reviews: a backup's that can't be read never goes back; a
+    target's that can't be parsed names no database, as Vaultwarden ignores
+    it, so a backup's naming none replaces it."""
     app = vw_app(pg_folder, **DB)
     (pg_folder / "config.json").write_text("not json")
     assert app._keeps_config(io.BytesIO(b"also not json"))
-    assert app._keeps_config(io.BytesIO(b'{"admin_token": "x"}'))
+    assert not app._keeps_config(io.BytesIO(b'{"admin_token": "x"}'))
+    assert app._keeps_config(io.BytesIO(b'{"database_url": "postgresql://x"}'))
     (pg_folder / "config.json").write_text('{"admin_token": "y"}')
     assert app._keeps_config(io.BytesIO(b"also not json"))
     assert not app._keeps_config(io.BytesIO(b'{"admin_token": "x"}'))  # neither names a database
+
+
+@pytest.mark.parametrize("answer, says", [
+    ((0, requests.ReadTimeout("read timed out")), "gave no clear answer in 3 tries"),
+    ((429, {}), "gave no clear answer in 3 tries"),
+    ((200, "2026-12-09T22:40:33Z"), "it's still answering"),
+])
+def test_a_vaultwarden_that_may_run_is_never_taken_as_stopped(pg_folder, archive, server, pg, tmp_path, answer,
+                                                              says):
+    """#301's review: a busy Vaultwarden that times out still runs
+    (servarr.stopped(), shared with Seerr)."""
+    server.routes["GET /alive"] = answer
+    with pytest.raises(VaultwardenError, match=says):
+        restore(pg_folder, archive, tmp_path)
+    assert pg.calls == [] and not restored(pg_folder)
+
+
+def test_a_vaultwarden_whose_port_never_connects_is_stopped(pg_folder, archive, server, pg, tmp_path):
+    server.routes["GET /alive"] = (0, requests.ConnectTimeout("connect timed out"))
+    result, _message = restore(pg_folder, archive, tmp_path)
+    assert result["settings"] == "restored"
 
 
 def test_a_config_over_a_mib_isnt_read(tmp_path):
@@ -602,10 +626,10 @@ def test_files_without_vaultwardens_manifest_are_refused_before_the_database(pg_
     assert pg.calls == []
 
 
-def test_a_folder_whose_attachments_the_database_doesnt_know_is_refused(pg_folder, server, pg, tmp_path):
+def test_a_folder_without_the_databases_attachments_is_refused(pg_folder, server, pg, tmp_path):
     """#301's review: a wrong saved folder would pair this database with
     another Vaultwarden's RSA key and attachments."""
-    pg.attachments_known = "0"
+    pg.attachment_rows = [["other-cipher", "other-file"]]
     app = vw_app(pg_folder, **DB)
     for attempt in (app.test_connection, lambda: app.backup(str(tmp_path / "work"))):
         with pytest.raises(VaultwardenError, match="the attachments in .* aren't this database's - mount the folder "
@@ -613,14 +637,31 @@ def test_a_folder_whose_attachments_the_database_doesnt_know_is_refused(pg_folde
             attempt()
     assert "dump" not in steps(pg)
     sql = [call[1] for call in pg.calls if call[0] == "attachments"][0]
-    assert "(cipher_uuid, id) IN (VALUES ('cipher-1', 'file-1'))" in sql
+    assert sql == "SELECT cipher_uuid, id FROM ONLY public.attachments LIMIT 200"
     # The Restore tab's check doesn't compare them: a recovery onto a recreated database.
-    vw_app(pg_folder, **DB).check_restore_target()
+    pg.calls.clear()
+    app = vw_app(pg_folder, **DB)
+    app.check_restore_target()
+    assert "attachments" not in steps(pg)
+    # #301's review: the next check on the same driver compares them again.
+    with pytest.raises(VaultwardenError, match="aren't this database's"):
+        app.test_connection()
+
+
+def test_files_the_database_doesnt_know_never_count_against_the_folder(pg_folder, server, pg, tmp_path):
+    """#301's third review: a restore leaves files the backup doesn't have,
+    and Vaultwarden deletes a row before its file."""
+    (pg_folder / "attachments/zz-orphan").mkdir()
+    (pg_folder / "attachments/zz-orphan/left-behind").write_bytes(b"orphan")
+    vw_app(pg_folder, **DB).test_connection()  # the database's file is there too
+    os.remove(pg_folder / "attachments/cipher-1/file-1")
+    pg.attachment_rows = []  # a database without attachments: only orphans in the folder
+    make_archive(vw_app(pg_folder, **DB), tmp_path)
 
 
 def test_a_folder_without_attachments_isnt_compared(pg_folder, server, pg):
+    """Attachments kept elsewhere (S3), or none yet: nothing to compare."""
     shutil.rmtree(pg_folder / "attachments")
-    pg.attachments_known = "0"
     vw_app(pg_folder, **DB).test_connection()
     assert "attachments" not in steps(pg)
 
