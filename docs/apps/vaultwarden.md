@@ -64,10 +64,15 @@ backups are always encrypted with your
 A Vaultwarden moved to PostgreSQL keeps its old `db.sqlite3` in the folder.
 With the switch off, Test connection and backups check that Vaultwarden has
 that file open, from the lock it holds on `db.sqlite3-shm` while it runs, and
-fail until you turn on **Vaultwarden uses PostgreSQL**. Backuparr can tell
-only with WAL on, Vaultwarden's default (`ENABLE_DB_WAL`). On a network share
-that lock isn't seen, so backups fail there too: SQLite's WAL doesn't work
-over a network filesystem anyway.
+fail until you turn on **Vaultwarden uses PostgreSQL**.
+
+- **Can't tell, so backed up as before:** with WAL off (Vaultwarden's
+  default is on, `ENABLE_DB_WAL`), or when Backuparr's own path to the
+  folder is a network share or a FUSE filesystem, such as Unraid's
+  `/mnt/user` or mergerfs.
+- **Mount it by Vaultwarden's path:** if Vaultwarden reaches the folder
+  through such a share while Backuparr reads the disk under it, the check
+  can fail.
 
 On PostgreSQL, each backup checks the database is the one Vaultwarden uses
 now: Backuparr asks Vaultwarden's `/alive`, which makes it check one of its

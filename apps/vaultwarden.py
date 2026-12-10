@@ -147,17 +147,24 @@ def is_vaultwarden_backup(path):
 # What config_database() gives for a config.json it can't read: equal to no
 # other, so a restore never swaps it either way.
 _UNREADABLE = object()
+# The most of a config.json read: Vaultwarden's is a few kB, and a target's
+# is read whole before a restore (#301's review).
+_CONFIG_MAX = 1024 * 1024
 
 
 def config_database(config):
     """The database a config.json (a readable file object, or None when
     there's none) names: its database_url, which then wins over
     Vaultwarden's environment (src/config.rs L1548-1550 at 6ed6921cc2b0),
-    or None. _UNREADABLE for one that can't be parsed."""
+    or None. _UNREADABLE for one that can't be parsed or is over
+    _CONFIG_MAX."""
     if config is None:
         return None
     try:
-        settings = json.load(config)
+        text = config.read(_CONFIG_MAX + 1)
+        if len(text) > _CONFIG_MAX:
+            return _UNREADABLE
+        settings = json.loads(text)
     except (OSError, ValueError):
         return _UNREADABLE
     if not isinstance(settings, dict):
@@ -314,14 +321,19 @@ class VaultwardenApp(postgres.AppDatabase):
         """On SQLite, while Vaultwarden answers: it keeps db.sqlite3 open. One
         moved to PostgreSQL keeps its old file, which nothing holds (#301's
         probe: a running Vaultwarden held it through 2,400 checks over 40
-        minutes). Told only in WAL mode, Vaultwarden's default."""
+        minutes). Told only in WAL mode, Vaultwarden's default, and not on a
+        FUSE or network filesystem (sqlite_snapshot.held_open). Vaultwarden
+        reaching the folder by another path through one of those (its disk,
+        while Backuparr goes through a share) can't be told from a moved
+        Vaultwarden: the message says both."""
         for attempt in range(_HELD_TRIES):
             if attempt:
                 time.sleep(_HELD_WAIT_S)
             if sqlite_snapshot.held_open(self._path(DATABASE)) is not False:
                 return
         raise VaultwardenError(f"vaultwarden: Vaultwarden isn't using {DATABASE} in {self.data_dir} - turn on "
-                               "Vaultwarden uses PostgreSQL and add its database login.")
+                               "Vaultwarden uses PostgreSQL and add its database login, or mount the folder "
+                               "Vaultwarden has, by the same path.")
 
     def check_restore_target(self):
         """The Restore tab's check, while Vaultwarden still runs (#301): the
@@ -427,8 +439,10 @@ class VaultwardenApp(postgres.AppDatabase):
             for relative, src in self._opened_files():
                 with src:
                     info = os.fstat(src.fileno())
-                    # Zip can't hold times before 1980: clamped, as zip_dir does.
-                    entry = zipfile.ZipInfo(relative, max(time.localtime(info.st_mtime)[:6], (1980, 1, 1, 0, 0, 0)))
+                    # Zip holds times from 1980 to 2107 only: clamped, as zip_dir does (#301's review).
+                    when = min(max(time.localtime(info.st_mtime)[:6], (1980, 1, 1, 0, 0, 0)),
+                               (2107, 12, 31, 23, 59, 59))
+                    entry = zipfile.ZipInfo(relative, when)
                     entry.external_attr = (info.st_mode & 0xFFFF) << 16
                     entry.file_size = info.st_size
                     stored = relative.startswith(tuple(f"{folder}/" for folder in FOLDERS))

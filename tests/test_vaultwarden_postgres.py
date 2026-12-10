@@ -520,6 +520,24 @@ def test_a_different_target_gets_a_config_that_names_no_database(pg_folder, arch
     assert json.loads((pg_folder / "config.json").read_text())["admin_token"] == "secret"
 
 
+def test_a_file_dated_after_2107_is_backed_up_with_zips_latest_date(pg_folder, server, pg, tmp_path):
+    """#301's review: zip holds dates from 1980 to 2107; one past that broke
+    every PostgreSQL backup."""
+    future = time.mktime((2150, 1, 1, 0, 0, 0, 0, 0, -1))
+    os.utime(pg_folder / "attachments/cipher-1/file-1", (future, future))
+    with zipfile.ZipFile(make_archive(vw_app(pg_folder, **DB), tmp_path)) as zf:
+        with zipfile.ZipFile(zf.open(vaultwarden.OWN_BACKUP)) as own:
+            assert own.getinfo("attachments/cipher-1/file-1").date_time == (2107, 12, 31, 23, 59, 58)
+
+
+def test_a_config_over_a_mib_isnt_read(tmp_path):
+    """#301's review: a target's config.json is read whole before a restore."""
+    big = io.BytesIO(b'{"admin_token": "' + b"x" * (1024 * 1024) + b'"}')
+    assert vaultwarden.config_database(big) is vaultwarden._UNREADABLE
+    padded = io.BytesIO(b'{"database_url": "postgresql://x"}' + b" " * (1024 * 1024))  # valid JSON, over a MiB
+    assert vaultwarden.config_database(padded) is vaultwarden._UNREADABLE
+
+
 @pytest.mark.parametrize("text, database", [('{"database_url": "postgresql://x"}', "postgresql://x"),
                                             ('{"database_url": ""}', None), ('{"admin_token": "x"}', None),
                                             ("not json", vaultwarden._UNREADABLE), ("[]", vaultwarden._UNREADABLE)])

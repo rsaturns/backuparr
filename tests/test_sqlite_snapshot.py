@@ -1,6 +1,8 @@
 """Snapshots of a database in a folder whose name means something in a URI,
 and the quick check that every SQLite database Backuparr copies goes through."""
+import os
 import sqlite3
+import time
 
 import pytest
 
@@ -123,3 +125,40 @@ def test_held_open_tells_a_database_in_use_and_never_drops_this_process_locks(tm
     rollback.commit()
     assert sqlite_snapshot.held_open(str(tmp_path / "rollback.sqlite3")) is None  # no sign outside WAL mode
     rollback.close()
+
+
+def test_the_filesystem_type_is_the_longest_mount_holding_the_path(tmp_path, monkeypatch):
+    mountinfo = tmp_path / "mountinfo"
+    mountinfo.write_text("\n".join([
+        "40 21 0:50 / /mnt/user rw shared:20 - fuse.shfs shfs rw",
+        "41 21 0:51 / /mnt/nas rw master:3 shared:4 - nfs4 nas:/export rw",
+        "42 21 0:52 / /mnt/my\\040disk rw - xfs /dev/sdb1 rw",
+        "21 1 0:36 / / rw,noatime - btrfs /dev/nvme0n1p2 rw",  # listed last: the longest mount wins, not the last
+    ]) + "\n")
+    monkeypatch.setattr(sqlite_snapshot, "_MOUNTINFO", str(mountinfo))
+    monkeypatch.setattr(sqlite_snapshot.os.path, "realpath", lambda path: path)
+    assert sqlite_snapshot.filesystem_type("/mnt/user/appdata/vaultwarden/db.sqlite3") == "fuse.shfs"
+    assert sqlite_snapshot.filesystem_type("/mnt/nas/vw/db.sqlite3") == "nfs4"
+    assert sqlite_snapshot.filesystem_type("/mnt/my disk/vw/db.sqlite3") == "xfs"
+    assert sqlite_snapshot.filesystem_type("/mnt/username/db.sqlite3") == "btrfs"  # not under /mnt/user
+    assert not sqlite_snapshot.shares_locks("/mnt/user/appdata/vaultwarden/db.sqlite3")
+    assert not sqlite_snapshot.shares_locks("/mnt/nas/vw/db.sqlite3")
+    assert sqlite_snapshot.shares_locks("/mnt/my disk/vw/db.sqlite3")
+
+
+def test_held_open_cant_tell_on_a_share_or_through_a_fifo(tmp_path, monkeypatch):
+    """#301's review: through a FUSE or network mount another path's lock
+    isn't seen; a FIFO in place of the -shm mustn't hold the check up."""
+    path = tmp_path / "db.sqlite3"
+    db = sqlite3.connect(path)
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("CREATE TABLE t (x)")
+    db.commit()
+    db.close()
+    os.mkfifo(tmp_path / "db.sqlite3-shm")
+    started = time.monotonic()
+    assert sqlite_snapshot.held_open(str(path)) is None
+    assert time.monotonic() - started < sqlite_snapshot._HELD_OPEN_TIMEOUT_S / 3
+    os.remove(tmp_path / "db.sqlite3-shm")
+    monkeypatch.setattr(sqlite_snapshot, "filesystem_type", lambda p: "fuse.shfs")
+    assert sqlite_snapshot.held_open(str(path)) is None

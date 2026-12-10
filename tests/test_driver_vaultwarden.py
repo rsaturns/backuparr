@@ -151,8 +151,8 @@ def test_a_vaultwarden_moved_to_postgresql_isnt_backed_up_from_its_old_file(app,
     waits = []
     # The driver's own clock: time.sleep itself also paces the child process's wait.
     monkeypatch.setattr(vaultwarden, "time", types.SimpleNamespace(sleep=waits.append, localtime=time.localtime))
-    says = ("Vaultwarden isn't using db.sqlite3 in .* - turn on Vaultwarden uses PostgreSQL and add its database "
-            "login.")
+    says = (r"Vaultwarden isn't using db.sqlite3 in .* - turn on Vaultwarden uses PostgreSQL and add its database "
+            r"login, or mount the folder Vaultwarden has, by the same path\.")
     for attempt in (app.test_connection, lambda: app.backup(str(tmp_path / "work")), app.check_restore_target):
         with pytest.raises(VaultwardenError, match=says):
             attempt()
