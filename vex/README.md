@@ -6,8 +6,6 @@ but that don't affect Backuparr, each with the reason (`impact_statement`):
 
 | Finding | In | Why it doesn't affect Backuparr |
 |---|---|---|
-| CVE-2026-97054 | Go's `net/http`, in rclone | An HTTP/1 server crash; Backuparr runs rclone only as a client |
-| CVE-2026-128085, CVE-2026-128086 | OpenTelemetry, in rclone | Tracing code; rclone records and serves no traces here |
 | GO-2026-5932 | `golang.org/x/crypto/openpgp`, in rclone | Used by rclone backends Backuparr doesn't use |
 
 ## Checking an image against it
