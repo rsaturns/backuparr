@@ -150,8 +150,10 @@ def test_a_sqlite_file_nothing_holds_open_is_backed_up_with_a_warning(app, serve
     """#301: a moved Vaultwarden keeps its old db.sqlite3, which nothing holds
     open while Vaultwarden answers. So does one reaching the folder through a
     share while Backuparr reads the disk under it (Unraid's /mnt/user), which
-    backs up fine: Test connection, backups and the Restore tab's check
-    warn, after asking again, and go ahead (#301's review)."""
+    backs up fine: Test connection and backups warn, after asking again,
+    and go ahead; the Restore tab's check refuses, as a restore would
+    replace that file and the live folder's key and attachments (#301's
+    reviews)."""
     waits = []
     # The driver's own clock: time.sleep itself also paces the child process's wait.
     monkeypatch.setattr(vaultwarden, "time", types.SimpleNamespace(sleep=waits.append, localtime=time.localtime))
@@ -159,7 +161,9 @@ def test_a_sqlite_file_nothing_holds_open_is_backed_up_with_a_warning(app, serve
             "login, or mount the folder Vaultwarden has, by the same path").format(wal_folder)
     assert app.test_connection() == f"vaultwarden 1.37.5 reachable, data folder OK; {says}"
     make_backup(app, tmp_path)
-    app.check_restore_target()
+    with pytest.raises(VaultwardenError) as exc:
+        app.check_restore_target()
+    assert str(exc.value) == f"vaultwarden: restore refused: {says}."
     assert waits == [vaultwarden._HELD_WAIT_S] * 2 * 3
     assert f"{says} - backing it up anyway" in caplog.text
 

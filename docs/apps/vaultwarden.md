@@ -65,7 +65,8 @@ A Vaultwarden moved to PostgreSQL keeps its old `db.sqlite3` in the folder,
 and its backups copy that old file. With the switch off, Test connection and
 backups check that Vaultwarden has that file open, from the lock it holds on
 `db.sqlite3-shm` while it runs, and warn when it doesn't: turn on
-**Vaultwarden uses PostgreSQL**.
+**Vaultwarden uses PostgreSQL**. The Restore tab refuses a restore then, as
+it would replace that file and the live folder's RSA key and attachments.
 
 - **Can't tell, so no warning:** with WAL off (Vaultwarden's default is
   on, `ENABLE_DB_WAL`), or when Backuparr's own path to the folder is a
@@ -82,11 +83,12 @@ database connections, and that connection must show on the database. An old
 copy is refused, and so is another Vaultwarden's database, unless that
 Vaultwarden happens to check its own in the same moment.
 
-The data folder must be that Vaultwarden's too. Test connection and backups
-refuse a folder holding attachments the database doesn't know, and every
-check refuses the folder of a Vaultwarden running on SQLite. A restore
-doesn't compare attachments, so it still works onto a recreated database
-with the folder that survived.
+The data folder must be that Vaultwarden's too. When the database has
+attachments and the folder has attachment files, one of the database's must
+be in the folder: Test connection, backups and the Restore tab check it, and
+every check refuses the folder of a Vaultwarden running on SQLite. A
+recreated, empty database has no attachments, so a recovery onto one with
+the folder that survived still works.
 
 ## Restoring
 

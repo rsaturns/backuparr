@@ -438,8 +438,7 @@ def test_the_restore_tabs_check_proves_the_database_vaultwarden_uses(pg_folder, 
     """Checked while Vaultwarden still runs: the database a restore will
     replace is the one it uses now."""
     vw_app(pg_folder, **DB).check_restore_target()
-    # Not the attachments: a recreated database may have none yet (#301's review).
-    assert steps(pg) == ["check_readable", "clock", "alive", "sessions"]
+    assert steps(pg) == ["check_readable", "clock", "alive", "sessions", "attachments"]
     pg.alive_sessions = 0
     with pytest.raises(VaultwardenError, match="this database isn't the one this Vaultwarden uses now"):
         vw_app(pg_folder, **DB).check_restore_target()
@@ -685,14 +684,18 @@ def test_a_folder_without_the_databases_attachments_is_refused(pg_folder, server
     assert "dump" not in steps(pg)
     sql = [call[1] for call in pg.calls if call[0] == "attachments"][0]
     assert sql == "SELECT cipher_uuid, id FROM ONLY public.attachments LIMIT 200"
-    # The Restore tab's check doesn't compare them: a recovery onto a recreated database.
-    pg.calls.clear()
-    app = vw_app(pg_folder, **DB)
-    app.check_restore_target()
-    assert "attachments" not in steps(pg)
-    # #301's review: the next check on the same driver compares them again.
+    # #301's review: the Restore tab's check compares them too.
     with pytest.raises(VaultwardenError, match="aren't this database's"):
-        app.test_connection()
+        vw_app(pg_folder, **DB).check_restore_target()
+
+
+def test_a_recovery_onto_a_recreated_empty_database_goes_ahead(pg_folder, server, pg):
+    """The PostgreSQL server lost, the database recreated empty, the folder
+    survived with its attachments: the Restore tab's check passes, as an
+    empty database can't be told apart."""
+    pg.attachment_rows = []
+    vw_app(pg_folder, **DB).check_restore_target()
+    assert "attachments" in steps(pg)
 
 
 def test_files_the_database_doesnt_know_never_count_against_the_folder(pg_folder, server, pg, tmp_path):

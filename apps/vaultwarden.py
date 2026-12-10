@@ -35,9 +35,13 @@ The database must be the one the Vaultwarden at the URL uses now. Its card
 has no login, so the proof is its /alive, which takes a pooled database
 connection, checked with SELECT 1 (src/api/web.rs L245-248, src/db/mod.rs
 L100-103): a session on this database that ran SELECT 1 since Backuparr's
-request is Vaultwarden's. An old copy, another Vaultwarden's database, or
-a Vaultwarden really on SQLite or MySQL leaves none. Its tables must be in
-the public schema, the only one Backuparr's PostgreSQL code reads.
+request is Vaultwarden's. An old copy, or a Vaultwarden really on SQLite or
+MySQL, leaves none. Another running Vaultwarden's database passes only if
+that one checks a connection idle the same way (its own /alive, from a
+healthcheck or monitor) in that moment; the attachment check below then
+refuses it when its database has attachments the folder lacks. Its tables
+must be in the public schema, the only one Backuparr's PostgreSQL code
+reads.
 
 The URL is otherwise only asked for Vaultwarden's version (GET
 /api/version, no login) and, before a restore, whether it's still running
@@ -233,8 +237,6 @@ class VaultwardenApp(postgres.AppDatabase):
         # The card's switch: Vaultwarden's API doesn't say which database it uses.
         self.uses_postgresql = bool(db_postgresql)
         self._db = (db_host, db_port, db_name, db_username, db_password, bool(db_tls), db_trusted_cert)
-        # The Restore tab's check: the attachments aren't compared (_require_attachments_known).
-        self._for_restore = False
 
     def app_version(self):
         """Vaultwarden's own version, e.g. "1.37.5". /api/version needs no
@@ -340,8 +342,7 @@ class VaultwardenApp(postgres.AppDatabase):
                 raise VaultwardenError("vaultwarden: PostgreSQL's track_activities is off, so Backuparr can't tell "
                                        "this is the database Vaultwarden uses: turn it on.")
             if found:
-                if not self._for_restore:
-                    self._require_attachments_known(settings, major)
+                self._require_attachments_known(settings, major)
                 return
         raise VaultwardenError("vaultwarden: this database isn't the one this Vaultwarden uses now: check the "
                                "database's host and name.")
@@ -363,15 +364,16 @@ class VaultwardenApp(postgres.AppDatabase):
         return False
 
     def _require_attachments_known(self, settings, major):
-        """Test connection's and each backup's check that the data folder is
-        this database's Vaultwarden's (#301's reviews): when the database has
-        attachments and the folder has attachment files, one of the
-        database's must be there. Files the database doesn't know never
-        count against the folder: a restore leaves those the backup doesn't
-        have, and Vaultwarden deletes a row before its file. A database
-        without attachments, or a folder without any (kept elsewhere, such as
-        S3), can't be told. Not for restores: a recreated, empty database
-        with the folder that survived is a recovery. Changes nothing."""
+        """Test connection's, each backup's and the Restore tab's check that
+        the data folder is this database's Vaultwarden's (#301's reviews):
+        when the database has attachments and the folder has attachment
+        files, one of the database's must be there. Files the database
+        doesn't know never count against the folder: a restore leaves those
+        the backup doesn't have, and Vaultwarden deletes a row before its
+        file. A database without attachments, or a folder without any (kept
+        elsewhere, such as S3), can't be told: so a recovery onto a
+        recreated, empty database with the folder that survived goes ahead.
+        Changes nothing."""
         if not self._has_attachment_files():
             return
         rows = postgres.query(self.name, settings, "SELECT cipher_uuid, id FROM ONLY public.attachments "
@@ -428,16 +430,14 @@ class VaultwardenApp(postgres.AppDatabase):
     def check_restore_target(self):
         """The Restore tab's check, while Vaultwarden still runs (#301): the
         folder and the database a restore will replace are this
-        Vaultwarden's, as for a backup, but for its attachments: a recreated
-        database may have none yet. A restore then refuses while it answers,
-        or while any other session is on its database."""
-        self._for_restore = True
-        try:
-            _version, _clause, warning = self._checked()
-            if warning:
-                logger.warning("vaultwarden: %s", warning)
-        finally:
-            self._for_restore = False
+        Vaultwarden's, as for a backup. On SQLite, what's only a warning for
+        a backup refuses a restore (#301's review): it would replace a
+        db.sqlite3 Vaultwarden may not use, and the live folder's RSA key,
+        attachments and Sends. A restore then refuses while it answers, or
+        while any other session is on its database."""
+        _version, _clause, warning = self._checked()
+        if warning:
+            raise VaultwardenError(f"vaultwarden: restore refused: {warning}.")
 
     def test_connection(self):
         version, clause, warning = self._checked()
