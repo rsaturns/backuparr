@@ -42,7 +42,7 @@ def is_backup_zip(path, required):
         return False
 
 
-def _refusal(error, app, root, parts, kind):
+def refusal(error, app, root, parts, kind):
     """The error for a path the restore won't write: kind is "file" or
     "folder", what it should have been."""
     rel = "/".join(parts)
@@ -74,7 +74,7 @@ def refuse_links(root, names, error, app):
             except FileNotFoundError:
                 break
             if stat.S_ISLNK(mode) or (depth < len(parts) and not stat.S_ISDIR(mode)):
-                raise _refusal(error, app, root, parts[:depth], "folder")
+                raise refusal(error, app, root, parts[:depth], "folder")
 
 
 _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -101,7 +101,7 @@ def _open_folder(root, parts, error, app):
                         os.fchmod(child, 0o755)
             except OSError as exc:
                 if exc.errno in (errno.ELOOP, errno.ENOTDIR):
-                    raise _refusal(error, app, root, parts[:depth], "folder") from None
+                    raise refusal(error, app, root, parts[:depth], "folder") from None
                 raise
             os.close(fd)
             fd = child
@@ -140,13 +140,13 @@ def write_in_place(src, root, name, error, app, mode=None):
             fd, made = _open_file(folder, parts[-1])
         except OSError as exc:
             if exc.errno in (errno.ELOOP, errno.EISDIR, errno.ENXIO):
-                raise _refusal(error, app, root, parts, "file") from None
+                raise refusal(error, app, root, parts, "file") from None
             raise
     finally:
         os.close(folder)
     with os.fdopen(fd, "wb") as dst:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise _refusal(error, app, root, parts, "file")
+            raise refusal(error, app, root, parts, "file")
         os.set_blocking(fd, True)
         wanted = 0o644 if mode is None and made else mode
         moded = _set_mode(fd, wanted, name, app)

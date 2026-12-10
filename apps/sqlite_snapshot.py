@@ -1,13 +1,18 @@
 """Consistent copies of a SQLite database another program keeps writing to,
 for the drivers that read an app's mounted data folder (Emby, Plex, Seerr,
-LazyLibrarian, Vaultwarden)."""
+LazyLibrarian, Vaultwarden), and of a whole folder that can hold such
+databases among other files (folder_files(): Dispatcharr's plugin data)."""
+import errno
 import logging
 import os
 import re
 import sqlite3
+import stat
 import subprocess
 import sys
 from urllib.parse import quote
+
+from apps import mounted
 
 # Under "backuparr", like every driver, so its lines reach backup.log and the run log.
 logger = logging.getLogger(f"backuparr.{__name__}")
@@ -163,3 +168,268 @@ def snapshot(src, dest):
             target.close()
     finally:
         source.close()
+
+
+# A folder copy (#292) ---------------------------------------------------------
+
+HEADER = b"SQLite format 3\x00"
+# A database's own files beside it, which its copy already holds: its WAL
+# and the WAL's index, or a rollback journal.
+_JOURNALS = ("-wal", "-shm", "-journal")
+_FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def _open_folder(root, parts):
+    """A descriptor of the folder root/parts, opened one folder at a time
+    without following a link (root itself, the admin's setting, may be
+    one); None when a part is a link, isn't a folder or is gone."""
+    fd = os.open(os.path.realpath(root), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        for part in parts:
+            child = os.open(part, _FOLDER_FLAGS, dir_fd=fd)
+            os.close(fd)
+            fd = child
+    except OSError as exc:
+        os.close(fd)
+        if exc.errno in (errno.ELOOP, errno.ENOTDIR, errno.ENOENT):
+            return None
+        raise
+    return fd
+
+
+def _holds(file_stat):
+    """Whether this process has the file of file_stat open: the database
+    SQLite opened for a connection."""
+    wanted = (file_stat.st_dev, file_stat.st_ino)
+    for name in os.listdir("/proc/self/fd"):
+        try:
+            found = os.fstat(int(name))
+        except (OSError, ValueError):
+            continue
+        if (found.st_dev, found.st_ino) == wanted:
+            return True
+    return False
+
+
+def _snapshot_in_place(root, relative, dest):
+    """snapshot() of the database at relative ("/"-separated) in the app's
+    folder at root, never through a link: its folders are opened without
+    following one and the database is read through that open folder, so
+    its -wal is found beside it; then SQLite must hold the very file that
+    was checked not to be a link. Returns (the copy's quick_check problems,
+    the database's mode), or None when it's a link, isn't a file or is
+    gone."""
+    parts = relative.split("/")
+    folder = _open_folder(root, parts[:-1])
+    if folder is None:
+        return None
+    try:
+        try:
+            before = os.stat(parts[-1], dir_fd=folder, follow_symlinks=False)
+        except FileNotFoundError:
+            return None
+        if not stat.S_ISREG(before.st_mode):
+            return None
+        path = f"/proc/self/fd/{folder}/{parts[-1]}"
+        try:
+            fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=folder)
+        except OSError as exc:
+            if exc.errno in (errno.ELOOP, errno.ENOENT):
+                return None
+            raise
+        try:
+            opened = os.fstat(fd)
+            if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino) or not stat.S_ISREG(opened.st_mode):
+                return None
+            header = os.pread(fd, 20, 0)
+        finally:
+            os.close(fd)
+        # A database in rollback-journal mode may be written while it's
+        # copied: opened without immutable, SQLite's locks keep the copy
+        # consistent. In WAL mode, open_ro() reads its -wal, or with none
+        # the database can't change.
+        wal = header[18:20] == b"\x02\x02"
+        source = open_ro(path) if wal else sqlite3.connect(f"file:{quote(path)}?mode=ro", uri=True, timeout=30)
+        try:
+            if not _holds(before):
+                return None  # swapped for a link or another file since
+            target = sqlite3.connect(dest)
+            try:
+                source.backup(target)
+                problems = quick_check(target)
+            finally:
+                target.close()
+        finally:
+            source.close()
+        return problems, stat.S_IMODE(before.st_mode)
+    finally:
+        os.close(folder)
+
+
+def _is_database(root, relative):
+    """Whether the file at relative in the app's folder at root starts with
+    SQLite's header, read without following a link (False for one)."""
+    src = mounted.open_in_place(root, relative)
+    if src is None:
+        return False
+    with src:
+        return src.read(len(HEADER)) == HEADER
+
+
+def _listed(root, folder, app):
+    """(folder relative to root, its file names) for folder and each one
+    under it, links left out and logged: a link is never followed (each file
+    is opened with mounted.open_in_place() anyway, which refuses one swapped
+    in)."""
+    top = os.path.join(root, *folder.split("/"))
+    if os.path.islink(top) or not os.path.isdir(top):
+        return
+
+    def unreadable(exc):
+        # os.walk skips a folder it can't list unless told; one the app
+        # removed meanwhile is left out.
+        if not isinstance(exc, FileNotFoundError):
+            raise exc
+
+    for here, dirs, files in os.walk(top, onerror=unreadable):
+        relative = os.path.relpath(here, root).replace(os.sep, "/")
+        kept = []
+        for name in sorted(dirs):
+            if os.path.islink(os.path.join(here, name)):
+                logger.warning("%s: left out %s/%s - it's a link, which Backuparr doesn't follow", app, relative, name)
+            else:
+                kept.append(name)
+        dirs[:] = kept
+        names = []
+        for name in sorted(files):
+            if os.path.islink(os.path.join(here, name)):
+                logger.warning("%s: left out %s/%s - it's a link, which Backuparr doesn't follow", app, relative, name)
+            else:
+                names.append(name)
+        yield relative, names
+
+
+def _gone(app, relative):
+    logger.warning("%s: left out %s - it became a link or went away while backing up", app, relative)
+
+
+def _unreadable(error, app, label, root, relative, exc):
+    return error(f"{app}: can't read {relative} in {root} ({exc.strerror or type(exc).__name__}) - run Backuparr with "
+                 f"{label}'s PUID:PGID, or give it read access to {label}'s files")
+
+
+def folder_files(root, folder, work_dir, app, label, error, leave_out=None):
+    """Each file under folder ("/"-separated, relative to the app's mounted
+    folder at root) for a backup, as (relative path, open file, mode). Each
+    is opened where it is without following a link (mounted.open_in_place):
+    links are left out, and logged. A SQLite database, found by its header
+    whatever its name, is given as a copy made with SQLite's online backup
+    (in work_dir) and checked with quick_check, while the app keeps writing
+    to it; its -wal, -shm or -journal file isn't given, as the copy holds
+    what's in them. A copy that fails the check raises error, naming the
+    database, as does a file or folder Backuparr can't read (label: the
+    app's name, for the fix). leave_out(relative) is True for a file not to
+    give. Each file is closed (and a copy deleted) once the caller asks for
+    the next, so one is open at a time."""
+    os.makedirs(work_dir, exist_ok=True)
+    copy = os.path.join(work_dir, "sqlite-copy")
+    listing = _listed(root, folder, app)
+    while True:
+        try:
+            here, names = next(listing)
+        except StopIteration:
+            return
+        except PermissionError as exc:
+            relative = os.path.relpath(exc.filename, root).replace(os.sep, "/") if exc.filename else folder
+            raise _unreadable(error, app, label, root, relative, exc) from None
+        names = [name for name in names if not (leave_out and leave_out(f"{here}/{name}"))]
+        databases = set()
+        for name in names:
+            try:
+                if _is_database(root, f"{here}/{name}"):
+                    databases.add(name)
+            except PermissionError as exc:
+                raise _unreadable(error, app, label, root, f"{here}/{name}", exc) from None
+        journals = {base + suffix for base in databases for suffix in _JOURNALS}
+        for name in names:
+            relative = f"{here}/{name}"
+            if name in journals and name not in databases:
+                continue
+            if name not in databases:
+                try:
+                    src = mounted.open_in_place(root, relative)
+                except PermissionError as exc:
+                    raise _unreadable(error, app, label, root, relative, exc) from None
+                if src is None:
+                    _gone(app, relative)
+                    continue
+                with src:
+                    yield relative, src, stat.S_IMODE(os.fstat(src.fileno()).st_mode)
+                continue
+            try:
+                try:
+                    found = _snapshot_in_place(root, relative, copy)
+                except sqlite3.Error as exc:
+                    raise error(f"{app}: couldn't copy the SQLite database {relative} ({exc})") from None
+                if found is None:
+                    _gone(app, relative)
+                    continue
+                problems, mode = found
+                if problems:
+                    raise error(f"{app}: the copy of {relative} failed SQLite's integrity check "
+                                f"({'; '.join(problems[:3])})")
+                with open(copy, "rb") as copied:
+                    yield relative, copied, mode
+            finally:
+                for leftover in (copy, *(copy + suffix for suffix in _JOURNALS)):
+                    if os.path.exists(leftover):
+                        os.remove(leftover)
+
+
+def restore_in_place(src, root, relative, error, app):
+    """Replaces the SQLite database at relative ("/"-separated) in the app's
+    folder at root with the database file src, through SQLite's online
+    backup into it: SQLite takes its locks and writes through the
+    database's own journal or WAL, so an app holding it open sees one clean
+    change. Written as a plain file instead, the -wal it has open would be
+    replayed over it. Never through a link: its folders are opened without
+    following one, and SQLite must hold the very file checked. Returns
+    False when there's no SQLite database there to restore into (none, or
+    another kind of file), for the caller to write the file itself. Raises
+    error for a link, and sqlite3.Error (busy past 30 s, say) when it
+    can't."""
+    parts = relative.split("/")
+    folder = _open_folder(root, parts[:-1])
+    if folder is None:
+        return False
+    try:
+        try:
+            before = os.stat(parts[-1], dir_fd=folder, follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        if stat.S_ISLNK(before.st_mode) or not stat.S_ISREG(before.st_mode):
+            raise mounted.refusal(error, app, root, parts, "file")
+        fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=folder)
+        try:
+            header = os.pread(fd, len(HEADER), 0)
+        finally:
+            os.close(fd)
+        if header != HEADER:
+            return False
+        target = sqlite3.connect(f"/proc/self/fd/{folder}/{parts[-1]}", timeout=30)
+        try:
+            if not _holds(before):
+                raise mounted.refusal(error, app, root, parts, "file")  # swapped since it was checked
+            source = sqlite3.connect(f"file:{quote(str(src))}?mode=ro", uri=True)
+            try:
+                source.backup(target)
+            finally:
+                source.close()
+            problems = quick_check(target)
+        finally:
+            target.close()
+        if problems:
+            raise error(f"{app}: {relative} failed SQLite's integrity check after the restore ({'; '.join(problems[:3])})")
+        return True
+    finally:
+        os.close(folder)
