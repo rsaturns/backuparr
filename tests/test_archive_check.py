@@ -391,8 +391,48 @@ def test_the_backfill_reads_the_version_from_the_apps_own_zip(tmp_path):
     # Not two zips beside the dump: nothing to read.
     other = postgres_backup(tmp_path, extra={"second.zip": own_zip(tmp_path)})
     assert manifest_backfill.read_version("radarr", other) is None
-    # An app's own backup of any size, read where it is (#301): Vaultwarden's
-    # holds its attachments.
+    # Nor an app's own backup over 1 MiB, which on PostgreSQL is a few kB.
     big = postgres_backup(tmp_path, members={"config.xml": "<Config/>", "INFO": "6.4.4.10685\n",
                                              "padding.bin": os.urandom(1024 * 1024 + 1)})
-    assert manifest_backfill.read_version("radarr", big) == "6.4.4.10685"
+    assert manifest_backfill.read_version("radarr", big) is None
+
+
+def _vaultwarden_backup(tmp_path, members):
+    """A Vaultwarden backup with a PostgreSQL dump: its own zip holds members
+    in that order, (name, bytes, compression)."""
+    inner = tmp_path / "vaultwarden.zip"
+    with zipfile.ZipFile(inner, "w") as zf:
+        for name, data, compression in members:
+            zf.writestr(name, data, compress_type=compression)
+    path = tmp_path / "vaultwarden_20261209_030000.zip"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.write(inner, "vaultwarden.zip")
+        zf.writestr("postgresql.dump", b"PGDMP fake")
+        zf.writestr("backuparr-postgresql.json", json.dumps({"server_version": "17.12", "client_version": "17.12"}))
+    return str(path)
+
+
+def test_vaultwardens_version_is_read_from_its_zips_first_entry_at_any_size(tmp_path):
+    """#301's review: its zip holds the attachments, so only its first entry,
+    the manifest Backuparr writes first, is read: bounded work, a deflate
+    bomb after it too."""
+    from backups import manifest_backfill
+    manifest = json.dumps({"vaultwarden_version": "1.37.5"}).encode()
+    attachment = ("attachments/c1/f1", os.urandom(2 * 1024 * 1024), zipfile.ZIP_STORED)
+    for compression in (zipfile.ZIP_DEFLATED, zipfile.ZIP_STORED):
+        path = _vaultwarden_backup(tmp_path, [("backuparr-vaultwarden.json", manifest, compression), attachment])
+        assert manifest_backfill.read_version("vaultwarden", path) == "1.37.5"
+    # Anything else first: not read.
+    path = _vaultwarden_backup(tmp_path, [attachment, ("backuparr-vaultwarden.json", manifest, zipfile.ZIP_DEFLATED)])
+    assert manifest_backfill.read_version("vaultwarden", path) is None
+    # A manifest whose bytes don't match its checksum: not read.
+    inner = tmp_path / "vaultwarden.zip"
+    with zipfile.ZipFile(inner, "w") as zf:
+        zf.writestr("backuparr-vaultwarden.json", manifest, compress_type=zipfile.ZIP_STORED)
+    damaged = inner.read_bytes().replace(b'"1.37.5"', b'"1.37.6"', 1)
+    path = tmp_path / "damaged.zip"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("vaultwarden.zip", damaged)
+        zf.writestr("postgresql.dump", b"PGDMP fake")
+        zf.writestr("backuparr-postgresql.json", "{}")
+    assert manifest_backfill.read_version("vaultwarden", str(path)) is None

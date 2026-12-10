@@ -96,6 +96,9 @@ _OTHER_SCHEMA = "Vaultwarden's tables aren't in the public schema, the only one 
 # often Backuparr looks for its lock before saying nothing holds it open.
 _HELD_TRIES = 3
 _HELD_WAIT_S = 1
+# How many of the data folder's attachment files the folder check asks the
+# database about (#301's review): any one it knows shows they belong together.
+_FOLDER_SAMPLE = 200
 # The right-database check (#301): how often Backuparr asks /alive and looks
 # for the session that answered it before refusing the database.
 _ALIVE_TRIES = 3
@@ -144,8 +147,8 @@ def is_vaultwarden_backup(path):
     return mounted.is_backup_zip(path, {MANIFEST, DATABASE})
 
 
-# What config_database() gives for a config.json it can't read: equal to no
-# other, so a restore never swaps it either way.
+# What config_database() gives for a config.json it can't read: a backup's
+# never goes back (_keeps_config()), and a target's never matches one.
 _UNREADABLE = object()
 # The most of a config.json read: Vaultwarden's is a few kB, and a target's
 # is read whole before a restore (#301's review).
@@ -195,6 +198,8 @@ class VaultwardenApp(postgres.AppDatabase):
         # The card's switch: Vaultwarden's API doesn't say which database it uses.
         self.uses_postgresql = bool(db_postgresql)
         self._db = (db_host, db_port, db_name, db_username, db_password, bool(db_tls), db_trusted_cert)
+        # The Restore tab's check: the attachments aren't compared (_require_attachments_known).
+        self._for_restore = False
 
     def app_version(self):
         """Vaultwarden's own version, e.g. "1.37.5". /api/version needs no
@@ -229,6 +234,11 @@ class VaultwardenApp(postgres.AppDatabase):
         if not database and not (any(_RSA_KEY.fullmatch(name) for name in names) or "tmp" in names):
             raise VaultwardenError(f"vaultwarden: {self.data_dir} doesn't look like Vaultwarden's data folder (no "
                                    "rsa_key.pem or tmp folder) - mount the folder Vaultwarden has at /data")
+        # On PostgreSQL, a folder whose db.sqlite3 a process holds open is a
+        # running Vaultwarden on SQLite's (#301's review).
+        if not database and DATABASE in names and sqlite_snapshot.held_open(self._path(DATABASE)) is True:
+            raise VaultwardenError(f"vaultwarden: {self.data_dir} is the data folder of a Vaultwarden running on "
+                                   "SQLite - mount the folder this Vaultwarden has at /data")
 
     def _writable(self):
         """Whether a restore could write Vaultwarden's files: its folder, its
@@ -295,9 +305,52 @@ class VaultwardenApp(postgres.AppDatabase):
                 raise VaultwardenError("vaultwarden: PostgreSQL's track_activities is off, so Backuparr can't tell "
                                        "this is the database Vaultwarden uses: turn it on.")
             if found:
+                if not self._for_restore:
+                    self._require_attachments_known(settings, major)
                 return
         raise VaultwardenError("vaultwarden: this database isn't the one this Vaultwarden uses now: check the "
                                "database's host and name.")
+
+    def _attachment_files(self):
+        """Up to _FOLDER_SAMPLE (cipher, file id) of the data folder's
+        attachments/<cipher>/<id> files, links left out."""
+        found = []
+        top = self._path("attachments")
+        if not os.path.isdir(top) or os.path.islink(top):
+            return found
+        for cipher in sorted(os.listdir(top)):
+            folder = os.path.join(top, cipher)
+            if os.path.islink(folder) or not os.path.isdir(folder):
+                continue
+            for name in sorted(os.listdir(folder)):
+                path = os.path.join(folder, name)
+                if _FOLDER_FILE.fullmatch(f"attachments/{cipher}/{name}") and os.path.isfile(path) \
+                        and not os.path.islink(path):
+                    found.append((cipher, name))
+                    if len(found) == _FOLDER_SAMPLE:
+                        return found
+        return found
+
+    def _require_attachments_known(self, settings, major):
+        """Test connection's and each backup's check that the data folder is
+        this database's Vaultwarden's (#301's review): when it has attachment
+        files, the database must know one of them. A folder without any, or
+        attachments kept elsewhere, can't be told. Not for restores: a
+        recreated, empty database with the folder that survived is a
+        recovery. Changes nothing."""
+        files = self._attachment_files()
+        if not files:
+            return
+        values = ", ".join(f"({postgres.literal(cipher)}, {postgres.literal(name)})" for cipher, name in files)
+        rows = postgres.query(self.name, settings, "SELECT count(*) FROM ONLY public.attachments "
+                                                   f"WHERE (cipher_uuid, id) IN (VALUES {values})", major=major)
+        try:
+            known = int(rows[0][0])
+        except (IndexError, TypeError, ValueError):
+            raise VaultwardenError("vaultwarden: PostgreSQL didn't answer the folder check.") from None
+        if not known:
+            raise VaultwardenError(f"vaultwarden: the attachments in {self.data_dir} aren't this database's - mount "
+                                   "the folder this Vaultwarden has at /data")
 
     # Test connection and backups --------------------------------------------
 
@@ -338,8 +391,10 @@ class VaultwardenApp(postgres.AppDatabase):
     def check_restore_target(self):
         """The Restore tab's check, while Vaultwarden still runs (#301): the
         folder and the database a restore will replace are this
-        Vaultwarden's, as for a backup. A restore then refuses while it
-        answers, or while any other session is on its database."""
+        Vaultwarden's, as for a backup, but for its attachments: a recreated
+        database may have none yet. A restore then refuses while it answers,
+        or while any other session is on its database."""
+        self._for_restore = True
         self._checked()
 
     def test_connection(self):
@@ -440,8 +495,11 @@ class VaultwardenApp(postgres.AppDatabase):
                 with src:
                     info = os.fstat(src.fileno())
                     # Zip holds times from 1980 to 2107 only: clamped, as zip_dir does (#301's review).
-                    when = min(max(time.localtime(info.st_mtime)[:6], (1980, 1, 1, 0, 0, 0)),
-                               (2107, 12, 31, 23, 59, 59))
+                    try:
+                        when = min(max(time.localtime(info.st_mtime)[:6], (1980, 1, 1, 0, 0, 0)),
+                                   (2107, 12, 31, 23, 59, 59))
+                    except (OverflowError, OSError, ValueError):  # a date the system can't hold
+                        when = (2107, 12, 31, 23, 59, 59) if info.st_mtime > 0 else (1980, 1, 1, 0, 0, 0)
                     entry = zipfile.ZipInfo(relative, when)
                     entry.external_attr = (info.st_mode & 0xFFFF) << 16
                     entry.file_size = info.st_size
@@ -506,6 +564,14 @@ class VaultwardenApp(postgres.AppDatabase):
         self._require_folder()
         # Checked before anything is written, so a restore never stops halfway.
         mounted.refuse_links(self.data_dir, [DATABASE, *(i.filename for i in members)], VaultwardenError, "vaultwarden")
+        # config.json goes back only when it names the database the target's
+        # own does, as on PostgreSQL (#301's review).
+        kept_config = False
+        if any(i.filename == CONFIG for i in members):
+            with zipfile.ZipFile(local_zip_path) as zf, zf.open(CONFIG) as backup:
+                kept_config = self._keeps_config(backup)
+        if kept_config:
+            members = [i for i in members if i.filename != CONFIG]
         blocked = self._unwritable(i.filename for i in members if i.filename != MANIFEST)
         if blocked:
             raise VaultwardenError(
@@ -535,6 +601,24 @@ class VaultwardenApp(postgres.AppDatabase):
                     written += 1
         logger.info("vaultwarden: restored the database and %d other files into %s - start Vaultwarden to load them",
                     written, self.data_dir)
+        if kept_config:
+            logger.info("vaultwarden: left %s as it was: the backup's names another database than Vaultwarden's own "
+                        "does", CONFIG)
+            return {"kept_config": True}
+        return None
+
+    def _keeps_config(self, backup):
+        """Whether the target's config.json stays as it is on a restore: the
+        backup's (backup, a file object) names another database than the
+        target's own, so it would move Vaultwarden to another database, or
+        can't be read (#301's review), on PostgreSQL and SQLite alike."""
+        named = config_database(backup)
+        current = None
+        target = mounted.open_in_place(self.data_dir, CONFIG)
+        if target is not None:
+            with target:
+                current = config_database(target)
+        return named is _UNREADABLE or named != current
 
     def _own_members(self, own):
         """The names in Backuparr's zip of Vaultwarden's files (own), checked:
@@ -543,6 +627,7 @@ class VaultwardenApp(postgres.AppDatabase):
         with zipfile.ZipFile(own) as zf:
             names = [info.filename for info in zf.infolist() if not info.is_dir()]
         unexpected = sorted(name for name in names if name == DATABASE or not _allowed_member(name))
+        unexpected += sorted({name for name in names if names.count(name) > 1})  # #301's review
         if unexpected:
             raise VaultwardenError(f"vaultwarden: unexpected contents in the backup's files: {unexpected[0]!r}")
         if MANIFEST not in names:
@@ -577,16 +662,11 @@ class VaultwardenApp(postgres.AppDatabase):
             # neither names one, so the restore never moves Vaultwarden to
             # another database (#301's review), such as the original on a
             # different target.
-            with zipfile.ZipFile(own) as zf:
-                backup = config_database(zf.open(CONFIG)) if CONFIG in names else None
-            current = None
-            target = mounted.open_in_place(self.data_dir, CONFIG)
-            if target is not None:
-                with target:
-                    current = config_database(target)
-            if CONFIG in names and backup != current:
-                names.remove(CONFIG)
-                chosen["kept_config"] = True
+            if CONFIG in names:
+                with zipfile.ZipFile(own) as zf, zf.open(CONFIG) as backup:
+                    if self._keeps_config(backup):
+                        names = [name for name in names if name != CONFIG]
+                        chosen["kept_config"] = True
             blocked = self._unwritable(names, database=False)
             if blocked:
                 raise VaultwardenError(

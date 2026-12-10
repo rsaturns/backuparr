@@ -8,6 +8,7 @@ connections (#301's probe, 1.37.5)."""
 import io
 import json
 import os
+import shutil
 import time
 import types
 import zipfile
@@ -53,6 +54,8 @@ class FakePostgres:
         self.alive_sessions = 1
         self.tracking = "on"
         self.other_schema = "0"
+        # How many of the folder's attachment files the database knows.
+        self.attachments_known = "1"
         # Other sessions on the database once it's restored (a Vaultwarden starting).
         self.sessions_after = 0
         server.routes["GET /alive"] = self.alive
@@ -86,6 +89,9 @@ class FakePostgres:
         if "nspname <> 'public'" in sql:
             self.calls.append(("other_schema",))
             return [[self.other_schema]]
+        if "public.attachments" in sql:
+            self.calls.append(("attachments", sql))
+            return [[self.attachments_known]]
         raise AssertionError(f"unexpected query: {sql}")
 
     def dump(self, label, settings, major, path):
@@ -163,7 +169,7 @@ def test_test_connection_proves_the_database_through_alive(pg_folder, server, pg
     assert app.card_info == {"database": "postgresql"}
     assert pg.calls[0] == ("check_readable", "vaultwarden", "vaultwarden")
     # The server's clock, then /alive, then the sessions that ran SELECT 1 since.
-    assert steps(pg)[1:] == ["clock", "alive", "sessions"]
+    assert steps(pg)[1:] == ["clock", "alive", "sessions", "attachments"]
     sql = pg.calls[3][1]
     assert "btrim(query, E' \\t\\r\\n;') = 'SELECT 1'" in sql and "query_start >= to_timestamp(1765320033.25)" in sql
     assert "application_name IS DISTINCT FROM 'backuparr'" in sql and "pid <> pg_backend_pid()" in sql
@@ -431,6 +437,7 @@ def test_the_restore_tabs_check_proves_the_database_vaultwarden_uses(pg_folder, 
     """Checked while Vaultwarden still runs: the database a restore will
     replace is the one it uses now."""
     vw_app(pg_folder, **DB).check_restore_target()
+    # Not the attachments: a recreated database may have none yet (#301's review).
     assert steps(pg) == ["check_readable", "clock", "alive", "sessions"]
     pg.alive_sessions = 0
     with pytest.raises(VaultwardenError, match="this database isn't the one this Vaultwarden uses now"):
@@ -458,7 +465,9 @@ def test_a_sqlite_backup_onto_vaultwarden_on_postgresql_is_refused(folder, serve
     assert (folder / "db.sqlite3").read_bytes() == before and pg.calls == []
 
 
-@pytest.mark.parametrize("member", ["../escape.json", "db.sqlite3", "icon_cache/example.com.png"])
+@pytest.mark.filterwarnings("ignore:Duplicate name")
+@pytest.mark.parametrize("member", ["../escape.json", "db.sqlite3", "icon_cache/example.com.png",
+                                    "rsa_key.pem"])  # #301's review: a name twice
 def test_files_vaultwarden_doesnt_have_are_refused_before_the_database(pg_folder, archive, pg, tmp_path, member):
     tampered = tmp_path / "vaultwarden_20261209_040000.zip"
     with zipfile.ZipFile(archive) as source, zipfile.ZipFile(tampered, "w") as zf:
@@ -530,6 +539,33 @@ def test_a_file_dated_after_2107_is_backed_up_with_zips_latest_date(pg_folder, s
             assert own.getinfo("attachments/cipher-1/file-1").date_time == (2107, 12, 31, 23, 59, 58)
 
 
+def test_a_file_dated_past_what_the_system_holds_is_backed_up(pg_folder, server, pg, tmp_path, monkeypatch):
+    """#301's review: time.localtime refuses some dates (OSError, Value too large)."""
+    real = time.localtime
+
+    def localtime(seconds=None):
+        if seconds is not None and seconds > 4e9:
+            raise OSError(75, "Value too large for defined data type")
+        return real(seconds)
+    monkeypatch.setattr(vaultwarden, "time", types.SimpleNamespace(sleep=time.sleep, localtime=localtime))
+    os.utime(pg_folder / "attachments/cipher-1/file-1", (1e10, 1e10))
+    with zipfile.ZipFile(make_archive(vw_app(pg_folder, **DB), tmp_path)) as zf:
+        with zipfile.ZipFile(zf.open(vaultwarden.OWN_BACKUP)) as own:
+            assert own.getinfo("attachments/cipher-1/file-1").date_time == (2107, 12, 31, 23, 59, 58)
+
+
+def test_a_config_that_cant_be_read_never_goes_back(pg_folder):
+    """#301's review: with the target's config.json unreadable too, the two
+    matched and the backup's went back."""
+    app = vw_app(pg_folder, **DB)
+    (pg_folder / "config.json").write_text("not json")
+    assert app._keeps_config(io.BytesIO(b"also not json"))
+    assert app._keeps_config(io.BytesIO(b'{"admin_token": "x"}'))
+    (pg_folder / "config.json").write_text('{"admin_token": "y"}')
+    assert app._keeps_config(io.BytesIO(b"also not json"))
+    assert not app._keeps_config(io.BytesIO(b'{"admin_token": "x"}'))  # neither names a database
+
+
 def test_a_config_over_a_mib_isnt_read(tmp_path):
     """#301's review: a target's config.json is read whole before a restore."""
     big = io.BytesIO(b'{"admin_token": "' + b"x" * (1024 * 1024) + b'"}')
@@ -564,3 +600,39 @@ def test_files_without_vaultwardens_manifest_are_refused_before_the_database(pg_
     with pytest.raises(VaultwardenError, match="the backup's files have no backuparr-vaultwarden.json"):
         restore(pg_folder, str(tampered), tmp_path)
     assert pg.calls == []
+
+
+def test_a_folder_whose_attachments_the_database_doesnt_know_is_refused(pg_folder, server, pg, tmp_path):
+    """#301's review: a wrong saved folder would pair this database with
+    another Vaultwarden's RSA key and attachments."""
+    pg.attachments_known = "0"
+    app = vw_app(pg_folder, **DB)
+    for attempt in (app.test_connection, lambda: app.backup(str(tmp_path / "work"))):
+        with pytest.raises(VaultwardenError, match="the attachments in .* aren't this database's - mount the folder "
+                                                   "this Vaultwarden has at /data"):
+            attempt()
+    assert "dump" not in steps(pg)
+    sql = [call[1] for call in pg.calls if call[0] == "attachments"][0]
+    assert "(cipher_uuid, id) IN (VALUES ('cipher-1', 'file-1'))" in sql
+    # The Restore tab's check doesn't compare them: a recovery onto a recreated database.
+    vw_app(pg_folder, **DB).check_restore_target()
+
+
+def test_a_folder_without_attachments_isnt_compared(pg_folder, server, pg):
+    shutil.rmtree(pg_folder / "attachments")
+    pg.attachments_known = "0"
+    vw_app(pg_folder, **DB).test_connection()
+    assert "attachments" not in steps(pg)
+
+
+def test_a_running_sqlite_vaultwardens_folder_is_refused_on_postgresql(folder, server, pg, tmp_path, monkeypatch):
+    """#301's review: a folder whose db.sqlite3 a process holds open belongs
+    to a running Vaultwarden on SQLite."""
+    monkeypatch.setattr(vaultwarden.sqlite_snapshot, "held_open", lambda path: True)
+    app = vw_app(folder, **DB)
+    for attempt in (app.test_connection, lambda: app.backup(str(tmp_path / "work")), app.check_restore_target):
+        with pytest.raises(VaultwardenError, match="is the data folder of a Vaultwarden running on SQLite"):
+            attempt()
+    assert pg.calls == []
+    monkeypatch.setattr(vaultwarden.sqlite_snapshot, "held_open", lambda path: None)  # can't tell: a share
+    app.test_connection()

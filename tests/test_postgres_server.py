@@ -783,7 +783,7 @@ class _Session:
         self.private.__exit__(None, None, None)
 
 
-def test_vaultwardens_check_finds_its_own_select_1_since_the_clock_was_read(server):
+def test_vaultwardens_check_finds_its_own_select_1_since_the_clock_was_read(server, tmp_path):
     """Vaultwarden's right-database check (#301): its /alive runs SELECT 1 on
     one of its pooled sessions. Only a session that ran it since Backuparr
     read the server's clock counts: not one that ran it before, nor
@@ -798,7 +798,7 @@ def test_vaultwardens_check_finds_its_own_select_1_since_the_clock_was_read(serv
         lookalike = _Session(app_login, major, postgres.APPLICATION_NAME)
         sessions.append(lookalike)
         assert vaultwarden.run("SELECT 1") == "1"
-        app = VaultwardenApp("http://vaultwarden")
+        app = VaultwardenApp("http://vaultwarden", data_dir=str(tmp_path))  # no attachments to compare
         app._alive = lambda: vaultwarden.run("SELECT 1")
         app._prove_its_own(app_login, major)
         # Its SELECT 1 from before the check doesn't count, nor one in a session named as Backuparr's.
@@ -828,3 +828,30 @@ def test_vaultwardens_tables_in_another_schema_are_named(server):
     with pytest.raises(VaultwardenError, match="Vaultwarden's tables aren't in the public schema, the only one "
                                                "Backuparr supports."):
         app._check_database(app_login)
+
+
+def test_vaultwardens_folder_check_asks_the_database_about_its_attachments(server, tmp_path):
+    """#301's review: the data folder's attachments/<cipher>/<id> files must be
+    ones the database knows, in Vaultwarden's own column types (its
+    migrations: id TEXT, cipher_uuid VARCHAR(40))."""
+    from apps.vaultwarden import VaultwardenApp, VaultwardenError
+    major, names = server
+    app_login = at(major, names["db"], names["app"])
+    postgres.query("test", app_login, """
+        CREATE TABLE public.attachments (id TEXT NOT NULL PRIMARY KEY, cipher_uuid VARCHAR(40) NOT NULL);
+        INSERT INTO public.attachments VALUES ('414b881a4a23e564c9b4', 'd62ced0a-ee52-466b-b118-8ca83b30ce85');
+    """, major=major, read_only=False)
+    folder = tmp_path / "data"
+    (folder / "attachments" / "d62ced0a-ee52-466b-b118-8ca83b30ce85").mkdir(parents=True)
+    (folder / "attachments" / "d62ced0a-ee52-466b-b118-8ca83b30ce85" / "414b881a4a23e564c9b4").write_bytes(b"x")
+    app = VaultwardenApp("http://vaultwarden", data_dir=str(folder), db_postgresql=True)
+    app._require_attachments_known(app_login, major)
+    (folder / "attachments" / "other-cipher").mkdir()
+    (folder / "attachments" / "other-cipher" / "other-file").write_bytes(b"x")
+    app._require_attachments_known(app_login, major)  # one known is enough
+    other = tmp_path / "other"
+    (other / "attachments" / "other-cipher").mkdir(parents=True)
+    (other / "attachments" / "other-cipher" / "other-file").write_bytes(b"x")
+    with pytest.raises(VaultwardenError, match="aren't this database's"):
+        VaultwardenApp("http://vaultwarden", data_dir=str(other), db_postgresql=True)._require_attachments_known(
+            app_login, major)

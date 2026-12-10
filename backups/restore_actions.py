@@ -293,13 +293,17 @@ def _vaultwarden(app, tmp_dir, local_zip, options):
     on PostgreSQL its database first, then its files (#301)."""
     if archive_check.holds_postgresql(local_zip):
         return _with_database(app, tmp_dir, local_zip, options)
-    app.restore_from_file(local_zip)
-    return None
+    result = app.restore_from_file(local_zip)
+    # config.json left as it was: it named another database (#301's review).
+    return {**result, "attention": True} if result else None
 
 
 def _vaultwarden_done(result):
     if result.get("database"):
         return _database_done(result)
+    if result.get("kept_config"):
+        return ("{name} restore complete, except its config.json, as the backup's names another database than "
+                "Vaultwarden's own: start Vaultwarden again to load it")
     return "{name} restore complete, start Vaultwarden again to load it"
 
 

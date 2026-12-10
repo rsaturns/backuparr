@@ -4086,7 +4086,10 @@ function renderRestoreDetails(appId, extraRoot) {
       '<label class="field"><span class="field-label">Bazarr backup folder (local path, overrides Settings value)</span>' +
       '<input type="text" id="r-bazarr-dir" placeholder="/mnt/bazarr-backup"></label>';
     extraRoot.appendChild(block);
-    document.getElementById("r-bazarr-dir").value = document.getElementById("s-bazarr_backup_dir").value;
+    // The saved folder as the placeholder, not the value: blank keeps it for
+    // Bazarr's own URL, and a different URL has to be given its own (#301).
+    const savedDir = document.getElementById("s-bazarr_backup_dir").value.trim();
+    if (savedDir) document.getElementById("r-bazarr-dir").placeholder = savedDir;
   } else if (appId === "sabnzbd") {
     const block = document.createElement("div");
     block.className = "extra-field-block";

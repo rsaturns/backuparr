@@ -80,6 +80,12 @@ database connections, and that connection must show on the database. An old
 copy is refused, and so is another Vaultwarden's database, unless that
 Vaultwarden happens to check its own in the same moment.
 
+The data folder must be that Vaultwarden's too. Test connection and backups
+refuse a folder holding attachments the database doesn't know, and every
+check refuses the folder of a Vaultwarden running on SQLite. A restore
+doesn't compare attachments, so it still works onto a recreated database
+with the folder that survived.
+
 ## Restoring
 
 {: .important }

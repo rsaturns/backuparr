@@ -446,3 +446,25 @@ def test_restore_never_writes_through_a_link_in_vaultwardens_folder(app, server,
         app.restore_from_file(archive)
     assert os.listdir(outside) == ["rsa_key.pem"] and (outside / "rsa_key.pem").read_text() == "Backuparr's file"
     assert users(folder / "db.sqlite3") == ["added later"]  # nothing written
+
+
+def test_a_sqlite_restore_keeps_a_config_that_names_another_database(app, server, folder, tmp_path):
+    """#301's review: as on PostgreSQL, config.json goes back only when it
+    names the database the target's own does: a database_url in the target's
+    (or the backup's alone) would move Vaultwarden to another database."""
+    archive = make_backup(app, tmp_path)
+    own = json.dumps({"database_url": "postgresql://vw@postgres/vaultwarden"})
+    (folder / "config.json").write_text(own)
+    (folder / "rsa_key.pem").write_text("a new key")
+    stop(server)
+    result = restore_actions.restore_app("vaultwarden", {"url": "http://vaultwarden", "data_dir": str(folder)},
+                                         str(tmp_path / "work2"), archive)
+    assert (folder / "config.json").read_text() == own and (folder / "rsa_key.pem").read_text() == RSA_KEY
+    assert result["kept_config"] and result["attention"]
+    assert restore_actions.restore_message("vaultwarden", result) == (
+        "vaultwarden restore complete, except its config.json, as the backup's names another database than "
+        "Vaultwarden's own: start Vaultwarden again to load it")
+    # Neither naming one: it goes back, as before.
+    (folder / "config.json").write_text("{}")
+    assert app.restore_from_file(archive) is None
+    assert json.loads((folder / "config.json").read_text())["admin_token"] == "secret"
