@@ -10,7 +10,7 @@ import zipfile
 import pytest
 import requests
 from gitlab_backup import (CONFIG_NAME, INFO_15, archive_bytes, backup_id, backuparr_zip, config_bytes, info_text,
-                           write_archive, write_config)
+                           write_archive, write_config, zstd_cli)
 
 from apps import gitlab
 from apps.gitlab import MANIFEST, GitLabApp, GitLabError
@@ -187,7 +187,8 @@ def test_test_connection_reports_the_version_and_the_newest_backup(folder, serve
         f"gitlab 19.6.3 reachable, newest backup {backup_id()} and its configuration"
     sent = server.sent[0]
     assert sent.path_url == "/api/v4/metadata" and sent.headers["PRIVATE-TOKEN"] == TOKEN
-    assert len(server.sent) == 1
+    # Then only what the token can do, for the note on more permission than needed.
+    assert [r.path_url for r in server.sent[1:]] == ["/api/v4/personal_access_tokens/self", "/api/v4/user"]
 
 
 def test_enterprise_editions_version_is_kept_whole(folder, server):
@@ -302,11 +303,13 @@ def test_only_archives_being_written_fails_until_one_is_done(tmp_path, server):
 
 
 def test_a_link_is_never_followed(tmp_path, server):
-    target = write_archive(tmp_path / "..", "19.6.4")
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "backups").mkdir()
+    target = write_archive(tmp_path / "elsewhere", "19.6.4")
     age(target, 3600)
-    (tmp_path / target.name).symlink_to(target)
+    (tmp_path / "backups" / target.name).symlink_to(target)
     with pytest.raises(GitLabError, match="no GitLab backup"):
-        make(tmp_path).newest_backup()
+        make(tmp_path / "backups").newest_backup()
 
 
 def test_an_archive_without_its_yml_is_refused(tmp_path, server):
@@ -341,7 +344,7 @@ def test_a_backup_holds_both_tars_unchanged_and_passes_its_check(folder, server,
         assert zf.getinfo(archive).compress_type == zipfile.ZIP_STORED
         assert zf.read(CONFIG_NAME) == (folder / "config" / CONFIG_NAME).read_bytes()
         assert json.loads(zf.read(MANIFEST)) == {"gitlab_version": "19.6.3", "backup": archive, "config": CONFIG_NAME,
-                                                 "skipped": []}
+                                                 "skipped": [], "repositories_left_out": []}
     archive_check.check("gitlab", path, own_file=True)
     assert manifest_backfill.read_version("gitlab", path) == "19.6.3"
 
@@ -409,3 +412,126 @@ def test_gitlab_is_always_encrypted_restored_by_hand_and_in_productivity():
     assert meta["category"] == "productivity" and meta["pins_certificate"] and meta["key_required"]
     assert [part["title"] for part in meta["manual_restore"]["steps"]] == ["Docker", "Linux package"]
     assert backup.DRIVERS["gitlab"] is GitLabApp
+
+
+# --- fixes from the first review ----------------------------------------------
+
+@pytest.mark.parametrize("compress", ["none", "zstd"])
+def test_gitlabs_other_compressions_pass_the_check(compress):
+    """COMPRESS_CMD=tee or zstd keeps the .gz names (lab, 19.6.3: tee)."""
+    assert gitlab.info_version(gitlab.check_archive(io.BytesIO(archive_bytes(compress=compress)))) == "19.6.3"
+
+
+@pytest.mark.archive_check
+def test_an_uncompressed_backup_goes_through_backuparrs_zip(tmp_path):
+    archive_check.check("gitlab", backuparr_zip(tmp_path / "g.zip", compress="none"))
+
+
+@pytest.mark.parametrize("damage", ["cut", "byte"])
+def test_a_damaged_zstd_part_fails(damage):
+    good = zstd_cli(bytes(range(256)) * 400)
+    broken = good[:len(good) // 2] if damage == "cut" else good[:20] + bytes([good[20] ^ 0xFF]) + good[21:]
+    with pytest.raises(GitLabError, match="GitLab's archive is damaged"):
+        gitlab.check_archive(io.BytesIO(archive_bytes(compress="zstd", gz={"lfs.tar.gz": broken})))
+
+
+def test_a_member_named_values_is_only_a_member():
+    data = archive_bytes()
+    out = io.BytesIO()
+    import tarfile
+    with tarfile.open(fileobj=io.BytesIO(data)) as src, tarfile.open(fileobj=out, mode="w",
+                                                                    format=tarfile.GNU_FORMAT) as dst:
+        for member in src:
+            dst.addfile(member, src.extractfile(member) if member.isfile() else None)
+        extra = tarfile.TarInfo("values")
+        extra.size = 1
+        dst.addfile(extra, io.BytesIO(b"x"))
+    assert gitlab.check_archive(io.BytesIO(out.getvalue()))["gitlab_version"] == "19.6.3"
+
+
+@pytest.mark.parametrize("repositories, note", [
+    ({"server_side": "true"}, "left out all repositories (REPOSITORIES_SERVER_SIDE keeps them in Gitaly's own backup "
+                              "storage)"),
+    ({"paths": "root/marker"}, "left out repositories outside root/marker (REPOSITORIES_PATHS)"),
+    ({"skip_paths": "group-b"}, "left out the repositories of group-b (SKIP_REPOSITORIES_PATHS)"),
+    ({"storages": "default"}, "left out repositories outside the default storage (REPOSITORIES_STORAGES)"),
+])
+def test_a_backup_with_some_repositories_says_so(tmp_path, server, caplog, repositories, note):
+    """Lab, 19.6.3: REPOSITORIES_PATHS=root/marker is recorded, :skipped: isn't."""
+    age(write_archive(tmp_path, info=info_text(**repositories)), 3600)
+    assert note in make(tmp_path).test_connection()
+    with zipfile.ZipFile(make(tmp_path).backup(str(tmp_path / "work"))) as zf:
+        assert json.loads(zf.read(MANIFEST))["repositories_left_out"] == [note.removeprefix("left out ")]
+    assert f"GitLab's backup {note}" in caplog.text
+
+
+def test_server_side_false_and_empty_values_are_no_limit():
+    assert gitlab.info_repositories(gitlab.parse_info(info_text())) == []
+    assert gitlab.info_repositories(gitlab.parse_info(INFO_15)) == []
+
+
+@pytest.mark.parametrize("name", ["..\\..\\x_gitlab_backup.tar", "a\nb_gitlab_backup.tar", "my backup_gitlab_backup.tar",
+                                  "-x_gitlab_backup.tar"])
+def test_an_archive_name_of_other_characters_is_skipped(tmp_path, server, caplog, name):
+    age(write_archive(tmp_path, name=name), 3600)
+    with pytest.raises(GitLabError, match="no GitLab backup"):
+        make(tmp_path).newest_backup()
+    assert "Backuparr takes only names of letters, digits and ._+-" in caplog.text
+    assert "\n" not in caplog.text.split("skipping ", 1)[1].split(" - ", 1)[0]
+
+
+@pytest.mark.archive_check
+def test_a_manifest_naming_an_archive_of_other_characters_fails(tmp_path):
+    with pytest.raises(archive_check.ArchiveCheckError, match="doesn't name GitLab's archive"):
+        archive_check.check("gitlab", backuparr_zip(tmp_path / "g.zip", manifest={"backup": "a\\b_gitlab_backup.tar"}))
+
+
+def test_a_configuration_backup_member_is_named_escaped():
+    with pytest.raises(GitLabError) as raised:
+        gitlab.check_config(io.BytesIO(config_bytes(extra=["/etc/x\ny" + "z" * 200])))
+    assert "\n" not in str(raised.value) and "..." in str(raised.value)
+
+
+def test_a_bad_configuration_backup_is_skipped_for_the_one_before(folder, server, tmp_path, caplog):
+    age(write_config(folder / "config", "gitlab_config_1797099999_2026_12_12.tar", extra=["/etc/passwd"]), 600)
+    with zipfile.ZipFile(run_backup(make(folder), tmp_path)) as zf:
+        assert json.loads(zf.read(MANIFEST))["config"] == CONFIG_NAME
+    assert "skipping config/gitlab_config_1797099999_2026_12_12.tar holds /etc/passwd" in caplog.text
+
+
+def test_a_configuration_backup_gone_before_its_copy_leaves_it_out(folder, server, tmp_path, monkeypatch, caplog):
+    app = make(folder)
+    chosen = app.newest_config()
+    monkeypatch.setattr(app, "newest_config", lambda: chosen)
+    os.remove(folder / "config" / CONFIG_NAME)
+    with zipfile.ZipFile(run_backup(app, tmp_path)) as zf:
+        assert json.loads(zf.read(MANIFEST))["config"] is None and CONFIG_NAME not in zf.namelist()
+    assert "went away while it was being backed up, so this backup has no configuration backup" in caplog.text
+    assert "holds no gitlab-secrets.json" not in caplog.text
+
+
+def test_test_connection_names_a_configuration_backup_without_the_secrets(folder, server):
+    age(write_config(folder / "config", "gitlab_config_1797099999_2026_12_12.tar", files=("gitlab.rb",)), 600)
+    assert "config/gitlab_config_1797099999_2026_12_12.tar holds no gitlab-secrets.json" in make(folder).test_connection()
+
+
+@pytest.mark.parametrize("token, user, note", [
+    ((200, {"scopes": ["read_user"]}), (200, {"username": "backuparr"}), False),
+    ((403, {"error": "insufficient_granular_scope"}), (403, {"error": "insufficient_granular_scope"}), False),
+    ((200, {"scopes": ["api"]}), (200, {"username": "backuparr"}), True),
+    ((200, {"scopes": ["read_user", "read_api"]}), (200, {}), True),
+    ((200, {"scopes": ["read_user"]}), (200, {"is_admin": True}), True),
+])
+def test_a_token_with_more_permission_than_needed_is_named(folder, server, token, user, note):
+    """Lab, 19.6.3: legacy tokens read their scopes and admin flag; a
+    Metadata-only token gets 403 for both."""
+    server.routes["GET /api/v4/personal_access_tokens/self"] = token
+    server.routes["GET /api/v4/user"] = user
+    message = make(folder).test_connection()
+    assert ("the token works, but has more permission than Backuparr needs: see the docs" in message) == note
+    assert message.startswith("gitlab 19.6.3 reachable")
+
+
+def test_backups_never_ask_what_the_token_can_do(folder, server, tmp_path):
+    run_backup(make(folder), tmp_path)
+    assert [r.path_url for r in server.sent] == ["/api/v4/metadata"]

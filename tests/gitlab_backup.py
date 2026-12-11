@@ -8,6 +8,7 @@ import io
 import json
 import tarfile
 import zipfile
+from compression import zstd
 
 INFO_19 = """:db_version: '20261112221109'
 :backup_created_at: 2026-12-11 20:25:24.951693001 Z
@@ -41,8 +42,25 @@ def backup_id(version="19.6.3"):
     return f"1797020724_2026_12_11_{version}"
 
 
-def info_text(version="19.6.3", skipped="''"):
-    return INFO_19.format(version=version, skipped=skipped, backup_id=backup_id(version))
+def info_text(version="19.6.3", skipped="''", **repositories):
+    """19.6.3's yml; repositories: its repositories_* lines' values, e.g.
+    paths="group-a" or server_side="true"."""
+    text = INFO_19.format(version=version, skipped=skipped, backup_id=backup_id(version))
+    for key, value in repositories.items():
+        name = f":repositories_{key}:" if key != "skip_paths" else ":skip_repositories_paths:"
+        line = next(line for line in text.splitlines() if line.startswith(name))
+        text = text.replace(line, f"{name} {value}")
+    return text
+
+
+# How GitLab compresses each part: gzip by default, else its COMPRESS_CMD's
+# (zstd --compress --stdout, which adds a checksum by default, or tee for
+# none). The names stay .gz.
+def zstd_cli(data):
+    return zstd.compress(data, options={zstd.CompressionParameter.checksum_flag: 1})
+
+
+COMPRESS = {"gzip": gzip.compress, "zstd": zstd_cli, "none": lambda data: data}
 
 
 def _add(tar, name, data=None, mode=0o600):
@@ -56,9 +74,11 @@ def _add(tar, name, data=None, mode=0o600):
     tar.addfile(member, io.BytesIO(data))
 
 
-def archive_bytes(version="19.6.3", info=None, skipped="''", database=True, gz=None):
+def archive_bytes(version="19.6.3", info=None, skipped="''", database=True, gz=None, compress="gzip"):
     """GitLab's archive. info: the yml's text (None for 19.6.3's; False for
-    none); gz: {member: bytes} replacing a .gz member's."""
+    none); gz: {member: bytes} replacing a .gz member's; compress: a COMPRESS
+    key."""
+    pack = COMPRESS[compress]
     info = info_text(version, skipped) if info is None else info
     bid = backup_id(version)
     out = io.BytesIO()
@@ -67,7 +87,7 @@ def archive_bytes(version="19.6.3", info=None, skipped="''", database=True, gz=N
             _add(tar, "backup_information.yml", info.encode(), 0o644)
         _add(tar, "db/")
         if database:
-            _add(tar, "db/database.sql.gz", gzip.compress(b"-- PostgreSQL database dump\n" * 400))
+            _add(tar, "db/database.sql.gz", pack(b"-- PostgreSQL database dump\n" * 400))
         _add(tar, "repositories/")
         _add(tar, f"{_REPO}.git/{bid}/001.refs", b"7c3f1a2e refs/heads/main\n", 0o644)
         _add(tar, f"{_REPO}.git/{bid}/001.bundle", b"# v2 git bundle\n" + bytes(range(256)) * 8, 0o644)
@@ -75,7 +95,7 @@ def archive_bytes(version="19.6.3", info=None, skipped="''", database=True, gz=N
         _add(tar, f"repositories/backup_ids/{bid}", b"", 0o644)
         for task in TASK_TARS:
             name = f"{task}.tar.gz"
-            _add(tar, name, (gz or {}).get(name, gzip.compress(bytes(10240))))
+            _add(tar, name, (gz or {}).get(name, pack(bytes(10240))))
     return out.getvalue()
 
 

@@ -740,8 +740,8 @@ APP_META = [
         # GitLab has no backup API (#269): it makes its own backups from cron,
         # with gitlab-ctl backup-etc for /etc/gitlab, into its backups folder,
         # mounted here read-only - see apps/gitlab.py. The token only reads
-        # its version. The configuration backup holds gitlab-secrets.json and,
-        # in Docker, the SSH host keys.
+        # its version. The configuration backup holds gitlab-secrets.json, the
+        # SSH host keys in Docker and the TLS keys in /etc/gitlab/ssl.
         "key_required": True,
         "key_label": "Access token",
         "key_help": "a token with only Metadata: Read, or read_user before GitLab 19.2 - see the docs",
@@ -765,7 +765,8 @@ APP_META = [
                     "Copy the _gitlab_backup.tar into GitLab's backups folder, then run docker exec -t gitlab chown git:git /var/opt/gitlab/backups/<file>.",
                     "Run docker exec -t gitlab gitlab-ctl stop puma, then the same with sidekiq.",
                     "Run docker exec -it gitlab gitlab-backup restore BACKUP=<the file's name without _gitlab_backup.tar>.",
-                    "Restart the container, then check it with docker exec -t gitlab gitlab-rake gitlab:check SANITIZE=true.",
+                    "Prepare the database for queries: docker exec -t gitlab gitlab-psql -c 'SET statement_timeout = 0; ANALYZE;'.",
+                    "Restart the container, then check it with docker exec -t gitlab gitlab-rake gitlab:check SANITIZE=true and gitlab-rake gitlab:doctor:secrets the same way.",
                 ]},
                 {"title": "Linux package", "steps": [
                     "Install exactly this backup's version and edition of GitLab, and run sudo gitlab-ctl reconfigure once.",
@@ -774,7 +775,8 @@ APP_META = [
                     "Copy the _gitlab_backup.tar into /var/opt/gitlab/backups and run sudo chown git:git on it.",
                     "Run sudo gitlab-ctl stop puma, then sudo gitlab-ctl stop sidekiq.",
                     "Run sudo gitlab-backup restore BACKUP=<the file's name without _gitlab_backup.tar>.",
-                    "Run sudo gitlab-ctl reconfigure and sudo gitlab-ctl restart, then check it with sudo gitlab-rake gitlab:check SANITIZE=true.",
+                    "Prepare the database for queries: sudo gitlab-psql -c 'SET statement_timeout = 0; ANALYZE;'.",
+                    "Run sudo gitlab-ctl reconfigure and sudo gitlab-ctl restart, then check it with sudo gitlab-rake gitlab:check SANITIZE=true and sudo gitlab-rake gitlab:doctor:secrets.",
                 ]},
             ],
         },

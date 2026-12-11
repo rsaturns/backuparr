@@ -98,7 +98,13 @@ Docker). Instead, let Backuparr's group read them, the group of Backuparr's
    ```
 
 The `2` in `2750` makes every backup GitLab writes there take the folder's
-group. Nobody else on the server can read the backups.
+group.
+
+{: .warning }
+Everything running with that group can read GitLab's backups, its secrets
+included, wherever this folder is mounted. On Unraid, group `100` is the
+`users` group most containers share: mount GitLab's backups folder only into
+Backuparr. If Backuparr can run with a group of its own, use that one.
 
 ### The cron line
 
@@ -129,14 +135,16 @@ Schedule Backuparr's backups after it, as GitLab's backup can take a while.
 | GitLab's newest finished backup (`<backup ID>_gitlab_backup.tar`): its database, repositories, wikis, uploads, CI/CD artifacts and job logs, LFS objects, packages, Pages and Terraform state | Yes, as GitLab made it |
 | The newest configuration backup (`gitlab_config_<date>.tar`): `/etc/gitlab`, with `gitlab-secrets.json` and `gitlab.rb` (and, in Docker, the SSH host keys) | Yes, as GitLab made it |
 | Parts left out with `SKIP=` | No: the run log names them |
+| Repositories left out with `REPOSITORIES_SERVER_SIDE`, `REPOSITORIES_PATHS`, `SKIP_REPOSITORIES_PATHS` or `REPOSITORIES_STORAGES` ([GitLab's options](https://docs.gitlab.com/administration/backup_restore/backup_gitlab/#back-up-specific-repositories)) | No: the run log names them |
 | Data in object storage, Redis, and server and file hooks | No: GitLab's backup leaves them out |
 | The Linux package's SSH host keys (`/etc/ssh`) | No: back them up yourself |
 
 Backups are always encrypted with your encryption key. The configuration
 backup holds `gitlab-secrets.json` (the key to 2FA secrets, CI/CD variables
-and other encrypted columns), the SSH host keys' private keys and, if GitLab
-still has it, the first root password. The database holds your users'
-password hashes.
+and other encrypted columns), the SSH host keys' private keys, the TLS
+certificate's private key when GitLab serves HTTPS itself (`/etc/gitlab/ssl`,
+Let's Encrypt's too) and, if GitLab still has it, the first root password.
+The database holds your users' password hashes.
 
 ## Good to know
 
@@ -151,8 +159,13 @@ password hashes.
   GitLab wrote into the backup (`backup_information.yml`), the version a
   restore needs installed, even when the file has another name.
 - **The run log warns** when GitLab's version isn't its newest backup's,
-  when that backup is more than 2 days old or left parts out, and when there's
-  no configuration backup or it has no `gitlab-secrets.json`.
+  when that backup is more than 2 days old or left out parts or
+  repositories, and when there's no configuration backup or it has no
+  `gitlab-secrets.json`.
+- **Another compression:** a backup made with GitLab's
+  [`COMPRESS_CMD`](https://docs.gitlab.com/administration/backup_restore/backup_gitlab/#backup-compression)
+  (`zstd`, or `tee` for none) is backed up and checked the same way. Restore
+  it with the matching `DECOMPRESS_CMD`, as that page shows.
 - **Not covered:** GitLab installed with the Helm chart or the Operator
   (they back up to object storage), GitLab built from source, data in object
   storage, the Linux package's `/etc/ssh`, and GitLab.com.
