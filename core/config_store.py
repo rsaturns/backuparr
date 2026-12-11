@@ -988,7 +988,7 @@ def folder_in_use(cfg, app_id, field, folder):
     folder, holds it or is inside it, or None: each instance's mounted
     folder is its own (Dispatcharr's Data folder, #292), as a restore
     writes there."""
-    if not folder:
+    if not folder or not isinstance(folder, str):
         return None
     mine = os.path.realpath(folder)
     for other in instance_ids(cfg):

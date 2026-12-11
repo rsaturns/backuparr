@@ -389,7 +389,7 @@ def _immich_done(result):
 def _dispatcharr(app, tmp_dir, local_zip, options):
     result = app.restore_from_file(local_zip)
     attention = (not result["key_ok"] or result["files_left"] or result["files_failed"] or result["files_unmoded"]
-                 or result.get("plugins_loaded") is False)
+                 or result.get("plugins_loaded") is False or result.get("cleaned") is False)
     return {**result, "attention": bool(attention)}
 
 
@@ -408,6 +408,9 @@ def _dispatcharr_done(result):
                      "log names them)")
     if result.get("plugins_loaded") is False:
         notes.append("restart Dispatcharr if it lists the plugins written back as missing")
+    if result.get("key_ok") and result.get("cleaned") is False:
+        notes.append(f"Backuparr couldn't delete {result.get('uploaded')} from Dispatcharr: delete it on its Backup & "
+                     "Restore page")
     if not result.get("key_ok"):
         notes.append(f"the API key it used no longer works, as the restored database has the keys it was backed up "
                      f"with: add one from the restored Dispatcharr, and delete {result.get('uploaded')} on its Backup & "

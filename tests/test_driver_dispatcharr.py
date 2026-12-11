@@ -709,3 +709,91 @@ def test_a_plugin_database_held_open_is_restored_through_sqlite(server, clock, d
         check.close()
     finally:
         live.close()
+
+
+# ------------------------------------------------- #292's review fixes --
+
+def test_1_a_data_file_over_the_zip64_limit_is_backed_up(server, clock, data, tmp_path, monkeypatch):
+    monkeypatch.setattr(zipfile, "ZIP64_LIMIT", 4096)  # stands in for 2 GiB
+    big = os.urandom(8192)
+    (data / "uploads/epgs/big.xml").write_bytes(big)
+    path = DispatcharrApp("http://dispatcharr:9191", KEY, data_dir=str(data)).backup(str(tmp_path / "work"))
+    with zipfile.ZipFile(path) as zf:
+        assert zf.read("data/uploads/epgs/big.xml") == big
+
+
+def test_3_settings_and_restores_refuse_a_data_folder_another_instance_uses(authed_client, data, monkeypatch):
+    apps = {"dispatcharr": {"enabled": True, "url": "http://a:9191", "api_key": KEY, "data_dir": str(data)}}
+    assert authed_client.post("/api/config", json={"apps": apps}).status_code == 200
+    second = {"dispatcharr-b": {"enabled": True, "url": "http://b:9191", "api_key": KEY, "name": "B",
+                                "data_dir": str(data / "plugins")}}
+    answer = authed_client.post("/api/config", json={"apps": second})
+    assert answer.status_code == 400 and answer.get_json()["error"] == (
+        f"dispatcharr-b: {data / 'plugins'} is Dispatcharr's Data folder too - give each instance its own")
+    second["dispatcharr-b"]["data_dir"] = ""
+    assert authed_client.post("/api/config", json={"apps": second}).status_code == 200
+    from webui import backups as webui_backups
+    monkeypatch.setattr(webui_backups, "_start_restore_run", lambda *args: True)
+    answer = authed_client.post("/api/restore/local/dispatcharr-b", json={
+        "confirm": True, "file": "dispatcharr-b_20261210_110016.zip",
+        "override": {"url": "http://c:9191", "api_key": "one-off", "data_dir": str(data)}})
+    assert answer.status_code == 400 and "is Dispatcharr's Data folder too" in answer.get_json()["error"]
+
+
+@pytest.mark.parametrize("backed_up, restored", [(0o600, 0o600), (0o644, 0o644), (0o755, 0o755), (0o666, 0o644),
+                                                 (0o777, 0o755), (0o4755, 0o755), (0, 0o644)])
+def test_4_files_go_back_with_their_backed_up_mode_never_group_or_world_writable(backed_up, restored):
+    info = zipfile.ZipInfo("data/plugins/_data/x/creds.json")
+    info.external_attr = (stat.S_IFREG | backed_up) << 16 if backed_up else 0
+    assert dispatcharr._restored_mode(info) == restored
+
+
+def test_4_a_private_file_stays_private_after_a_restore(server, clock, data, tmp_path):
+    (data / "plugins/_data/epg-helper/creds.json").write_text("{}")
+    (data / "plugins/_data/epg-helper/creds.json").chmod(0o644)
+    path = make_archive(tmp_path, dispatcharr_zip(sqlite_db(tmp_path)),
+                        {"data/plugins/_data/epg-helper/creds.json": (b'{"password": "x"}', 0o600)})
+    DispatcharrApp("http://dispatcharr:9191", KEY, data_dir=str(data)).restore_from_file(path)
+    assert stat.S_IMODE((data / "plugins/_data/epg-helper/creds.json").stat().st_mode) == 0o600
+
+
+def test_5_a_plugin_databases_unwritable_shm_is_refused_before_anything_changes(server, clock, data, archive,
+                                                                                 monkeypatch):
+    """Dispatcharr's modular setup runs its workers as root: a plugin
+    database's -wal and -shm can be root's, and SQLite needs them to
+    restore into it."""
+    shm = data / "plugins/_data/epg-helper/kv.db-shm"
+    shm.write_bytes(b"")
+    real_access = os.access
+    monkeypatch.setattr(mounted.os, "access", lambda path, mode: False if str(path) == str(shm) and mode == os.W_OK
+                        else real_access(path, mode))
+    with pytest.raises(DispatcharrError, match="can't write plugins/_data/epg-helper/kv.db-shm in "):
+        DispatcharrApp("http://dispatcharr:9191", KEY, data_dir=str(data)).restore_from_file(archive)
+    assert "POST /api/backups/create/" not in paths(server)
+
+
+def test_6_an_upload_backuparr_couldnt_delete_is_in_the_message(server, clock, archive, tmp_path, monkeypatch):
+    real = server._route
+    monkeypatch.setattr(server, "_route", lambda method, path, query, request: (500, b"oops") if method == "DELETE"
+                        else real(method, path, query, request))
+    result = restore_actions.restore_app("dispatcharr", {"url": "http://dispatcharr:9191", "api_key": KEY},
+                                         str(tmp_path), archive)
+    assert result["key_ok"] and result["cleaned"] is False and result["attention"]
+    assert (f"Backuparr couldn't delete {result['uploaded']} from Dispatcharr: delete it on its Backup & Restore page"
+            in restore_actions.restore_message("dispatcharr", result))
+
+
+def test_7_a_data_folder_that_isnt_text_is_no_error_500(authed_client):
+    answer = authed_client.post("/api/test/dispatcharr-b", json={"url": "http://b:9191", "api_key": KEY,
+                                                                 "data_dir": 5})
+    assert answer.status_code == 200
+
+
+def test_9_the_archive_check_reads_the_real_database_whatever_its_folder(tmp_path):
+    folder = tmp_path / "run#1?x%20"
+    folder.mkdir()
+    damaged = sqlite_db(tmp_path)
+    damaged = damaged[:2048] + b"\xff" * 2048 + damaged[4096:]
+    with pytest.raises(DispatcharrError, match="its SQLite database"):
+        dispatcharr.check_backup(make_archive(folder, dispatcharr_zip(damaged)))
+    dispatcharr.check_backup(make_archive(folder, dispatcharr_zip(sqlite_db(tmp_path))))

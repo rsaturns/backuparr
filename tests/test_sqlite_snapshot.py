@@ -413,3 +413,48 @@ def test_restore_in_place_never_writes_through_a_link(tmp_path, monkeypatch):
         sqlite_snapshot.restore_in_place(str(backup), str(root), "plugins/kv.db", CopyFailed, "app")
     monkeypatch.setattr(sqlite_snapshot.sqlite3, "connect", real_connect)
     assert _rows(tmp_path / "other.db") == [("another app's",)]
+
+
+def _unlocked_reads_change_the_database(monkeypatch, path, times):
+    """The first `times` reads without locks of path see the app write to it
+    meanwhile, as a plugin opening it to write would."""
+    real_connect = sqlite3.connect
+    seen = []
+
+    def connect(database, *args, **kwargs):
+        connection = real_connect(database, *args, **kwargs)
+        if "immutable=1" in str(database) and len(seen) < times:
+            seen.append(1)
+            writer = real_connect(path)
+            writer.execute("INSERT INTO t VALUES (?)", (f"written during copy {len(seen)}",))
+            writer.commit()
+            writer.close()  # checkpoints into the database and removes its -wal
+        return connection
+    monkeypatch.setattr(sqlite_snapshot.sqlite3, "connect", connect)
+    return seen
+
+
+def test_a_database_read_without_locks_is_copied_again_if_it_changed(tmp_path, monkeypatch, caplog):
+    """In WAL mode with no -wal, it's read without SQLite's locks (#292's
+    review): a copy only counts if the database is as it was afterwards."""
+    root = tmp_path / "data"
+    (root / "plugins").mkdir(parents=True)
+    _database(root / "plugins/kv.db", wal=True).close()
+    assert not (root / "plugins/kv.db-wal").exists()
+    seen = _unlocked_reads_change_the_database(monkeypatch, root / "plugins/kv.db", times=1)
+    caplog.set_level("INFO", logger="backuparr.apps.sqlite_snapshot")
+    given = _given(root, "plugins", tmp_path / "work")
+    copy = tmp_path / "copy.db"
+    copy.write_bytes(given["plugins/kv.db"][0])
+    assert len(seen) == 1 and _rows(copy) == [("marker",), ("written during copy 1",)]
+    assert "app: plugins/kv.db changed while it was copied - copying it again" in caplog.text
+
+
+def test_a_database_that_keeps_changing_stops_the_copy(tmp_path, monkeypatch):
+    root = tmp_path / "data"
+    (root / "plugins").mkdir(parents=True)
+    _database(root / "plugins/kv.db", wal=True).close()
+    _unlocked_reads_change_the_database(monkeypatch, root / "plugins/kv.db", times=99)
+    with pytest.raises(CopyFailed, match=r"^app: plugins/kv.db kept changing while it was copied, 3 times - back up "
+                                         r"again$"):
+        _given(root, "plugins", tmp_path / "work")

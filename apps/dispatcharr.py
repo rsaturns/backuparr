@@ -65,6 +65,7 @@ import tempfile
 import time
 import zipfile
 from types import SimpleNamespace
+from urllib.parse import quote
 
 import requests
 
@@ -138,8 +139,11 @@ def _data_name(name):
 
 
 def _restored_mode(info):
-    """0755 for a file that was executable when backed up, else 0644."""
-    return 0o755 if (info.external_attr >> 16) & 0o111 else 0o644
+    """The mode a file had when it was backed up, so a script stays
+    executable and a private file private, but never group- or
+    world-writable (Tim, #292's review). 0644 when the backup holds none."""
+    mode = (info.external_attr >> 16) & 0o777
+    return mode & ~0o022 if mode else 0o644
 
 
 def _zip_time(seconds):
@@ -182,7 +186,7 @@ def _check_dump(path):
 
 def _check_sqlite(path):
     try:
-        db = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
+        db = sqlite3.connect(f"file:{quote(path)}?mode=ro&immutable=1", uri=True)
         try:
             problems = sqlite_snapshot.quick_check(db)
         finally:
@@ -619,6 +623,8 @@ class DispatcharrApp:
                         entry = zipfile.ZipInfo(f"{DATA}/{relative}", _zip_time(os.fstat(src.fileno()).st_mtime))
                         entry.external_attr = (stat.S_IFREG | mode) << 16
                         entry.compress_type = zipfile.ZIP_DEFLATED
+                        # Its size up front: zip64 for a file over 2 GiB.
+                        entry.file_size = os.fstat(src.fileno()).st_size
                         with zf.open(entry, "w") as dst:
                             shutil.copyfileobj(src, dst, _MIB)
                         files += 1
@@ -720,12 +726,23 @@ class DispatcharrApp:
             members.append((info, relative))
         return members
 
-    def _check_folder_writable(self, members):
+    def _check_folder_writable(self, archive, members):
         """Refuses, before anything changes, a Data folder the restore
         couldn't write: read-only, a link on the way, or a file it can't
-        replace."""
+        replace. For a plugin database, also its -wal and -shm, and its
+        folder, which SQLite writes to restore into it: in Dispatcharr's
+        modular setup they can be root's."""
         self._require_folder()
-        targets = [SimpleNamespace(filename=relative) for _info, relative in members]
+        names = []
+        for info, relative in members:
+            names.append(relative)
+            with archive.open(info) as src:
+                if src.read(len(sqlite_snapshot.HEADER)) != sqlite_snapshot.HEADER:
+                    continue
+            names += [f"{relative}-wal", f"{relative}-shm"]
+            if "/" in relative:
+                names.append(relative.rsplit("/", 1)[0])
+        targets = [SimpleNamespace(filename=name) for name in names]
         mounted.check_writable(targets, self.data_dir, DispatcharrError, "dispatcharr", "Dispatcharr")
 
     def _write_files(self, archive, members, work):
@@ -794,7 +811,7 @@ class DispatcharrApp:
                     self._call("GET", "/api/backups/")  # says why
                     raise DispatcharrError(f"dispatcharr: the API key can't use Dispatcharr's backups ({_KEY_WHERE})")
                 if members and self.data_dir:
-                    self._check_folder_writable(members)
+                    self._check_folder_writable(archive, members)
                 # Dispatcharr's own backup first: kept, whatever happens next.
                 safety = self._make_backup(set(self._backups()), what="a backup of its data as it is now")["name"]
                 logger.info("dispatcharr: Dispatcharr saved its data as it is now as %s, which stays there", safety)

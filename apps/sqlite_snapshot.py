@@ -177,6 +177,13 @@ HEADER = b"SQLite format 3\x00"
 # and the WAL's index, or a rollback journal.
 _JOURNALS = ("-wal", "-shm", "-journal")
 _FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+# Copies of a database read without locks that the app changed meanwhile,
+# before giving up.
+_COPY_TRIES = 3
+
+
+class _Changed(Exception):
+    """The database changed while it was read without SQLite's locks."""
 
 
 def _open_folder(root, parts):
@@ -244,12 +251,19 @@ def _snapshot_in_place(root, relative, dest):
             header = os.pread(fd, 20, 0)
         finally:
             os.close(fd)
-        # A database in rollback-journal mode may be written while it's
-        # copied: opened without immutable, SQLite's locks keep the copy
-        # consistent. In WAL mode, open_ro() reads its -wal, or with none
-        # the database can't change.
-        wal = header[18:20] == b"\x02\x02"
-        source = open_ro(path) if wal else sqlite3.connect(f"file:{quote(path)}?mode=ro", uri=True, timeout=30)
+        # A database in rollback-journal mode, or in WAL mode with its -wal,
+        # is read with SQLite's locks, which keep the copy consistent while
+        # the app writes. In WAL mode with no -wal, nothing has it open, and
+        # it's read as immutable, as SQLite can't make the -shm it'd need on
+        # a read-only mount; then the app could open it and write meanwhile,
+        # so the copy only counts if the database, and its -wal, are as they
+        # were afterwards (#292's review).
+        unlocked = header[18:20] == b"\x02\x02" and not os.path.exists(f"{path}-wal")
+        uri = f"file:{quote(path)}?mode=ro" + ("&immutable=1" if unlocked else "")
+        for leftover in (dest, *(dest + suffix for suffix in _JOURNALS)):
+            if os.path.exists(leftover):
+                os.remove(leftover)
+        source = sqlite3.connect(uri, uri=True, timeout=30)
         try:
             if not _holds(before):
                 return None  # swapped for a link or another file since
@@ -261,6 +275,14 @@ def _snapshot_in_place(root, relative, dest):
                 target.close()
         finally:
             source.close()
+        if unlocked:
+            try:
+                after = os.stat(parts[-1], dir_fd=folder, follow_symlinks=False)
+            except FileNotFoundError:
+                return None
+            same = (after.st_ino, after.st_size, after.st_mtime_ns) == (before.st_ino, before.st_size, before.st_mtime_ns)
+            if not same or os.path.exists(f"{path}-wal"):
+                raise _Changed()
         return problems, stat.S_IMODE(before.st_mode)
     finally:
         os.close(folder)
@@ -368,7 +390,15 @@ def folder_files(root, folder, work_dir, app, label, error, leave_out=None):
                 continue
             try:
                 try:
-                    found = _snapshot_in_place(root, relative, copy)
+                    for _attempt in range(_COPY_TRIES):
+                        try:
+                            found = _snapshot_in_place(root, relative, copy)
+                            break
+                        except _Changed:
+                            logger.info("%s: %s changed while it was copied - copying it again", app, relative)
+                    else:
+                        raise error(f"{app}: {relative} kept changing while it was copied, {_COPY_TRIES} times - back "
+                                    "up again")
                 except sqlite3.Error as exc:
                     raise error(f"{app}: couldn't copy the SQLite database {relative} ({exc})") from None
                 if found is None:

@@ -25,7 +25,7 @@ from webui import cookies
 from webui.body import json_object
 from webui.jobs import OwnedJobs
 from webui.runs import _start_tracked_run, RESTORE_RUN_STATE, RUN_LOCK, RUN_STATE
-from webui.settings import _missing_required_field, _restore_override_fields
+from webui.settings import _missing_required_field, _restore_override_fields, shared_folder_error
 
 
 bp = Blueprint("backups", __name__)
@@ -884,4 +884,8 @@ def _restore_target(dest_id, app_name, data):
     missing = _missing_required_field(app_name, app_cfg)
     if missing:
         return None, None, None, (jsonify({"error": f"{app_name}: {missing} is not configured"}), 400)
+    # Never another instance's folder (#292): the restore writes there.
+    shared = shared_folder_error(cfg, app_name, app_cfg)
+    if shared:
+        return None, None, None, (jsonify({"error": shared}), 400)
     return cfg, root, app_cfg, None

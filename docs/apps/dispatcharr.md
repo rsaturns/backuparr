@@ -51,15 +51,16 @@ Good to know:
   ([their start-up
   script](https://github.com/Dispatcharr/Dispatcharr/blob/7448c4ad4e39/docker/entrypoint.celery.sh)),
   so the plugin data they make is root's. Backups read it, but a restore
-  can't replace it: Test connection names what Backuparr can't write. Give
-  those files to Dispatcharr's `PUID` and `PGID` before restoring.
+  can't replace it: Test connection names what Backuparr can't write, and a
+  restore refuses before anything changes. Give those files to Dispatcharr's
+  `PUID` and `PGID` before restoring.
 - **On Unraid,** mount the folder into Backuparr by the same kind of path
   Dispatcharr has, such as `/mnt/user/appdata/dispatcharr` for both: the user
   shares don't pass SQLite's locks on plugin databases between a `/mnt/user`
   path and a disk or pool path.
 - **For a second Dispatcharr,** use **Add instance** on the card. Each
-  instance has its own Data folder: Test connection refuses one another
-  instance uses.
+  instance has its own Data folder: Test connection, Settings and restores
+  refuse one another instance uses.
 - **PostgreSQL 18:** Dispatcharr's own `pg_dump` is version 17, so in its
   [modular setup](https://dispatcharr.github.io/Dispatcharr-Docs/installation/#modular-deployment)
   its backups fail on PostgreSQL 18
@@ -135,9 +136,10 @@ Good to know:
 - **Writing the files back needs write access:** mount the Data folder without
   `:ro`, with both apps as the same user. Test connection says when Backuparr
   can't write there. A read-only folder is refused before anything changes.
-- **The files:** files of the same name are replaced and others are kept. A
-  file that was executable goes back executable (`0755`), so scripts still
-  run; others are `0644`. Backuparr never writes through a link.
+- **The files:** files of the same name are replaced and others are kept.
+  Each goes back with the mode it had when it was backed up, so scripts still
+  run and private files stay private, but never writable by the group or
+  others. Backuparr never writes through a link.
 - **API keys:** the restored database has the keys it was backed up with. If
   the key used no longer works, Backuparr says so and names the uploaded
   backup to delete on the **Backup & Restore** page: add a key from the
