@@ -797,3 +797,40 @@ def test_9_the_archive_check_reads_the_real_database_whatever_its_folder(tmp_pat
     with pytest.raises(DispatcharrError, match="its SQLite database"):
         dispatcharr.check_backup(make_archive(folder, dispatcharr_zip(damaged)))
     dispatcharr.check_backup(make_archive(folder, dispatcharr_zip(sqlite_db(tmp_path))))
+
+
+# ---------------------------------------- #292's focused review fixes --
+
+@pytest.mark.parametrize("name, shown", [(b"a\\b.png", "logos/a\\b.png"), (b"caf\xe9.png", "logos/caf\\udce9.png")])
+def test_a_file_name_a_backup_cant_keep_is_left_out_and_named(server, clock, data, tmp_path, caplog, name, shown):
+    with open(os.path.join(os.fsencode(data / "logos"), name), "wb") as f:
+        f.write(b"png")
+    caplog.set_level("WARNING", logger="backuparr.apps.dispatcharr")
+    path = DispatcharrApp("http://dispatcharr:9191", KEY, data_dir=str(data)).backup(str(tmp_path / "work"))
+    dispatcharr.check_backup(path)
+    with zipfile.ZipFile(path) as zf:
+        assert "data/logos/a.png" in zf.namelist() and not any("caf" in n or "\\" in n for n in zf.namelist())
+    assert f"dispatcharr: left out {shown} - " in caplog.text and "rename it to back it up" in caplog.text
+
+
+def test_a_restore_start_that_may_have_reached_dispatcharr_names_both_backups(server, clock, archive, monkeypatch):
+    real = server._route
+
+    def route(method, path, query, request):
+        if path.endswith("/restore/") and method == "POST":
+            real(method, path, query, request)
+            raise requests.ReadTimeout("read timed out")
+        return real(method, path, query, request)
+    monkeypatch.setattr(server, "_route", route)
+    with pytest.raises(DispatcharrError) as error:
+        DispatcharrApp("http://dispatcharr:9191", KEY).restore_from_file(archive)
+    assert str(error.value) == (
+        "dispatcharr: Dispatcharr didn't answer when asked to restore dispatcharr-backup-2026.12.10.11.00.15-1.zip, so "
+        "it may still restore it: check Dispatcharr, and if its data isn't as you want it, restore "
+        "dispatcharr-backup-2026.12.10.11.00.15.zip, the backup it made first, on its Backup & Restore page")
+
+
+def test_a_restore_waits_for_a_clear_answer_about_the_admin(server, clock, data, archive):
+    server.admin_errors = 30  # a minute of error 500s from its web process
+    result = DispatcharrApp("http://dispatcharr:9191", KEY, data_dir=str(data)).restore_from_file(archive)
+    assert result["files"] == 3 and result["key_ok"]

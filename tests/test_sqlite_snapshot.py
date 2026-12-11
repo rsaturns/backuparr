@@ -458,3 +458,28 @@ def test_a_database_that_keeps_changing_stops_the_copy(tmp_path, monkeypatch):
     with pytest.raises(CopyFailed, match=r"^app: plugins/kv.db kept changing while it was copied, 3 times - back up "
                                          r"again$"):
         _given(root, "plugins", tmp_path / "work")
+
+
+def test_a_held_database_whose_lock_isnt_seen_from_here_is_refused(held, monkeypatch):
+    """Its -wal shows it's open, but Backuparr can't see the app's lock (an
+    Unraid path mix, #292's review): SQLite's locks can't keep it safe."""
+    root, backup, live = held
+    asked = []
+    monkeypatch.setattr(sqlite_snapshot, "held_open", lambda path: asked.append(path) or None)
+    with pytest.raises(CopyFailed, match=r"^app: plugins/_data/x/kv.db is open in the app, and Backuparr can't see "
+                                         r"the app's lock on it from here .* copy it from the backup by hand with the app "
+                                         r"stopped$"):
+        sqlite_snapshot.restore_in_place(str(backup), str(root), "plugins/_data/x/kv.db", CopyFailed, "app")
+    assert asked == [str(root / "plugins/_data/x/kv.db")]
+    assert ("added since",) in _rows(root / "plugins/_data/x/kv.db")  # left as it was
+
+
+def test_a_database_nothing_holds_open_is_restored_without_asking(tmp_path, monkeypatch):
+    root = tmp_path / "data"
+    (root / "plugins").mkdir(parents=True)
+    _database(root / "plugins/kv.db", wal=True, value="old").close()
+    backup = tmp_path / "backup.db"
+    _database(backup, wal=False, value="restored").close()
+    monkeypatch.setattr(sqlite_snapshot, "held_open", lambda path: pytest.fail("asked with no -wal"))
+    assert sqlite_snapshot.restore_in_place(str(backup), str(root), "plugins/kv.db", CopyFailed, "app") is True
+    assert _rows(root / "plugins/kv.db") == [("restored",)]

@@ -95,7 +95,9 @@ _BACKUP_TIMEOUT_S = 60 * 60
 _RESTORE_TIMEOUT_S = 60 * 60
 _UPLOAD_TIMEOUT_S = 30 * 60
 _POLL_S = 2
-_ADMIN_TRIES = 5
+# How long the admin check after a restore waits for a clear answer: the web
+# process can answer with errors for a moment after its database is replaced.
+_ADMIN_WAIT_S = 2 * 60
 _PAGE_SIZE = 1000
 _MAX_PAGES = 1000
 _MIB = 1024 * 1024
@@ -136,6 +138,26 @@ def _data_name(name):
         return None
     relative = "/".join(parts[1:])
     return None if _reload_file(relative) else relative
+
+
+def _left_out(relative):
+    """Whether a Data folder file isn't backed up: Dispatcharr's reload
+    signals, and a name a restore would refuse (_data_name(): a backslash,
+    say) or a zip can't hold (not UTF-8), which would otherwise fail every
+    backup (#292's review). Those two are named in the log."""
+    if _reload_file(relative):
+        return True
+    try:
+        relative.encode("utf-8")
+    except UnicodeEncodeError:
+        logger.warning("dispatcharr: left out %s - its name isn't UTF-8, which a backup can't hold: rename it to back "
+                       "it up", relative.encode("utf-8", "backslashreplace").decode("ascii", "backslashreplace"))
+        return True
+    if _data_name(f"{DATA}/{relative}") is None:
+        logger.warning("dispatcharr: left out %s - a restore couldn't write that name back: rename it to back it up",
+                       relative)
+        return True
+    return False
 
 
 def _restored_mode(info):
@@ -619,7 +641,7 @@ class DispatcharrApp:
                 for folder in FOLDERS:
                     for relative, src, mode in sqlite_snapshot.folder_files(
                             self.data_dir, folder, os.path.join(work, "sqlite"), "dispatcharr", "Dispatcharr",
-                            DispatcharrError, leave_out=_reload_file):
+                            DispatcharrError, leave_out=_left_out):
                         entry = zipfile.ZipInfo(f"{DATA}/{relative}", _zip_time(os.fstat(src.fileno()).st_mtime))
                         entry.external_attr = (stat.S_IFREG | mode) << 16
                         entry.compress_type = zipfile.ZIP_DEFLATED
@@ -638,18 +660,17 @@ class DispatcharrApp:
     # ---------------------------------------------------------- restore --
     def _has_admin(self):
         """Whether Dispatcharr has an admin: True, False, or None when it
-        gives no clear answer (an error page, say)."""
-        for attempt in range(_ADMIN_TRIES):
+        gives no clear answer (an error page, say) within 2 minutes."""
+        def answer():
             try:
                 res = self._request("GET", "/api/accounts/initialize-superuser/", key=False)
                 exists = res.json().get("superuser_exists") if res.ok else None
             except (requests.RequestException, ValueError, AttributeError):
                 exists = None
-            if isinstance(exists, bool):
-                return exists
-            if attempt < _ADMIN_TRIES - 1:
-                time.sleep(_POLL_S)
-        return None
+            return exists if isinstance(exists, bool) else None
+
+        return poll_until(answer, _ADMIN_WAIT_S, _POLL_S, lambda waited: logger.info(
+            "dispatcharr: waiting for Dispatcharr to say whether it has an admin (%ds)...", waited))
 
     def _key_works(self):
         try:
@@ -692,7 +713,16 @@ class DispatcharrApp:
     def _run_restore(self, used, safety):
         """Starts the restore and follows it with the task's token. Returns
         "completed", "failed", "mismatch" or None when it didn't finish."""
-        started = self._json("POST", f"/api/backups/{used}/restore/")
+        try:
+            started = self._json("POST", f"/api/backups/{used}/restore/")
+        except requests.RequestException as exc:
+            if reached_app(exc):  # it may still have started the restore
+                raise DispatcharrError(
+                    f"dispatcharr: Dispatcharr didn't answer when asked to restore {used}, so it may still restore it: "
+                    f"check Dispatcharr, and if its data isn't as you want it, restore {safety}, the backup it made "
+                    "first, on its Backup & Restore page") from None
+            raise DispatcharrError(f"dispatcharr: couldn't ask Dispatcharr to restore {used}, so nothing was restored: "
+                                   f"delete {used} on its Backup & Restore page") from None
         task = started.get("task_id") if isinstance(started, dict) else None
         token = started.get("task_token") if isinstance(started, dict) else None
         if not (isinstance(task, str) and re.fullmatch(r"[\w-]{1,128}", task) and isinstance(token, str)):

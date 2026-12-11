@@ -427,7 +427,13 @@ def restore_in_place(src, root, relative, error, app):
     False when there's no SQLite database there to restore into (none, or
     another kind of file), for the caller to write the file itself. Raises
     error for a link, and sqlite3.Error (busy past 30 s, say) when it
-    can't."""
+    can't.
+
+    SQLite's locks keep it safe only if Backuparr sees the app's: when the
+    database has a -wal (something has it open), its lock must be seen from
+    here (held_open() True), else it's refused, named by error. Unraid's
+    user shares don't pass locks between a /mnt/user path and a disk or pool
+    path, either way round (#292's review)."""
     parts = relative.split("/")
     folder = _open_folder(root, parts[:-1])
     if folder is None:
@@ -446,6 +452,15 @@ def restore_in_place(src, root, relative, error, app):
             os.close(fd)
         if header != HEADER:
             return False
+        try:
+            os.stat(f"{parts[-1]}-wal", dir_fd=folder, follow_symlinks=False)
+            in_use = True
+        except FileNotFoundError:
+            in_use = False
+        if in_use and held_open(os.path.join(os.readlink(f"/proc/self/fd/{folder}"), parts[-1])) is not True:
+            raise error(f"{app}: {relative} is open in the app, and Backuparr can't see the app's lock on it from "
+                        "here (as when the two reach the folder by different kinds of path), so it isn't written back: "
+                        "copy it from the backup by hand with the app stopped")
         target = sqlite3.connect(f"/proc/self/fd/{folder}/{parts[-1]}", timeout=30)
         try:
             if not _holds(before):

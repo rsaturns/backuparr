@@ -57,7 +57,8 @@ Good to know:
 - **On Unraid,** mount the folder into Backuparr by the same kind of path
   Dispatcharr has, such as `/mnt/user/appdata/dispatcharr` for both: the user
   shares don't pass SQLite's locks on plugin databases between a `/mnt/user`
-  path and a disk or pool path.
+  path and a disk or pool path, and a restore then leaves a plugin database
+  that's open as it is.
 - **For a second Dispatcharr,** use **Add instance** on the card. Each
   instance has its own Data folder: Test connection, Settings and restores
   refuse one another instance uses.
@@ -86,7 +87,9 @@ Data folder the files below:
 | Dispatcharr's own backups (`backups`) and its database's files (`db`) | No: the database is in Dispatcharr's backup |
 
 Plugin databases (SQLite files in `plugins/_data`) are copied with SQLite's
-online backup while Dispatcharr runs, and checked. Before upload, Backuparr
+online backup while Dispatcharr runs, and checked. A file whose name a backup
+can't hold (one that isn't UTF-8, or has a backslash in it) is left out and
+named in the log: rename it to back it up. Before upload, Backuparr
 also reads Dispatcharr's whole database dump with PostgreSQL's own tools, so
 a damaged one is caught the night it's made.
 
@@ -136,6 +139,11 @@ Good to know:
 - **Writing the files back needs write access:** mount the Data folder without
   `:ro`, with both apps as the same user. Test connection says when Backuparr
   can't write there. A read-only folder is refused before anything changes.
+- **Plugin databases** go back through SQLite, so a plugin that has one open
+  sees the change cleanly. If Backuparr can't see the plugin's lock on an open
+  one (Dispatcharr reaches the folder by another kind of path, say), it's left
+  as it is and named in the log: copy it from the backup by hand with
+  Dispatcharr stopped.
 - **The files:** files of the same name are replaced and others are kept.
   Each goes back with the mode it had when it was backed up, so scripts still
   run and private files stay private, but never writable by the group or
