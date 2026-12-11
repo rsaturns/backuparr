@@ -5,7 +5,7 @@ FROM python:3.15-alpine@sha256:bbd1ee7fbacaa4773bb3043ab007801c98685f4b0098083e7
 
 # rclone from its own GitHub release, not apk - apk's build lags
 # upstream and carries known CVEs in its bundled Go dependencies.
-ARG RCLONE_VERSION=1.76.0
+ARG RCLONE_VERSION=1.76.1
 ARG TARGETARCH
 
 # Alpine's security updates first: they ship between rebuilds of the python
@@ -17,9 +17,13 @@ ARG TARGETARCH
 # checksum-verified against its own SHA256SUMS.
 # CI sets ALPINE_UPDATES to the date (checks.yml), so its cached copy of
 # this step is rebuilt daily and gets new updates. It's empty elsewhere.
+# The PostgreSQL clients (#301), one per supported server version: a dump and
+# its restore always use the server's own major version
+# (apps/postgres.py SUPPORTED_MAJORS). From Alpine, so they update with it.
 ARG ALPINE_UPDATES=
 RUN apk upgrade --no-cache \
     && apk add --no-cache bash tzdata su-exec \
+        postgresql17-client postgresql18-client postgresql19-client \
     && cd /tmp \
     && wget -q "https://downloads.rclone.org/v${RCLONE_VERSION}/rclone-v${RCLONE_VERSION}-linux-${TARGETARCH}.zip" \
     && wget -q "https://downloads.rclone.org/v${RCLONE_VERSION}/SHA256SUMS" \
@@ -41,6 +45,9 @@ RUN pip install --no-cache-dir --require-hashes -r requirements.txt \
 # The license travels with the image (/app/LICENSE).
 COPY *.py entrypoint.sh VERSION LICENSE /app/
 COPY apps /app/apps
+COPY backups /app/backups
+COPY core /app/core
+COPY destinations /app/destinations
 COPY webui /app/webui
 # Compiled here: the web server runs as PUID, which can't write /app, so it
 # would otherwise compile every module again on each start.

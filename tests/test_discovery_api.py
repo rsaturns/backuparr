@@ -13,7 +13,7 @@ def webui(tmp_path, monkeypatch):
     monkeypatch.setenv("BACKUPARR_SECRET_KEY_PATH", str(tmp_path / "session.key"))
     monkeypatch.setenv("BACKUPARR_LOG_DIR", str(tmp_path / "logs"))
     module = load_webui()
-    import config_store
+    from core import config_store
     monkeypatch.setattr(module.services, "load_config", lambda: copy.deepcopy(config_store.DEFAULTS))
     monkeypatch.setattr(module.auth.auth_store, "has_credentials", lambda: True)
     monkeypatch.setattr(module.services.DISCOVERY_JOBS, "jobs", {})
@@ -193,9 +193,10 @@ def test_prowlarr_and_discovered_apps_lead_their_category(webui):
     html = client_for(webui).get("/").get_data(as_text=True)
     cards = [line for line in html.splitlines() if 'class="app-card' in line and "data-app=" in line]
     assert [c.split('data-app="')[1].split('"')[0] for c in cards] == [
-        "prowlarr", "radarr", "sonarr", "lidarr", "whisparr", "lazylibrarian", "profilarr", "bazarr", "tdarr",
+        "prowlarr", "radarr", "sonarr", "lidarr", "whisparr", "lazylibrarian", "bookshelf", "profilarr", "bazarr",
+        "tdarr",
         "sabnzbd", "nzbget",
-        "tautulli", "jellyfin", "emby", "plex", "seerr", "immich",
+        "tautulli", "jellyfin", "emby", "plex", "seerr", "immich", "dispatcharr",
         "pihole", "opnsense", "pfsense", "unifi",
         "bitwarden", "vaultwarden",
         "homeassistant",
@@ -208,7 +209,7 @@ def test_prowlarr_and_discovered_apps_lead_their_category(webui):
 def test_each_app_card_sits_in_its_categorys_collapsed_section(webui):
     """#148: a section per category that has apps, in APP_CATEGORIES order,
     collapsed until app.js opens it."""
-    from config_store import APP_CATEGORIES, APP_META
+    from core.config_store import APP_CATEGORIES, APP_META
     html = client_for(webui).get("/").get_data(as_text=True)
     sections = re.findall(r'<section class="app-category" data-category="([a-z-]+)">', html)
     # Server holds Backuparr's own card (#165), so it shows with no app in it.
@@ -223,7 +224,7 @@ def test_each_app_card_sits_in_its_categorys_collapsed_section(webui):
 
 
 def test_every_app_has_a_known_category():
-    from config_store import APP_CATEGORIES, APP_META
+    from core.config_store import APP_CATEGORIES, APP_META
     known = {c["id"] for c in APP_CATEGORIES}
     assert all(meta["category"] in known for meta in APP_META)
 
@@ -231,7 +232,7 @@ def test_every_app_has_a_known_category():
 def test_every_category_has_an_emoji_or_an_icon_for_both_themes(webui):
     """#189: a category's icon has an image for the light and the dark theme."""
     from pathlib import Path
-    from config_store import APP_CATEGORIES
+    from core.config_store import APP_CATEGORIES
     static = Path(__file__).resolve().parent.parent / "webui" / "static"
     css = (static / "style.css").read_text()
     html = client_for(webui).get("/").get_data(as_text=True)

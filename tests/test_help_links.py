@@ -5,7 +5,7 @@ import os
 import re
 from html.parser import HTMLParser
 
-from config_store import APP_META, DOCS_URL, SELF_APP, SETUP_SECTION, docs_page
+from core.config_store import APP_META, DOCS_URL, SELF_APP, SETUP_SECTION, docs_page
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOCS = os.path.join(ROOT, "docs")
@@ -80,13 +80,13 @@ def test_each_card_shows_its_help_link_opening_the_docs_in_a_new_tab(authed_clie
 def test_the_backuparr_menu_links_the_docs_first(authed_client):
     links = page(authed_client).menu
     assert [link["href"] for link in links][0] == DOCS_URL
-    assert len(links) == 3 and all(link["target"] == "_blank" for link in links)
+    assert len(links) == 4 and all(link["target"] == "_blank" for link in links)
 
 
 def test_a_dark_theme_icon_is_shown_next_to_the_light_one(authed_client):
     parsed = page(authed_client)
     dark = [m for m in APP_META if m.get("icon_dark")]
-    assert [m["id"] for m in dark] == ["qnap"]
+    assert [m["id"] for m in dark] == ["dispatcharr", "qnap"]
     for meta in APP_META:
         assert os.path.exists(os.path.join(ICONS, meta["icon"]))
         icons = parsed.icons[meta["id"]]

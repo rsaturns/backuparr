@@ -5,6 +5,9 @@
 # the HTTPS login cookie is Secure, and the web process runs with the private
 # umask. Usage: scripts/smoke_test.sh <image>
 set -euo pipefail
+# Read all of a command's output before grep -q looks for something in it
+# (<<<"$VAR"). In a pipe, grep -q stops reading when it finds it, and if the
+# command is still writing it fails, and so does the pipe (pipefail).
 
 IMAGE="${1:?usage: smoke_test.sh <image>}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -23,11 +26,21 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "1/7 every module is in the image"
-MODULES="$(cd "$ROOT" && for f in *.py; do printf '%s ' "${f%.py}"; done)webui.app"
+echo "1/7 every module and PostgreSQL client is in the image"
+# Every module in the root and in each folder of the app's code
+# (tests/test_repo_layout.py checks none is missing), as apps.radarr.
+MODULES="$(cd "$ROOT" && for f in *.py apps/*.py backups/*.py core/*.py destinations/*.py webui/*.py; do
+    f="${f%.py}"; f="${f%/__init__}"; printf '%s ' "${f//\//.}"; done)"
 docker run --rm --entrypoint python "$IMAGE" -c \
     "import importlib, sys; [importlib.import_module(m) for m in sys.argv[1:]]" $MODULES \
     || fail "an application module is missing from the image (check the Dockerfile COPY lines)"
+# Each PostgreSQL client (#301), and that it's the version its folder says.
+CLIENTS="$(docker run --rm --entrypoint sh "$IMAGE" -c '
+    for v in 17 18 19; do for tool in pg_dump pg_restore psql; do
+        out="$("/usr/libexec/postgresql$v/$tool" --version 2>&1)" || { echo "$v/$tool: $out"; continue; }
+        case "$out" in *"(PostgreSQL) $v."*) ;; *) echo "$v/$tool: $out" ;; esac
+    done; done')"
+[ -z "$CLIENTS" ] || fail "a PostgreSQL client is missing or the wrong version (check the Dockerfile's apk line): $CLIENTS"
 
 echo "2/7 container starts and turns healthy"
 docker run -d --name "$NAME" -p 127.0.0.1::8990 -p 127.0.0.1::8991 -e PUID="$(id -u)" -e PGID="$(id -g)" \
@@ -65,19 +78,23 @@ KEY_HEADERS="$(curl -fsS -D - -b "$JAR" "$BASE/api/secrets-key")" || fail "/api/
 grep -q '"key"' <<<"$KEY_HEADERS" || fail "/api/secrets-key didn't return the key"
 grep -qi "^Cache-Control: no-store" <<<"$KEY_HEADERS" || fail "the encryption key response is cacheable"
 curl -fsS -X POST -H 'Content-Type: application/json' -d '{"confirm":true}' -b "$JAR" "$BASE/api/secrets-key/acknowledge" >/dev/null || fail "saving the encryption key failed"
-curl -fsS -b "$JAR" "$BASE/api/secrets-key" | grep -q '"acknowledged":true' || fail "the encryption key is still shown after it was saved"
+KEY="$(curl -fsS -b "$JAR" "$BASE/api/secrets-key")" || fail "/api/secrets-key failed after the key was saved"
+grep -q '"acknowledged":true' <<<"$KEY" || fail "the encryption key is still shown after it was saved"
 API_HEADERS="$(curl -fsS -D - -o /dev/null -b "$JAR" "$BASE/api/config")" || fail "/api/config failed after login"
 grep -qi "^Cache-Control: no-store" <<<"$API_HEADERS" || fail "API response is cacheable"
 VERSION="$(tr -d '[:space:]' <"$ROOT/VERSION")"
-curl -fsS -b "$JAR" "$BASE/" | grep -q "v$VERSION" || fail "UI does not show version $VERSION"
+PAGE="$(curl -fsS -b "$JAR" "$BASE/")" || fail "the web UI is not served after login"
+grep -q "v$VERSION" <<<"$PAGE" || fail "UI does not show version $VERSION"
 
 echo "6/7 HTTPS: a self-signed certificate, a Secure login cookie of its own, and HTTPS only closing HTTP live"
 docker exec "$NAME" test -s /config/backuparr/tls/cert.pem || fail "no certificate in /config/backuparr/tls"
-echo | openssl s_client -connect "127.0.0.1:$TLS_PORT" 2>/dev/null | grep -q "CN *= *Backuparr" || fail "HTTPS doesn't serve Backuparr's certificate"
+CERT="$(echo | openssl s_client -connect "127.0.0.1:$TLS_PORT" 2>/dev/null)" || fail "couldn't connect over HTTPS"
+grep -q "CN *= *Backuparr" <<<"$CERT" || fail "HTTPS doesn't serve Backuparr's certificate"
 TLS_JAR="$DATA/tls-cookies"
 LOGIN_HEADERS="$(curl -fsSk -D - -o /dev/null -X POST -H 'Content-Type: application/json' -d "$CRED" -c "$TLS_JAR" "$TLS_BASE/api/login")" || fail "login over HTTPS failed"
 grep -qi "^Set-Cookie: __Host-session=.*; Secure" <<<"$LOGIN_HEADERS" || fail "the HTTPS login cookie isn't a Secure __Host- cookie"
-curl -fsSk -b "$TLS_JAR" "$TLS_BASE/api/https" | grep -q '"on_https":true' || fail "/api/https doesn't see the HTTPS port"
+HTTPS="$(curl -fsSk -b "$TLS_JAR" "$TLS_BASE/api/https")" || fail "/api/https failed"
+grep -q '"on_https":true' <<<"$HTTPS" || fail "/api/https doesn't see the HTTPS port"
 HTTPS_ONLY() { curl -fsSk -b "$TLS_JAR" -X POST -H 'Content-Type: application/json' -d "{\"enabled\":$1}" "$TLS_BASE/api/https/only" >/dev/null; }
 HTTP_CODE() { curl -s -m 3 -o /dev/null -w '%{http_code}' "$BASE/login" || true; }
 HTTPS_ONLY true || fail "turning on HTTPS only failed"

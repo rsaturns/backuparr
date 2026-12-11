@@ -8,10 +8,8 @@ from pathlib import Path
 
 import pytest
 
-import backup
-import config_store
-import restore_actions
-import secrets_crypto
+from backups import backup, restore_actions
+from core import config_store, secrets_crypto
 from apps.radarr import RadarrApp
 from apps.sonarr import SonarrApp
 
@@ -331,8 +329,9 @@ def test_restore_app_uploads_to_an_instance(monkeypatch):
         def __init__(self, name):
             self.name = name
 
-        def restore_upload(self, local_zip):
+        def restore_upload(self, local_zip, card_key=None):
             uploaded.append((self.name, local_zip))
+            return {"container": False, "restart_unanswered": False, "key_changed": False}
 
     monkeypatch.setattr(restore_actions, "build_app", lambda name, app_cfg: Driver(name))
     assert restore_actions.restore_app("sonarr-anime", {}, "/tmp", "/tmp/b.zip") == {"kind": "upload"}

@@ -3,6 +3,35 @@
 All notable changes to this project are documented in this file. The
 format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+- Back up to S3-compatible Cloud Storage, including AWS S3, Backblaze B2, Cloudflare R2, Wasabi, and MinIO (#268). Thanks to @sschadwick for the contribution (#295).
+- The logo menu in the bottom-right corner of the web UI opens the report forms on https://backuparr.com, which need no GitHub account, and adds Report security issue, which stays private.
+- An app's own copy of each backup Backuparr asks it to make (Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Profilarr, Bazarr, Immich, Jellyfin, LazyLibrarian and Home Assistant) is deleted only once Backuparr's own backup has passed its check and reached a destination. After a failed run, one copy stays in the app until a backup works (#304).
+- A run cancelled between two uploads records the backup on the destinations it reached. Before, it had no record until Backuparr restarted, so a restore couldn't check its checksum and app version (#304).
+- Radarr, Sonarr, Lidarr, Whisparr and Prowlarr: each run uploads the one backup the app made during it, and a backup the app was already making when Backuparr asked stays in the app. A run that finds no new backup, or more than one, fails, and the wait for the app's backup is up to 15 minutes instead of 5 (#302).
+- Back up Bookshelf, the revival of Readarr, 0.4.19.39 or newer (#286). Its backups are always encrypted, and after a restore Backuparr checks that the API key in Settings still works. Readarr itself isn't supported. See https://docs.backuparr.com/apps/bookshelf/
+- Restore to a different target: leave the URL blank to keep the app's own, such as for a new install's key.
+- Back up and restore the PostgreSQL 17, 18 or 19 database of Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf, Bazarr, Seerr and Vaultwarden, beside the app's own backup, with the app's own database login on its card. Restores replace the database first, with the app stopped, using the same login, and only backups recorded with the app's version when they were made are restored (#301). See https://docs.backuparr.com/postgresql/
+- Radarr, Sonarr, Lidarr, Whisparr, Prowlarr and Bazarr on PostgreSQL: backups fail until the database's login is added on the app's card, and on PostgreSQL 16 or older until PostgreSQL is upgraded. Until now they held only the app's settings, without its database (#301).
+- Bazarr on PostgreSQL: a restore brings back its settings too. Before, Bazarr restored nothing from them while Backuparr said the restore had started (#301).
+- Bazarr: a backup without Bazarr's database fails instead of being uploaded with its settings alone, as when Bazarr's own SQLite backup fails (#301).
+- Bazarr: a restore waits for Bazarr to answer again, checks the API key in Settings, and deletes the copy it gave Bazarr (#301).
+- Seerr on PostgreSQL: turn on Uses PostgreSQL on its card and add its database login, as Seerr doesn't say which database it uses. Restores replace its database first, then its settings, with Seerr stopped (#301).
+- Seerr: a Seerr moved to PostgreSQL no longer gets backups of its old SQLite database, and a SQLite backup is no longer reported restored onto it while its data stays as it was. Both are refused until Uses PostgreSQL is turned on, as backups and the Restore tab now check the folder and database are the ones Seerr uses (#301).
+- Seerr's backups are always encrypted, as they hold its API key, other services' keys, users' password hashes and signed-in sessions. Its Encrypt backup switch is gone (#301).
+- Vaultwarden on PostgreSQL: turn on Vaultwarden uses PostgreSQL on its card and add its database login, as Vaultwarden doesn't say which database it uses. Each backup checks the database and data folder are the ones Vaultwarden uses now, and restores replace its database first, then its files, with Vaultwarden stopped (#301).
+- Vaultwarden: Test connection and backups warn when nothing holds Vaultwarden's db.sqlite3 open while it runs, as after a move to PostgreSQL, whose backups copy the old SQLite database, and a restore is refused then: turn on Vaultwarden uses PostgreSQL (#301).
+- Vaultwarden: a restore leaves config.json as it is when the backup's names another database or storage (database_url, or folders that can be S3) than Vaultwarden's own, on SQLite too (#301).
+- Vaultwarden: a restore is refused while Vaultwarden gives no clear answer, such as a timeout, instead of taking it as stopped (#301).
+- Restore to a different target: with another URL, enter that app's Data folder too (Jellyfin's Backups folder, Bazarr's backup folder), as the saved one only goes to the app's own URL (#301).
+- Google Drive: the Setup guide gives the redirect URI Backuparr sends Google. When Backuparr sees the page at another address, as behind an HTTPS reverse proxy without BACKUPARR_FORCE_HTTPS=true, it gives none and says what to change. Before, it showed the browser's address, and Google refused the sign-in with redirect_uri_mismatch (#330).
+- rclone 1.76.1 (from 1.76.0), with its security fixes and Go 1.27.5: the image scan's findings in rclone go from 11 to 3.
+- Sonarr 4, Whisparr and Bookshelf in a container: a restore asks you to restart the app's container and waits up to 15 minutes for it, instead of asking the app to restart itself, which started a second copy that kept failing to bind its port until the container was restarted. Until then, the app's backups fail. Radarr, Lidarr, Prowlarr and Sonarr 5 still restart themselves, now on PostgreSQL in Docker too (#325).
+- Radarr, Sonarr, Lidarr, Whisparr and Prowlarr: a restore says when the backup brings back another API key than the one in Settings, which then needs that one (#325).
+- Back up Dispatcharr 0.20.0 or newer over its API, with the key of an Admin-level user (#292). With its /data folder mounted as the Data folder, backups also hold its logos, uploaded and watched M3U and EPG files, plugins and scripts. Its backups are always encrypted, and only backups Backuparr recorded when it made them are restored, after Dispatcharr makes a backup of its own. See https://docs.backuparr.com/apps/dispatcharr/
+- New contributors: @sschadwick made their first contribution in #295.
+
 ## [3.0.4] - 2026-12-09
 
 - The image has Alpine's SQLite 3.54.1 (3.0.3 has 3.53.4), with fixes for CVE-2026-119371, CVE-2026-119372, CVE-2026-119373, CVE-2026-119374, CVE-2026-119375, CVE-2026-119376, CVE-2026-119377, CVE-2026-119378, CVE-2026-119379 and CVE-2026-119591. Image scanners rate CVE-2026-119373, CVE-2026-119374 and CVE-2026-119379 high.

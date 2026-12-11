@@ -15,11 +15,8 @@ from qnap_backup import make_bin
 from synology_backup import make_dss
 from unifi_backup import make_unf, make_unifi
 
-import archive_check
-import backup
-import destination_util
-import manifest
-import rclone_util
+from backups import archive_check, backup, manifest
+from destinations import destination_util, rclone_util
 
 pytestmark = pytest.mark.archive_check
 
@@ -65,6 +62,9 @@ def sound_archives(tmp_path):
         "whisparr-v3": make_zip(tmp_path / "w3.zip", {"config.xml": "<Config/>", "whisparr3.db": db,
                                                        "whisparr3.db-journal": b"\0" * 512, "INFO": "v3.6\n"}),
         "prowlarr": make_zip(tmp_path / "prowlarr.zip", {"config.xml": "<Config/>"}),  # PostgreSQL: no database
+        # As Bookshelf 0.4.21.182 lays it out (checked against a real one).
+        "bookshelf-audio": make_zip(tmp_path / "bookshelf.zip", {"config.xml": "<Config/>", "readarr.db": db,
+                                                                 "INFO": "v0.4.21.182\n2026-12-03 15:27:23\n"}),
         "profilarr": make_tar(tmp_path / "p.tar.gz", {"data/profilarr.db": db, "data/INFO.json": j({"appVersion": "2.3.1"})}),
         "bazarr": make_zip(tmp_path / "bazarr.zip", {"bazarr.db": db, "config.yaml": "general: {}"}),
         "tdarr": make_zip(tmp_path / "tdarr.zip", {"LibrarySettingsJSONDB.json": j([{"_id": "a"}]), "FlowsJSONDB.json": j([])}),
@@ -98,7 +98,18 @@ def sound_archives(tmp_path):
                                                         "config/super.dat": b"\0" * 64, "bzimage": b"k"}),
         "synology-nas2": synology_backup(tmp_path / "synology-configuration.dss"),
         "qnap-hero": qnap_backup(tmp_path / "qnap-settings.bin"),
+        "dispatcharr-2": dispatcharr_backup(tmp_path, db),
     }
+
+
+def dispatcharr_backup(tmp_path, db, name="dispatcharr-backup-2026.12.10.03.00.15.zip"):
+    """Backuparr's zip of a Dispatcharr on SQLite with a Data folder (#292)."""
+    inner = make_zip(tmp_path / name, {"database.sqlite3": db, "metadata.json": json.dumps(
+        {"format": "dispatcharr-backup", "version": 2, "database_type": "sqlite", "database_file": "database.sqlite3"})})
+    return make_zip(tmp_path / "dispatcharr.zip", {
+        name: open(inner, "rb").read(), "data/logos/a.png": b"png", "data/plugins/_data/x/kv.db": db,
+        "backuparr-dispatcharr.json": json.dumps({"dispatcharr_version": "0.34.1", "backup": name,
+                                                  "data_folder": True, "files": 2})})
 
 
 def synology_backup(path, **kwargs):
@@ -170,6 +181,8 @@ def test_a_sound_backup_of_every_app_passes(tmp_path):
 
 @pytest.mark.parametrize("app, members, missing", [
     ("radarr", {"radarr.db": b""}, "config.xml is missing"),
+    # Bookshelf is refused with PostgreSQL, so a backup without its database is broken.
+    ("bookshelf", {"config.xml": b"<Config/>", "INFO": b"v0.4.21.182\n"}, "readarr.db is missing"),
     ("bazarr", {"bazarr.db": b""}, "config.yaml or config.ini is missing"),
     ("tdarr", {"notes.txt": b""}, "LibrarySettingsJSONDB.json or SettingsGlobalJSONDB.json ... is missing"),
     ("plex", {"backuparr-plex.json": b"{}", "Preferences.xml": b""}, "com.plexapp.plugins.library.db is missing"),
@@ -298,3 +311,139 @@ def test_a_backup_that_fails_the_check_is_not_uploaded_or_recorded(monkeypatch, 
     assert ok == [] and uploads == [] and manifest.backups() == {}
     assert failed == ["radarr: the backup failed its check, so it wasn't uploaded - config.xml is missing from it"]
     assert "Traceback" not in caplog.text  # one clean line, not a stack
+
+
+# A backup of an app on PostgreSQL (#301): the app's own zip, the dump and
+# backuparr-postgresql.json. Reading the dump needs PostgreSQL's client, so
+# check_dump is stood in for here; tests/test_postgres_server.py runs it.
+def own_zip(tmp_path, members=None):
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as z:
+        for name, value in (members or {"config.xml": "<Config/>", "INFO": "6.4.4.10685\n"}).items():
+            z.writestr(name, value)
+    return data.getvalue()
+
+
+def postgres_backup(tmp_path, members=None, info=None, name="radarr_backup_v6.4.4.10685_2026.12.04_05.34.53.zip",
+                    extra=None):
+    contents = {name: own_zip(tmp_path, members), "postgresql.dump": b"PGDMP fake",
+                "backuparr-postgresql.json": json.dumps(info or {"server_version": "17.12", "client_version": "17.12"})}
+    contents.update(extra or {})
+    return make_zip(tmp_path / "radarr_20261204_053453.zip", {k: v for k, v in contents.items() if v is not None})
+
+
+@pytest.fixture
+def dumps(monkeypatch):
+    """check_dump's calls, and what it raises."""
+    calls = []
+    state = {"raise": None}
+
+    def check_dump(label, settings, major, path):
+        with open(path, "rb") as f:
+            calls.append((label, settings, major, f.read()))
+        if state["raise"]:
+            raise state["raise"]
+
+    monkeypatch.setattr(archive_check.postgres, "check_dump", check_dump)
+    return calls, state
+
+
+def test_a_sound_postgresql_backup_passes(tmp_path, dumps):
+    archive_check.check("radarr-4k", postgres_backup(tmp_path))
+    assert dumps[0] == [("radarr", None, 17, b"PGDMP fake")]
+
+
+def test_bookshelf_on_postgresql_needs_only_its_settings_beside_the_dump(tmp_path, dumps):
+    archive_check.check("bookshelf", postgres_backup(tmp_path, info={"server_version": "18.7", "client_version": "18.7"}))
+    assert dumps[0][0][2] == 18
+
+
+@pytest.mark.parametrize("make, problem", [
+    (lambda p: postgres_backup(p, extra={"postgresql.dump": None}), "postgresql.dump is missing from it"),
+    (lambda p: postgres_backup(p, extra={"other.txt": "x"}), "and nothing else"),
+    (lambda p: postgres_backup(p, extra={"backuparr-postgresql.json": "{"}), "isn't valid JSON"),
+    (lambda p: postgres_backup(p, info={"server_version": "15.10"}), "PostgreSQL 15, which this Backuparr has no client for"),
+    (lambda p: postgres_backup(p, info={"server_version": "16.16"}), "PostgreSQL 16, which this Backuparr has no client for"),
+    (lambda p: postgres_backup(p, members={"INFO": "6.4\n"}), "the app's own backup in it: config.xml is missing from it"),
+])
+def test_a_postgresql_backup_that_isnt_whole_is_refused(tmp_path, dumps, make, problem):
+    with pytest.raises(archive_check.ArchiveCheckError) as exc:
+        archive_check.check("radarr", make(tmp_path))
+    assert problem in str(exc.value)
+    assert str(exc.value).startswith("radarr: the backup failed its check, so it wasn't uploaded - ")
+
+
+def test_a_damaged_dump_is_refused_with_postgresqls_reason(tmp_path, dumps):
+    dumps[1]["raise"] = archive_check.postgres.PostgresError("radarr: PostgreSQL said: could not read from input file: end of file.")
+    with pytest.raises(archive_check.ArchiveCheckError) as exc:
+        archive_check.check("radarr", postgres_backup(tmp_path))
+    assert str(exc.value).endswith("postgresql.dump in it failed PostgreSQL's check "
+                                   "(PostgreSQL said: could not read from input file: end of file)")
+
+
+def test_an_apps_own_file_never_passes_as_one_backuparr_made(tmp_path, dumps):
+    """Only Backuparr makes a backup with a PostgreSQL dump: one the app (or
+    whatever answers at its URL) hands over is refused (#326's review)."""
+    with pytest.raises(archive_check.ArchiveCheckError, match="holds backuparr-postgresql.json, which only Backuparr's own"):
+        archive_check.check("radarr", postgres_backup(tmp_path), own_file=True)
+    assert dumps[0] == []
+
+
+def test_only_apps_that_can_use_postgresql_may_carry_a_dump(tmp_path, dumps):
+    with pytest.raises(archive_check.ArchiveCheckError, match="holds a PostgreSQL database"):
+        archive_check.check("tautulli", postgres_backup(tmp_path))
+    assert dumps[0] == []
+
+
+def test_the_backfill_reads_the_version_from_the_apps_own_zip(tmp_path):
+    from backups import manifest_backfill
+    path = postgres_backup(tmp_path, members={"config.xml": "<Config/>", "INFO": "6.4.4.10685\n"})
+    assert manifest_backfill.read_version("radarr", path) == "6.4.4.10685"
+    # Not two zips beside the dump: nothing to read.
+    other = postgres_backup(tmp_path, extra={"second.zip": own_zip(tmp_path)})
+    assert manifest_backfill.read_version("radarr", other) is None
+    # Nor an app's own backup over 1 MiB, which on PostgreSQL is a few kB.
+    big = postgres_backup(tmp_path, members={"config.xml": "<Config/>", "INFO": "6.4.4.10685\n",
+                                             "padding.bin": os.urandom(1024 * 1024 + 1)})
+    assert manifest_backfill.read_version("radarr", big) is None
+
+
+def _vaultwarden_backup(tmp_path, members):
+    """A Vaultwarden backup with a PostgreSQL dump: its own zip holds members
+    in that order, (name, bytes, compression)."""
+    inner = tmp_path / "vaultwarden.zip"
+    with zipfile.ZipFile(inner, "w") as zf:
+        for name, data, compression in members:
+            zf.writestr(name, data, compress_type=compression)
+    path = tmp_path / "vaultwarden_20261209_030000.zip"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.write(inner, "vaultwarden.zip")
+        zf.writestr("postgresql.dump", b"PGDMP fake")
+        zf.writestr("backuparr-postgresql.json", json.dumps({"server_version": "17.12", "client_version": "17.12"}))
+    return str(path)
+
+
+def test_vaultwardens_version_is_read_from_its_zips_first_entry_at_any_size(tmp_path):
+    """#301's review: its zip holds the attachments, so only its first entry,
+    the manifest Backuparr writes first, is read: bounded work, a deflate
+    bomb after it too."""
+    from backups import manifest_backfill
+    manifest = json.dumps({"vaultwarden_version": "1.37.5"}).encode()
+    attachment = ("attachments/c1/f1", os.urandom(2 * 1024 * 1024), zipfile.ZIP_STORED)
+    for compression in (zipfile.ZIP_DEFLATED, zipfile.ZIP_STORED):
+        path = _vaultwarden_backup(tmp_path, [("backuparr-vaultwarden.json", manifest, compression), attachment])
+        assert manifest_backfill.read_version("vaultwarden", path) == "1.37.5"
+    # Anything else first: not read.
+    path = _vaultwarden_backup(tmp_path, [attachment, ("backuparr-vaultwarden.json", manifest, zipfile.ZIP_DEFLATED)])
+    assert manifest_backfill.read_version("vaultwarden", path) is None
+    # A manifest whose bytes don't match its checksum: not read.
+    inner = tmp_path / "vaultwarden.zip"
+    with zipfile.ZipFile(inner, "w") as zf:
+        zf.writestr("backuparr-vaultwarden.json", manifest, compress_type=zipfile.ZIP_STORED)
+    damaged = inner.read_bytes().replace(b'"1.37.5"', b'"1.37.6"', 1)
+    path = tmp_path / "damaged.zip"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("vaultwarden.zip", damaged)
+        zf.writestr("postgresql.dump", b"PGDMP fake")
+        zf.writestr("backuparr-postgresql.json", "{}")
+    assert manifest_backfill.read_version("vaultwarden", str(path)) is None

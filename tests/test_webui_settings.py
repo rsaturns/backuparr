@@ -6,8 +6,8 @@ import re
 import pytest
 import requests
 
-import destination_util
-from config_store import APP_CATEGORIES, APP_META, APP_NAMES, DEST_NAMES, DESTINATION_META, SELF_APP
+from destinations import destination_util
+from core.config_store import APP_CATEGORIES, APP_META, APP_NAMES, DEST_NAMES, DESTINATION_META, SELF_APP
 
 
 def save(client, body):
@@ -400,16 +400,20 @@ def test_cloud_destination_test_reports_a_rejected_remote(authed_client, isolate
 
 def test_restore_override_fields_are_the_url_key_and_the_apps_own_extras(isolated_webui):
     fields = isolated_webui.settings._restore_override_fields
-    assert fields("radarr") == {"url", "api_key"}  # its web login is never needed to restore
-    assert fields("bazarr") == {"url", "api_key", "username", "password"}
+    # Its web login is never needed to restore. The database's login (#301) is
+    # given for another database: the saved one only goes to the saved one.
+    database = {"db_host", "db_port", "db_name", "db_username", "db_password", "db_tls"}
+    assert fields("radarr") == {"url", "api_key", *database}
+    assert fields("bookshelf-2") == {"url", "api_key", *database}
+    assert fields("bazarr") == {"url", "api_key", "username", "password", *database}
     assert fields("jellyfin") == {"url", "api_key", "backup_dir"}
     assert fields("emby") == {"url", "api_key", "data_dir"}
     assert fields("plex") == {"url", "api_key", "data_dir"}
-    assert fields("seerr") == {"url", "api_key", "data_dir"}
+    assert fields("seerr") == {"url", "api_key", "data_dir", "db_postgresql", *database}
     assert fields("lazylibrarian") == {"url", "api_key", "data_dir"}
     assert fields("nzbget") == {"url", "api_key", "username", "password"}
     assert fields("pihole") == {"url", "api_key"}
-    assert fields("vaultwarden") == {"url", "api_key", "data_dir"}
+    assert fields("vaultwarden") == {"url", "api_key", "data_dir", "db_postgresql", *database}
     assert fields("immich") == {"url", "api_key"}
     assert fields("homeassistant") == {"url", "api_key"}  # its backup options aren't asked for
     assert fields("unknown") == {"url", "api_key"}
@@ -474,18 +478,20 @@ def test_create_app_loads_the_session_key_and_starts_the_scheduler(isolated_webu
     assert calls == ["logging", "scheduler"] and isolated_webui.app.secret_key == isolated_webui.auth._load_or_create_secret_key()
 
 
-def ui_meta(client):
+def ui_meta(client, **request):
     """The metadata app.js reads from the dashboard page's data-ui-meta."""
     import html
     import json
     import re
-    page = client.get("/").get_data(as_text=True)
+    page = client.get("/", **request).get_data(as_text=True)
     return json.loads(html.unescape(re.search(r"data-ui-meta='([^']*)'", page).group(1)))
 
 
 def test_the_page_carries_the_ui_metadata_as_data(authed_client):
     assert ui_meta(authed_client) == {"apps": APP_META, "categories": APP_CATEGORIES, "destinations": DESTINATION_META,
-                                      "self_app": SELF_APP}
+                                      "self_app": SELF_APP,
+                                      "gdrive_redirect_uri": "http://localhost/api/destinations/gdrive/oauth/callback",
+                                      "proxy_headers": "off"}
 
 
 def test_the_overview_has_its_status_bar_under_at_a_glance(authed_client):
@@ -556,7 +562,7 @@ def test_settings_fields_must_be_the_right_kind(authed_client, body, message):
 
 
 def test_a_url_left_on_a_disabled_card_or_an_unchanged_notify_url_doesnt_stop_a_save(authed_client, isolated_webui):
-    import config_store
+    from core import config_store
     authed_client.post("/api/secrets-key/acknowledge", json={"confirm": True})
     cfg = config_store.load_config()
     cfg["notify_url"] = "ntfy.example/backups"  # saved before the check existed

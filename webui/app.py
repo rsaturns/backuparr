@@ -9,11 +9,10 @@ from datetime import timedelta
 from flask import Flask, jsonify, render_template, request
 from flask.sessions import SecureCookieSessionInterface
 
-import backup
-import manifest_backfill
-from backup import describe_failure
-from config_store import APP_CATEGORIES, APP_META, ConfigError, DESTINATION_META, DISCOVERABLE_APPS, SELF_APP
-from webui import auth, backups, cookies, destinations, ha, https, runs, serve, services, settings
+from backups import backup, manifest_backfill
+from backups.backup import describe_failure
+from core.config_store import APP_CATEGORIES, APP_META, ConfigError, DESTINATION_META, DISCOVERABLE_APPS, SELF_APP
+from webui import auth, backups, cookies, destinations, forwarded, ha, https, runs, serve, services, settings
 from webui.version import VERSION
 
 app = Flask(__name__)
@@ -106,7 +105,11 @@ def index():
                            destination_meta=DESTINATION_META, version=VERSION,
                            auth_disabled=auth._AUTH_DISABLED, username=auth.auth_store.username() or "",
                            ui_meta={"apps": APP_META, "categories": APP_CATEGORIES, "destinations": DESTINATION_META,
-                                    "self_app": SELF_APP})
+                                    "self_app": SELF_APP,
+                                    # Google Drive's Setup guide (#330). Werkzeug leaves a Host it can't
+                                    # use (an underscore, say) empty: there's no address to give then.
+                                    "gdrive_redirect_uri": destinations.gdrive_redirect_uri() if request.host else None,
+                                    "proxy_headers": forwarded.state(request.environ)})
 
 
 # ------------------------------------------------------------- startup ----

@@ -51,6 +51,11 @@ services:
       #- /share/Container/bitwarden/bwdata:/mnt/bitwarden:ro
       # Needed to back up Vaultwarden - its /data folder (see the Vaultwarden note).
       #- /share/Container/vaultwarden/data:/mnt/vaultwarden:ro
+      # Optional for Dispatcharr - its /data folder, for its files (see the Dispatcharr note).
+      #- /share/Container/dispatcharr/data:/mnt/dispatcharr:ro
+    # Optional: a PostgreSQL database's private network - see PostgreSQL
+    # databases.
+    #networks: [default, db]
 ```
 
 ```sh
@@ -67,16 +72,21 @@ docker run -d --name backuparr --restart unless-stopped \
   rsaturns/backuparr:latest
 ```
 
-Published for `linux/amd64` and `linux/arm64`. `latest` is the newest full
-release; a beta gets only its own tag, so `latest` never moves to one. Pin a
-version (such as `rsaturns/backuparr:3.0.4`) to control upgrades. Tags are on [Docker Hub](https://hub.docker.com/r/rsaturns/backuparr),
-and the same images are on GitHub Container Registry as
-[`ghcr.io/rsaturns/backuparr`](https://github.com/rsaturns/backuparr/pkgs/container/backuparr).
+Good to know:
 
-The optional settings are explained under
-[Environment variables](../environment-variables.md), and the extra volumes in the
-notes for [Bazarr](../apps/bazarr.md), [Jellyfin](../apps/jellyfin.md),
-[Emby](../apps/emby.md), [Plex](../apps/plex.md), [Seerr](../apps/seerr.md),
-[LazyLibrarian](../apps/lazylibrarian.md), [Bitwarden](../apps/bitwarden.md) and [Vaultwarden](../apps/vaultwarden.md).
+- **Platforms:** published for `linux/amd64` and `linux/arm64`.
+- **Tags:** `latest` is the newest full release. A beta gets only its own tag,
+  so `latest` never moves to one. Pin a version (such as
+  `rsaturns/backuparr:3.5.0`) to control upgrades.
+- **Where:** tags are on [Docker Hub](https://hub.docker.com/r/rsaturns/backuparr),
+  and the same images are on GitHub Container Registry as
+  [`ghcr.io/rsaturns/backuparr`](https://github.com/rsaturns/backuparr/pkgs/container/backuparr).
+- **The optional settings** are explained under
+  [Environment variables](../environment-variables.md).
+- **The extra volumes** are explained in the notes for
+  [Bazarr](../apps/bazarr.md), [Jellyfin](../apps/jellyfin.md),
+  [Emby](../apps/emby.md), [Plex](../apps/plex.md), [Seerr](../apps/seerr.md),
+  [LazyLibrarian](../apps/lazylibrarian.md), [Bitwarden](../apps/bitwarden.md)
+  and [Vaultwarden](../apps/vaultwarden.md).
 
 Then go through the [first run](first-run.md).

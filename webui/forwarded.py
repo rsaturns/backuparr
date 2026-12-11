@@ -10,8 +10,16 @@ The server passes headers through untouched; this applies them:
   against the proxy's address. With a proxy named, requests from other
   addresses get none of the three.
 
-Each header's last value is the one the nearest proxy added."""
+Each header's last value is the one the nearest proxy added.
+
+What happened to them is left in the environ (STATE) for the page: Google
+Drive's Setup guide says what to change when Backuparr sees the page at
+another address than the browser (#330)."""
 import os
+
+# "off" without BACKUPARR_FORCE_HTTPS, "ignored" for a request that isn't
+# from BACKUPARR_TRUSTED_PROXY, "used" when Proto and Host were applied.
+STATE = "backuparr.proxy_headers"
 
 
 def _last(value):
@@ -28,6 +36,7 @@ class ForwardedHeaders:
 
     def __call__(self, environ, start_response):
         use_proto_host, use_for = self._trust(environ.get("REMOTE_ADDR", ""))
+        environ[STATE] = "used" if use_proto_host else "ignored" if self.enabled else "off"
         if use_proto_host:
             proto = _last(environ.get("HTTP_X_FORWARDED_PROTO")).lower()
             if proto in ("http", "https"):
@@ -49,3 +58,9 @@ class ForwardedHeaders:
             return True, False
         from_proxy = self.trusted_proxy == "*" or remote == self.trusted_proxy
         return from_proxy, from_proxy
+
+
+def state(environ):
+    """What happened to this request's proxy headers (STATE); "off" when no
+    ForwardedHeaders saw it."""
+    return environ.get(STATE, "off")

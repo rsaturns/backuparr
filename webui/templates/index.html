@@ -184,10 +184,13 @@
                   {% endif %}
                   {% for f in m.extra_fields %}
                   {% set install_cls = ' only-install' if f.only_install else '' %}
+                  {# The database's settings (#301): shown once a test finds PostgreSQL, a reveals_database switch is on, or once they hold a value. #}
+                  {% set database_cls = ' database-field hidden' if f.database else '' %}
+                  {% if f.name == 'db_host' %}<p class="field-group-label database-field hidden">PostgreSQL database</p>{% endif %}
                   {% if f.type == 'switch' %}
                   {# A backup option (#155); a locked one is always on and saves nothing. #}
-                  <label class="field toggle-field{{ install_cls }}"{% if f.only_install %} data-only-install="{{ f.only_install }}"{% endif %}>
-                    <span class="switch">{% if f.locked %}<input type="checkbox" checked disabled>{% else %}<input type="checkbox" class="f-extra" data-field="{{ f.name }}" data-default="{{ 'true' if f.default else 'false' }}">{% endif %}<span class="slider"></span></span>
+                  <label class="field toggle-field{{ install_cls }}{{ database_cls }}"{% if f.only_install %} data-only-install="{{ f.only_install }}"{% endif %}>
+                    <span class="switch">{% if f.locked %}<input type="checkbox" checked disabled>{% else %}<input type="checkbox" class="f-extra" data-field="{{ f.name }}" data-default="{{ 'true' if f.default else 'false' }}"{% if f.reveals_database %} data-reveals-database{% endif %}>{% endif %}<span class="slider"></span></span>
                     <span>{{ f.label }}{% if f.help %} <span class="muted">({{ f.help }})</span>{% endif %}</span>
                   </label>
                   {% elif f.type == 'select' %}
@@ -208,7 +211,7 @@
                   {% elif f.type == 'hidden' %}
                   <input type="hidden" class="f-extra" data-field="{{ f.name }}">
                   {% else %}
-                  <label class="field{% if f.login_only %} login-field hidden{% endif %}">
+                  <label class="field{% if f.login_only %} login-field hidden{% endif %}{{ database_cls }}">
                     <span class="field-label">{{ f.label }} {% if f.help %}<span class="muted">({{ f.help }})</span>{% endif %}</span>
                     <input type="{{ f.type }}" class="f-extra" data-field="{{ f.name }}"{% if f.placeholder %} placeholder="{{ f.placeholder }}"{% endif %} autocomplete="off">
                     {# NZBGet's discovered secret is its password: its note goes here. #}
@@ -285,7 +288,7 @@
                   <input type="checkbox" class="d-enabled" aria-label="Back up to {{ m.label }}">
                   <span class="slider"></span>
                 </label>
-                {% if m.icon %}<img class="app-icon" src="{{ url_for('static', filename='icons/' ~ m.icon) }}" alt="" width="22" height="22">{% endif %}
+                {% if m.id == 's3' %}<span class="d-provider-icon"></span>{% elif m.icon %}<img class="app-icon" src="{{ url_for('static', filename='icons/' ~ m.icon) }}" alt="" width="22" height="22">{% endif %}
                 <h3>{{ m.label }}</h3>
                 <span class="status-dot" data-state="idle"></span>
               </div>
@@ -342,6 +345,48 @@
                 </div>
                 <div class="app-card-actions">
                   <button type="button" class="btn btn-ghost btn-sm setup-guide-btn" data-dest="{{ m.id }}">Setup guide</button>
+                </div>
+                {% elif m.id == 's3' %}
+                <label class="field">
+                  <span class="field-label">Storage provider</span>
+                  <select class="d-field" data-field="provider" required>
+                    <option value="">Choose a provider</option>
+                    {% for id, provider in m.providers.items() %}
+                    <option value="{{ id }}">{{ provider.label }}</option>
+                    {% endfor %}
+                  </select>
+                </label>
+                <div class="d-provider-fields hidden">
+                  <label class="field">
+                    <span class="field-label">Endpoint URL <span class="muted d-endpoint-optional hidden">(optional)</span></span>
+                    <input type="text" class="d-field" data-field="endpoint" spellcheck="false" autocapitalize="none" required>
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Region <span class="muted d-region-optional hidden">(optional)</span></span>
+                    <input type="text" class="d-field" data-field="region" spellcheck="false" autocapitalize="none">
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Bucket name</span>
+                    <input type="text" class="d-field" data-field="bucket" spellcheck="false" autocapitalize="none" required>
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Path prefix <span class="muted">(optional)</span></span>
+                    <input type="text" class="d-field" data-field="prefix" placeholder="Backuparr" spellcheck="false" autocapitalize="none">
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Access key ID</span>
+                    <input type="text" class="d-field" data-field="access_key_id" autocomplete="off" spellcheck="false" autocapitalize="none" required>
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Secret access key</span>
+                    <input type="password" class="d-field" data-field="secret_access_key" autocomplete="new-password">
+                    <span id="s3-secret-description" hidden>A secret access key is saved. Leave the field blank to keep it.</span>
+                  </label>
+                  <div class="app-card-actions">
+                    <button type="button" class="btn btn-ghost btn-sm setup-guide-btn" data-dest="s3">Setup guide</button>
+                    <button type="button" class="btn btn-ghost btn-sm test-dest-btn">Test</button>
+                    <span class="test-result" role="status"></span>
+                  </div>
                 </div>
                 {% else %}
                 <div class="app-card-actions">
@@ -588,11 +633,13 @@
     <a class="feedback-link" role="menuitem" target="_blank" rel="noopener noreferrer"
        href="https://docs.backuparr.com/">Documentation</a>
     <a class="feedback-link" role="menuitem" target="_blank" rel="noopener noreferrer"
-       href="https://github.com/rsaturns/backuparr/issues/new?template=bug_report.yml">Report a bug</a>
+       href="https://backuparr.com/report/bug/">Report a bug</a>
     <a class="feedback-link" role="menuitem" target="_blank" rel="noopener noreferrer"
-       href="https://github.com/rsaturns/backuparr/issues/new?template=feature_request.yml">Request a feature</a>
+       href="https://backuparr.com/report/feature/">Request a feature</a>
+    <a class="feedback-link" role="menuitem" target="_blank" rel="noopener noreferrer"
+       href="https://backuparr.com/report/security/">Report security issue</a>
   </div>
-  <button type="button" class="feedback-btn" id="feedback-btn" aria-label="Documentation, or report a bug or request a feature"
+  <button type="button" class="feedback-btn" id="feedback-btn" aria-label="Documentation, feature requests, and bug or security reports"
           aria-haspopup="menu" aria-expanded="false" aria-controls="feedback-menu">
     <img src="{{ url_for('static', filename='logo.png') }}" alt="">
   </button>
@@ -608,11 +655,12 @@
       <p id="setup-guide-intro" class="hint"></p>
       <ol id="setup-guide-steps" class="guide-steps"></ol>
       <div id="setup-guide-redirect" class="field hidden">
-        <label class="field-label" for="setup-guide-redirect-input">Redirect URI - paste this exactly into "Authorized redirect URIs"</label>
-        <div class="inline-group">
+        <label class="field-label" id="setup-guide-redirect-label" for="setup-guide-redirect-input">Redirect URI - paste this exactly into "Authorized redirect URIs"</label>
+        <div class="inline-group" id="setup-guide-redirect-row">
           <input type="text" id="setup-guide-redirect-input" readonly>
           <button type="button" class="btn btn-ghost btn-sm" id="setup-guide-copy-btn">Copy</button>
         </div>
+        <p id="setup-guide-redirect-warning" class="hint warn hidden"></p>
       </div>
       <div id="setup-guide-links" class="guide-links"></div>
     </div>

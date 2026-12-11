@@ -598,6 +598,16 @@ optgroup { font-weight: 700; font-style: normal; }
   color: var(--text-muted);
 }
 
+/* A heading over a group of an app's fields: its PostgreSQL database (#301). */
+.field-group-label {
+  margin: 18px 0 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+
 input[type="text"],
 input[type="password"],
 input[type="number"],
@@ -872,6 +882,19 @@ a.help-tip-link:focus::after { left: auto; right: -6px; transform: none; }
 .switch input:checked + .slider::before { transform: translateX(15px); }
 .switch input:focus-visible + .slider { outline: 2px solid var(--accent); outline-offset: 2px; }
 
+/* Centres the provider's icon on the title, as the other cards' are: in an
+   inline span it sat on the text's baseline. */
+.d-provider-icon { display: flex; }
+.dest-card[data-dest="s3"] :is(.d-field, .d-retention) { border-color: var(--text-muted); }
+.dest-card[data-dest="s3"] :is(.d-field, .d-retention)::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}
+.dest-card[data-dest="s3"] :is(.d-field, .d-retention):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 /* A setting switched like the app itself: the same toggle, then its label. */
 .toggle-field {
   display: flex;
@@ -1057,6 +1080,8 @@ a.help-tip-link:focus::after { left: auto; right: -6px; transform: none; }
   padding: 12px;
   margin: 10px 0;
 }
+/* A note alone in its block, such as the PostgreSQL restore's (#301). */
+.extra-field-block > .hint:only-child { margin: 0; }
 .danger-text { color: var(--danger); }
 .restore-version.ok { color: var(--ok); }
 .restore-version.warn { color: var(--warn); }
@@ -1432,6 +1457,8 @@ code {
 
 /* Larger than the app-wide hint size - this modal's text is read as instructions. */
 .modal-body .hint { font-size: 16px; line-height: 1.5; }
+/* Why the Setup guide has no redirect URI to give (#330). */
+#setup-guide-redirect-warning { color: var(--warn); margin: 8px 0 0; overflow-wrap: anywhere; }
 .modal-body .field-label { font-size: 16px; }
 
 .guide-steps {

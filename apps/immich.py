@@ -11,8 +11,9 @@ pg_dumps into the backups folder as
 immich-db-backup-<YYYYMMDDTHHMMSS>-v<immich>-pg<postgres>.sql.gz (written
 as .tmp, listed once renamed). GET /api/queues/backupDatabase says when the
 job is done, or failed; GET /api/admin/database-backups lists the dumps and
-GET /api/admin/database-backups/<name> downloads one. Backuparr then
-deletes the dump it made (DELETE /api/admin/database-backups), so it
+GET /api/admin/database-backups/<name> downloads one. The backup run
+deletes the dump Backuparr made (DELETE /api/admin/database-backups) once
+Backuparr's own backup is confirmed good (#304, backups.app_copies), so it
 doesn't push Immich's own nightly dumps out of its "keep last" count.
 
 RESTORE: POST /api/admin/database-backups/upload (multipart "file"; Immich
@@ -48,7 +49,7 @@ import zlib
 
 import requests
 
-from apps.base import AppError, poll_until, save_stream
+from apps.base import AppError, listed, note_copy, note_late, poll_until, reached_app, save_stream
 from apps.multipart import MultipartFile
 from apps.servarr import SameHostSession
 
@@ -80,6 +81,10 @@ _TASKS = {"ready": "starting", "backup": "making Immich's restore point", "resto
 
 class ImmichError(AppError):
     pass
+
+
+class _DumpFailed(ImmichError):
+    """Immich said its job failed: there's no dump to look for."""
 
 
 def check_dump(path):
@@ -202,12 +207,17 @@ class ImmichApp:
             raise ImmichError("immich: Immich isn't set up yet - create its admin account, then an API key")
         return config
 
-    def _dumps(self, key=True):
+    def _dump_entries(self, key=True):
+        """Each dump Immich lists, in apps.base.note_copy()'s form."""
         body = self._call("GET", "/admin/database-backups", key=key).json()
         backups = body.get("backups") if isinstance(body, dict) else None
         if not isinstance(backups, list):
             raise ImmichError("immich: the database backup list didn't come back as expected")
-        return [b.get("filename") for b in backups if isinstance(b, dict) and isinstance(b.get("filename"), str)]
+        return [{"name": b["filename"], "size": b.get("filesize")}
+                for b in backups if isinstance(b, dict) and isinstance(b.get("filename"), str)]
+
+    def _dumps(self, key=True):
+        return [entry["name"] for entry in self._dump_entries(key)]
 
     def _queue(self):
         body = self._call("GET", "/queues/backupDatabase").json()
@@ -216,9 +226,22 @@ class ImmichApp:
             raise ImmichError("immich: the backup job's queue didn't come back as expected")
         return bool(body.get("isPaused")), stats
 
+    def copy_place(self):
+        return self.url
+
+    def copy_present(self, copy):
+        return listed(copy, self._dump_entries())
+
+    def copies_now(self):
+        """Immich's routine dumps, the kind its job makes for Backuparr."""
+        return [entry for entry in self._dump_entries() if _ROUTINE_DUMP.fullmatch(entry["name"])]
+
+    def delete_copy(self, copy):
+        self._call("DELETE", "/admin/database-backups", json={"backups": [copy["name"]]})
+
     def _delete(self, name, key=True):
-        """Deletes a file Backuparr made in Immich's backups folder; a
-        failure is logged, as the backup or restore itself worked."""
+        """Deletes a file a restore uploaded to Immich's backups folder; a
+        failure is logged, as the restore itself worked."""
         try:
             self._call("DELETE", "/admin/database-backups", key=key, json={"backups": [name]})
             logger.info("immich: deleted %s from Immich's backups folder", name)
@@ -268,6 +291,7 @@ class ImmichApp:
 
     # -------------------------------------------------------------- backup --
     def _wait_for_dump(self, before, failed_before):
+        """The new dump, as listed: {"name", "size"}."""
         started = time.monotonic()
 
         def done():
@@ -277,37 +301,56 @@ class ImmichApp:
                                   "Administration > Job Queues")
             if any(int(stats.get(state) or 0) for state in ("active", "waiting", "delayed")):
                 return None
-            new = [name for name in self._dumps() if name not in before and _ROUTINE_DUMP.fullmatch(name)]
+            new = [entry for entry in self._dump_entries()
+                   if entry["name"] not in before and _ROUTINE_DUMP.fullmatch(entry["name"])]
             if new:
-                return max(new)  # names sort by their timestamp
+                return max(new, key=lambda entry: entry["name"])  # names sort by their timestamp
             if int(stats.get("failed") or 0) > failed_before:
-                raise ImmichError("immich: Immich's database backup job failed - its log says why")
+                raise _DumpFailed("immich: Immich's database backup job failed - its log says why")
             if time.monotonic() - started > _PICKUP_S:
                 raise ImmichError("immich: Immich didn't make a database backup - its log may say why")
             return None
 
-        name = poll_until(done, _BACKUP_TIMEOUT_S, 1,
+        dump = poll_until(done, _BACKUP_TIMEOUT_S, 1,
                           lambda waited: logger.info("immich: waiting for Immich's database backup (%ds)...", waited))
-        if name is None:
+        if dump is None:
             raise ImmichError("immich: Immich's database backup didn't finish within 2 hours")
-        return name
+        return dump
 
     def backup(self, dest_dir):
         os.makedirs(dest_dir, exist_ok=True)
         self._ready()
         before = set(self._dumps())
-        failed_before = int(self._queue()[1].get("failed") or 0)
+        paused, stats = self._queue()
+        if paused:  # before the job is queued, so resuming the queue doesn't make an untracked dump
+            raise ImmichError("immich: Immich's Backup Database job queue is paused - resume it under "
+                              "Administration > Job Queues")
+        failed_before = int(stats.get("failed") or 0)
         logger.info("immich: starting Immich's database backup job...")
-        self._call("POST", "/jobs", json={"name": "backup-database"})
-        name = self._wait_for_dump(before, failed_before)
+        try:
+            self._call("POST", "/jobs", json={"name": "backup-database"})
+        except Exception as exc:
+            if reached_app(exc):  # Immich got the request: it may still queue the job
+                note_late(self, "immich", before=before)
+            raise
+        try:
+            dump = self._wait_for_dump(before, failed_before)
+        except _DumpFailed:
+            raise
+        except Exception:
+            # Any other end to the wait (2 hours, a paused queue, a failed
+            # request): the job may still make its dump. Names only.
+            note_late(self, "immich", before=before)
+            raise
+        name = dump["name"]
         if not _SAFE_NAME.fullmatch(name):
             raise ImmichError("immich: Immich named its database backup unexpectedly")
+        note_copy(self, "immich", name, size=dump.get("size"))
         path = os.path.join(dest_dir, DUMP_FILE)
         with self._call("GET", f"/admin/database-backups/{name}", stream=True) as res:
             save_stream(res, path)
         check_dump(path)
         logger.info("immich: downloaded %s (%d bytes)", name, os.path.getsize(path))
-        self._delete(name)
         return path
 
     # ------------------------------------------------------------- restore --

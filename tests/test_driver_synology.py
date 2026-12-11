@@ -11,11 +11,10 @@ import pytest
 import requests
 from synology_backup import config_info, make_dss
 
-import backup
-import manifest_backfill
+from backups import backup, manifest_backfill
 from apps import cert_pin, synology
 from apps.synology import NEW_CODE, CodeRequiredError, SynologyApp, SynologyError, backup_version, read_backup
-from config_store import always_encrypted, restore_supported
+from core.config_store import always_encrypted, restore_supported
 
 USER, PASSWORD = "backuparr", "dsm-secret"
 SID = "sid-must-never-be-in-a-url"
@@ -327,7 +326,7 @@ def test_a_cut_short_or_foreign_file_fails_its_check(tmp_path):
 
 
 def test_the_settings_database_gets_sqlites_quick_check(tmp_path):
-    import archive_check
+    from backups import archive_check
     path = tmp_path / "synology-configuration.dss"
     path.write_bytes(make_dss())
     archive_check._check("synology", str(path))

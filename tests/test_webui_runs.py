@@ -7,7 +7,7 @@ from datetime import datetime
 
 import pytest
 
-import backup
+from backups import backup
 from conftest import InlineThread
 
 

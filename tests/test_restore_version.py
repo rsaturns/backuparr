@@ -7,9 +7,8 @@ import logging
 import pytest
 import requests
 
-import manifest
-import restore_actions
-import restore_version as rv
+from backups import manifest, restore_actions
+from backups import restore_version as rv
 
 pytestmark = pytest.mark.version_check
 
@@ -41,12 +40,53 @@ def record(app, file, version, sha256=hashlib.sha256(DOWNLOAD).hexdigest()):
 
 # ---------------------------------------------------------------- check ----
 
+def test_a_postgresql_backup_without_a_recorded_version_is_refused(installed):
+    """#332's review: its version is the only check the dump suits the app's
+    schema, so "unknown" isn't enough for one."""
+    installed["radarr"] = "6.4.4.10685"
+    manifest.record("radarr", "radarr_1.zip", ["local"], app_version=None, sha256="a", size=1,
+                    backuparr_version="3.5.0", postgresql=True)
+    with pytest.raises(rv.RestoreVersionError) as exc:
+        rv.check("radarr", "radarr_1.zip", {"url": "http://radarr:7878"})
+    assert str(exc.value) == ("radarr: this backup holds a PostgreSQL database and its record doesn't say which "
+                              "Radarr version made it, so it isn't restored.")
+
+
+class TargetApp(FakeApp):
+    """An app whose driver checks the folder and database a restore will
+    replace (Seerr, #301)."""
+
+    def __init__(self, version, problem=None):
+        super().__init__(version)
+        self.problem, self.checked = problem, 0
+
+    def check_restore_target(self):
+        self.checked += 1
+        if self.problem:
+            raise self.problem
+
+
+def test_an_apps_restore_target_is_checked_while_it_runs(monkeypatch):
+    record("seerr", "seerr_1.zip", "3.5.2")
+    app = TargetApp("3.5.2")
+    monkeypatch.setattr(rv, "build_app", lambda name, app_cfg: app)
+    assert rv.check("seerr", "seerr_1.zip", {"url": "http://seerr:5055"})["status"] == "match"
+    assert app.checked == 1
+    from apps.seerr import SeerrError
+    app.problem = SeerrError("seerr: db/db.sqlite3 in /mnt/seerr isn't the database this Seerr uses now: if Seerr "
+                             "uses PostgreSQL, turn on Uses PostgreSQL and add its database login.")
+    with pytest.raises(rv.RestoreVersionError) as exc:
+        rv.check("seerr", "seerr_1.zip", {"url": "http://seerr:5055"})
+    assert str(exc.value) == ("seerr: db/db.sqlite3 in /mnt/seerr isn't the database this Seerr uses now: if Seerr "
+                              "uses PostgreSQL, turn on Uses PostgreSQL and add its database login.")
+
 def test_matching_versions_pass(installed):
     installed["radarr"] = "6.4.4.10685"
     record("radarr", "radarr_1.zip", "6.4.4.10685")
     result = rv.check("radarr", "radarr_1.zip", {"url": "http://radarr:7878"})
     assert result == {"status": "match", "backup_version": "6.4.4.10685", "installed_version": "6.4.4.10685",
-                      "message": "This backup is from Radarr 6.4.4.10685, the installed version.", "metadata": None}
+                      "message": "This backup is from Radarr 6.4.4.10685, the installed version.", "metadata": None,
+                      "postgresql": False, "database": None}
 
 
 def test_the_check_says_whether_a_media_servers_backup_holds_metadata(installed):
@@ -113,6 +153,19 @@ def test_an_app_that_cannot_be_asked_stops_the_check(installed):
     record("plex", "plex_1.zip", "1.43")
     with pytest.raises(rv.RestoreVersionError, match="couldn't ask Plex for its version.*Plex must be running for the check"):
         rv.check("plex", "plex_1.zip", {"url": "http://plex:32400"})
+
+
+@pytest.mark.parametrize("failure, says", [
+    (requests.exceptions.Timeout(), "is the app overloaded, or a firewall dropping the traffic? Plex must be"),
+    (requests.exceptions.ConnectionError("down"), "reachable from this container. Plex must be"),
+])
+def test_the_reason_keeps_its_own_ending(installed, failure, says):
+    """One full stop after a reason without one, and none after a question."""
+    record("plex", "plex_1.zip", "1.43")
+    installed["plex"] = failure
+    with pytest.raises(rv.RestoreVersionError) as refused:
+        rv.check("plex", "plex_1.zip", {"url": "http://plex:32400"})
+    assert says in str(refused.value) and "?." not in str(refused.value)
 
 
 def test_the_checksum_is_verified(tmp_path):
@@ -241,6 +294,30 @@ def test_a_check_for_another_backup_does_not_count(authed_client, restores, inst
     assert restore_result(authed_client, "plex", file="plex_1.zip")["ok"] is False
 
 
+def test_a_stopped_app_hears_why_a_backup_without_a_version_isnt_restored(authed_client, restores, installed):
+    """#332's second review: not "pick it on the Restore tab", which then
+    refuses it anyway, but the reason, at once."""
+    manifest.record("radarr", "radarr_1.zip", ["local"], app_version=None, sha256="a", size=1,
+                    backuparr_version="3.5.0", postgresql=True)
+    state = restore_result(authed_client, "radarr", file="radarr_1.zip")  # Radarr stopped: it doesn't answer
+    assert state["ok"] is False and restores == []
+    assert state["error"] == ("Radarr: this backup holds a PostgreSQL database and its record doesn't say which Radarr "
+                              "version made it, so it isn't restored.")
+
+
+def test_a_check_of_another_folder_at_the_same_url_does_not_count(authed_client, restores, installed):
+    """#332's review: Seerr's check proves the folder and database are the
+    app's at that URL, so it stands only for that folder and database."""
+    record("plex", "plex_1.zip", "1.43")
+    installed["plex"] = "1.43"
+    checked = {"file": "plex_1.zip", "override": {"url": "", "data_dir": "/mnt/plex-a"}}
+    assert authed_client.post("/api/restore/local/plex/check", json=checked).get_json()["status"] == "match"
+    del installed["plex"]
+    assert restore_result(authed_client, "plex", file="plex_1.zip", override={"data_dir": "/mnt/plex-b"})["ok"] is False
+    assert restores == []
+    assert restore_result(authed_client, "plex", file="plex_1.zip", override={"data_dir": "/mnt/plex-a"})["ok"] is True
+
+
 def test_a_stopped_app_still_running_with_another_version_is_refused(authed_client, restores, installed):
     record("plex", "plex_1.zip", "1.43")
     installed["plex"] = "1.43"
@@ -248,3 +325,51 @@ def test_a_stopped_app_still_running_with_another_version_is_refused(authed_clie
     installed["plex"] = "1.44"  # upgraded since the check, and still answering
     state = restore_result(authed_client, "plex", file="plex_1.zip")
     assert state["ok"] is False and "Install Plex 1.43, then restore" in state["error"]
+
+
+# ------------------------------------------------------- recorded only ----
+
+@pytest.fixture
+def recorded_only(monkeypatch):
+    """Radarr as an app whose backups are restored only when recorded as
+    they were made (RECORDED_ONLY: Dispatcharr's rule, #292)."""
+    monkeypatch.setattr(rv, "RECORDED_ONLY", {"radarr"})
+
+
+def test_a_recorded_only_apps_backup_needs_its_record_and_version(installed, recorded_only):
+    installed["radarr"] = "6.4"
+    manifest.add_found("radarr", "radarr_1.zip", "local", app_version="6.4", sha256="a" * 64, size=1,
+                       expected_generation=manifest.generation())
+    with pytest.raises(rv.BackupRefused) as exc:
+        rv.check("radarr", "radarr_1.zip", {"url": "http://radarr:7878"})  # found on a destination at startup
+    assert str(exc.value) == ("radarr: this backup wasn't recorded when Backuparr made it, so it isn't restored: "
+                              "restore it by hand in Radarr (see its page in the docs).")
+    with pytest.raises(rv.BackupRefused):
+        rv.check("radarr", "radarr_9.zip", {"url": "http://radarr:7878"})  # no record at all
+    record("radarr", "radarr_2.zip", None)
+    with pytest.raises(rv.BackupRefused) as exc:
+        rv.check("radarr", "radarr_2.zip", {"url": "http://radarr:7878"})
+    assert str(exc.value) == "radarr: this backup's record doesn't say which Radarr version made it, so it isn't restored."
+    record("radarr", "radarr_3.zip", "6.4")
+    assert rv.check("radarr", "radarr_3.zip", {"url": "http://radarr:7878"})["status"] == "match"
+
+
+def test_a_recorded_only_backup_without_its_checksum_isnt_restored(authed_client, restores, installed, recorded_only):
+    installed["radarr"] = "6.4"
+    record("radarr", "radarr_1.zip", "6.4", sha256=None)
+    state = restore_result(authed_client, "radarr", file="radarr_1.zip")
+    assert state["ok"] is False and "wasn't recorded when Backuparr made it" in state["error"]
+    assert restores == [("fetch", "radarr", "radarr_1.zip")]
+    record("radarr", "radarr_2.zip", "6.4")
+    state = restore_result(authed_client, "radarr", file="radarr_2.zip")
+    assert state["ok"] is True and restores[-1] == ("restore", "radarr")
+
+
+def test_require_recorded_without_a_dump_holds_the_same_record_version_and_checksum(recorded_only):
+    record("radarr", "radarr_1.zip", "6.4")
+    rv.require_recorded("radarr", "radarr_1.zip", True, postgresql=False)
+    with pytest.raises(rv.RestoreVersionError, match="wasn't recorded when Backuparr made it"):
+        rv.require_recorded("radarr", "radarr_1.zip", False, postgresql=False)
+    record("radarr", "radarr_2.zip", None)
+    with pytest.raises(rv.BackupRefused, match="doesn't say which Radarr version made it"):
+        rv.require_recorded("radarr", "radarr_2.zip", True, postgresql=False)
