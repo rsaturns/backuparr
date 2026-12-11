@@ -15,6 +15,7 @@ import os
 import shutil
 import sqlite3
 import stat
+import time
 import zipfile
 
 # Under "backuparr", like every driver, so its lines reach backup.log and the run log.
@@ -206,6 +207,15 @@ def copy_in_place(src_path, root, name, error, app, mode=None):
     """write_in_place() from the file at src_path."""
     with open(src_path, "rb") as src:
         return write_in_place(src, root, name, error, app, mode)
+
+
+def zip_time(seconds):
+    """A file's time as zip holds it: 1980 to 2107 only."""
+    try:
+        when = time.localtime(seconds)[:6]
+    except (OverflowError, OSError, ValueError):
+        return (2107, 12, 31, 23, 59, 59) if seconds > 0 else (1980, 1, 1, 0, 0, 0)
+    return min(max(when, (1980, 1, 1, 0, 0, 0)), (2107, 12, 31, 23, 59, 59))
 
 
 # JPEG, PNG, GIF and WebP are compressed already: stored as they are, a
