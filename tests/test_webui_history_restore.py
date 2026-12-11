@@ -194,7 +194,20 @@ def test_a_failed_download_cleans_up_and_explains(authed_client, isolated_webui,
 def test_restore_listing_is_newest_first(authed_client, rclone):
     rclone["names"] = ["radarr_20261101_030000.zip", "radarr_20261102_030000.zip", "notes.txt"]
     assert authed_client.get("/api/restore/local/radarr/backups").get_json() == {
-        "files": ["radarr_20261102_030000.zip", "radarr_20261101_030000.zip"]}
+        "files": ["radarr_20261102_030000.zip", "radarr_20261101_030000.zip"], "versions": {}}
+
+
+def test_restore_listing_gives_each_recorded_version(authed_client, rclone):
+    """A manual restore's panel names the backup's version (#269): only
+    this app's recorded backups that have one, by file name."""
+    rclone["names"] = ["bitwarden_20261101_030000.zip.enc", "bitwarden_20261102_030000.zip.enc",
+                       "bitwarden_20261103_030000.zip.enc"]
+    for name, version in (("bitwarden_20261101_030000.zip.enc", "2026.10.1"), ("bitwarden_20261102_030000.zip.enc", None)):
+        manifest.record("bitwarden", name, ["local"], app_version=version, size=1, backuparr_version="3.5.0", sha256="0")
+    manifest.record("radarr", "bitwarden_20261103_030000.zip.enc", ["local"], app_version="6.0.4", size=1,
+                    backuparr_version="3.5.0", sha256="0")
+    assert authed_client.get("/api/restore/local/bitwarden/backups").get_json()["versions"] == {
+        "bitwarden_20261101_030000.zip.enc": "2026.10.1"}
 
 
 def test_restore_listing_reports_an_rclone_failure(authed_client, isolated_webui, monkeypatch):

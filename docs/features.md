@@ -101,9 +101,10 @@ See [Backups and history](backups.md).
 ## Restores
 
 - **From the web UI,** with live progress and a log.
-- **Apps restored in their own UI** - Profilarr, OPNsense, pfSense, UniFi,
+- **Apps restored by hand** - Profilarr, OPNsense, pfSense, UniFi,
   Bitwarden, Unraid, Synology DSM and QNAP QuTS hero - get the download
-  (decrypted) and the steps on the Restore tab instead. Tautulli's database is
+  (decrypted), the version the backup is from and the steps on the Restore
+  tab instead. Tautulli's database is
   imported by hand.
 - **The exact app version:** a backup is only restored onto the version it
   came from. When the versions differ, the message names the version to

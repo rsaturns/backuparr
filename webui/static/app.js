@@ -3877,11 +3877,15 @@ function readRestoreOverride() {
   return override;
 }
 
+// Each listed backup's recorded app version, by file name.
+let restoreVersions = {};
+
 async function loadRestoreFiles() {
   const destId = document.getElementById("r-destination").value;
   const appId = document.getElementById("r-app").value;
   const fileSelect = document.getElementById("r-file");
   fileSelect.innerHTML = "<option>Loading...</option>";
+  restoreVersions = {};
   document.getElementById("r-extra").innerHTML = "";
   showRestoreKeyField(false);
   const manual = Boolean(appMeta(appId)?.manual_restore);
@@ -3898,6 +3902,7 @@ async function loadRestoreFiles() {
       fileSelect.options[0].textContent = STORAGE_WAIT_TEXT;
     });
     fileSelect.innerHTML = "";
+    restoreVersions = res.versions || {};
     if (!res.files.length) {
       fileSelect.innerHTML = '<option value="">No backups found</option>';
       setRestoreReady(false);
@@ -3954,6 +3959,15 @@ function renderManualRestore() {
   intro.className = "hint";
   intro.textContent = `Backuparr can't restore ${meta.label} itself. Download the backup and follow these steps.`;
   root.appendChild(intro);
+  // The app's own restore needs this version installed.
+  const version = file && Object.hasOwn(restoreVersions, file) ? restoreVersions[file] : "";
+  if (version) {
+    const made = document.createElement("p");
+    made.className = "hint";
+    // UniFi's names its product ("UniFi OS 5.1.42"): the label isn't repeated.
+    made.textContent = `This backup is from ${version.startsWith(`${meta.label} `) ? version : `${meta.label} ${version}`}.`;
+    root.appendChild(made);
+  }
   if (destId && file) {
     const row = document.createElement("div");
     row.className = "save-row";

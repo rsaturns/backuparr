@@ -671,7 +671,12 @@ def api_restore_backups(dest_id, app_name):
         files = ra.list_backups(root, app_name)
     except Exception as exc:
         return jsonify({"error": humanize_error(exc)}), 500
-    return jsonify({"files": list(reversed(files))})
+    # Each backup's recorded app version: a manual restore's panel names it,
+    # as the app's own restore needs that version installed.
+    recorded = manifest.backups()
+    versions = {name: details["app_version"] for name in files
+                if (details := recorded.get(manifest.key(app_name, name))) and details.get("app_version")}
+    return jsonify({"files": list(reversed(files)), "versions": versions})
 
 
 @bp.post("/api/restore/<dest_id>/sabnzbd/preview")

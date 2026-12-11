@@ -25,6 +25,7 @@ pfSense, UniFi, Unraid, Synology DSM, QNAP QuTS hero and Bitwarden. Picking
 one shows these in place of **Restore**:
 
 - a **Download** button (decrypted, like History's)
+- the app version the backup is from, when Backuparr recorded it
 - the steps for restoring it by hand
 - a link to its page here
 
