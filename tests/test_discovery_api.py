@@ -196,7 +196,7 @@ def test_prowlarr_and_discovered_apps_lead_their_category(webui):
         "prowlarr", "radarr", "sonarr", "lidarr", "whisparr", "lazylibrarian", "bookshelf", "profilarr", "bazarr",
         "tdarr",
         "sabnzbd", "nzbget",
-        "tautulli", "jellyfin", "emby", "plex", "seerr", "immich",
+        "tautulli", "jellyfin", "emby", "plex", "seerr", "immich", "dispatcharr",
         "pihole", "opnsense", "pfsense", "unifi",
         "bitwarden", "vaultwarden",
         "homeassistant",

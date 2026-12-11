@@ -191,3 +191,338 @@ def test_a_lock_seen_on_a_share_still_shows_the_database_open(tmp_path, monkeypa
         assert sqlite_snapshot.held_open(str(path)) is True
     finally:
         db.close()
+
+
+# folder_files() (#292) -------------------------------------------------------
+
+class CopyFailed(RuntimeError):
+    pass
+
+
+def _database(path, wal, value="marker"):
+    db = sqlite3.connect(path)
+    if wal:
+        db.execute("PRAGMA journal_mode=WAL")
+    db.execute("CREATE TABLE t (v TEXT)")
+    db.execute("INSERT INTO t VALUES (?)", (value,))
+    db.commit()
+    return db
+
+
+def _given(root, folder, work, **kwargs):
+    """{relative: (bytes, mode)} of what folder_files() gives."""
+    return {relative: (src.read(), mode)
+            for relative, src, mode in sqlite_snapshot.folder_files(str(root), folder, str(work), "app", "App",
+                                                                    CopyFailed, **kwargs)}
+
+
+def test_a_folder_copy_gives_files_as_they_are_and_databases_as_checked_copies(tmp_path):
+    root = tmp_path / "data"
+    data = root / "plugins/_data/epg-helper"
+    data.mkdir(parents=True)
+    script = root / "plugins/epg-helper/run.sh"
+    script.parent.mkdir(parents=True)
+    script.write_text("#!/bin/sh\n")
+    script.chmod(0o755)
+    (data / "settings.json").write_text("{}")
+    # Open while copied, in WAL mode: its newest row is still only in the -wal.
+    live = _database(data / "cache.db", wal=True)
+    live.execute("PRAGMA wal_autocheckpoint=0")
+    live.execute("INSERT INTO t VALUES ('in the wal')")
+    live.commit()
+    assert (data / "cache.db-wal").exists() and (data / "cache.db-shm").exists()
+    # Rollback-journal mode, and a name that doesn't say it's a database.
+    _database(data / "store.bin", wal=False).close()
+    try:
+        given = _given(root, "plugins", tmp_path / "work")
+    finally:
+        live.close()
+    assert sorted(given) == ["plugins/_data/epg-helper/cache.db", "plugins/_data/epg-helper/settings.json",
+                             "plugins/_data/epg-helper/store.bin", "plugins/epg-helper/run.sh"]
+    assert given["plugins/epg-helper/run.sh"] == (b"#!/bin/sh\n", 0o755)
+    for name, rows in (("cache.db", [("marker",), ("in the wal",)]), ("store.bin", [("marker",)])):
+        copy = tmp_path / f"copy-{name}"
+        copy.write_bytes(given[f"plugins/_data/epg-helper/{name}"][0])
+        assert sqlite3.connect(copy).execute("SELECT v FROM t").fetchall() == rows
+    assert os.listdir(tmp_path / "work") == []  # each copy deleted once given
+
+
+def test_a_folder_copy_never_follows_a_link(tmp_path, caplog):
+    root = tmp_path / "data"
+    (root / "logos").mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("not the app's")
+    _database(outside / "other.db", wal=False).close()
+    (root / "logos/a.png").write_bytes(b"png")
+    (root / "logos/secret.txt").symlink_to(outside / "secret.txt")
+    (root / "logos/other.db").symlink_to(outside / "other.db")
+    (root / "logos/elsewhere").symlink_to(outside, target_is_directory=True)
+    caplog.set_level("WARNING", logger="backuparr.apps.sqlite_snapshot")
+    assert list(_given(root, "logos", tmp_path / "work")) == ["logos/a.png"]
+    for name in ("elsewhere", "other.db", "secret.txt"):
+        assert f"app: left out logos/{name} - it's a link, which Backuparr doesn't follow" in caplog.text
+    # A folder that is itself a link gives nothing.
+    (root / "scripts").symlink_to(outside, target_is_directory=True)
+    assert _given(root, "scripts", tmp_path / "work") == {}
+
+
+def test_a_database_swapped_for_a_link_while_its_copied_is_left_out(tmp_path, monkeypatch, caplog):
+    """SQLite must hold the very file checked not to be a link: one swapped
+    in between the check and SQLite opening it is caught."""
+    root = tmp_path / "data"
+    (root / "plugins").mkdir(parents=True)
+    _database(root / "plugins/kv.db", wal=False, value="the app's").close()
+    _database(tmp_path / "other.db", wal=False, value="another app's").close()
+    real_connect = sqlite3.connect
+
+    def swapped(database, *args, **kwargs):
+        if "kv.db" in str(database):
+            os.remove(root / "plugins/kv.db")
+            os.symlink(tmp_path / "other.db", root / "plugins/kv.db")
+        return real_connect(database, *args, **kwargs)
+    monkeypatch.setattr(sqlite_snapshot.sqlite3, "connect", swapped)
+    caplog.set_level("WARNING", logger="backuparr.apps.sqlite_snapshot")
+    assert _given(root, "plugins", tmp_path / "work") == {}
+    assert "app: left out plugins/kv.db - it became a link or went away while backing up" in caplog.text
+
+
+def test_a_folder_copy_leaves_out_what_its_told_and_journals_only_beside_a_database(tmp_path):
+    root = tmp_path / "data"
+    (root / "plugins").mkdir(parents=True)
+    (root / "plugins/.reload_token").write_text("")
+    (root / "plugins/notes-wal").write_text("not a database's")  # no "notes" database beside it
+    _database(root / "plugins/kv.db", wal=False).close()
+    (root / "plugins/kv.db-journal").write_bytes(b"")  # left after a commit (journal_mode=TRUNCATE)
+    given = _given(root, "plugins", tmp_path / "work", leave_out=lambda relative: relative == "plugins/.reload_token")
+    assert sorted(given) == ["plugins/kv.db", "plugins/notes-wal"]
+
+
+def test_a_database_that_fails_the_check_stops_the_copy_naming_it(tmp_path):
+    root = tmp_path / "data"
+    (root / "plugins/_data/x").mkdir(parents=True)
+    _database(root / "plugins/_data/x/kv.db", wal=False).close()
+    db = sqlite3.connect(root / "plugins/_data/x/kv.db")
+    db.execute("INSERT INTO t VALUES (NULL)")
+    db.commit()
+    db.close()
+    retype(root / "plugins/_data/x/kv.db", "t", "CREATE TABLE t (v TEXT NOT NULL)").close()
+    with pytest.raises(CopyFailed, match=r"^app: the copy of plugins/_data/x/kv.db failed SQLite's integrity check "
+                                         r"\(NULL value in t.v\)$"):
+        _given(root, "plugins", tmp_path / "work")
+    assert os.listdir(tmp_path / "work") == []
+
+
+def test_a_file_or_folder_the_copy_cant_read_stops_it_naming_it(tmp_path):
+    if os.geteuid() == 0:
+        pytest.skip("root reads every file")
+    root = tmp_path / "data"
+    (root / "plugins/x").mkdir(parents=True)
+    (root / "plugins/x/a.txt").write_text("a")
+    (root / "plugins/x/a.txt").chmod(0)
+    try:
+        with pytest.raises(CopyFailed, match=r"^app: can't read plugins/x/a.txt in .* \(Permission denied\) - run "
+                                             r"Backuparr with App's PUID:PGID, or give it read access to App's files$"):
+            _given(root, "plugins", tmp_path / "work")
+    finally:
+        (root / "plugins/x/a.txt").chmod(0o644)
+    (root / "plugins/x").chmod(0)
+    try:
+        with pytest.raises(CopyFailed, match=r"^app: can't read plugins/x in "):
+            _given(root, "plugins", tmp_path / "work")
+    finally:
+        (root / "plugins/x").chmod(0o755)
+
+
+# restore_in_place() (#292) ---------------------------------------------------
+
+def _rows(path):
+    db = sqlite3.connect(path)
+    try:
+        return db.execute("SELECT v FROM t ORDER BY v").fetchall()
+    finally:
+        db.close()
+
+
+@pytest.fixture
+def held(tmp_path):
+    """A plugin's database in WAL, held open with a row only in its -wal,
+    and a backup's copy without it."""
+    root = tmp_path / "data"
+    (root / "plugins/_data/x").mkdir(parents=True)
+    live = _database(root / "plugins/_data/x/kv.db", wal=True, value="in the backup")
+    backup = tmp_path / "backup.db"
+    live.execute("VACUUM INTO ?", (str(backup),))
+    live.execute("PRAGMA wal_autocheckpoint=0")
+    live.execute("INSERT INTO t VALUES ('added since')")
+    live.commit()
+    assert (root / "plugins/_data/x/kv.db-wal").stat().st_size > 0
+    yield root, backup, live
+    live.close()
+
+
+def test_a_database_held_open_is_restored_through_sqlite_not_over_its_wal(held):
+    root, backup, live = held
+    assert sqlite_snapshot.restore_in_place(str(backup), str(root), "plugins/_data/x/kv.db", CopyFailed, "app") is True
+    assert _rows(root / "plugins/_data/x/kv.db") == [("in the backup",)]
+    # The app that holds it open sees the restored database too.
+    assert live.execute("SELECT v FROM t").fetchall() == [("in the backup",)]
+
+
+def test_a_database_written_as_a_plain_file_would_get_its_old_wal_back(held):
+    """Why restore_in_place() exists: the -wal the app has open is replayed
+    over a database written as a file."""
+    root, backup, _live = held
+    (root / "plugins/_data/x/kv.db").write_bytes(backup.read_bytes())
+    assert ("added since",) in _rows(root / "plugins/_data/x/kv.db")
+
+
+def test_restore_in_place_leaves_other_files_to_the_caller(tmp_path):
+    root = tmp_path / "data"
+    (root / "plugins").mkdir(parents=True)
+    backup = tmp_path / "backup.db"
+    _database(backup, wal=False).close()
+    assert sqlite_snapshot.restore_in_place(str(backup), str(root), "plugins/new.db", CopyFailed, "app") is False
+    assert sqlite_snapshot.restore_in_place(str(backup), str(root), "missing/new.db", CopyFailed, "app") is False
+    (root / "plugins/notes.db").write_text("not a database")
+    assert sqlite_snapshot.restore_in_place(str(backup), str(root), "plugins/notes.db", CopyFailed, "app") is False
+    assert (root / "plugins/notes.db").read_text() == "not a database"
+
+
+def test_restore_in_place_never_writes_through_a_link(tmp_path, monkeypatch):
+    root = tmp_path / "data"
+    (root / "plugins").mkdir(parents=True)
+    backup = tmp_path / "backup.db"
+    _database(backup, wal=False, value="the backup's").close()
+    _database(tmp_path / "other.db", wal=False, value="another app's").close()
+    (root / "plugins/kv.db").symlink_to(tmp_path / "other.db")
+    with pytest.raises(CopyFailed, match="plugins/kv.db in .* is a link - Backuparr won't write through it"):
+        sqlite_snapshot.restore_in_place(str(backup), str(root), "plugins/kv.db", CopyFailed, "app")
+    # Swapped for a link between the check and SQLite opening it.
+    (root / "plugins/kv.db").unlink()
+    _database(root / "plugins/kv.db", wal=False, value="the app's").close()
+    real_connect = sqlite3.connect
+
+    def swapped(database, *args, **kwargs):
+        if str(database).endswith("/kv.db"):
+            os.remove(root / "plugins/kv.db")
+            os.symlink(tmp_path / "other.db", root / "plugins/kv.db")
+        return real_connect(database, *args, **kwargs)
+    monkeypatch.setattr(sqlite_snapshot.sqlite3, "connect", swapped)
+    with pytest.raises(CopyFailed, match="is a link - Backuparr won't write through it"):
+        sqlite_snapshot.restore_in_place(str(backup), str(root), "plugins/kv.db", CopyFailed, "app")
+    monkeypatch.setattr(sqlite_snapshot.sqlite3, "connect", real_connect)
+    assert _rows(tmp_path / "other.db") == [("another app's",)]
+
+
+def _unlocked_reads_change_the_database(monkeypatch, path, times):
+    """The first `times` reads without locks of path see the app write to it
+    meanwhile, as a plugin opening it to write would."""
+    real_connect = sqlite3.connect
+    seen = []
+
+    def connect(database, *args, **kwargs):
+        connection = real_connect(database, *args, **kwargs)
+        if "immutable=1" in str(database) and len(seen) < times:
+            seen.append(1)
+            writer = real_connect(path)
+            writer.execute("INSERT INTO t VALUES (?)", (f"written during copy {len(seen)}",))
+            writer.commit()
+            writer.close()  # checkpoints into the database and removes its -wal
+        return connection
+    monkeypatch.setattr(sqlite_snapshot.sqlite3, "connect", connect)
+    return seen
+
+
+def test_a_database_read_without_locks_is_copied_again_if_it_changed(tmp_path, monkeypatch, caplog):
+    """In WAL mode with no -wal, it's read without SQLite's locks (#292's
+    review): a copy only counts if the database is as it was afterwards."""
+    root = tmp_path / "data"
+    (root / "plugins").mkdir(parents=True)
+    _database(root / "plugins/kv.db", wal=True).close()
+    assert not (root / "plugins/kv.db-wal").exists()
+    seen = _unlocked_reads_change_the_database(monkeypatch, root / "plugins/kv.db", times=1)
+    caplog.set_level("INFO", logger="backuparr.apps.sqlite_snapshot")
+    given = _given(root, "plugins", tmp_path / "work")
+    copy = tmp_path / "copy.db"
+    copy.write_bytes(given["plugins/kv.db"][0])
+    assert len(seen) == 1 and _rows(copy) == [("marker",), ("written during copy 1",)]
+    assert "app: plugins/kv.db changed while it was copied - copying it again" in caplog.text
+
+
+def test_a_database_that_keeps_changing_stops_the_copy(tmp_path, monkeypatch):
+    root = tmp_path / "data"
+    (root / "plugins").mkdir(parents=True)
+    _database(root / "plugins/kv.db", wal=True).close()
+    _unlocked_reads_change_the_database(monkeypatch, root / "plugins/kv.db", times=99)
+    with pytest.raises(CopyFailed, match=r"^app: plugins/kv.db kept changing while it was copied, 3 times - back up "
+                                         r"again$"):
+        _given(root, "plugins", tmp_path / "work")
+
+
+def test_a_held_database_whose_lock_isnt_seen_from_here_is_refused(held, monkeypatch):
+    """Its -wal shows it's open, but Backuparr can't see the app's lock (an
+    Unraid path mix, #292's review): SQLite's locks can't keep it safe."""
+    root, backup, live = held
+    asked = []
+    monkeypatch.setattr(sqlite_snapshot, "held_open", lambda path: asked.append(path) or None)
+    with pytest.raises(CopyFailed, match=r"^app: plugins/_data/x/kv.db may be open in the app \(it has a -wal\), and "
+                                         r"Backuparr can't see a lock on it from here .* copy it from the backup by hand "
+                                         r"with the app stopped$"):
+        sqlite_snapshot.restore_in_place(str(backup), str(root), "plugins/_data/x/kv.db", CopyFailed, "app")
+    assert asked == [str(root / "plugins/_data/x/kv.db")]
+    assert ("added since",) in _rows(root / "plugins/_data/x/kv.db")  # left as it was
+
+
+def test_a_database_nothing_holds_open_is_restored_without_asking(tmp_path, monkeypatch):
+    root = tmp_path / "data"
+    (root / "plugins").mkdir(parents=True)
+    _database(root / "plugins/kv.db", wal=True, value="old").close()
+    backup = tmp_path / "backup.db"
+    _database(backup, wal=False, value="restored").close()
+    monkeypatch.setattr(sqlite_snapshot, "held_open", lambda path: pytest.fail("asked with no -wal"))
+    assert sqlite_snapshot.restore_in_place(str(backup), str(root), "plugins/kv.db", CopyFailed, "app") is True
+    assert _rows(root / "plugins/kv.db") == [("restored",)]
+
+
+def _writes_that_ignore_the_lock(monkeypatch, path, times):
+    """The first `times` copies of the rollback-journal database at path see
+    it written meanwhile, as an app whose locks aren't seen from Backuparr's
+    path (an Unraid path mix) could: its file changes under the SHARED lock."""
+    real_connect = sqlite3.connect
+    seen = []
+
+    def connect(database, *args, **kwargs):
+        if str(database).endswith("sqlite-copy") and len(seen) < times:
+            seen.append(1)
+            info = os.stat(path)
+            os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns + 1_000_000_000))
+        return real_connect(database, *args, **kwargs)
+    monkeypatch.setattr(sqlite_snapshot.sqlite3, "connect", connect)
+    return seen
+
+
+def test_a_rollback_journal_database_changed_under_the_lock_is_copied_again(tmp_path, monkeypatch, caplog):
+    root = tmp_path / "data"
+    (root / "plugins").mkdir(parents=True)
+    _database(root / "plugins/kv.db", wal=False).close()
+    seen = _writes_that_ignore_the_lock(monkeypatch, root / "plugins/kv.db", times=1)
+    caplog.set_level("INFO", logger="backuparr.apps.sqlite_snapshot")
+    assert list(_given(root, "plugins", tmp_path / "work")) == ["plugins/kv.db"]
+    assert len(seen) == 1 and "app: plugins/kv.db changed while it was copied - copying it again" in caplog.text
+    seen.clear()
+    _writes_that_ignore_the_lock(monkeypatch, root / "plugins/kv.db", times=99)
+    with pytest.raises(CopyFailed, match="kept changing while it was copied, 3 times"):
+        _given(root, "plugins", tmp_path / "work")
+
+
+def test_a_rollback_journal_database_is_read_under_its_shared_lock(tmp_path):
+    """The lock is taken before the copy and held to its end: a writer
+    waits, so the copy can't be torn when the locks are seen."""
+    root = tmp_path / "data"
+    (root / "plugins").mkdir(parents=True)
+    _database(root / "plugins/kv.db", wal=False).close()
+    given = _given(root, "plugins", tmp_path / "work")
+    copy = tmp_path / "copy.db"
+    copy.write_bytes(given["plugins/kv.db"][0])
+    assert _rows(copy) == [("marker",)]

@@ -25,7 +25,7 @@ from webui import cookies
 from webui.body import json_object
 from webui.jobs import OwnedJobs
 from webui.runs import _start_tracked_run, RESTORE_RUN_STATE, RUN_LOCK, RUN_STATE
-from webui.settings import _missing_required_field, _restore_override_fields
+from webui.settings import _missing_required_field, _restore_override_fields, shared_folder_error
 
 
 bp = Blueprint("backups", __name__)
@@ -590,8 +590,8 @@ def _restore_work(app_name, root, app_cfg, data, bazarr_backup_dir, card_key=Non
             log.info("restore: decrypting the backup...")
         local_zip = ra.decrypted(tmp_dir, local_zip, _key(data))
         postgresql = archive_check.holds_postgresql(local_zip)
-        if postgresql:
-            rv.require_recorded(app_name, filename, checksum_matched)
+        if postgresql or rv.recorded_only(app_name):
+            rv.require_recorded(app_name, filename, checksum_matched, postgresql=postgresql)
 
         passwords = data.get("passwords", {})
 
@@ -872,7 +872,10 @@ def _restore_target(dest_id, app_name, data):
         label = (app_meta(app_name) or {}).get("key_label") or "API key"
         return None, None, None, (jsonify({"error": f"{app_name}: enter the {label} for that URL - the saved one "
                                                     "only goes to the app's own URL"}), 400)
-    missing_folder = next((f for f in _folder_fields(app_name) if elsewhere and not app_cfg.get(f["name"])), None)
+    # An optional folder (Dispatcharr's Data folder) may be left out: the
+    # restore then says it didn't write the files back.
+    missing_folder = next((f for f in _folder_fields(app_name)
+                           if f.get("required") and elsewhere and not app_cfg.get(f["name"])), None)
     if missing_folder:
         return None, None, None, (jsonify({"error": f"{app_name}: enter the {missing_folder['label']} for that URL - "
                                                     "the saved one only goes to the app's own URL"}), 400)
@@ -881,4 +884,8 @@ def _restore_target(dest_id, app_name, data):
     missing = _missing_required_field(app_name, app_cfg)
     if missing:
         return None, None, None, (jsonify({"error": f"{app_name}: {missing} is not configured"}), 400)
+    # Never another instance's folder (#292): the restore writes there.
+    shared = shared_folder_error(cfg, app_name, app_cfg)
+    if shared:
+        return None, None, None, (jsonify({"error": shared}), 400)
     return cfg, root, app_cfg, None

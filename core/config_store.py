@@ -30,7 +30,7 @@ class ConfigError(RuntimeError):
     truncated by a full disk, ...). The message says what to do about it."""
 
 
-APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf"]
+APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf", "dispatcharr"]
 
 # encrypt: whether its backups are encrypted (#147) - on unless turned off,
 # and ignored for an app whose APP_META sets always_encrypted.
@@ -41,7 +41,7 @@ DEFAULT_APP = {"enabled": False, "url": "", "api_key": "", "username": "", "pass
 # archive names never change; each extra one is "<app>-<suffix>" (radarr-4k),
 # an id fixed when it's added because it names the instance's backup folder.
 # Only its display name can change later.
-MULTI_INSTANCE_APPS = ("radarr", "sonarr", "lidarr", "whisparr", "bookshelf", "pihole", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "synology", "qnap")
+MULTI_INSTANCE_APPS = ("radarr", "sonarr", "lidarr", "whisparr", "bookshelf", "pihole", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "synology", "qnap", "dispatcharr")
 MAX_EXTRA_INSTANCES = 10
 _EXTRA_INSTANCE_ID = re.compile(rf"({'|'.join(MULTI_INSTANCE_APPS)})-([a-z0-9]+(?:-[a-z0-9]+)*)")
 _MAX_INSTANCE_ID_LENGTH = 40
@@ -118,7 +118,7 @@ _APP_CATEGORY = {
     "bookshelf": "media-management",
     "sabnzbd": "downloaders", "nzbget": "downloaders",
     "plex": "media-servers", "jellyfin": "media-servers", "emby": "media-servers", "tautulli": "media-servers",
-    "seerr": "media-servers", "immich": "media-servers",
+    "seerr": "media-servers", "immich": "media-servers", "dispatcharr": "media-servers",
     "pihole": "network", "opnsense": "network", "pfsense": "network", "unifi": "network",
     "bitwarden": "security", "vaultwarden": "security",
     "homeassistant": "home-automation",
@@ -555,6 +555,29 @@ APP_META = [
         "restore_warning": {"lead": "Replaces Immich's database", "text": "with the backup's - users, albums, people and faces, shared links, settings and API keys. Photos and videos aren't in the backup and stay where they are; ones uploaded since the backup won't be in the restored library. Immich goes into maintenance mode while it restores, then restarts."},
     },
     {
+        "id": "dispatcharr",
+        "label": "Dispatcharr",
+        "icon": "dispatcharr.svg",
+        "icon_dark": "dispatcharr-light.svg",
+        "key_required": True,
+        # Dispatcharr's backup API (0.20.0 and newer) - see apps/dispatcharr.py.
+        # Its /data folder, optional, adds the files its backups leave out.
+        # The dump holds the M3U and EPG sources' logins, users' API keys
+        # and password hashes; plugin data and scripts can hold other logins.
+        "key_help": "a key of a user at the Admin level, from its API & XC tab",
+        "url_placeholder": "http://dispatcharr:9191",
+        "extra_fields": [
+            {"name": "data_dir", "label": "Data folder", "type": "text", "placeholder": "/mnt/dispatcharr",
+             "help": "optional: Dispatcharr's /data folder as mounted here, for its logos, uploads, plugins and "
+                     "scripts; read-write to restore"},
+        ],
+        "multi_instance": True,
+        "max_extra_instances": MAX_EXTRA_INSTANCES,
+        "always_encrypted": True,
+        "pins_certificate": True,
+        "restore_warning": {"lead": "Replaces all of Dispatcharr's channels, sources, users, API keys and settings", "text": "with the backup's, and, with a Data folder, writes its files back."},
+    },
+    {
         "id": "homeassistant",
         "label": "Home Assistant",
         "icon": "home-assistant.svg",
@@ -959,6 +982,24 @@ DESTINATION_META = [
         },
     },
 ]
+
+def folder_in_use(cfg, app_id, field, folder):
+    """Another instance of app_id's app whose folder setting field is
+    folder, holds it or is inside it, or None: each instance's mounted
+    folder is its own (Dispatcharr's Data folder, #292), as a restore
+    writes there."""
+    if not folder or not isinstance(folder, str):
+        return None
+    mine = os.path.realpath(folder)
+    for other in instance_ids(cfg):
+        theirs = (cfg["apps"].get(other) or {}).get(field)
+        if other == app_id or instance_type(other) != instance_type(app_id) or not isinstance(theirs, str) or not theirs:
+            continue
+        theirs = os.path.realpath(theirs)
+        if mine == theirs or mine.startswith(theirs.rstrip("/") + "/") or theirs.startswith(mine.rstrip("/") + "/"):
+            return other
+    return None
+
 
 def valid_schedule(schedule):
     """Whether cron_schedule is the 5-field cron schedule Settings accepts. One

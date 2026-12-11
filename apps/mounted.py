@@ -10,11 +10,15 @@ write_in_place() opens each folder on the way, and the file, without
 following a link, so one swapped in after that check is refused too. The
 mounted folder itself is the admin's setting, so it may be a link."""
 import errno
+import logging
 import os
 import shutil
 import sqlite3
 import stat
 import zipfile
+
+# Under "backuparr", like every driver, so its lines reach backup.log and the run log.
+logger = logging.getLogger(f"backuparr.{__name__}")
 
 _MIB = 1024 * 1024
 
@@ -38,7 +42,7 @@ def is_backup_zip(path, required):
         return False
 
 
-def _refusal(error, app, root, parts, kind):
+def refusal(error, app, root, parts, kind):
     """The error for a path the restore won't write: kind is "file" or
     "folder", what it should have been."""
     rel = "/".join(parts)
@@ -70,7 +74,7 @@ def refuse_links(root, names, error, app):
             except FileNotFoundError:
                 break
             if stat.S_ISLNK(mode) or (depth < len(parts) and not stat.S_ISDIR(mode)):
-                raise _refusal(error, app, root, parts[:depth], "folder")
+                raise refusal(error, app, root, parts[:depth], "folder")
 
 
 _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -97,7 +101,7 @@ def _open_folder(root, parts, error, app):
                         os.fchmod(child, 0o755)
             except OSError as exc:
                 if exc.errno in (errno.ELOOP, errno.ENOTDIR):
-                    raise _refusal(error, app, root, parts[:depth], "folder") from None
+                    raise refusal(error, app, root, parts[:depth], "folder") from None
                 raise
             os.close(fd)
             fd = child
@@ -124,7 +128,11 @@ def write_in_place(src, root, name, error, app, mode=None):
     existing file is truncated in place, so it keeps the app's owner and
     mode; a new file is made readable (0644), as are new folders, since
     Backuparr's private umask would hide them from an app running as
-    another user. mode, if given, is set on the file either way."""
+    another user. mode, if given, is set on the file either way: before
+    the file is truncated, so an existing file Backuparr may write but not
+    change the mode of (it isn't its owner) keeps its mode and its contents
+    are still replaced, logged, rather than left empty. Returns whether the
+    file has the mode asked for (True when none was)."""
     parts = name.split("/")
     folder = _open_folder(root, parts[:-1], error, app)
     try:
@@ -132,18 +140,38 @@ def write_in_place(src, root, name, error, app, mode=None):
             fd, made = _open_file(folder, parts[-1])
         except OSError as exc:
             if exc.errno in (errno.ELOOP, errno.EISDIR, errno.ENXIO):
-                raise _refusal(error, app, root, parts, "file") from None
+                raise refusal(error, app, root, parts, "file") from None
             raise
     finally:
         os.close(folder)
     with os.fdopen(fd, "wb") as dst:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise _refusal(error, app, root, parts, "file")
+            raise refusal(error, app, root, parts, "file")
         os.set_blocking(fd, True)
+        wanted = 0o644 if mode is None and made else mode
+        moded = _set_mode(fd, wanted, name, app)
         os.ftruncate(fd, 0)
-        if made or mode is not None:
-            os.fchmod(fd, 0o644 if mode is None else mode)
         shutil.copyfileobj(src, dst, _MIB)
+    return moded
+
+
+def _set_mode(fd, mode, name, app):
+    """Sets the open file's mode, if one is asked for and it isn't that
+    already. Only its owner (or root) may: for an existing file of the
+    app's, a refusal is logged and the file keeps its mode. Returns whether
+    it has the mode asked for."""
+    if mode is None:
+        return True
+    current = stat.S_IMODE(os.fstat(fd).st_mode)
+    if current == mode:
+        return True
+    try:
+        os.fchmod(fd, mode)
+    except PermissionError:
+        logger.warning("%s: couldn't set %s to mode %o, as Backuparr's user doesn't own it - it keeps mode %o",
+                       app, name, mode, current)
+        return False
+    return True
 
 
 def open_in_place(root, name):
@@ -177,7 +205,7 @@ def open_in_place(root, name):
 def copy_in_place(src_path, root, name, error, app, mode=None):
     """write_in_place() from the file at src_path."""
     with open(src_path, "rb") as src:
-        write_in_place(src, root, name, error, app, mode)
+        return write_in_place(src, root, name, error, app, mode)
 
 
 # JPEG, PNG, GIF and WebP are compressed already: stored as they are, a

@@ -55,8 +55,9 @@ instances with **Add as instance**.
 ## More than one instance
 
 These apps can each run more than once: Radarr, Sonarr, Lidarr, Whisparr,
-Bookshelf, Pi-hole, OPNsense, pfSense, UniFi, Immich, Home Assistant, Unraid,
-Synology DSM and QNAP QuTS hero.
+Bookshelf, Pi-hole, OPNsense, pfSense, UniFi, Immich, Dispatcharr, Home
+Assistant, Unraid, Synology DSM and QNAP QuTS hero. Each Dispatcharr instance
+has its own Data folder.
 
 Click **Add another** under the app's card and name the instance, such as `4K`
 or `Anime`. Each instance has its own settings, backups, History and Restore

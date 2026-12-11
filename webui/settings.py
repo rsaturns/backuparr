@@ -8,7 +8,7 @@ from destinations import destination_util, s3_storage
 from apps import cert_pin, postgres
 from apps.http_headers import headers_for_app, refusal_hint, RequestHeadersError, validate_request_headers
 from backups.backup import branded, build_app, humanize_error, notify
-from core.config_store import acknowledge_encryption_notice, app_meta, APP_NAMES, CONFIG_LOCK, DEFAULT_APP, DEFAULT_INSTANCE, DEST_EDITABLE_FIELDS, DEST_NAMES, instance_ids, instance_type, key_required, load_config, MAX_EXTRA_INSTANCES, MULTI_INSTANCE_APPS, save_config, valid_schedule
+from core.config_store import acknowledge_encryption_notice, app_label, app_meta, APP_NAMES, CONFIG_LOCK, DEFAULT_APP, DEFAULT_INSTANCE, DEST_EDITABLE_FIELDS, DEST_NAMES, folder_in_use, instance_ids, instance_type, key_required, load_config, MAX_EXTRA_INSTANCES, MULTI_INSTANCE_APPS, save_config, valid_schedule
 from webui import runs
 from webui.body import json_object
 
@@ -277,9 +277,38 @@ def api_set_config():
         if error:
             return jsonify({"error": error}), 400
         _apply_config(data, cfg)
+        error = _shared_folder(data, cfg)
+        if error:
+            return jsonify({"error": error}), 400
         save_config(cfg)
     destination_util.sync(cfg)
     return jsonify({"ok": True})
+
+
+def shared_folder_error(cfg, app_id, values):
+    """Why an instance's mounted folder in values (its saved or tested
+    settings) can't be used: another instance of the app uses it, or one
+    holding it or inside it, and a restore writes there (#292). None when
+    none does."""
+    for field in (app_meta(app_id) or {}).get("extra_fields", []):
+        if not field["name"].endswith("_dir"):
+            continue
+        other = folder_in_use(cfg, app_id, field["name"], values.get(field["name"]))
+        if other:
+            return (f"{app_id}: {values[field['name']]} is {app_label(other, cfg['apps'][other])}'s {field['label']} "
+                    "too - give each instance its own")
+    return None
+
+
+def _shared_folder(data, cfg):
+    """shared_folder_error() for each app or instance a Settings save
+    changes, on the settings as they'd be saved."""
+    for name, incoming in (data.get("apps") or {}).items():
+        if incoming is not None and name in cfg["apps"]:
+            error = shared_folder_error(cfg, name, cfg["apps"][name])
+            if error:
+                return error
+    return None
 
 
 def _apply_config(data, cfg):
@@ -360,6 +389,10 @@ def api_test(app_name):
     except RequestHeadersError as exc:
         return jsonify({"ok": False, "message": str(exc)}), 400
     app_cfg["request_headers"] = headers_for_app(headers, app_name)
+    # Each instance's mounted folder is its own: a restore writes there (#292).
+    error = shared_folder_error(cfg, app_name, data)
+    if error:
+        return jsonify({"ok": False, "message": error})
     instance = None
     try:
         instance = build_app(app_name, app_cfg)

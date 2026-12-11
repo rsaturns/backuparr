@@ -325,3 +325,51 @@ def test_a_stopped_app_still_running_with_another_version_is_refused(authed_clie
     installed["plex"] = "1.44"  # upgraded since the check, and still answering
     state = restore_result(authed_client, "plex", file="plex_1.zip")
     assert state["ok"] is False and "Install Plex 1.43, then restore" in state["error"]
+
+
+# ------------------------------------------------------- recorded only ----
+
+@pytest.fixture
+def recorded_only(monkeypatch):
+    """Radarr as an app whose backups are restored only when recorded as
+    they were made (RECORDED_ONLY: Dispatcharr's rule, #292)."""
+    monkeypatch.setattr(rv, "RECORDED_ONLY", {"radarr"})
+
+
+def test_a_recorded_only_apps_backup_needs_its_record_and_version(installed, recorded_only):
+    installed["radarr"] = "6.4"
+    manifest.add_found("radarr", "radarr_1.zip", "local", app_version="6.4", sha256="a" * 64, size=1,
+                       expected_generation=manifest.generation())
+    with pytest.raises(rv.BackupRefused) as exc:
+        rv.check("radarr", "radarr_1.zip", {"url": "http://radarr:7878"})  # found on a destination at startup
+    assert str(exc.value) == ("radarr: this backup wasn't recorded when Backuparr made it, so it isn't restored: "
+                              "restore it by hand in Radarr (see its page in the docs).")
+    with pytest.raises(rv.BackupRefused):
+        rv.check("radarr", "radarr_9.zip", {"url": "http://radarr:7878"})  # no record at all
+    record("radarr", "radarr_2.zip", None)
+    with pytest.raises(rv.BackupRefused) as exc:
+        rv.check("radarr", "radarr_2.zip", {"url": "http://radarr:7878"})
+    assert str(exc.value) == "radarr: this backup's record doesn't say which Radarr version made it, so it isn't restored."
+    record("radarr", "radarr_3.zip", "6.4")
+    assert rv.check("radarr", "radarr_3.zip", {"url": "http://radarr:7878"})["status"] == "match"
+
+
+def test_a_recorded_only_backup_without_its_checksum_isnt_restored(authed_client, restores, installed, recorded_only):
+    installed["radarr"] = "6.4"
+    record("radarr", "radarr_1.zip", "6.4", sha256=None)
+    state = restore_result(authed_client, "radarr", file="radarr_1.zip")
+    assert state["ok"] is False and "wasn't recorded when Backuparr made it" in state["error"]
+    assert restores == [("fetch", "radarr", "radarr_1.zip")]
+    record("radarr", "radarr_2.zip", "6.4")
+    state = restore_result(authed_client, "radarr", file="radarr_2.zip")
+    assert state["ok"] is True and restores[-1] == ("restore", "radarr")
+
+
+def test_require_recorded_without_a_dump_holds_the_same_record_version_and_checksum(recorded_only):
+    record("radarr", "radarr_1.zip", "6.4")
+    rv.require_recorded("radarr", "radarr_1.zip", True, postgresql=False)
+    with pytest.raises(rv.RestoreVersionError, match="wasn't recorded when Backuparr made it"):
+        rv.require_recorded("radarr", "radarr_1.zip", False, postgresql=False)
+    record("radarr", "radarr_2.zip", None)
+    with pytest.raises(rv.BackupRefused, match="doesn't say which Radarr version made it"):
+        rv.require_recorded("radarr", "radarr_2.zip", True, postgresql=False)

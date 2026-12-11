@@ -51,6 +51,8 @@ services:
       #- /share/Container/bitwarden/bwdata:/mnt/bitwarden:ro
       # Needed to back up Vaultwarden - its /data folder (see the Vaultwarden note).
       #- /share/Container/vaultwarden/data:/mnt/vaultwarden:ro
+      # Optional for Dispatcharr - its /data folder, for its files (see the Dispatcharr note).
+      #- /share/Container/dispatcharr/data:/mnt/dispatcharr:ro
     # Optional: a PostgreSQL database's private network - see PostgreSQL
     # databases.
     #networks: [default, db]

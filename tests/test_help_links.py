@@ -86,7 +86,7 @@ def test_the_backuparr_menu_links_the_docs_first(authed_client):
 def test_a_dark_theme_icon_is_shown_next_to_the_light_one(authed_client):
     parsed = page(authed_client)
     dark = [m for m in APP_META if m.get("icon_dark")]
-    assert [m["id"] for m in dark] == ["qnap"]
+    assert [m["id"] for m in dark] == ["dispatcharr", "qnap"]
     for meta in APP_META:
         assert os.path.exists(os.path.join(ICONS, meta["icon"]))
         icons = parsed.icons[meta["id"]]

@@ -1,7 +1,7 @@
 ---
 title: Seerr
 parent: Apps
-nav_order: 18
+nav_order: 19
 ---
 
 # Seerr

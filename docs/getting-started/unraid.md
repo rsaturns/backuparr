@@ -59,6 +59,7 @@ Backuparr needs none of them changed.
 | **LazyLibrarian config folder** | Optional | Needed to back up [LazyLibrarian](../apps/lazylibrarian.md): its `/config` folder. Read/write, so each backup's file is removed from it and restores work. |
 | **Bitwarden folder** | Optional | Needed to back up [Bitwarden](../apps/bitwarden.md): a standard install's `bwdata` folder, or Bitwarden lite's `/backups` folder. Read only is enough. |
 | **Vaultwarden data folder** | Optional | Needed to back up [Vaultwarden](../apps/vaultwarden.md): its `/data` folder. Read only; set **Read/Write** to restore from the web UI. |
+| **Dispatcharr data folder** | Optional | For [Dispatcharr](../apps/dispatcharr.md): its `/data` folder, for the files its own backups leave out. Read only; set **Read/Write** to restore them from the web UI. |
 | **Bazarr backup folder** | Optional | Needed only to restore [Bazarr](../apps/bazarr.md): its backup folder. Read/write. Its backups don't need it. |
 
 Most folders' descriptions on the install page give an example path.

@@ -7,7 +7,7 @@ nav_order: 2
 
 ## Apps
 
-Backuparr backs up 28 apps:
+Backuparr backs up 29 apps:
 
 - Radarr
 - Sonarr
@@ -27,6 +27,7 @@ Backuparr backs up 28 apps:
 - Plex
 - Seerr
 - Immich (its database)
+- Dispatcharr
 - Pi-hole (v6)
 - OPNsense
 - pfSense
@@ -43,15 +44,15 @@ See [Apps](apps/index.md) for how each one is backed up and restored.
 
 - **Through each app's own API,** for most apps. Jellyfin, Emby, Plex, Seerr,
   LazyLibrarian, Bitwarden and Vaultwarden also need a folder mounted into
-  Backuparr.
+  Backuparr, and Dispatcharr can take one for its files.
 - **PostgreSQL databases** of Radarr, Sonarr, Lidarr, Whisparr, Prowlarr,
   Bookshelf, Bazarr, Seerr and Vaultwarden are backed up and restored with
   the app's settings. See [PostgreSQL databases](postgresql.md).
 - **Include metadata** on Jellyfin, Emby and Plex adds their posters, artwork
   and saved metadata, custom artwork too. History shows which backups have it.
 - **Up to 10 extra instances** each of Radarr, Sonarr, Lidarr, Whisparr,
-  Bookshelf, Pi-hole, OPNsense, pfSense, UniFi, Immich, Home Assistant, Unraid,
-  Synology DSM and QNAP QuTS hero, such as a 4K Radarr or a second firewall. See
+  Bookshelf, Pi-hole, OPNsense, pfSense, UniFi, Immich, Dispatcharr, Home Assistant,
+  Unraid, Synology DSM and QNAP QuTS hero, such as a 4K Radarr or a second firewall. See
   [More than one instance](settings.md#more-than-one-instance).
 - **Prowlarr discovery** fills in the apps Prowlarr already knows, API keys
   included. See [Prowlarr discovery](settings.md#prowlarr-discovery).

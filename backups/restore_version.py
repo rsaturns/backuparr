@@ -14,6 +14,10 @@ app now on SQLite. As a restore can run code from the dump, only such
 backups recorded when they were made, with the app's version and a
 matching checksum, are restored (require_recorded).
 
+An app in RECORDED_ONLY (Dispatcharr, #292) has every backup checked the
+same way, whatever it holds: only one recorded when it was made, with the
+app's version and a matching checksum, is restored.
+
 An app whose driver has check_restore_target() (Seerr, Vaultwarden) also
 has the folder and database a restore will replace checked here, while it
 still runs: a restore then refuses while that app answers."""
@@ -25,6 +29,17 @@ from core.config_store import app_meta, instance_type, recorded_metadata
 # Restored while stopped: they can't be asked their version at restore time,
 # so the check runs on the Restore tab first, while they're still running.
 STOPPED_FOR_RESTORE = {"emby", "plex", "seerr", "lazylibrarian", "vaultwarden"}
+# Restored only from a backup recorded when it was made, with the app's
+# version (Tim's call for each): an older install isn't updated to match a
+# backup from a newer one, and without the record that can't be checked.
+# A backup made before an app joins goes back by hand, in the app.
+RECORDED_ONLY = {"dispatcharr"}
+
+
+def recorded_only(app):
+    """Whether app's backups are restored only as require_recorded() allows,
+    whatever they hold."""
+    return instance_type(app) in RECORDED_ONLY
 
 
 def stopped_for_restore(app, file):
@@ -110,9 +125,14 @@ def _check_target(app, app_cfg):
         raise RestoreVersionError(f"{app}: {humanize_error(exc, app_cfg.get('url'), app=app)}") from None
 
 
-def _no_version(app, label):
-    return (f"{app}: this backup holds a PostgreSQL database and its record doesn't say which {label} version made "
-            "it, so it isn't restored.")
+def _no_version(app, label, postgresql=True):
+    holds = " holds a PostgreSQL database and its record" if postgresql else "'s record"
+    return f"{app}: this backup{holds} doesn't say which {label} version made it, so it isn't restored."
+
+
+def _not_recorded(app, label):
+    return (f"{app}: this backup wasn't recorded when Backuparr made it, so it isn't restored: restore it by hand in "
+            f"{label} (see its page in the docs).")
 
 
 def check(app, file, app_cfg):
@@ -132,6 +152,11 @@ def check(app, file, app_cfg):
     if postgresql and not backup_version:
         # Its version is the only check that the dump suits this app's schema.
         raise BackupRefused(_no_version(app, label))
+    if recorded_only(app):
+        if not (entry and entry.get("backuparr_version")):
+            raise BackupRefused(_not_recorded(app, label))
+        if not backup_version:
+            raise BackupRefused(_no_version(app, label, postgresql=False))
     installed = installed_version(app, app_cfg)
 
     def database():
@@ -170,7 +195,7 @@ def verify_checksum(app, file, local_path):
     return True
 
 
-def require_recorded(app, file, checksum_matched):
+def require_recorded(app, file, checksum_matched, postgresql=True):
     """Refuses a backup with a PostgreSQL dump that wasn't recorded when it
     was made, with the mark of one Backuparr made itself, or whose download
     didn't match that record's checksum (#301): restoring a dump can run
@@ -178,10 +203,19 @@ def require_recorded(app, file, checksum_matched):
     version, as that's the only check the dump suits the app's schema (a
     run records none when it can't read it after the backup). One found on a destination at startup is
     recorded without Backuparr's version, and its checksum taken from the
-    file itself; an app's own file is never marked (#326's review)."""
+    file itself; an app's own file is never marked (#326's review).
+    postgresql=False: a backup of a RECORDED_ONLY app without such a dump,
+    held to the same record, version and checksum."""
     entry = manifest.get(app, file)
+    label = app_label(app)
+    if not postgresql:
+        if not (entry and entry.get("backuparr_version") and checksum_matched):
+            raise RestoreVersionError(_not_recorded(app, label))
+        if not entry.get("app_version"):
+            raise BackupRefused(_no_version(app, label, postgresql=False))
+        return
     if not (entry and entry.get("backuparr_version") and entry.get("postgresql") and checksum_matched):
         raise RestoreVersionError(f"{app}: this backup holds a PostgreSQL database and wasn't recorded when it was "
                                   "made, so it isn't restored, as a restore can run code from it.")
     if not entry.get("app_version"):
-        raise BackupRefused(_no_version(app, app_label(app)))
+        raise BackupRefused(_no_version(app, label))

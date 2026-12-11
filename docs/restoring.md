@@ -42,7 +42,8 @@ passwords only go to the app's own URL, and its
 [Service Authentication](settings.md#service-authentication-headers) headers
 aren't sent to a different scheme, host or port either. Nor are its folders,
 as a restore writes into them: enter the other app's Data folder (Jellyfin's
-Backups folder, Bazarr's backup folder) too.
+Backups folder, Bazarr's backup folder) too. Dispatcharr's is optional: without
+it, only its database is restored.
 
 For an app on PostgreSQL, a different URL also needs that app's database host,
 port, name and login: the saved database and its login are never used. See
@@ -63,14 +64,16 @@ install. Install it, restore, then update the app as usual.
 | LazyLibrarian | It has no release numbers, so the message names the commit that its Docker image tag starts with. |
 | Pi-hole | The version is its FTL version, shown at the bottom of Pi-hole's web page (for example `FTL v6.8`). |
 | Bazarr, SABnzbd and Tdarr | Backups made before 2.5.0 don't record a version. They restore with a warning. |
+| Dispatcharr | Only backups Backuparr recorded when it made them are restored. See [By hand](apps/dispatcharr.md#by-hand) for others. |
 | Emby, Plex, Seerr, LazyLibrarian and Vaultwarden | They must be stopped to restore. Pick the backup while the app is still running, then stop it and restore within 6 hours. |
 | Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf and Bazarr on PostgreSQL | The same: they're stopped while their database is restored. See [PostgreSQL databases](postgresql.md#restoring). |
 
 Every restore also checks the file itself:
 
 - **Checksum:** each download is checked against the checksum recorded when
-  the backup was made. A backup with a PostgreSQL database is only restored
-  when it was recorded, with the app's version, and matches.
+  the backup was made. A backup with a PostgreSQL database, and any
+  Dispatcharr backup, is only restored when it was recorded, with the app's
+  version, and matches.
 - **Encryption:** an [encrypted backup](security.md#encrypted-backups) is
   decrypted after that check. One made with another encryption key asks for
   that key on the Restore tab: enter it and restore again.
@@ -90,6 +93,7 @@ Every restore also checks the file itself:
 | Tautulli | The config only. See the [Tautulli note](apps/tautulli.md). |
 | Jellyfin | Jellyfin restarts. Read the [Jellyfin note](apps/jellyfin.md) before restoring onto a new install. |
 | Immich | Immich restores in maintenance mode and restarts, also onto a new install. See the [Immich note](apps/immich.md). |
+| Dispatcharr | Dispatcharr keeps running and makes a backup of its own first. With a Data folder, its files are written back afterwards. See the [Dispatcharr note](apps/dispatcharr.md#restoring). |
 | Home Assistant | Home Assistant restarts, and a token made after the backup stops working. See the [Home Assistant note](apps/homeassistant.md). |
 | Pi-hole | Pi-hole restarts, and the backup's passwords come back too. See the [Pi-hole note](apps/pihole.md). |
 | Emby, Plex, Seerr, LazyLibrarian and Vaultwarden | Stop the app, restore, then start it again. Seerr and Vaultwarden on PostgreSQL: their database comes first, with the app's own database login from its card. See the [Emby](apps/emby.md), [Plex](apps/plex.md), [Seerr](apps/seerr.md), [LazyLibrarian](apps/lazylibrarian.md) and [Vaultwarden](apps/vaultwarden.md) notes. |

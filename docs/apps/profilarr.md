@@ -1,7 +1,7 @@
 ---
 title: Profilarr
 parent: Apps
-nav_order: 14
+nav_order: 15
 ---
 
 # Profilarr
