@@ -1,7 +1,7 @@
 ---
 title: Jellyfin
 parent: Apps
-nav_order: 8
+nav_order: 9
 ---
 
 # Jellyfin

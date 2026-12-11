@@ -30,7 +30,7 @@ class ConfigError(RuntimeError):
     truncated by a full disk, ...). The message says what to do about it."""
 
 
-APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf", "dispatcharr"]
+APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf", "dispatcharr", "gitlab"]
 
 # encrypt: whether its backups are encrypted (#147) - on unless turned off,
 # and ignored for an app whose APP_META sets always_encrypted.
@@ -108,6 +108,7 @@ APP_CATEGORIES = [
     {"id": "network", "label": "Network", "emoji": "🌐"},
     {"id": "security", "label": "Security", "emoji": "🛡️"},
     {"id": "home-automation", "label": "Home Automation", "emoji": "🏠"},
+    {"id": "productivity", "label": "Productivity", "emoji": "💻"},
     {"id": "server", "label": "Server", "icon": "server"},
 ]
 # Each app's category: a new app adds one line here.
@@ -122,6 +123,7 @@ _APP_CATEGORY = {
     "pihole": "network", "opnsense": "network", "pfsense": "network", "unifi": "network",
     "bitwarden": "security", "vaultwarden": "security",
     "homeassistant": "home-automation",
+    "gitlab": "productivity",
     "qnap": "server", "synology": "server", "unraid": "server",
 }
 
@@ -727,6 +729,52 @@ APP_META = [
                 {"title": "Single files", "steps": [
                     "Download the backup and open the .zip.",
                     "Copy the files you need from its config folder back to the same place on the boot device (the flash share, or /boot/config), then reboot.",
+                ]},
+            ],
+        },
+    },
+    {
+        "id": "gitlab",
+        "label": "GitLab",
+        "icon": "gitlab.svg",
+        # GitLab has no backup API (#269): it makes its own backups from cron,
+        # with gitlab-ctl backup-etc for /etc/gitlab, into its backups folder,
+        # mounted here read-only - see apps/gitlab.py. The token only reads
+        # its version. The configuration backup holds gitlab-secrets.json and,
+        # in Docker, the SSH host keys.
+        "key_required": True,
+        "key_label": "Access token",
+        "key_help": "a token with only Metadata: Read, or read_user before GitLab 19.2 - see the docs",
+        "url_placeholder": "http://gitlab",
+        "extra_fields": [
+            {"name": "data_dir", "label": "Backups folder", "type": "text", "required": True,
+             "placeholder": "/mnt/gitlab-backups",
+             "help": "GitLab's backups folder, as mounted here"},
+        ],
+        "always_encrypted": True,
+        "pins_certificate": True,
+        # GitLab's own restore, in the order its docs give: the secrets back
+        # and reconfigured before the restore task.
+        "manual_restore": {
+            "docs": "https://docs.backuparr.com/apps/gitlab/",
+            "steps": [
+                {"title": "Docker", "steps": [
+                    "Run the GitLab image of exactly this backup's version and edition, and let it start once.",
+                    "Download the backup and unzip it: it holds GitLab's _gitlab_backup.tar and a gitlab_config_ tar of /etc/gitlab.",
+                    "Put gitlab-secrets.json and gitlab.rb from that gitlab_config_ tar into GitLab's config volume, then restart the container.",
+                    "Copy the _gitlab_backup.tar into GitLab's backups folder, then run docker exec -t gitlab chown git:git /var/opt/gitlab/backups/<file>.",
+                    "Run docker exec -t gitlab gitlab-ctl stop puma, then the same with sidekiq.",
+                    "Run docker exec -it gitlab gitlab-backup restore BACKUP=<the file's name without _gitlab_backup.tar>.",
+                    "Restart the container, then check it with docker exec -t gitlab gitlab-rake gitlab:check SANITIZE=true.",
+                ]},
+                {"title": "Linux package", "steps": [
+                    "Install exactly this backup's version and edition of GitLab, and run sudo gitlab-ctl reconfigure once.",
+                    "Download the backup and unzip it: it holds GitLab's _gitlab_backup.tar and a gitlab_config_ tar of /etc/gitlab.",
+                    "Put gitlab-secrets.json and gitlab.rb from that gitlab_config_ tar back in /etc/gitlab, then run sudo gitlab-ctl reconfigure.",
+                    "Copy the _gitlab_backup.tar into /var/opt/gitlab/backups and run sudo chown git:git on it.",
+                    "Run sudo gitlab-ctl stop puma, then sudo gitlab-ctl stop sidekiq.",
+                    "Run sudo gitlab-backup restore BACKUP=<the file's name without _gitlab_backup.tar>.",
+                    "Run sudo gitlab-ctl reconfigure and sudo gitlab-ctl restart, then check it with sudo gitlab-rake gitlab:check SANITIZE=true.",
                 ]},
             ],
         },

@@ -800,7 +800,8 @@ def test_every_manual_restore_has_steps_and_a_docs_page():
     from core.config_store import APP_META, restore_supported
     from backups.restore_actions import RESTORES
     manual = [m for m in APP_META if m.get("manual_restore")]
-    assert [m["id"] for m in manual] == ["profilarr", "opnsense", "pfsense", "unifi", "bitwarden", "qnap", "synology", "unraid"]
+    assert [m["id"] for m in manual] == ["profilarr", "opnsense", "pfsense", "unifi", "bitwarden", "qnap", "synology", "unraid",
+                                         "gitlab"]
     for meta in manual:
         info = meta["manual_restore"]
         assert info["docs"].startswith("https://docs.backuparr.com/apps/")

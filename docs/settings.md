@@ -76,7 +76,7 @@ entry, and can get its own
 Firewalls, NAS and other appliances often serve HTTPS with a self-signed
 certificate, which Backuparr refuses until you trust it on the app's card.
 OPNsense, pfSense, UniFi, Unraid, Synology DSM, QNAP QuTS hero, Home
-Assistant and Bitwarden can be trusted this way.
+Assistant, Bitwarden and GitLab can be trusted this way.
 
 1. Click **Test connection**. It says the certificate isn't trusted and shows
    it: its name and expiry, and its SHA-256 fingerprint when you point at the

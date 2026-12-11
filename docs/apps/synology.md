@@ -1,7 +1,7 @@
 ---
 title: Synology DSM
 parent: Apps
-nav_order: 20
+nav_order: 21
 ---
 
 # Synology DSM

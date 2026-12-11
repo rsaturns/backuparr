@@ -68,6 +68,12 @@ in, it needs its login on the card or **Disabled for Local Addresses** - see
 |---|---|---|
 | [Home Assistant](homeassistant.md) (2025.5+) | Its own backup, over its API | From the web UI |
 
+## Productivity
+
+| App | Backed up | Restored |
+|---|---|---|
+| [GitLab](gitlab.md) (self-hosted, 15.2+) | Its own backup and configuration backup, from its mounted backups folder | By hand |
+
 ## Server
 
 | App | Backed up | Restored |
@@ -79,8 +85,8 @@ in, it needs its login on the card or **Disabled for Local Addresses** - see
 ## Good to know
 
 - Backups of Bookshelf, Pi-hole, Bitwarden, Vaultwarden, OPNsense, pfSense,
-  UniFi, Home Assistant, Unraid, Synology DSM and QNAP QuTS hero are always
-  encrypted -
+  UniFi, Home Assistant, GitLab, Unraid, Synology DSM and QNAP QuTS hero are
+  always encrypted -
   see [Encrypted backups](../security.md#encrypted-backups).
 - [What each restore does](../restoring.md#what-each-restore-does) lists what
   happens when each app is restored.

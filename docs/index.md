@@ -11,8 +11,8 @@ preload_screenshot: overview
 **Everything you host, backed up.**
 
 Scheduled backups of the apps you host - media management, downloaders,
-media servers, network, security, home automation and server apps - sent to
-every destination you enable: Local Storage, Google Drive, OneDrive, Dropbox
+media servers, network, security, home automation, productivity and server
+apps - sent to every destination you enable: Local Storage, Google Drive, OneDrive, Dropbox
 and S3-compatible Cloud Storage.
 
 - **Encrypted** with your own key by default.

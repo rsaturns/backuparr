@@ -9,8 +9,9 @@ the *arrs' INFO file (in the app's own zip, for a backup with a PostgreSQL
 dump, #301, as are Seerr's and Vaultwarden's backuparr-<app>.json); Profilarr's data/INFO.json; Jellyfin's manifest.json;
 Tautulli's version_info table; LazyLibrarian's config.ini (a commit);
 Pi-hole's pihole.toml header (FTL's version, as apps/pihole.py records it); and
-for Plex, Emby, Seerr, NZBGet, Vaultwarden and a standard Bitwarden the
-backuparr-<app>.json Backuparr writes; lite Bitwarden's manifest.txt (its image
+for Plex, Emby, Seerr, NZBGet, Vaultwarden, Dispatcharr, GitLab and a standard
+Bitwarden the backuparr-<app>.json Backuparr writes (GitLab's from its
+backup_information.yml); lite Bitwarden's manifest.txt (its image
 tag, when lite knew it).
 Bazarr, SABnzbd and Tdarr archives hold none, so theirs is recorded as
 unknown. For Jellyfin, Emby and Plex it also records whether the backup holds
@@ -42,7 +43,7 @@ from core.config_store import enabled_destinations, has_metadata_option, instanc
 log = logging.getLogger("backuparr.manifest")
 
 _SERVARR = {"radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "bookshelf"}
-_OWN_MANIFEST = {"plex", "emby", "seerr", "nzbget", "vaultwarden", "dispatcharr"}
+_OWN_MANIFEST = {"plex", "emby", "seerr", "nzbget", "vaultwarden", "dispatcharr", "gitlab"}
 _MAX_MEMBER = 1024 * 1024  # A version file larger than this isn't one.
 
 _running = threading.Lock()
