@@ -30,6 +30,8 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Sonarr 4, Whisparr and Bookshelf in a container: a restore asks you to restart the app's container and waits up to 15 minutes for it, instead of asking the app to restart itself, which started a second copy that kept failing to bind its port until the container was restarted. Until then, the app's backups fail. Radarr, Lidarr, Prowlarr and Sonarr 5 still restart themselves, now on PostgreSQL in Docker too (#325).
 - Radarr, Sonarr, Lidarr, Whisparr and Prowlarr: a restore says when the backup brings back another API key than the one in Settings, which then needs that one (#325).
 - Back up Dispatcharr 0.20.0 or newer over its API, with the key of an Admin-level user (#292). With its /data folder mounted as the Data folder, backups also hold its logos, uploaded and watched M3U and EPG files, plugins and scripts. Its backups are always encrypted, and only backups Backuparr recorded when it made them are restored, after Dispatcharr makes a backup of its own. See https://docs.backuparr.com/apps/dispatcharr/
+- Back up a self-hosted GitLab 15.2 or newer, installed with the Linux package or the Docker image (#269). GitLab makes its own backups from cron, and Backuparr copies the newest one and GitLab's configuration backup from its backups folder, mounted into Backuparr. Its backups are always encrypted, and they're restored by hand with GitLab's own restore. See https://docs.backuparr.com/apps/gitlab/
+- Apps restored by hand: the Restore tab names the app version the backup is from, which the app's own restore needs installed (#269).
 - New contributors: @sschadwick made their first contribution in #295.
 
 ## [3.0.4] - 2026-12-09
