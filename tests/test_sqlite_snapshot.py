@@ -466,9 +466,9 @@ def test_a_held_database_whose_lock_isnt_seen_from_here_is_refused(held, monkeyp
     root, backup, live = held
     asked = []
     monkeypatch.setattr(sqlite_snapshot, "held_open", lambda path: asked.append(path) or None)
-    with pytest.raises(CopyFailed, match=r"^app: plugins/_data/x/kv.db is open in the app, and Backuparr can't see "
-                                         r"the app's lock on it from here .* copy it from the backup by hand with the app "
-                                         r"stopped$"):
+    with pytest.raises(CopyFailed, match=r"^app: plugins/_data/x/kv.db may be open in the app \(it has a -wal\), and "
+                                         r"Backuparr can't see a lock on it from here .* copy it from the backup by hand "
+                                         r"with the app stopped$"):
         sqlite_snapshot.restore_in_place(str(backup), str(root), "plugins/_data/x/kv.db", CopyFailed, "app")
     assert asked == [str(root / "plugins/_data/x/kv.db")]
     assert ("added since",) in _rows(root / "plugins/_data/x/kv.db")  # left as it was
@@ -483,3 +483,46 @@ def test_a_database_nothing_holds_open_is_restored_without_asking(tmp_path, monk
     monkeypatch.setattr(sqlite_snapshot, "held_open", lambda path: pytest.fail("asked with no -wal"))
     assert sqlite_snapshot.restore_in_place(str(backup), str(root), "plugins/kv.db", CopyFailed, "app") is True
     assert _rows(root / "plugins/kv.db") == [("restored",)]
+
+
+def _writes_that_ignore_the_lock(monkeypatch, path, times):
+    """The first `times` copies of the rollback-journal database at path see
+    it written meanwhile, as an app whose locks aren't seen from Backuparr's
+    path (an Unraid path mix) could: its file changes under the SHARED lock."""
+    real_connect = sqlite3.connect
+    seen = []
+
+    def connect(database, *args, **kwargs):
+        if str(database).endswith("sqlite-copy") and len(seen) < times:
+            seen.append(1)
+            info = os.stat(path)
+            os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns + 1_000_000_000))
+        return real_connect(database, *args, **kwargs)
+    monkeypatch.setattr(sqlite_snapshot.sqlite3, "connect", connect)
+    return seen
+
+
+def test_a_rollback_journal_database_changed_under_the_lock_is_copied_again(tmp_path, monkeypatch, caplog):
+    root = tmp_path / "data"
+    (root / "plugins").mkdir(parents=True)
+    _database(root / "plugins/kv.db", wal=False).close()
+    seen = _writes_that_ignore_the_lock(monkeypatch, root / "plugins/kv.db", times=1)
+    caplog.set_level("INFO", logger="backuparr.apps.sqlite_snapshot")
+    assert list(_given(root, "plugins", tmp_path / "work")) == ["plugins/kv.db"]
+    assert len(seen) == 1 and "app: plugins/kv.db changed while it was copied - copying it again" in caplog.text
+    seen.clear()
+    _writes_that_ignore_the_lock(monkeypatch, root / "plugins/kv.db", times=99)
+    with pytest.raises(CopyFailed, match="kept changing while it was copied, 3 times"):
+        _given(root, "plugins", tmp_path / "work")
+
+
+def test_a_rollback_journal_database_is_read_under_its_shared_lock(tmp_path):
+    """The lock is taken before the copy and held to its end: a writer
+    waits, so the copy can't be torn when the locks are seen."""
+    root = tmp_path / "data"
+    (root / "plugins").mkdir(parents=True)
+    _database(root / "plugins/kv.db", wal=False).close()
+    given = _given(root, "plugins", tmp_path / "work")
+    copy = tmp_path / "copy.db"
+    copy.write_bytes(given["plugins/kv.db"][0])
+    assert _rows(copy) == [("marker",)]

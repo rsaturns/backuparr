@@ -258,31 +258,47 @@ def _snapshot_in_place(root, relative, dest):
         # a read-only mount; then the app could open it and write meanwhile,
         # so the copy only counts if the database, and its -wal, are as they
         # were afterwards (#292's review).
-        unlocked = header[18:20] == b"\x02\x02" and not os.path.exists(f"{path}-wal")
+        wal = header[18:20] == b"\x02\x02"
+        unlocked = wal and not os.path.exists(f"{path}-wal")
         uri = f"file:{quote(path)}?mode=ro" + ("&immutable=1" if unlocked else "")
         for leftover in (dest, *(dest + suffix for suffix in _JOURNALS)):
             if os.path.exists(leftover):
                 os.remove(leftover)
-        source = sqlite3.connect(uri, uri=True, timeout=30)
+        source = sqlite3.connect(uri, uri=True, timeout=30, isolation_level=None)
         try:
             if not _holds(before):
                 return None  # swapped for a link or another file since
+            pinned = before
+            if not wal:
+                # Its SHARED lock, taken now and held to the end of the copy,
+                # stops every write: the database as it is under the lock is
+                # what the copy must match.
+                source.execute("BEGIN")
+                source.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
+                pinned = os.stat(parts[-1], dir_fd=folder, follow_symlinks=False)
             target = sqlite3.connect(dest)
             try:
                 source.backup(target)
                 problems = quick_check(target)
             finally:
                 target.close()
+            # Read without locks, or with the SHARED lock that stops every
+            # write in rollback-journal mode: either way the database must be
+            # as it was. A change in rollback-journal mode shows the app's
+            # locks aren't seen from here (an Unraid path mix, #292's review).
+            # In WAL mode with its -wal, a checkpoint may legitimately write
+            # the database meanwhile, so there's no such check (known limit).
+            if unlocked or not wal:
+                try:
+                    after = os.stat(parts[-1], dir_fd=folder, follow_symlinks=False)
+                except FileNotFoundError:
+                    return None
+                same = (after.st_ino, after.st_size, after.st_mtime_ns) == \
+                    (pinned.st_ino, pinned.st_size, pinned.st_mtime_ns)
+                if not same or os.path.exists(f"{path}-wal"):
+                    raise _Changed()
         finally:
             source.close()
-        if unlocked:
-            try:
-                after = os.stat(parts[-1], dir_fd=folder, follow_symlinks=False)
-            except FileNotFoundError:
-                return None
-            same = (after.st_ino, after.st_size, after.st_mtime_ns) == (before.st_ino, before.st_size, before.st_mtime_ns)
-            if not same or os.path.exists(f"{path}-wal"):
-                raise _Changed()
         return problems, stat.S_IMODE(before.st_mode)
     finally:
         os.close(folder)
@@ -430,10 +446,13 @@ def restore_in_place(src, root, relative, error, app):
     can't.
 
     SQLite's locks keep it safe only if Backuparr sees the app's: when the
-    database has a -wal (something has it open), its lock must be seen from
-    here (held_open() True), else it's refused, named by error. Unraid's
-    user shares don't pass locks between a /mnt/user path and a disk or pool
-    path, either way round (#292's review)."""
+    database has a -wal (something may have it open), its lock must be seen
+    from here (held_open() True), else it's refused, named by error. On a
+    local disk, False can't tell a -wal a crash left from an app that holds
+    it through another kind of path: Unraid's user shares don't pass locks
+    between a /mnt/user path and a disk or pool path, either way round
+    (#292's reviews). Known limit: a database in rollback-journal mode, or
+    one the app opens meanwhile, leaves no such sign."""
     parts = relative.split("/")
     folder = _open_folder(root, parts[:-1])
     if folder is None:
@@ -458,9 +477,9 @@ def restore_in_place(src, root, relative, error, app):
         except FileNotFoundError:
             in_use = False
         if in_use and held_open(os.path.join(os.readlink(f"/proc/self/fd/{folder}"), parts[-1])) is not True:
-            raise error(f"{app}: {relative} is open in the app, and Backuparr can't see the app's lock on it from "
-                        "here (as when the two reach the folder by different kinds of path), so it isn't written back: "
-                        "copy it from the backup by hand with the app stopped")
+            raise error(f"{app}: {relative} may be open in the app (it has a -wal), and Backuparr can't see a lock "
+                        "on it from here (as when the two reach the folder by different kinds of path), so it isn't "
+                        "written back: copy it from the backup by hand with the app stopped")
         target = sqlite3.connect(f"/proc/self/fd/{folder}/{parts[-1]}", timeout=30)
         try:
             if not _holds(before):

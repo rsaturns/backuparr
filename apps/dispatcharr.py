@@ -716,7 +716,10 @@ class DispatcharrApp:
         try:
             started = self._json("POST", f"/api/backups/{used}/restore/")
         except requests.RequestException as exc:
-            if reached_app(exc):  # it may still have started the restore
+            # It may still have started the restore: the request reached it,
+            # or something in front of it answered 5xx (a proxy's 504).
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            if reached_app(exc) or (isinstance(exc, requests.HTTPError) and (status or 0) >= 500):
                 raise DispatcharrError(
                     f"dispatcharr: Dispatcharr didn't answer when asked to restore {used}, so it may still restore it: "
                     f"check Dispatcharr, and if its data isn't as you want it, restore {safety}, the backup it made "

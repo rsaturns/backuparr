@@ -57,8 +57,9 @@ Good to know:
 - **On Unraid,** mount the folder into Backuparr by the same kind of path
   Dispatcharr has, such as `/mnt/user/appdata/dispatcharr` for both: the user
   shares don't pass SQLite's locks on plugin databases between a `/mnt/user`
-  path and a disk or pool path, and a restore then leaves a plugin database
-  that's open as it is.
+  path and a disk or pool path. Backuparr catches most of what that mix
+  causes, but not all: a plugin writing its database during a backup or a
+  restore can still leave a damaged copy, or a damaged database.
 - **For a second Dispatcharr,** use **Add instance** on the card. Each
   instance has its own Data folder: Test connection, Settings and restores
   refuse one another instance uses.

@@ -834,3 +834,24 @@ def test_a_restore_waits_for_a_clear_answer_about_the_admin(server, clock, data,
     server.admin_errors = 30  # a minute of error 500s from its web process
     result = DispatcharrApp("http://dispatcharr:9191", KEY, data_dir=str(data)).restore_from_file(archive)
     assert result["files"] == 3 and result["key_ok"]
+
+
+@pytest.mark.parametrize("status, says", [
+    (504, "Dispatcharr didn't answer when asked to restore dispatcharr-backup-2026.12.10.11.00.15-1.zip, so it may "
+          "still restore it"),
+    (404, "couldn't ask Dispatcharr to restore dispatcharr-backup-2026.12.10.11.00.15-1.zip, so nothing was restored"),
+])
+def test_an_error_answer_to_the_restore_start_says_whether_it_may_still_run(server, clock, archive, monkeypatch,
+                                                                            status, says):
+    """A 5xx (a proxy's 504) may come after Dispatcharr queued the restore."""
+    real = server._route
+
+    def route(method, path, query, request):
+        if path.endswith("/restore/") and method == "POST":
+            if status >= 500:
+                real(method, path, query, request)
+            return status, b"<html>error</html>"
+        return real(method, path, query, request)
+    monkeypatch.setattr(server, "_route", route)
+    with pytest.raises(DispatcharrError, match=re.escape(says)):
+        DispatcharrApp("http://dispatcharr:9191", KEY).restore_from_file(archive)
