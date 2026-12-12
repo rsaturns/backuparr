@@ -158,14 +158,20 @@ The database holds your users' password hashes.
 - **The version comes from the backup.** Backuparr records the version
   GitLab wrote into the backup (`backup_information.yml`), the version a
   restore needs installed, even when the file has another name.
+- **Backup names:** a name given with
+  [`BACKUP=`](https://docs.gitlab.com/administration/backup_restore/backup_gitlab/#backup-filename)
+  must use only letters, digits and `._+-`. Backuparr never takes another
+  name, as it goes into the zip and the log, and Test connection and the run
+  log say when it passed one over.
 - **The run log warns** when GitLab's version isn't its newest backup's,
   when that backup is more than 2 days old or left out parts or
   repositories, and when there's no configuration backup or it has no
   `gitlab-secrets.json`.
 - **Another compression:** a backup made with GitLab's
   [`COMPRESS_CMD`](https://docs.gitlab.com/administration/backup_restore/backup_gitlab/#backup-compression)
-  (`zstd`, or `tee` for none) is backed up and checked the same way. Restore
-  it with the matching `DECOMPRESS_CMD`, as that page shows.
+  is backed up too. The check decompresses zstd parts whole, as it does
+  gzip, and reads uncompressed ones (`tee`) through. Restore it with the
+  matching `DECOMPRESS_CMD`, as that page shows.
 - **Not covered:** GitLab installed with the Helm chart or the Operator
   (they back up to object storage), GitLab built from source, data in object
   storage, the Linux package's `/etc/ssh`, and GitLab.com.
@@ -206,7 +212,9 @@ that version first, even for a new server.
    `sidekiq`.
 6. Restore it, with the file's name without `_gitlab_backup.tar`, and answer
    `yes` when it asks:
-   `docker exec -it gitlab gitlab-backup restore BACKUP=<backup ID>`.
+   `docker exec -it gitlab gitlab-backup restore BACKUP=<backup ID>`. If
+   GitLab's cron line sets `COMPRESS_CMD`, give the matching
+   `DECOMPRESS_CMD` too (`docker exec -e DECOMPRESS_CMD=...`).
 7. Prepare the restored database for queries, as
    [GitLab asks](https://docs.gitlab.com/administration/backup_restore/restore_gitlab/#prepare-the-restored-databases-for-queries):
    `docker exec -t gitlab gitlab-psql -c 'SET statement_timeout = 0; ANALYZE;'`.
@@ -229,7 +237,8 @@ that version first, even for a new server.
 4. Stop the services that use the database: `sudo gitlab-ctl stop puma` and
    `sudo gitlab-ctl stop sidekiq`.
 5. Restore it: `sudo gitlab-backup restore BACKUP=<backup ID>`, answering
-   `yes` when it asks.
+   `yes` when it asks. With a `COMPRESS_CMD`, add the matching
+   `DECOMPRESS_CMD`.
 6. Prepare the restored database for queries:
    `sudo gitlab-psql -c 'SET statement_timeout = 0; ANALYZE;'`.
 7. Run `sudo gitlab-ctl reconfigure`, then `sudo gitlab-ctl restart`.

@@ -47,6 +47,7 @@ import stat
 import tarfile
 import time
 import zipfile
+from typing import NamedTuple
 import zlib
 from compression import zstd
 
@@ -65,11 +66,11 @@ SUFFIX = "_gitlab_backup.tar"
 # and BACKUP= names of plain characters. Others are skipped: a name goes into
 # the zip, the log and messages, where a newline or a backslash (a folder to
 # some Windows unzip tools) has no place.
-_ARCHIVE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,200}" + re.escape(SUFFIX))
+_ARCHIVE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,200}" + re.escape(SUFFIX), re.ASCII)
 INFO = "backup_information.yml"
 # The backups folder's subfolder the docs' cron line has backup-etc write to.
 CONFIG = "config"
-_CONFIG_TAR = re.compile(r"gitlab_config_\d+_\d{4}_\d{2}_\d{2}\.tar")
+_CONFIG_TAR = re.compile(r"gitlab_config_\d+_\d{4}_\d{2}_\d{2}\.tar", re.ASCII)
 _SECRETS = "etc/gitlab/gitlab-secrets.json"
 # A backup changed more recently than this may still be being written.
 SETTLE_SECONDS = 5 * 60
@@ -82,14 +83,19 @@ _MIB = 1024 * 1024
 # otherwise (zstd, or tee for none); the names stay .gz either way.
 _GZIP_MAGIC = b"\x1f\x8b"
 _ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
+# pzstd starts with a skippable frame (0x184D2A50 to 0x184D2A5F, little-endian).
+_ZSTD_SKIPPABLE = b"\x2a\x4d\x18"
+# zstd's largest window (--long=31): a part made with --long needs it to be
+# read, as GitLab's own restore does; the default stops at 128 MiB.
+_ZSTD_OPTIONS = {zstd.DecompressionParameter.window_log_max: 31}
 # What SKIP= can name that isn't a part of GitLab's data: "tar" (no archive
 # is made at all) and "remote" (no upload to object storage).
 _NOT_DATA = {"tar", "remote"}
-_VERSION = re.compile(r"\d+\.\d+\.\d+[0-9A-Za-z.+-]{0,40}")
+_VERSION = re.compile(r"\d+\.\d+\.\d+[0-9A-Za-z.+-]{0,40}", re.ASCII)
 # backup_information.yml is YAML written by Ruby, with symbol keys
 # (":gitlab_version: 19.6.3"). There's no YAML parser here: its lines are
 # read one by one, which is all the values Backuparr reads need.
-_INFO_LINE = re.compile(r"^:(\w+):[ \t]*(.*?)[ \t]*$", re.M)
+_INFO_LINE = re.compile(r"^:(\w+):[ \t]*(.*?)[ \t]*$", re.M | re.ASCII)
 _TOKEN = "a fine-grained personal access token with only Metadata: Read (read_user before GitLab 19.2)"
 _READ_ACCESS = ("set backup_archive_permissions to 0640 and give the backups folder Backuparr's group, as the GitLab "
                 "page in Backuparr's docs shows")
@@ -99,8 +105,24 @@ class GitLabError(AppError):
     pass
 
 
+class Found(NamedTuple):
+    """GitLab's archive a run copies: its name, mtime and size,
+    backup_information.yml's values, and the newer archives passed over
+    for their names (escaped)."""
+    name: str
+    mtime: float
+    size: int
+    values: dict
+    passed_over: list
+
+
+def _first(items):
+    """The first of items, and how many more, for one note."""
+    return items[0] + (f" (and {len(items) - 1} more)" if len(items) > 1 else "")
+
+
 def _version_tuple(text):
-    match = re.match(r"(\d+)\.(\d+)\.(\d+)", text or "")
+    match = re.match(r"(\d+)\.(\d+)\.(\d+)", text or "", re.ASCII)
     return tuple(int(part) for part in match.groups()) if match else None
 
 
@@ -130,7 +152,7 @@ def info_version(values):
 def info_skipped(values):
     """The parts of GitLab's data the backup left out (SKIP=)."""
     parts = [part.strip() for part in values.get("skipped", "").split(",")]
-    return [part for part in parts if part and part not in _NOT_DATA]
+    return [_shown(part) for part in parts if part and part not in _NOT_DATA]
 
 
 def info_repositories(values):
@@ -206,9 +228,12 @@ def check_archive(stream, what="GitLab's archive"):
     out, and each part GitLab compressed must decompress whole: gzip's
     checksum, or zstd's (COMPRESS_CMD), told by its first bytes. A part
     stored as it is (COMPRESS_CMD=tee) is read through, the zip's checksum
-    covering it. Returns backup_information.yml's values."""
+    covering it. GitLab compresses every part with the same command, so a
+    backup whose parts differ has a damaged one (a gzip part with a damaged
+    first byte reads as stored). Returns backup_information.yml's values."""
     found = set()
     info_values = []
+    kinds = {}
 
     def member(tar, info):
         name = _member_name(info.name)
@@ -220,9 +245,13 @@ def check_archive(stream, what="GitLab's archive"):
                 raise GitLabError(f"gitlab: {INFO} in {what} is too large to be GitLab's")
             info_values.append(parse_info(tar.extractfile(info).read().decode("utf-8", "replace")))
         elif name.endswith(".gz"):
-            _check_compressed(tar.extractfile(info))
+            kinds.setdefault(_check_compressed(tar.extractfile(info)), name)
 
     read_tar(stream, what, member)
+    if len(kinds) > 1:
+        stored = kinds.get("stored")
+        odd = stored if stored else sorted(kinds.values())[-1]
+        raise GitLabError(f"gitlab: {what} is damaged ({_shown(odd)} isn't compressed like its other parts)")
     values = info_values[0] if info_values else None
     if values is None:
         raise GitLabError(f"gitlab: {what} has no {INFO}, so it isn't a GitLab backup")
@@ -254,20 +283,23 @@ class _Joined(io.RawIOBase):
 
 def _check_compressed(f):
     """Decompresses a part of GitLab's archive whole when it's gzip or zstd
-    (by its first bytes); a part stored as it is is read through."""
+    (by its first bytes); a part stored as it is is read through. Returns
+    "gzip", "zstd" or "stored"."""
     head = f.read(4)
     stream = io.BufferedReader(_Joined(head, f), _MIB)
     if head.startswith(_GZIP_MAGIC):
         with gzip.GzipFile(fileobj=stream) as data:
             _drain(data)
-    elif head == _ZSTD_MAGIC:
+        return "gzip"
+    if head == _ZSTD_MAGIC or (len(head) == 4 and head[1:] == _ZSTD_SKIPPABLE and 0x50 <= head[0] <= 0x5F):
         try:
-            with zstd.ZstdFile(stream) as data:
+            with zstd.ZstdFile(stream, options=_ZSTD_OPTIONS) as data:
                 _drain(data)
         except zstd.ZstdError as exc:
             raise OSError(str(exc)) from None
-    else:
-        _drain(stream)
+        return "zstd"
+    _drain(stream)
+    return "stored"
 
 
 def config_name_ok(name):
@@ -463,17 +495,21 @@ class GitLabApp:
         return None
 
     def newest_backup(self):
-        """GitLab's newest whole archive: (name, mtime, size,
-        backup_information.yml's values). One changed in the last 5 minutes,
-        or that doesn't end like a whole tar, is skipped for the one before."""
-        archives = []
+        """GitLab's newest whole archive, as a Found. One changed in the last
+        5 minutes, or that doesn't end like a whole tar, is skipped for the
+        one before. One whose name isn't _ARCHIVE's (a BACKUP= name with a
+        colon, say) is never taken: when it's newer than the one taken, the
+        notes name it; when it's the only kind there, the error does."""
+        archives, others = [], []
         for mtime, name, size in self._listing(self.data_dir):
             if _ARCHIVE.fullmatch(name):
                 archives.append((mtime, name, size))
             elif name.endswith(SUFFIX):
-                logger.warning("gitlab: skipping %s - Backuparr takes only names of letters, digits and ._+-",
-                               _shown(name))
+                others.append((mtime, _shown(name)))
         if not archives:
+            if others:
+                raise GitLabError(f"gitlab: {_first([name for _mtime, name in others])} isn't a name Backuparr takes - "
+                                  f"name GitLab's backups with letters, digits and ._+- only (BACKUP=)")
             if os.path.isdir(os.path.join(self.data_dir, "backups")):
                 raise GitLabError(f"gitlab: {self.data_dir} looks like GitLab's data folder - mount its backups "
                                   "folder instead")
@@ -497,47 +533,63 @@ class GitLabApp:
                 values = self._read_info(f, name)
             if values is None or not info_version(values):
                 raise GitLabError(f"gitlab: {name} has no {INFO} naming a version, so it isn't a GitLab backup")
-            return name, mtime, size, values
+            return Found(name, mtime, size, values, [other for when, other in others if when > mtime])
         raise GitLabError(f"gitlab: no whole GitLab backup in {self.data_dir} - if GitLab is making one, try again "
                           "in a few minutes")
 
     def newest_config(self):
-        """The newest configuration backup in config/ that passes
-        check_config(): (name, mtime, its members' names), or None when
-        there's none. One that doesn't is skipped, logged, for the one
-        before: GitLab's own backup is still worth making without it."""
+        """(the newest configuration backup in config/ that Backuparr can
+        read and that passes check_config(): (name, mtime, its members'
+        names), or None; why each newer one was skipped). None of this fails
+        the run: GitLab's own backup is still worth making without it, and
+        the notes say what's wrong."""
         folder = os.path.join(self.data_dir, CONFIG)
         if os.path.islink(folder) or not os.path.isdir(folder):
-            return None
+            return None, []
+        try:
+            listing = self._listing(folder)
+        except GitLabError:
+            return None, [f"Backuparr can't read {CONFIG}/ - give it Backuparr's group, as the docs' Permissions "
+                          "steps show"]
+        skipped = []
         now = time.time()
-        for mtime, name, _size in self._listing(folder):
+        for mtime, name, _size in listing:
             if not _CONFIG_TAR.fullmatch(name) or now - mtime < SETTLE_SECONDS:
                 continue
-            f = self._open(f"{CONFIG}/{name}")
+            relative = f"{CONFIG}/{name}"
+            try:
+                f = self._open(relative)
+            except GitLabError:
+                skipped.append(f"Backuparr can't read {relative} - the cron line's chmod 0640 makes it readable "
+                               "(see the docs)")
+                continue
             if f is None:
                 continue
             with f:
                 if not ends_whole(f, os.fstat(f.fileno()).st_size):
-                    logger.warning("gitlab: skipping %s/%s - it isn't a whole tar (still being written, or cut short)",
-                                   CONFIG, name)
+                    skipped.append(f"{relative} isn't a whole tar (still being written, or cut short)")
                     continue
                 f.seek(0)
                 try:
-                    names = check_config(f, f"{CONFIG}/{name}")
+                    names = check_config(f, relative)
                 except GitLabError as exc:
-                    logger.warning("gitlab: skipping %s", str(exc).removeprefix("gitlab: "))
+                    skipped.append(str(exc).removeprefix("gitlab: "))
                     continue
-            return name, mtime, names
-        return None
+            return (name, mtime, names), skipped
+        return None, skipped
 
     # ------------------------------------------------------------- test --
-    def _notes(self, installed, name, mtime, values, config):
+    def _notes(self, installed, found, config, config_skipped):
         """What's worth knowing about the backup Backuparr would copy."""
         notes = []
+        name, mtime, values = found.name, found.mtime, found.values
         version = info_version(values)
         if version != installed:
             notes.append(f"GitLab is {installed} now, and a restore of {name} needs GitLab {version}: make a new "
                          "backup in GitLab")
+        if found.passed_over:
+            notes.append(f"{_first(found.passed_over)} is newer, but isn't a name Backuparr takes, so it copies "
+                         f"{name}: name GitLab's backups with letters, digits and ._+- only (BACKUP=)")
         age = time.time() - mtime
         if age > STALE_SECONDS:
             notes.append(f"the newest backup is {_days(age)} old: check GitLab's cron line still runs")
@@ -546,10 +598,15 @@ class GitLabApp:
             notes.append(f"GitLab's backup left out {', '.join(skipped)} (SKIP=)")
         for limit in info_repositories(values):
             notes.append(f"GitLab's backup left out {limit}")
-        if config is None:
+        if config is None and config_skipped:
+            notes.append(f"there's no configuration backup Backuparr can use ({_first(config_skipped)}), and without "
+                         "gitlab-secrets.json a restore loses 2FA and CI/CD variables")
+        elif config is None:
             notes.append(f"there's no configuration backup in {CONFIG}/, and without gitlab-secrets.json a restore "
                          "loses 2FA and CI/CD variables: add gitlab-ctl backup-etc to the cron line (see the docs)")
         else:
+            if config_skipped:
+                notes.append(f"a newer configuration backup was skipped: {_first(config_skipped)}")
             if _SECRETS not in config[2]:
                 notes.append(f"{CONFIG}/{config[0]} holds no gitlab-secrets.json, and a restore without it loses 2FA "
                              "and CI/CD variables")
@@ -575,16 +632,16 @@ class GitLabApp:
     def test_connection(self):
         installed = self.installed_version()
         self._require_folder()
-        name, mtime, _size, values = self.newest_backup()
-        config = self.newest_config()
-        found = f"gitlab {installed} reachable, newest backup {name.removesuffix(SUFFIX)}"
+        found = self.newest_backup()
+        config, config_skipped = self.newest_config()
+        message = f"gitlab {installed} reachable, newest backup {found.name.removesuffix(SUFFIX)}"
         if config:
-            found += " and its configuration"
-        notes = self._notes(installed, name, mtime, values, config)
+            message += " and its configuration"
+        notes = self._notes(installed, found, config, config_skipped)
         if self._more_than_needed():
             notes.append("the token works, but has more permission than Backuparr needs: see the docs for the token "
                          "to make")
-        return found + ("; " + "; ".join(notes) if notes else "")
+        return message + ("; " + "; ".join(notes) if notes else "")
 
     # ----------------------------------------------------------- backup --
     def _add(self, zf, relative, arcname, compression):
@@ -609,10 +666,11 @@ class GitLabApp:
         self._backup_version = None
         installed = self.installed_version()
         self._require_folder()
-        name, mtime, size, values = self.newest_backup()
+        found = self.newest_backup()
+        name, size, values = found.name, found.size, found.values
         version = info_version(values)
-        config = self.newest_config()
-        for note in self._notes(installed, name, mtime, values, config):
+        config, config_skipped = self.newest_config()
+        for note in self._notes(installed, found, config, config_skipped):
             logger.warning("gitlab: %s", note)
         os.makedirs(dest_dir, exist_ok=True)
         path = os.path.join(dest_dir, "gitlab.zip")

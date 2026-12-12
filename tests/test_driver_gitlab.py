@@ -9,8 +9,9 @@ import zipfile
 
 import pytest
 import requests
-from gitlab_backup import (CONFIG_NAME, INFO_15, archive_bytes, backup_id, backuparr_zip, config_bytes, info_text,
-                           write_archive, write_config, zstd_cli)
+from compression import zstd
+from gitlab_backup import (CONFIG_NAME, INFO_15, TASK_TARS, archive_bytes, backup_id, backuparr_zip, config_bytes,
+                           info_text, write_archive, write_config, zstd_cli)
 
 from apps import gitlab
 from apps.gitlab import MANIFEST, GitLabApp, GitLabError
@@ -281,8 +282,8 @@ def test_an_archive_changed_in_the_last_5_minutes_is_skipped_for_the_one_before(
     newer = write_archive(folder, "19.6.4")
     age(newer, 60)
     caplog.set_level(logging.INFO, logger="backuparr")
-    name, _mtime, _size, values = make(folder).newest_backup()
-    assert name == f"{backup_id()}_gitlab_backup.tar" and gitlab.info_version(values) == "19.6.3"
+    found = make(folder).newest_backup()
+    assert found.name == f"{backup_id()}_gitlab_backup.tar" and gitlab.info_version(found.values) == "19.6.3"
     assert f"skipping {newer.name} - it changed in the last 5 minutes" in caplog.text
 
 
@@ -321,8 +322,8 @@ def test_an_archive_without_its_yml_is_refused(tmp_path, server):
 def test_a_backup_named_with_backup_takes_its_version_from_the_yml(tmp_path, server):
     """BACKUP= drops the version from the name: the yml has it (Tim, #269)."""
     age(write_archive(tmp_path, name="nightly_gitlab_backup.tar"), 3600)
-    name, _mtime, _size, values = make(tmp_path).newest_backup()
-    assert name == "nightly_gitlab_backup.tar" and gitlab.info_version(values) == "19.6.3"
+    found = make(tmp_path).newest_backup()
+    assert found.name == "nightly_gitlab_backup.tar" and gitlab.info_version(found.values) == "19.6.3"
 
 
 # --- backup -------------------------------------------------------------------
@@ -472,12 +473,28 @@ def test_server_side_false_and_empty_values_are_no_limit():
 
 @pytest.mark.parametrize("name", ["..\\..\\x_gitlab_backup.tar", "a\nb_gitlab_backup.tar", "my backup_gitlab_backup.tar",
                                   "-x_gitlab_backup.tar"])
-def test_an_archive_name_of_other_characters_is_skipped(tmp_path, server, caplog, name):
+def test_an_archive_name_of_other_characters_is_never_taken(tmp_path, server, name):
     age(write_archive(tmp_path, name=name), 3600)
-    with pytest.raises(GitLabError, match="no GitLab backup"):
+    with pytest.raises(GitLabError, match=r"isn't a name Backuparr takes - name GitLab's backups with letters, digits "
+                                          r"and \._\+- only \(BACKUP=\)") as raised:
         make(tmp_path).newest_backup()
-    assert "Backuparr takes only names of letters, digits and ._+-" in caplog.text
-    assert "\n" not in caplog.text.split("skipping ", 1)[1].split(" - ", 1)[0]
+    assert "\n" not in str(raised.value) and "run gitlab-backup create" not in str(raised.value)
+
+
+def test_a_newer_archive_of_other_characters_is_named(folder, server, caplog, tmp_path):
+    """Lab, 19.6.3: BACKUP=2026-12-11T02:00:00+00:00 was passed over in
+    silence for the older archive."""
+    age(write_archive(folder, name="2026-12-11T02:00:00+00:00_gitlab_backup.tar"), 600)
+    note = ("2026-12-11T02:00:00+00:00_gitlab_backup.tar is newer, but isn't a name Backuparr takes, so it copies "
+            f"{backup_id()}_gitlab_backup.tar: name GitLab's backups with letters, digits and ._+- only (BACKUP=)")
+    assert note in make(folder).test_connection()
+    run_backup(make(folder), tmp_path)
+    assert note in caplog.text
+
+
+def test_an_older_archive_of_other_characters_is_no_note(folder, server):
+    age(write_archive(folder, name="old:one_gitlab_backup.tar"), 7200)
+    assert "isn't a name Backuparr takes" not in make(folder).test_connection()
 
 
 @pytest.mark.archive_check
@@ -496,7 +513,8 @@ def test_a_bad_configuration_backup_is_skipped_for_the_one_before(folder, server
     age(write_config(folder / "config", "gitlab_config_1797099999_2026_12_12.tar", extra=["/etc/passwd"]), 600)
     with zipfile.ZipFile(run_backup(make(folder), tmp_path)) as zf:
         assert json.loads(zf.read(MANIFEST))["config"] == CONFIG_NAME
-    assert "skipping config/gitlab_config_1797099999_2026_12_12.tar holds /etc/passwd" in caplog.text
+    assert ("a newer configuration backup was skipped: config/gitlab_config_1797099999_2026_12_12.tar holds "
+            "/etc/passwd, which isn't in /etc/gitlab") in caplog.text
 
 
 def test_a_configuration_backup_gone_before_its_copy_leaves_it_out(folder, server, tmp_path, monkeypatch, caplog):
@@ -535,3 +553,91 @@ def test_a_token_with_more_permission_than_needed_is_named(folder, server, token
 def test_backups_never_ask_what_the_token_can_do(folder, server, tmp_path):
     run_backup(make(folder), tmp_path)
     assert [r.path_url for r in server.sent] == ["/api/v4/metadata"]
+
+
+# --- fixes from the second review ---------------------------------------------
+
+def _zstd_streamed(data, window_log):
+    """zstd's output through a pipe, as GitLab's COMPRESS_CMD makes it: the
+    size isn't known, so the frame asks for the whole window (--long=N)."""
+    compressor = zstd.ZstdCompressor(options={zstd.CompressionParameter.window_log: window_log,
+                                              zstd.CompressionParameter.checksum_flag: 1})
+    return compressor.compress(data) + compressor.flush()
+
+
+def test_a_zstd_part_made_with_a_long_window_passes():
+    """Lab: `zstd --long=30` through a pipe failed as damaged (128 MiB limit)."""
+    part = _zstd_streamed(bytes(range(256)) * 400, 30)
+    with pytest.raises(zstd.ZstdError):
+        zstd.decompress(part)  # the default limit refuses it
+    parts = {name: part for name in ("db/database.sql.gz", *[f"{task}.tar.gz" for task in TASK_TARS])}
+    gitlab.check_archive(io.BytesIO(archive_bytes(compress="zstd", gz=parts)))
+
+
+def _pzstd(data):
+    """pzstd's output: a skippable frame (its index), then zstd frames."""
+    return b"\x50\x2a\x4d\x18" + (4).to_bytes(4, "little") + b"\0\0\0\0" + zstd_cli(data)
+
+
+def test_pzstd_parts_are_checked_as_zstd():
+    parts = {"db/database.sql.gz": _pzstd(b"-- dump\n" * 400),
+             **{f"{task}.tar.gz": _pzstd(bytes(10240)) for task in TASK_TARS}}
+    gitlab.check_archive(io.BytesIO(archive_bytes(gz=parts)))
+    parts["lfs.tar.gz"] = parts["lfs.tar.gz"][:-9]
+    with pytest.raises(GitLabError, match="GitLab's archive is damaged"):
+        gitlab.check_archive(io.BytesIO(archive_bytes(gz=parts)))
+
+
+def test_a_part_compressed_unlike_the_others_is_damaged():
+    """Reviewer's case: a gzip part with a damaged first byte reads as stored."""
+    import gzip
+    broken = bytearray(gzip.compress(bytes(10240)))
+    broken[0] = 0x1E
+    with pytest.raises(GitLabError, match=r"is damaged \(uploads.tar.gz isn't compressed like its other parts\)"):
+        gitlab.check_archive(io.BytesIO(archive_bytes(gz={"uploads.tar.gz": bytes(broken)})))
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+def test_a_configuration_backup_backuparr_cant_read_is_left_out_with_a_note(folder, server, tmp_path, caplog):
+    """Lab, 19.6.3: backup-etc without the cron line's chmod leaves a 0600
+    root tar, which failed GitLab's whole backup with the wrong fix."""
+    config = folder / "config" / CONFIG_NAME
+    os.chmod(config, 0)
+    try:
+        note = (f"there's no configuration backup Backuparr can use (Backuparr can't read config/{CONFIG_NAME} - the "
+                "cron line's chmod 0640 makes it readable (see the docs))")
+        assert note in make(folder).test_connection()
+        with zipfile.ZipFile(run_backup(make(folder), tmp_path)) as zf:
+            assert json.loads(zf.read(MANIFEST))["config"] is None
+        assert note in caplog.text and "backup_archive_permissions" not in caplog.text
+    finally:
+        os.chmod(config, 0o600)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+def test_a_configuration_folder_backuparr_cant_list_is_left_out_with_a_note(folder, server):
+    os.chmod(folder / "config", 0o300)
+    try:
+        assert ("there's no configuration backup Backuparr can use (Backuparr can't read config/ - give it "
+                "Backuparr's group, as the docs' Permissions steps show)") in make(folder).test_connection()
+    finally:
+        os.chmod(folder / "config", 0o755)
+
+
+def test_configuration_backups_that_all_fail_say_why(folder, server):
+    os.remove(folder / "config" / CONFIG_NAME)
+    age(write_config(folder / "config", "gitlab_config_1797099999_2026_12_12.tar", extra=["/etc/passwd"]), 3600)
+    age(write_config(folder / "config", "gitlab_config_1797088888_2026_12_11.tar", extra=["/etc/shadow"]), 7200)
+    message = make(folder).test_connection()
+    assert ("there's no configuration backup Backuparr can use (config/gitlab_config_1797099999_2026_12_12.tar holds "
+            "/etc/passwd, which isn't in /etc/gitlab (and 1 more))") in message
+    assert "add gitlab-ctl backup-etc to the cron line" not in message
+
+
+def test_skip_values_are_shown_escaped():
+    assert gitlab.info_skipped(gitlab.parse_info(":skipped: db\x1b[31m,lfs")) == ["db\\x1b[31m", "lfs"]
+
+
+def test_only_ascii_digits_make_a_name_or_a_version():
+    assert not gitlab._CONFIG_TAR.fullmatch("gitlab_config_١٧_٢٠٢٦_١٢_١١.tar")
+    assert gitlab.info_version(gitlab.parse_info(":gitlab_version: ١٩.6.3")) is None

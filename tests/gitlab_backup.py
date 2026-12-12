@@ -55,7 +55,9 @@ def info_text(version="19.6.3", skipped="''", **repositories):
 
 # How GitLab compresses each part: gzip by default, else its COMPRESS_CMD's
 # (zstd --compress --stdout, which adds a checksum by default, or tee for
-# none). The names stay .gz.
+# none). The names stay .gz. Checked against real 19.6.3 backups (lab,
+# 2026-12-11): COMPRESS_CMD=tee, and COMPRESS_CMD="zstd --compress --stdout
+# --fast --threads=4" (zstd 1.5.5), whose parts start with zstd's magic.
 def zstd_cli(data):
     return zstd.compress(data, options={zstd.CompressionParameter.checksum_flag: 1})
 
@@ -87,7 +89,8 @@ def archive_bytes(version="19.6.3", info=None, skipped="''", database=True, gz=N
             _add(tar, "backup_information.yml", info.encode(), 0o644)
         _add(tar, "db/")
         if database:
-            _add(tar, "db/database.sql.gz", pack(b"-- PostgreSQL database dump\n" * 400))
+            _add(tar, "db/database.sql.gz", (gz or {}).get("db/database.sql.gz",
+                                                          pack(b"-- PostgreSQL database dump\n" * 400)))
         _add(tar, "repositories/")
         _add(tar, f"{_REPO}.git/{bid}/001.refs", b"7c3f1a2e refs/heads/main\n", 0o644)
         _add(tar, f"{_REPO}.git/{bid}/001.bundle", b"# v2 git bundle\n" + bytes(range(256)) * 8, 0o644)
