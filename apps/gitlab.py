@@ -85,9 +85,10 @@ _GZIP_MAGIC = b"\x1f\x8b"
 _ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
 # pzstd starts with a skippable frame (0x184D2A50 to 0x184D2A5F, little-endian).
 _ZSTD_SKIPPABLE = b"\x2a\x4d\x18"
-# zstd's largest window (--long=31): a part made with --long needs it to be
-# read, as GitLab's own restore does; the default stops at 128 MiB.
-_ZSTD_OPTIONS = {zstd.DecompressionParameter.window_log_max: 31}
+# zstd's window is held in memory as a part is read: up to 2 GiB for one
+# made with --long=31, however small the part. The check keeps zstd's
+# default limit, 128 MiB (--long=27), and refuses a part that needs more.
+_ZSTD_TOO_LARGE = "too much memory"
 # What SKIP= can name that isn't a part of GitLab's data: "tar" (no archive
 # is made at all) and "remote" (no upload to object storage).
 _NOT_DATA = {"tar", "remote"}
@@ -196,8 +197,11 @@ def ends_whole(f, size):
 def read_tar(stream, what, on_member=None):
     """Reads the tar in stream whole, in one pass: each member's data
     (on_member(tar, member) for one it reads itself), then its end, which
-    must be zeros, at least two blocks of them. A tar cut short at a
-    member's edge reads like a whole one to Python's tarfile: this tells
+    must be zeros: at least two blocks of them, and at most one record
+    (tar pads its end to a whole record; GitLab's tar command and backup-etc
+    use tar's default, 10 KiB). A tar cut short at a member's edge reads
+    like a whole one to Python's tarfile, as does one whose end was filled
+    with zeros (a file written in place and never finished): this tells
     them apart. Raises GitLabError naming what for a damaged one."""
     try:
         with tarfile.open(fileobj=stream, mode="r|") as tar:
@@ -215,6 +219,8 @@ def read_tar(stream, what, on_member=None):
         raise GitLabError(f"gitlab: {what} is damaged ({exc or type(exc).__name__})") from None
     if rest < _BLOCK:
         raise GitLabError(f"gitlab: {what} is cut short")
+    if rest > tarfile.RECORDSIZE:
+        raise GitLabError(f"gitlab: {what} isn't whole - zeros fill its end, as in a file that was never finished")
 
 
 def _drain(f):
@@ -245,7 +251,7 @@ def check_archive(stream, what="GitLab's archive"):
                 raise GitLabError(f"gitlab: {INFO} in {what} is too large to be GitLab's")
             info_values.append(parse_info(tar.extractfile(info).read().decode("utf-8", "replace")))
         elif name.endswith(".gz"):
-            kinds.setdefault(_check_compressed(tar.extractfile(info)), name)
+            kinds.setdefault(_check_compressed(tar.extractfile(info), name, what), name)
 
     read_tar(stream, what, member)
     if len(kinds) > 1:
@@ -281,7 +287,7 @@ class _Joined(io.RawIOBase):
         return len(data)
 
 
-def _check_compressed(f):
+def _check_compressed(f, name, what):
     """Decompresses a part of GitLab's archive whole when it's gzip or zstd
     (by its first bytes); a part stored as it is is read through. Returns
     "gzip", "zstd" or "stored"."""
@@ -293,9 +299,12 @@ def _check_compressed(f):
         return "gzip"
     if head == _ZSTD_MAGIC or (len(head) == 4 and head[1:] == _ZSTD_SKIPPABLE and 0x50 <= head[0] <= 0x5F):
         try:
-            with zstd.ZstdFile(stream, options=_ZSTD_OPTIONS) as data:
+            with zstd.ZstdFile(stream) as data:
                 _drain(data)
         except zstd.ZstdError as exc:
+            if _ZSTD_TOO_LARGE in str(exc):
+                raise GitLabError(f"gitlab: {_shown(name)} in {what} needs a zstd window over 128 MiB (zstd --long=28 "
+                                  "or more) - use --long=27 or less in GitLab's COMPRESS_CMD") from None
             raise OSError(str(exc)) from None
         return "zstd"
     _drain(stream)

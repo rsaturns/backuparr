@@ -170,8 +170,9 @@ The database holds your users' password hashes.
 - **Another compression:** a backup made with GitLab's
   [`COMPRESS_CMD`](https://docs.gitlab.com/administration/backup_restore/backup_gitlab/#backup-compression)
   is backed up too. The check decompresses zstd parts whole, as it does
-  gzip, and reads uncompressed ones (`tee`) through. Restore it with the
-  matching `DECOMPRESS_CMD`, as that page shows.
+  gzip, and reads uncompressed ones (`tee`) through. zstd's `--long` can go
+  up to 27: a larger window is refused, as it takes up to 2 GiB of memory to
+  read. Restore it with the matching `DECOMPRESS_CMD`, as that page shows.
 - **Not covered:** GitLab installed with the Helm chart or the Operator
   (they back up to object storage), GitLab built from source, data in object
   storage, the Linux package's `/etc/ssh`, and GitLab.com.

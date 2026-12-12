@@ -565,13 +565,21 @@ def _zstd_streamed(data, window_log):
     return compressor.compress(data) + compressor.flush()
 
 
-def test_a_zstd_part_made_with_a_long_window_passes():
-    """Lab: `zstd --long=30` through a pipe failed as damaged (128 MiB limit)."""
-    part = _zstd_streamed(bytes(range(256)) * 400, 30)
-    with pytest.raises(zstd.ZstdError):
-        zstd.decompress(part)  # the default limit refuses it
-    parts = {name: part for name in ("db/database.sql.gz", *[f"{task}.tar.gz" for task in TASK_TARS])}
-    gitlab.check_archive(io.BytesIO(archive_bytes(compress="zstd", gz=parts)))
+def _all_parts(part):
+    return {name: part for name in ("db/database.sql.gz", *[f"{task}.tar.gz" for task in TASK_TARS])}
+
+
+def test_a_zstd_part_needing_a_window_over_128_mib_is_refused_plainly():
+    """Round 3: allowing zstd's largest window let an 88 KB `--long=31`
+    part hold 2 GiB while it was checked (measured). Lab: `zstd --long=30`
+    through a pipe makes such a part."""
+    with pytest.raises(GitLabError, match=r"db/database.sql.gz in GitLab's archive needs a zstd window over 128 MiB "
+                                          r"\(zstd --long=28 or more\) - use --long=27 or less in GitLab's COMPRESS_CMD"):
+        gitlab.check_archive(io.BytesIO(archive_bytes(gz=_all_parts(_zstd_streamed(bytes(range(256)) * 400, 30)))))
+
+
+def test_a_zstd_part_with_the_largest_window_checked_passes():
+    gitlab.check_archive(io.BytesIO(archive_bytes(gz=_all_parts(_zstd_streamed(bytes(range(256)) * 400, 27)))))
 
 
 def _pzstd(data):
@@ -641,3 +649,31 @@ def test_skip_values_are_shown_escaped():
 def test_only_ascii_digits_make_a_name_or_a_version():
     assert not gitlab._CONFIG_TAR.fullmatch("gitlab_config_١٧_٢٠٢٦_١٢_١١.tar")
     assert gitlab.info_version(gitlab.parse_info(":gitlab_version: ١٩.6.3")) is None
+
+
+# --- fixes from the third review ----------------------------------------------
+
+def test_an_archive_whose_end_was_filled_with_zeros_is_refused():
+    """Round 3: zeroed from its first repository bundle on, at the same size
+    (a file written in place and never finished), it passed as whole."""
+    data = archive_bytes()
+    cut = data.index(b"# v2 git bundle") // 512 * 512
+    zeroed = data[:cut] + bytes(len(data) - cut)
+    with pytest.raises(GitLabError, match="isn't whole - zeros fill its end, as in a file that was never finished"):
+        gitlab.check_archive(io.BytesIO(zeroed))
+    with pytest.raises(GitLabError, match="isn't whole"):
+        gitlab.check_config(io.BytesIO(config_bytes()[:1024] + bytes(30 * 512)))
+
+
+@pytest.mark.parametrize("padding", [0, 512 * 18])
+def test_tars_own_end_padding_passes(padding):
+    """GNU tar's end: two zero blocks, then zeros to a whole 10 KiB record:
+    after the first block, between 512 bytes and a whole record."""
+    import tarfile
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w", format=tarfile.GNU_FORMAT) as tar:
+        tar.addfile(tarfile.TarInfo("a"))
+    data = out.getvalue()
+    end = data.rstrip(b"\0")
+    body = end + bytes(-len(end) % 512)
+    gitlab.read_tar(io.BytesIO(body + bytes(1024 + padding)), "a tar")
