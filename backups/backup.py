@@ -12,7 +12,7 @@ WebSocket API). A few need their folder mounted into this container:
 Jellyfin's and LazyLibrarian's APIs can't download the backup they create,
 so it's picked up from the mounted folder; Emby, Seerr, Vaultwarden and
 Bitwarden have no backup API, so their files are read from their mounted
-folders; and Plex's settings and server identity come from its mounted data
+folders, as are the backups GitLab makes itself; and Plex's settings and server identity come from its mounted data
 folder. Settings come from config_store, not environment variables.
 """
 import errno
@@ -37,6 +37,7 @@ from apps.base import AppError
 from apps.bazarr import BazarrApp
 from apps.bookshelf import BookshelfApp
 from apps.emby import EmbyApp
+from apps.gitlab import GitLabApp
 from apps.homeassistant import HomeAssistantApp
 from apps.http_headers import RequestHeadersError, app_connection_config, configure_app_headers, note_refusals, refusal_hint
 from apps.dispatcharr import DispatcharrApp
@@ -286,6 +287,7 @@ DRIVERS = {
     "qnap": QnapApp,
     "bookshelf": BookshelfApp,
     "dispatcharr": DispatcharrApp,
+    "gitlab": GitLabApp,
 }
 
 

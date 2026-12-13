@@ -11,6 +11,7 @@ import zipfile
 
 import pytest
 from ha_backup import make_ha_backup
+from gitlab_backup import backuparr_zip
 from qnap_backup import make_bin
 from synology_backup import make_dss
 from unifi_backup import make_unf, make_unifi
@@ -99,6 +100,7 @@ def sound_archives(tmp_path):
         "synology-nas2": synology_backup(tmp_path / "synology-configuration.dss"),
         "qnap-hero": qnap_backup(tmp_path / "qnap-settings.bin"),
         "dispatcharr-2": dispatcharr_backup(tmp_path, db),
+        "gitlab": backuparr_zip(tmp_path / "gitlab.zip"),
     }
 
 

@@ -168,15 +168,6 @@ def _restored_mode(info):
     return mode & ~0o022 if mode else 0o644
 
 
-def _zip_time(seconds):
-    """A file's time as zip holds it: 1980 to 2107 only."""
-    try:
-        when = time.localtime(seconds)[:6]
-    except (OverflowError, OSError, ValueError):
-        return (2107, 12, 31, 23, 59, 59) if seconds > 0 else (1980, 1, 1, 0, 0, 0)
-    return min(max(when, (1980, 1, 1, 0, 0, 0)), (2107, 12, 31, 23, 59, 59))
-
-
 # The archive check, for a backup and again before a restore ---------------
 
 def _read_manifest(archive):
@@ -642,7 +633,7 @@ class DispatcharrApp:
                     for relative, src, mode in sqlite_snapshot.folder_files(
                             self.data_dir, folder, os.path.join(work, "sqlite"), "dispatcharr", "Dispatcharr",
                             DispatcharrError, leave_out=_left_out):
-                        entry = zipfile.ZipInfo(f"{DATA}/{relative}", _zip_time(os.fstat(src.fileno()).st_mtime))
+                        entry = zipfile.ZipInfo(f"{DATA}/{relative}", mounted.zip_time(os.fstat(src.fileno()).st_mtime))
                         entry.external_attr = (stat.S_IFREG | mode) << 16
                         entry.compress_type = zipfile.ZIP_DEFLATED
                         # Its size up front: zip64 for a file over 2 GiB.

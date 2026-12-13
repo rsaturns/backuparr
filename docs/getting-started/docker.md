@@ -53,6 +53,8 @@ services:
       #- /share/Container/vaultwarden/data:/mnt/vaultwarden:ro
       # Optional for Dispatcharr - its /data folder, for its files (see the Dispatcharr note).
       #- /share/Container/dispatcharr/data:/mnt/dispatcharr:ro
+      # Needed to back up GitLab - its backups folder (see the GitLab note).
+      #- /share/Container/gitlab/data/backups:/mnt/gitlab-backups:ro
     # Optional: a PostgreSQL database's private network - see PostgreSQL
     # databases.
     #networks: [default, db]
@@ -86,7 +88,7 @@ Good to know:
 - **The extra volumes** are explained in the notes for
   [Bazarr](../apps/bazarr.md), [Jellyfin](../apps/jellyfin.md),
   [Emby](../apps/emby.md), [Plex](../apps/plex.md), [Seerr](../apps/seerr.md),
-  [LazyLibrarian](../apps/lazylibrarian.md), [Bitwarden](../apps/bitwarden.md)
-  and [Vaultwarden](../apps/vaultwarden.md).
+  [LazyLibrarian](../apps/lazylibrarian.md), [Bitwarden](../apps/bitwarden.md),
+  [Vaultwarden](../apps/vaultwarden.md) and [GitLab](../apps/gitlab.md).
 
 Then go through the [first run](first-run.md).

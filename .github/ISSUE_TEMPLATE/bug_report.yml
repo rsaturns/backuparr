@@ -42,6 +42,7 @@ body:
         - pfSense
         - UniFi
         - Home Assistant
+        - GitLab
         - Unraid
         - Synology DSM
         - QNAP QuTS hero

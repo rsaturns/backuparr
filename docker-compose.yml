@@ -50,6 +50,9 @@ services:
       # Optional for Dispatcharr - the folder it has at /data, for the files its
       # own backups leave out. Read-only is enough for backups; read-write to restore.
       # - /share/Container/dispatcharr/data:/mnt/dispatcharr:ro
+      # Needed to back up GitLab - its backups folder (/var/opt/gitlab/backups,
+      # in Docker its data volume's backups). Read-only is enough.
+      # - /share/Container/gitlab/data/backups:/mnt/gitlab-backups:ro
     # Optional: the private network of a PostgreSQL database that Radarr,
     # Sonarr, Lidarr, Whisparr, Prowlarr or Bookshelf use, so Backuparr can
     # back it up (https://docs.backuparr.com/postgresql/). Add "db" to the

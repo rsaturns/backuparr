@@ -7,7 +7,7 @@ nav_order: 2
 
 ## Apps
 
-Backuparr backs up 29 apps:
+Backuparr backs up 30 apps:
 
 - Radarr
 - Sonarr
@@ -35,6 +35,7 @@ Backuparr backs up 29 apps:
 - Bitwarden (self-hosted)
 - Vaultwarden
 - Home Assistant
+- GitLab (self-hosted)
 - Unraid (its boot device)
 - Synology DSM (its settings)
 - QNAP QuTS hero (its settings)
@@ -43,8 +44,8 @@ Backuparr backs up 29 apps:
 See [Apps](apps/index.md) for how each one is backed up and restored.
 
 - **Through each app's own API,** for most apps. Jellyfin, Emby, Plex, Seerr,
-  LazyLibrarian, Bitwarden and Vaultwarden also need a folder mounted into
-  Backuparr, and Dispatcharr can take one for its files.
+  LazyLibrarian, Bitwarden, Vaultwarden and GitLab also need a folder mounted
+  into Backuparr, and Dispatcharr can take one for its files.
 - **PostgreSQL databases** of Radarr, Sonarr, Lidarr, Whisparr, Prowlarr,
   Bookshelf, Bazarr, Seerr and Vaultwarden are backed up and restored with
   the app's settings. See [PostgreSQL databases](postgresql.md).
@@ -101,9 +102,10 @@ See [Backups and history](backups.md).
 ## Restores
 
 - **From the web UI,** with live progress and a log.
-- **Apps restored in their own UI** - Profilarr, OPNsense, pfSense, UniFi,
-  Bitwarden, Unraid, Synology DSM and QNAP QuTS hero - get the download
-  (decrypted) and the steps on the Restore tab instead. Tautulli's database is
+- **Apps restored by hand** - Profilarr, OPNsense, pfSense, UniFi,
+  Bitwarden, GitLab, Unraid, Synology DSM and QNAP QuTS hero - get the
+  download (decrypted), the version the backup is from and the steps on the
+  Restore tab instead. Tautulli's database is
   imported by hand.
 - **The exact app version:** a backup is only restored onto the version it
   came from. When the versions differ, the message names the version to
