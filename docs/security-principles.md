@@ -66,6 +66,8 @@ this:
   PostgreSQL's client through a private file deleted when the command ends,
   never its command line or environment. Restores use it too. A restore to
   a different target asks for that database's login, and never saves it.
+  Mealie's card holds its database login only for restores, which check it
+  in a transaction that's always rolled back.
 
 ## Your backups
 
@@ -75,8 +77,8 @@ this:
 - **On by default for every app**, and always on - with no switch - for apps
   whose backups hold secrets that must never sit readable anywhere: Bookshelf,
   Seerr, Dispatcharr, Pi-hole, Bitwarden, Vaultwarden, OPNsense, pfSense,
-  UniFi, Home Assistant, GitLab, Reactive Resume, Unraid, Synology DSM, QNAP
-  QuTS hero and Backuparr's own backup.
+  UniFi, Home Assistant, GitLab, Mealie, Reactive Resume, Unraid, Synology
+  DSM, QNAP QuTS hero and Backuparr's own backup.
 - **Checked before upload.** Each backup is checked to be whole before it's
   encrypted, and the encrypted file is checked to decrypt back to it before
   it's uploaded. See [The check before upload](backups.md#the-check-before-upload).

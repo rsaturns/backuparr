@@ -1164,6 +1164,13 @@ function applyCardInfo(card, info) {
     if (code) code.value = "";
   }
   card.querySelectorAll(".app-list").forEach((list) => renderAppList(list, readAppList(list), info.apps || []));
+  // Where the app says its PostgreSQL database is (Mealie, #287): fills the
+  // database fields still empty, never one already filled in.
+  const hint = info.database_hint && typeof info.database_hint === "object" ? info.database_hint : {};
+  for (const field of ["db_host", "db_port", "db_name"]) {
+    const input = card.querySelector(`.database-field .f-extra[data-field="${field}"]`);
+    if (input && !input.value && typeof hint[field] === "string") input.value = hint[field];
+  }
   showInstallOptions(card);
 }
 

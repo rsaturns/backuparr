@@ -507,16 +507,17 @@ _FIELD = "\x1f"
 _NULL = "\x1dNULL\x1d"
 
 
-def query(label, settings, sql, *, major=NEWEST, read_only=True, timeout=QUERY_TIMEOUT_S, options=()):
+def query(label, settings, sql, *, major=NEWEST, read_only=True, timeout=QUERY_TIMEOUT_S, options=(), messages=()):
     """Rows of sql's result, each a list of text values (None for NULL),
     through psql of this major version. Read-only unless read_only=False.
-    options: more session settings, such as "TimeZone=UTC"."""
+    options: more session settings, such as "TimeZone=UTC". messages: what
+    this query's errors mean (run())."""
     options = (("default_transaction_read_only=on",) if read_only else ()) + tuple(options)
     output = run(label, settings, major, "psql",
                  ["--no-psqlrc", "--no-align", "--tuples-only", "--quiet", "--set", "ON_ERROR_STOP=1",
                   "--field-separator", _FIELD, "--record-separator-zero", "--pset", f"null={_NULL}",
                   "--command", sql],
-                 timeout=timeout, options=options)
+                 timeout=timeout, options=options, messages=messages)
     rows = []
     for record in output.split("\0"):
         record = record.rstrip("\n")

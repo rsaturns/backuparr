@@ -43,6 +43,7 @@ body:
         - UniFi
         - Home Assistant
         - GitLab
+        - Mealie
         - Reactive Resume
         - Unraid
         - Synology DSM

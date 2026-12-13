@@ -14,6 +14,7 @@ from typing import Callable
 from backups import archive_check, archive_crypto
 from destinations import rclone_util
 from apps import postgres
+from apps.base import AppError
 from apps.bazarr import BACK_UP_S as BAZARR_BACK_UP_S
 from apps.bookshelf import BACK_UP_S as BOOKSHELF_BACK_UP_S
 from apps.sabnzbd import MASKED
@@ -418,6 +419,35 @@ def _dispatcharr_done(result):
     return message + (": " + "; ".join(notes) if notes else "")
 
 
+def _mealie(app, tmp_dir, local_zip, options):
+    try:
+        result = app.restore_from_file(local_zip, card_key=options.get("card_key"))
+    except postgres.DatabaseCertificateUntrusted:
+        if not options.get("elsewhere"):
+            raise
+        # Only the saved database's certificate can be trusted (#326's review).
+        raise AppError(f"{app.name}: a restore to a different target can't trust that database's self-signed "
+                       "certificate: turn off Require TLS for this restore. Nothing was changed.") from None
+    return {**result, "attention": not result["cleaned"]}
+
+
+def _mealie_done(result):
+    """Mealie's finished message; the log names each file."""
+    files = " and ".join(name for name in (result.get("uploaded"), result.get("safety")) if name)
+    notes = []
+    if result.get("key_ok") is False:
+        notes.append(f"the API token in Settings doesn't work yet: restart Mealie, then run Test connection, and make a new "
+                     f"token if it fails; delete {files} on Mealie's Backups page")
+    elif result.get("key_ok") is None:
+        notes.append(f"restart Mealie so it uses the restored signing key, then delete {files} on its Backups page")
+    elif not result.get("cleaned"):
+        notes.append("some files couldn't be deleted from Mealie's Backups page (the log names them)")
+    if result.get("old_database"):
+        notes.append(f"Mealie kept its old database as {result['old_database']} in its data folder: delete it once "
+                     "you've checked the restore")
+    return "{name} restore complete" + (": " + "; ".join(notes) if notes else "")
+
+
 def _homeassistant(app, tmp_dir, local_zip, options):
     result = app.restore_from_file(local_zip)
     return {**result, "attention": not result.get("token_ok")}
@@ -529,6 +559,8 @@ RESTORES = {
     "bookshelf": Restore("uploading the backup to {name}", _bookshelf, _bookshelf_done),
     "dispatcharr": Restore("restoring {name}: Dispatcharr makes a backup first, then replaces its database",
                            _dispatcharr, _dispatcharr_done),
+    "mealie": Restore("restoring {name}: Mealie makes a backup first, then replaces all of its data", _mealie,
+                      _mealie_done),
 }
 
 

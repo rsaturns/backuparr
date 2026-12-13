@@ -103,6 +103,10 @@ def sound_archives(tmp_path):
         "dispatcharr-2": dispatcharr_backup(tmp_path, db),
         "gitlab": backuparr_zip(tmp_path / "gitlab.zip"),
         "reactiveresume-work": reactiveresume_zip(tmp_path / "reactiveresume.zip"),
+        # Mealie's own zip, as it makes it (#287).
+        "mealie-family": make_zip(tmp_path / "mealie.zip", {
+            "database.json": j({"alembic_version": [{"version_num": "a136609cde0f"}], "recipes": []}),
+            "data/.secret": "signing-key", "data/recipes/1/images/original.webp": b"RIFF"}),
     }
 
 

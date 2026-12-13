@@ -41,6 +41,7 @@ from apps.gitlab import GitLabApp
 from apps.homeassistant import HomeAssistantApp
 from apps.http_headers import RequestHeadersError, app_connection_config, configure_app_headers, note_refusals, refusal_hint
 from apps.dispatcharr import DispatcharrApp
+from apps.mealie import MealieApp
 from apps.immich import ImmichApp
 from apps.jellyfin import JellyfinApp
 from apps.lazylibrarian import LazyLibrarianApp
@@ -290,6 +291,7 @@ DRIVERS = {
     "dispatcharr": DispatcharrApp,
     "gitlab": GitLabApp,
     "reactiveresume": ReactiveResumeApp,
+    "mealie": MealieApp,
 }
 
 
