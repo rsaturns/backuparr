@@ -32,6 +32,7 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Back up Dispatcharr 0.20.0 or newer over its API, with the key of an Admin-level user (#292). With its /data folder mounted as the Data folder, backups also hold its logos, uploaded and watched M3U and EPG files, plugins and scripts. Its backups are always encrypted, and only backups Backuparr recorded when it made them are restored, after Dispatcharr makes a backup of its own. See https://docs.backuparr.com/apps/dispatcharr/
 - Back up a self-hosted GitLab 15.2 or newer, installed with the Linux package or the Docker image (#269). GitLab makes its own backups from cron, and Backuparr copies the newest one and GitLab's configuration backup from its backups folder, mounted into Backuparr. Its backups are always encrypted, and they're restored by hand with GitLab's own restore. See https://docs.backuparr.com/apps/gitlab/
 - Apps restored by hand: the Restore tab names the app version the backup is from, which the app's own restore needs installed (#269).
+- Back up Reactive Resume 6.1.0 or newer, one account per card, over its API with a Read only key (#270). Each backup is the account's own Export everything zip: its resumes, cover letters, saved versions, job applications, Career data and uploaded files. Its backups are always encrypted, and resumes and letters are restored by importing their files in Reactive Resume. See https://docs.backuparr.com/apps/reactive-resume/
 - New contributors: @sschadwick made their first contribution in #295.
 
 ## [3.0.4] - 2026-12-09
