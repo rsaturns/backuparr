@@ -21,8 +21,8 @@ scheduled one that falls during a restore is skipped, and the log says so.
 {% include screenshot.html name="restore" alt="Restore tab: Radarr and a backup picked, with the check saying the backup is from the installed Radarr version" %}
 
 **Apps Backuparr can't restore itself** are listed too: Profilarr, OPNsense,
-pfSense, UniFi, Unraid, Synology DSM, QNAP QuTS hero, Bitwarden and GitLab.
-Picking one shows these in place of **Restore**:
+pfSense, UniFi, Unraid, Synology DSM, QNAP QuTS hero, Bitwarden, GitLab and
+Reactive Resume. Picking one shows these in place of **Restore**:
 
 - a **Download** button (decrypted, like History's)
 - the app version the backup is from, when Backuparr recorded it
@@ -102,9 +102,9 @@ Every restore also checks the file itself:
 **Restored by hand:** [Profilarr](apps/profilarr.md),
 [OPNsense](apps/opnsense.md), [pfSense](apps/pfsense.md),
 [UniFi](apps/unifi.md), [Bitwarden](apps/bitwarden.md),
-[GitLab](apps/gitlab.md), [Unraid](apps/unraid.md),
-[Synology DSM](apps/synology.md) and [QNAP QuTS hero](apps/qnap.md). The
-Restore tab gives the download and the steps, and each app's page here has
+[GitLab](apps/gitlab.md), [Reactive Resume](apps/reactive-resume.md),
+[Unraid](apps/unraid.md), [Synology DSM](apps/synology.md) and
+[QNAP QuTS hero](apps/qnap.md). The Restore tab gives the download and the steps, and each app's page here has
 them too.
 
 ## Restoring Backuparr itself

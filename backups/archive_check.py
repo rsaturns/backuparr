@@ -26,8 +26,8 @@ import tarfile
 import tempfile
 import zipfile
 
-from apps import (bitwarden, dispatcharr, gitlab, homeassistant, immich, opnsense, pfsense, postgres, qnap, synology,
-                  unifi, unraid)
+from apps import (bitwarden, dispatcharr, gitlab, homeassistant, immich, opnsense, pfsense, postgres, qnap,
+                  reactiveresume, synology, unifi, unraid)
 from apps.base import AppError
 from apps.sqlite_snapshot import quick_check
 from apps.tdarr import COLLECTIONS as TDARR_COLLECTIONS
@@ -228,7 +228,9 @@ _SINGLE_FILE = {"opnsense": opnsense.check_config, "pfsense": pfsense.check_conf
                 # Backuparr's zip of Dispatcharr's own backup and its Data folder's files (#292).
                 "dispatcharr": dispatcharr.check_backup,
                 # Backuparr's zip of GitLab's own archive and its configuration backup (#269).
-                "gitlab": gitlab.check_backup}
+                "gitlab": gitlab.check_backup,
+                # Backuparr's zip of one Reactive Resume account's export (#270).
+                "reactiveresume": reactiveresume.check_backup}
 
 
 def holds_postgresql(path):

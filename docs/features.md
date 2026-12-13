@@ -7,7 +7,7 @@ nav_order: 2
 
 ## Apps
 
-Backuparr backs up 30 apps:
+Backuparr backs up 31 apps:
 
 - Radarr
 - Sonarr
@@ -36,6 +36,7 @@ Backuparr backs up 30 apps:
 - Vaultwarden
 - Home Assistant
 - GitLab (self-hosted)
+- Reactive Resume (self-hosted)
 - Unraid (its boot device)
 - Synology DSM (its settings)
 - QNAP QuTS hero (its settings)
@@ -103,8 +104,8 @@ See [Backups and history](backups.md).
 
 - **From the web UI,** with live progress and a log.
 - **Apps restored by hand** - Profilarr, OPNsense, pfSense, UniFi,
-  Bitwarden, GitLab, Unraid, Synology DSM and QNAP QuTS hero - get the
-  download (decrypted), the version the backup is from and the steps on the
+  Bitwarden, GitLab, Reactive Resume, Unraid, Synology DSM and QNAP QuTS
+  hero - get the download (decrypted), the version the backup is from and the steps on the
   Restore tab instead. Tautulli's database is
   imported by hand.
 - **The exact app version:** a backup is only restored onto the version it

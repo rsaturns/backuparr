@@ -30,7 +30,7 @@ class ConfigError(RuntimeError):
     truncated by a full disk, ...). The message says what to do about it."""
 
 
-APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf", "dispatcharr", "gitlab"]
+APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf", "dispatcharr", "gitlab", "reactiveresume"]
 
 # encrypt: whether its backups are encrypted (#147) - on unless turned off,
 # and ignored for an app whose APP_META sets always_encrypted.
@@ -41,7 +41,7 @@ DEFAULT_APP = {"enabled": False, "url": "", "api_key": "", "username": "", "pass
 # archive names never change; each extra one is "<app>-<suffix>" (radarr-4k),
 # an id fixed when it's added because it names the instance's backup folder.
 # Only its display name can change later.
-MULTI_INSTANCE_APPS = ("radarr", "sonarr", "lidarr", "whisparr", "bookshelf", "pihole", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "synology", "qnap", "dispatcharr")
+MULTI_INSTANCE_APPS = ("radarr", "sonarr", "lidarr", "whisparr", "bookshelf", "pihole", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "synology", "qnap", "dispatcharr", "reactiveresume")
 MAX_EXTRA_INSTANCES = 10
 _EXTRA_INSTANCE_ID = re.compile(rf"({'|'.join(MULTI_INSTANCE_APPS)})-([a-z0-9]+(?:-[a-z0-9]+)*)")
 _MAX_INSTANCE_ID_LENGTH = 40
@@ -123,7 +123,7 @@ _APP_CATEGORY = {
     "pihole": "network", "opnsense": "network", "pfsense": "network", "unifi": "network",
     "bitwarden": "security", "vaultwarden": "security",
     "homeassistant": "home-automation",
-    "gitlab": "productivity",
+    "gitlab": "productivity", "reactiveresume": "productivity",
     "qnap": "server", "synology": "server", "unraid": "server",
 }
 
@@ -781,6 +781,40 @@ APP_META = [
             ],
         },
     },
+    {
+        "id": "reactiveresume",
+        "label": "Reactive Resume",
+        "icon": "reactive-resume.svg",
+        "icon_dark": "reactive-resume-light.svg",
+        # One account per card (#270): its export over the API, saved as
+        # Reactive Resume's own Export everything zip - see
+        # apps/reactiveresume.py. A Read only key is enough.
+        "key_required": True,
+        "key_help": "a Read only key, from Settings > Developer > API keys",
+        "url_placeholder": "http://reactive-resume:3000",
+        "extra_fields": [],
+        "multi_instance": True,
+        "max_extra_instances": MAX_EXTRA_INSTANCES,
+        # Resumes, letters, job applications with their contacts, and Career
+        # notes are personal data.
+        "always_encrypted": True,
+        "pins_certificate": True,
+        # Reactive Resume has no account import: each resume or letter is
+        # imported from its JSON file as a new document.
+        "manual_restore": {
+            "docs": "https://docs.backuparr.com/apps/reactive-resume/",
+            "steps": [
+                {"title": "Import into Reactive Resume", "steps": [
+                    "Download the backup and unzip it.",
+                    "Sign in to Reactive Resume as the account to restore into.",
+                    "On Documents, select Import (Choose a file in an account with no documents yet) and pick a JSON file from the backup's resumes folder: it comes back as a new resume, named after the person in it. Repeat for each one you want.",
+                    "Import cover letters the same way, from its letters folder.",
+                    "Add photos and attachments again by hand: they're in its uploads folder, and upload-manifest.json says which is which.",
+                    "Job applications, Career data and account and sharing settings aren't imported: they stay in the backup as records.",
+                ]},
+            ],
+        },
+    },
 ]
 # Backuparr's own backup, shown as an app card in Server (#165). Not an
 # APP_META app: it has no URL or key, its switch is cfg["self_backup"], and
@@ -792,7 +826,8 @@ SELF_APP = {"id": "backuparr", "label": "Backuparr", "icon": "logo.png", "catego
 # is named after its id. Backuparr's card links to its own backup's section.
 DOCS_URL = "https://docs.backuparr.com/"
 SETUP_SECTION = "setting-it-up"
-_DOCS_PAGE = {"radarr": "servarr", "sonarr": "servarr", "lidarr": "servarr", "prowlarr": "servarr"}
+_DOCS_PAGE = {"radarr": "servarr", "sonarr": "servarr", "lidarr": "servarr", "prowlarr": "servarr",
+              "reactiveresume": "reactive-resume"}
 
 
 def docs_page(app_type):
