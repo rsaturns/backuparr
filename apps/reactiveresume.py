@@ -73,7 +73,8 @@ _MAX_BASE64 = -(-FILE_BYTES // 3) * 4
 # The largest export whose zip can be within the limits: every record is in
 # the zip at least once, indented (so larger), and the uploads' base64 is 4/3
 # of their bytes. A larger export is refused before it's parsed, which keeps
-# the memory a run takes to about four times this.
+# the memory a run takes to about four to six times this (a real 54 MB
+# export peaked at 227 MiB; small records take more than uploads' base64).
 MAX_RESPONSE = ARCHIVE_BYTES + UPLOAD_BYTES // 3 + 2 * _MIB
 # Building the export reads every uploaded file from Reactive Resume's
 # storage before it answers: padded for a Pi with a slow disk or bucket.
@@ -85,6 +86,10 @@ _USER_ID = re.compile(r"[A-Za-z0-9_-]+", re.ASCII)
 _KEY_PART = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*", re.ASCII)
 # A field of the export this Backuparr doesn't know yet: saved as its own file.
 _EXTRA_FIELD = re.compile(r"[a-z][A-Za-z0-9]{0,63}", re.ASCII)
+# Top-level files of the zip: an unknown field named like one goes in extra/.
+_FIXED_FILES = {"account.json", "applications.json", "application-stages.json", "career.json",
+                "application-profile.json", "document-versions.json", "feedback.json", "ai-content-reports.json",
+                "upload-manifest.json"}
 _KNOWN_FIELDS = {"exportedAt", "user", "applications", "applicationPipeline", "career", "applicationProfile",
                  "documentVersions", "feedback", "aiContentReports", "resumes", "coverLetters", "uploads"}
 _SKIP_REASONS = {
@@ -100,9 +105,13 @@ _SKIP_REASONS = {
 _NOT_HELD = {"outside-account", "external-reference", "not-live-attachment"}
 _COVERAGE = ("Files referenced by exported records. External URLs and unreferenced/deleted files are not "
              "fetched.")
-_KEY_FIX = "make a new Read only key in Reactive Resume (Settings > Developer > API keys) and save it on the card"
+_KEY_FIX = ("make a new Read only key in Reactive Resume (Settings > Developer > API keys) and save it in Backuparr's "
+            "Settings")
 _TOO_LARGE = ("reactiveresume: the account is larger than Reactive Resume's own Export everything allows (64 MiB "
               "before compression, or 50,000 files), so it can't be backed up this way - see the docs")
+# Reactive Resume never sends more: a newer one with higher limits would.
+_UPLOADS_PAST_LIMITS = ("reactiveresume: Reactive Resume's export has uploaded files past the limits this Backuparr "
+                        "knows (8 MiB a file, 16 MiB and 500 files in all) - update Backuparr")
 
 # The expiry date of each key seen, by URL and key (a hash): the date an
 # expired key's 401 is named with. Kept while Backuparr runs.
@@ -152,7 +161,11 @@ def _file_name(name, ident):
 
 
 def _extra_file(field):
-    return re.sub(r"[A-Z]", lambda m: "-" + m.group(0).lower(), field) + ".json"
+    """Where a field of the export this Backuparr doesn't know is kept: its
+    name in kebab case, or under extra/ when that's a name the zip already
+    uses or one starting with backuparr (Backuparr's own files)."""
+    name = re.sub(r"[A-Z]", lambda m: "-" + m.group(0).lower(), field) + ".json"
+    return f"extra/{name}" if name in _FIXED_FILES or name.startswith("backuparr") else name
 
 
 def _json_bytes(value):
@@ -176,6 +189,10 @@ def _present(value):
     return isinstance(value, (dict, list)) or bool(value)
 
 
+def _now():
+    return datetime.now(timezone.utc)
+
+
 def _local_date(moment):
     return moment.astimezone().strftime("%Y-%m-%d")
 
@@ -197,7 +214,8 @@ class _Archive:
         self.zf = zf
         self.total = 0
         self.entries = 0
-        self.names = set()
+        # Backuparr's manifest, written last and not counted, is taken too.
+        self.names = {MANIFEST}
 
     def add(self, path, data):
         if path in self.names:
@@ -308,7 +326,7 @@ def build_zip(data, path, version):
                     raise ReactiveResumeError("reactiveresume: Reactive Resume's export has an uploaded file from "
                                               "outside the account, so it isn't backed up")
                 if len(upload["base64"]) > _MAX_BASE64:
-                    raise ReactiveResumeError(_TOO_LARGE)
+                    raise ReactiveResumeError(_UPLOADS_PAST_LIMITS)
                 try:
                     content = base64.b64decode(upload["base64"], validate=True)
                 except (binascii.Error, ValueError):
@@ -316,7 +334,7 @@ def build_zip(data, path, version):
                                               "readable, so it isn't backed up") from None
                 total += len(content)
                 if len(content) > FILE_BYTES or total > UPLOAD_BYTES or len(included) >= MAX_FILES:
-                    raise ReactiveResumeError(_TOO_LARGE)
+                    raise ReactiveResumeError(_UPLOADS_PAST_LIMITS)
                 archive.add(key, content)
                 included.append({"key": key, "path": key, "bytes": len(content)})
             archive.add_json("upload-manifest.json", {
@@ -369,6 +387,9 @@ def check_backup(path):
             bad = zf.testzip()
             if bad:
                 raise ReactiveResumeError(f"reactiveresume: {bad} in it is damaged")
+            listed = [info.filename for info in zf.infolist()]
+            if len(listed) != len(set(listed)):
+                raise ReactiveResumeError("reactiveresume: it has a file named twice")
             infos = {info.filename: info for info in zf.infolist() if not info.is_dir()}
             for name in infos:
                 if name.startswith("/") or "\\" in name or any(part in ("", ".", "..") for part in name.split("/")):
@@ -432,10 +453,14 @@ class ReactiveResumeApp:
     def _refused(self, res):
         """The ReactiveResumeError for an answer that isn't the data, or None.
         Reactive Resume's own text is never shown: only what it means."""
+        if res.status_code in (401, 403) and "database" in self._unhealthy():
+            # Reactive Resume answers 401 when it can't look the key up.
+            return ReactiveResumeError("reactiveresume: Reactive Resume says its database isn't working, so it can't "
+                                       "check the API key - check its log")
         if res.status_code == 401:
             with _EXPIRY_LOCK:
                 expires = _EXPIRY.get(self._remembered())
-            if expires and expires <= datetime.now(timezone.utc):
+            if expires and expires <= _now():
                 return ReactiveResumeError(f"reactiveresume: the API key expired on {_local_date(expires)} - "
                                            f"{_KEY_FIX}")
             return ReactiveResumeError("reactiveresume: the API key was refused - it expired, was deleted or was "
@@ -478,6 +503,19 @@ class ReactiveResumeApp:
     def installed_version(self):
         return self._health()[0]
 
+    def _unhealthy(self):
+        """The parts /api/health says aren't working (database, storage,
+        redis); none when it can't be read. Asked only once something has gone
+        wrong, as its own checks give the database 1.5 s."""
+        try:
+            data = self.session.get(f"{self.url}/api/health", timeout=self.timeout).json()
+        except (requests.RequestException, ValueError):
+            return []
+        if not isinstance(data, dict):
+            return []
+        return [part for part in ("database", "storage", "redis")
+                if isinstance(data.get(part), dict) and data[part].get("status") == "unhealthy"]
+
     def app_version(self):
         """The version of the export just made, read before it; before a
         backup, Reactive Resume's own."""
@@ -510,6 +548,11 @@ class ReactiveResumeApp:
         access = set()
         for key in matches:
             permissions = key.get("permissions")
+            if permissions is None:
+                # A key made before Reactive Resume 6 has none, which it
+                # reads as full access (context.ts).
+                access.add(True)
+                continue
             api = permissions.get("api") if isinstance(permissions, dict) else None
             access.add(any(scope != "read" for scope in api) if isinstance(api, list) else None)
         return expires, access == {True}
@@ -565,7 +608,7 @@ class ReactiveResumeApp:
                 if len(body) > MAX_RESPONSE:
                     raise ReactiveResumeError(_TOO_LARGE)
         try:
-            return json.loads(bytes(body), parse_constant=_no_constants)
+            return json.loads(body, parse_constant=_no_constants)
         except ValueError:
             raise ReactiveResumeError("reactiveresume: Reactive Resume's export isn't valid JSON - check its "
                                       "log") from None
@@ -576,7 +619,7 @@ class ReactiveResumeApp:
         self._version = None
         version = self.installed_version()
         expires, _more = self._key()
-        if expires and expires - datetime.now(timezone.utc) <= timedelta(days=WARN_DAYS):
+        if expires and expires - _now() <= timedelta(days=WARN_DAYS):
             logger.warning("reactiveresume: the API key expires on %s - %s before then", _local_date(expires),
                            _KEY_FIX)
         logger.info("reactiveresume: exporting the account from Reactive Resume %s...", version)
@@ -586,6 +629,11 @@ class ReactiveResumeApp:
         included, skipped = build_zip(data, path, version)
         resumes, letters = len(data["resumes"]), len(data["coverLetters"])
         del data
+        unreadable = sum(1 for item in skipped if item.get("reason") == "unavailable")
+        if unreadable and "storage" in self._unhealthy():
+            raise ReactiveResumeError(f"reactiveresume: Reactive Resume says its storage isn't working, so {unreadable} "
+                                      f"uploaded file{'' if unreadable == 1 else 's'} couldn't be read and this "
+                                      "backup isn't kept - check its log")
         warning, note = describe_skipped(skipped)
         if warning:
             logger.warning("%s", warning)

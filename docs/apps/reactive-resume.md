@@ -40,7 +40,8 @@ describes.
 
 - **Read only is all Backuparr needs.** A key with **Read, write and
   delete** works too, but Test connection says it has more access than
-  Backuparr needs: make a Read only one instead.
+  Backuparr needs: make a Read only one instead. So does a key made before
+  Reactive Resume 6, which has full access.
 - **When a key expires,** Reactive Resume removes it, and backups fail until
   you save a new key on the card. In the key's last 7 days, each run's log
   warns with the date.
@@ -83,6 +84,9 @@ applications and their contacts are personal data.
   Resume's storage, isn't in the backup, and the run log warns with how many
   and why. Images on another website stay as addresses, which the log only
   notes. The backup's `upload-manifest.json` names each file left out.
+- **When Reactive Resume's storage isn't working,** a run whose export
+  couldn't read uploaded files fails, rather than keeping a backup without
+  them. Reactive Resume's health check says which part isn't working.
 - **Each run asks for a new export.** Reactive Resume keeps no copy of it,
   so there's nothing for Backuparr to delete there.
 - **The version** recorded with each backup is Reactive Resume's when the

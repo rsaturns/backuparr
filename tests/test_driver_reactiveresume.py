@@ -74,8 +74,9 @@ def forget_expiry():
 
 def app_with(health=HEALTH, profile=PROFILE, keys=None, data=None, export_reply=None):
     app = ReactiveResumeApp(URL + "/", KEY)
-    routes = {"/api/health": health if isinstance(health, Reply) else Reply(200 if health.get("status") == "healthy"
-                                                                             else 503, health),
+    # A list of replies answers each request in turn.
+    routes = {"/api/health": health if isinstance(health, (Reply, list))
+              else Reply(200 if health.get("status") == "healthy" else 503, health),
               "/api/openapi/auth/profile": profile if isinstance(profile, Reply) else Reply(200, profile),
               "/api/openapi/auth/api-keys": keys if isinstance(keys, Reply)
               else Reply(200, {"apiKeys": keys if keys is not None else [key_entry()], "total": 1}),
@@ -126,6 +127,13 @@ def test_test_connection_notes_a_key_with_more_access_than_needed():
     app = app_with(keys=[key_entry(api=("read", "write", "delete"))])
     assert app.test_connection().endswith("; the key works, but has more access than Backuparr needs: see the docs "
                                           "for the key to make")
+
+
+def test_a_key_made_before_reactive_resume_6_has_full_access():
+    # 5.x made keys with no permissions, which 6.x reads as read, write and delete.
+    key = {**key_entry(), "permissions": None}
+    assert app_with(keys=[key]).test_connection().endswith("; the key works, but has more access than Backuparr "
+                                                           "needs: see the docs for the key to make")
 
 
 @pytest.mark.parametrize("keys", [
@@ -309,16 +317,26 @@ def test_backup_warns_in_the_keys_last_seven_days(tmp_path, caplog, days, warned
         app.backup(str(tmp_path))
     day = expires.astimezone().strftime("%Y-%m-%d")
     assert (f"the API key expires on {day} - make a new Read only key in Reactive Resume (Settings > Developer > "
-            "API keys) and save it on the card before then" in caplog.text) is warned
+            "API keys) and save it in Backuparr's Settings before then" in caplog.text) is warned
 
 
-def test_a_backup_remembers_the_expiry_for_a_later_401(tmp_path):
-    past = datetime.now(timezone.utc) + timedelta(seconds=1)
-    app = app_with(keys=[key_entry(expires=past.isoformat())])
-    app.backup(str(tmp_path))
+def test_a_backup_remembers_the_expiry_for_a_later_401(tmp_path, monkeypatch):
+    expires = datetime.now(timezone.utc) + timedelta(days=30)
+    app_with(keys=[key_entry(expires=expires.isoformat())]).backup(str(tmp_path))
+    # 31 days later the key has expired: Reactive Resume answers 401 and no
+    # longer lists it.
+    monkeypatch.setattr(reactiveresume, "_now", lambda: expires + timedelta(days=1))
     later = app_with(export_reply=Reply(401, {}), keys=Reply(401, {}))
-    reactiveresume._EXPIRY[later._remembered()] = past - timedelta(seconds=2)
-    with pytest.raises(ReactiveResumeError, match="the API key expired on"):
+    day = expires.astimezone().strftime("%Y-%m-%d")
+    with pytest.raises(ReactiveResumeError, match=f"the API key expired on {day} - make a new Read only key"):
+        later.backup(str(tmp_path))
+
+
+def test_a_remembered_expiry_still_ahead_isnt_named(tmp_path):
+    expires = datetime.now(timezone.utc) + timedelta(days=30)
+    app_with(keys=[key_entry(expires=expires.isoformat())]).backup(str(tmp_path))
+    later = app_with(export_reply=Reply(401, {}), keys=Reply(401, {}))
+    with pytest.raises(ReactiveResumeError, match="it expired, was deleted or was mistyped"):
         later.backup(str(tmp_path))
 
 
@@ -366,18 +384,25 @@ def _files(count, size):
             for i in range(count)]
 
 
+@pytest.mark.parametrize("limit, value", [("ARCHIVE_BYTES", 1024), ("ARCHIVE_ENTRIES", 5)])
+def test_over_export_everythings_limits_fails(tmp_path, monkeypatch, limit, value):
+    monkeypatch.setattr(reactiveresume, limit, value)
+    with pytest.raises(ReactiveResumeError, match="larger than Reactive Resume's own Export everything allows"):
+        backuparr_zip(tmp_path / "a.zip", data=export(uploads={"files": [], "skipped": []}))
+
+
 @pytest.mark.parametrize("limit, value, uploads", [
-    ("ARCHIVE_BYTES", 1024, []),
-    ("ARCHIVE_ENTRIES", 5, []),
     ("FILE_BYTES", 10, _files(1, 11)),
     ("UPLOAD_BYTES", 20, _files(3, 10)),
     ("MAX_FILES", 2, _files(3, 1)),
 ])
-def test_over_export_everythings_limits_fails(tmp_path, monkeypatch, limit, value, uploads):
+def test_uploads_past_the_limits_it_knows_ask_for_an_update(tmp_path, monkeypatch, limit, value, uploads):
+    # Reactive Resume never sends them: a newer one with higher limits would.
     monkeypatch.setattr(reactiveresume, limit, value)
     if limit == "FILE_BYTES":
         monkeypatch.setattr(reactiveresume, "_MAX_BASE64", 100)
-    with pytest.raises(ReactiveResumeError, match="larger than Reactive Resume's own Export everything allows"):
+    with pytest.raises(ReactiveResumeError, match=r"uploaded files past the limits this Backuparr knows \(8 MiB a "
+                                                  r"file, 16 MiB and 500 files in all\) - update Backuparr"):
         backuparr_zip(tmp_path / "a.zip", data=export(uploads={"files": uploads, "skipped": []}))
 
 
@@ -390,7 +415,7 @@ def test_exactly_at_the_limits_is_backed_up(tmp_path, monkeypatch):
 
 def test_base64_longer_than_a_file_can_be_fails_before_its_decoded(tmp_path):
     uploads = {"files": [{"key": UPLOAD_KEY, "base64": "A" * (reactiveresume._MAX_BASE64 + 4)}], "skipped": []}
-    with pytest.raises(ReactiveResumeError, match="Export everything allows"):
+    with pytest.raises(ReactiveResumeError, match="past the limits this Backuparr knows"):
         backuparr_zip(tmp_path / "a.zip", data=export(uploads=uploads))
 
 
@@ -465,7 +490,81 @@ def test_check_refuses_a_damaged_backup(tmp_path, change, message):
         reactiveresume.check_backup(path)
 
 
+def test_check_refuses_a_file_named_twice(tmp_path):
+    path = backuparr_zip(tmp_path / "a.zip")
+    with zipfile.ZipFile(path, "a") as zf, pytest.warns(UserWarning, match="Duplicate name"):
+        zf.writestr("account.json", b'{"user": {"id": "someone-else"}}')
+    with pytest.raises(ReactiveResumeError, match="a file named twice"):
+        reactiveresume.check_backup(path)
+
+
 def test_check_refuses_what_isnt_a_zip(tmp_path):
     (tmp_path / "a.zip").write_bytes(b"PK\x03\x04 cut short")
     with pytest.raises(ReactiveResumeError, match="isn't a whole zip"):
         reactiveresume.check_backup(str(tmp_path / "a.zip"))
+
+
+# ------------------------------------------------- outages, names it keeps --
+DB_DOWN = Reply(503, {**HEALTH, "status": "unhealthy", "database": {"status": "unhealthy"}})
+STORAGE_DOWN = Reply(503, {**HEALTH, "status": "unhealthy", "storage": {"type": "s3", "status": "unhealthy"}})
+HEALTHY = Reply(200, HEALTH)
+
+
+def test_a_refused_key_while_the_database_is_down_names_the_database(tmp_path):
+    # Reactive Resume answers 401 when it can't look the key up.
+    app = app_with(health=[HEALTHY, DB_DOWN], profile=Reply(401, {}))
+    with pytest.raises(ReactiveResumeError, match="says its database isn't working, so it can't check the API key"):
+        app.test_connection()
+    app = app_with(health=[HEALTHY, DB_DOWN], keys=Reply(401, {}), export_reply=Reply(401, {}))
+    with pytest.raises(ReactiveResumeError, match="says its database isn't working") as err:
+        app.backup(str(tmp_path))
+    assert "make a new" not in str(err.value)
+
+
+def test_a_refused_key_with_the_database_up_is_the_keys_fault():
+    app = app_with(health=[HEALTHY, STORAGE_DOWN], profile=Reply(401, {}))
+    with pytest.raises(ReactiveResumeError, match="it expired, was deleted or was mistyped"):
+        app.test_connection()
+
+
+def _unreadable_uploads():
+    return export(uploads={"files": [], "skipped": [{"key": UPLOAD_KEY, "reason": "unavailable"},
+                                                    {"key": "/photos/a.jpg", "reason": "external-reference"}]})
+
+
+def test_files_unreadable_while_storage_is_down_fail_the_run(tmp_path):
+    app = app_with(health=[HEALTHY, STORAGE_DOWN], data=_unreadable_uploads())
+    with pytest.raises(ReactiveResumeError, match="says its storage isn't working, so 1 uploaded file couldn't be "
+                                                  "read and this backup isn't kept - check its log"):
+        app.backup(str(tmp_path))
+    assert app._version is None
+
+
+def test_a_file_missing_with_storage_working_is_a_warning(tmp_path, caplog):
+    app = app_with(health=[HEALTHY, HEALTHY], data=_unreadable_uploads())
+    with caplog.at_level(logging.WARNING, logger="backuparr.apps.reactiveresume"):
+        app.backup(str(tmp_path))
+    assert "1 uploaded file isn't in this backup (1 missing or unreadable in Reactive Resume's storage)" in caplog.text
+
+
+def test_health_is_asked_again_only_when_files_were_unreadable(tmp_path):
+    app = app_with(data=export(uploads={"files": [], "skipped": [{"key": "/a.jpg", "reason": "external-reference"}]}))
+    app.backup(str(tmp_path))
+    assert [r["path"] for r in app.session.sent].count("/api/health") == 1
+
+
+@pytest.mark.parametrize("field, file", [
+    ("account", "extra/account.json"), ("uploadManifest", "extra/upload-manifest.json"),
+    ("applicationStages", "extra/application-stages.json"),
+    ("backuparrReactiveresume", "extra/backuparr-reactiveresume.json"),
+    ("backuparrPostgresql", "extra/backuparr-postgresql.json"), ("jobContacts", "job-contacts.json"),
+])
+def test_a_field_named_like_a_file_backuparr_writes_goes_in_extra(tmp_path, field, file):
+    path = backuparr_zip(tmp_path / "a.zip", data=export(**{field: [{"x": 1}]}))
+    listed = names(path)
+    assert len(listed) == len(set(listed))
+    assert json.loads(member(path, file)) == [{"x": 1}]
+    assert json.loads(member(path, reactiveresume.MANIFEST))["reactiveresume_version"] == "6.1.2"
+    reactiveresume.check_backup(path)
+    from backups import archive_check
+    assert not archive_check.holds_postgresql(path)
