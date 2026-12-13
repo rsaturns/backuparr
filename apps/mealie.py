@@ -28,7 +28,9 @@ the only login connected to the database beside Backuparr's, and allowed
 to set session_replication_role, which Mealie's restore sets (a superuser,
 or GRANT SET ON PARAMETER). The backup is uploaded under a name of
 Backuparr's (an upload replaces a file of the same name; one over Mealie's
-MAX_UPLOAD_SIZE_MB is refused), then Mealie makes a backup of its data as
+MAX_UPLOAD_SIZE_MB is refused), without anything in data/backups/ or
+data/.temp/, which would make Mealie's restore delete every backup it
+keeps (restorable_copy()), then Mealie makes a backup of its data as
 it is now, which stays if the restore fails, then restores the upload.
 Mealie's signing key (.secret) comes back with it, and a new one is only
 read at its next start. After a restore that worked, the card's token is
@@ -40,6 +42,8 @@ import logging
 import os
 import re
 import secrets
+import shutil
+import tempfile
 import uuid
 import zipfile
 from datetime import datetime, timezone
@@ -77,6 +81,8 @@ _TABLES = {"alembic_version", "users", "groups", "households", "recipes", "long_
 # Its restore replaces each folder a backup holds, and fails, after loading
 # the database, on one this install doesn't have.
 _OWN_FOLDERS = {"backups", "groups", "recipes", "templates", "users"}
+# Folders whose files directly in them Mealie's backups leave out.
+_LEFT_OUT = ("backups", ".temp")
 _TOKEN_WHERE = "an admin's API token, from its profile's API Tokens page"
 _BACKUPS_PAGE = "Mealie's Backups page"
 _MIB = 1024 * 1024
@@ -166,6 +172,38 @@ def check_backup(path):
         if secret.file_size == 0:
             raise MealieError("mealie: data/.secret, Mealie's signing key, is empty in it")
     return schema
+
+
+def _left_out(name):
+    """Whether a member is in data/backups/ or data/.temp/, the folders
+    Mealie's backups mean to leave out (only files directly in them are)."""
+    parts = name.split("/")
+    return len(parts) > 2 and parts[0] == "data" and parts[1] in _LEFT_OUT
+
+
+def restorable_copy(path, work):
+    """The backup to upload, and the members left out of it: path itself,
+    or a copy in work without anything in data/backups/ or data/.temp/.
+    Mealie's restore replaces each folder a backup holds, so a file in a
+    subfolder of its backups folder would make it delete every backup it
+    keeps there, the one it makes first included (#287's review). The
+    backup itself stays as Mealie made it."""
+    with zipfile.ZipFile(path) as archive:
+        members = archive.infolist()
+        left = [info.filename for info in members if _left_out(info.filename)]
+        if not left:
+            return path, []
+        copy = os.path.join(work, "restore.zip")
+        with zipfile.ZipFile(copy, "w") as out:
+            for info in members:
+                if _left_out(info.filename):
+                    continue
+                entry = zipfile.ZipInfo(info.filename, info.date_time)
+                entry.compress_type, entry.external_attr = info.compress_type, info.external_attr
+                entry.file_size = info.file_size  # its size up front: zip64 for a member over 2 GiB
+                with archive.open(info) as src, out.open(entry, "w") as dst:
+                    shutil.copyfileobj(src, dst, _MIB)
+    return copy, left
 
 
 def other_folders(path):
@@ -361,6 +399,14 @@ class MealieApp(postgres.AppDatabase):
         self._check_sessions(settings, major)
         self._check_permission(settings, major)
         return major
+
+    def _database_settings(self):
+        """The card's database settings, or None until its login is given:
+        Test connection fills the host, port and name in from Mealie's
+        report, and only restores use them (#287's review)."""
+        if not (self._db[3] or self._db[4]):
+            return None
+        return super()._database_settings()
 
     def _restore_database(self):
         """The database login's checks for a restore, when Mealie uses
@@ -584,13 +630,22 @@ class MealieApp(postgres.AppDatabase):
             raise MealieError(_then(exc, "Nothing was changed.")) from None
         # The upload first: it changes none of Mealie's data, so one refused
         # (too large, say) leaves nothing to clean up.
-        logger.info("mealie: uploading the backup to Mealie...")
+        work = tempfile.mkdtemp(prefix="mealie-", dir=os.path.dirname(local_zip_path) or None)
         try:
-            uploaded = self._upload(local_zip_path, {entry["name"] for entry in self._entries()})
+            upload, left = restorable_copy(local_zip_path, work)
+            if left:
+                logger.warning("mealie: %d file%s in data/backups or data/.temp %s restored (%s): Mealie's restore "
+                               "would otherwise delete every backup it keeps", len(left), "" if len(left) == 1 else "s",
+                               "isn't" if len(left) == 1 else "aren't", ", ".join(left[:3]) +
+                               (f" and {len(left) - 3} more" if len(left) > 3 else ""))
+            logger.info("mealie: uploading the backup to Mealie...")
+            uploaded = self._upload(upload, {entry["name"] for entry in self._entries()})
         except (MealieError, requests.RequestException) as exc:
             reason = str(exc).removeprefix("mealie: ") if isinstance(exc, MealieError) else type(exc).__name__
             raise MealieError(f"mealie: couldn't upload the backup to Mealie ({reason}). Nothing was restored.") \
                 from None
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
         before = {entry["name"]: entry["date"] for entry in self._entries()}
         try:
             entry, replaced = self._make_backup(before, what="a backup of its data as it is now")

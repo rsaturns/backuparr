@@ -111,6 +111,10 @@ Good to know:
 - **On SQLite,** Mealie keeps a copy of its old database in its data folder,
   as `mealie_<date>.bak.db`. Backuparr names it: delete it once you've
   checked the restore, as later backups include it.
+- **Files in a subfolder of Mealie's `backups` or `.temp` folder** are in the
+  backup but aren't restored, and Backuparr names them: Mealie's restore
+  replaces each folder a backup holds, so it would delete every backup it
+  keeps, the one it makes first included.
 - **Upload size:** Mealie refuses uploads over its `MAX_UPLOAD_SIZE_MB`, 1024
   unless it's set ([Mealie's backend
   settings](https://mealie.io/documentation/getting-started/installation/backend-config/)).

@@ -56,6 +56,7 @@ class FakeMealie:
         self.restored = []
         self.tokens_after_restore = None  # the restored database's tokens
         self.upload_status = 200
+        self.uploads = []  # each upload's (name, bytes)
         self.download_error = None
 
     def _list(self):
@@ -100,6 +101,7 @@ class FakeMealie:
             return 201, {"message": "Backup created successfully", "error": False}
         if path == "/api/admin/backups/upload" and method == "POST":
             name, data = _multipart(request)
+            self.uploads.append((name, data))
             if self.upload_status != 200:
                 return self.upload_status, {"detail": "error"}
             self.files[name] = (data, "2026-12-12T21:00:00.000001")
@@ -208,6 +210,19 @@ def test_postgresql_without_a_login_shows_the_fields_filled_from_mealies_report(
     assert driver.test_connection().endswith("; it uses PostgreSQL: add its database login to restore it")
     assert driver.card_info == {"database": "postgresql",
                                 "database_hint": {"db_host": "postgres", "db_port": "5433", "db_name": "mealie"}}
+
+
+def test_the_prefilled_fields_alone_dont_need_a_login(server):
+    """Test connection fills in the host, port and name, and Save keeps
+    them: until the login is given, they aren't the database's settings
+    (#287's review)."""
+    server.db_type = "postgres"
+    prefilled = {key: DB[key] for key in ("db_host", "db_port", "db_name")}
+    assert app(**prefilled).test_connection().endswith("; it uses PostgreSQL: add its database login to restore it")
+    with pytest.raises(postgres.PostgresError, match="enter the database's password"):
+        app(**prefilled, db_username="mealie").test_connection()
+    with pytest.raises(MealieError, match="add its database login"):
+        app(**prefilled).check_restore_target()
 
 
 def test_postgresql_url_override_gives_no_hint(server):
@@ -624,3 +639,31 @@ def test_folders_mealie_doesnt_make_are_named_before_and_after_a_failed_restore(
         app().restore_from_file(path, card_key=TOKEN)
     assert "the backup holds data/debug and data/img, which Mealie doesn't make itself" in caplog.text
     assert mealie.other_folders(write(tmp_path, mealie_zip())) == []
+
+
+def test_a_backups_or_temp_subfolder_is_left_out_of_the_upload(server, tmp_path, caplog):
+    """Mealie's restore replaces each folder a backup holds: a file in a
+    subfolder of data/backups would make it delete every backup it keeps,
+    the one it makes first included (#287's review). The upload leaves out
+    data/backups/ and data/.temp/; the stored backup is unchanged."""
+    members = [("data/backups/old/readme.txt", b"notes"), ("data/.temp/x/y.txt", b"t"), ("data/recipes/2/a.webp", b"w")]
+    path = write(tmp_path, mealie_zip(members=members), "backup.zip")
+    before = open(path, "rb").read()
+    result = app().restore_from_file(path, card_key=TOKEN)
+    (_name, data), = server.uploads
+    with zipfile.ZipFile(io.BytesIO(data)) as sent:
+        names = sent.namelist()
+        assert sent.testzip() is None and sent.read("data/recipes/2/a.webp") == b"w"
+    assert "data/backups/old/readme.txt" not in names and "data/.temp/x/y.txt" not in names
+    assert {"database.json", "data/.secret", "data/recipes/1/images/original.webp"} <= set(names)
+    assert open(path, "rb").read() == before and result["cleaned"]
+    assert ("2 files in data/backups or data/.temp aren't restored (data/backups/old/readme.txt, data/.temp/x/y.txt)"
+            in caplog.text)
+    assert not list(tmp_path.glob("mealie-*"))  # the copy is removed
+
+
+def test_a_backup_without_those_folders_is_uploaded_as_it_is(server, tmp_path):
+    path = write(tmp_path, mealie_zip(members=[("data/recipes/2/a.webp", b"w")]))
+    assert mealie.restorable_copy(path, str(tmp_path)) == (path, [])
+    app().restore_from_file(path, card_key=TOKEN)
+    assert server.uploads[0][1] == open(path, "rb").read()
