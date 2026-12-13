@@ -73,6 +73,7 @@ in, it needs its login on the card or **Disabled for Local Addresses** - see
 | App | Backed up | Restored |
 |---|---|---|
 | [GitLab](gitlab.md) (self-hosted, 15.2+) | Its own backup and configuration backup, from its mounted backups folder | By hand |
+| [Mealie](mealie.md) (3.25.0+) | Its own backup, over the API | From the web UI |
 | [Reactive Resume](reactive-resume.md) (self-hosted, 6.1.0+) | One account's Export everything zip, over its API | By hand |
 
 ## Server
@@ -86,8 +87,8 @@ in, it needs its login on the card or **Disabled for Local Addresses** - see
 ## Good to know
 
 - Backups of Bookshelf, Pi-hole, Bitwarden, Vaultwarden, OPNsense, pfSense,
-  UniFi, Home Assistant, GitLab, Reactive Resume, Unraid, Synology DSM and
-  QNAP QuTS hero are always encrypted -
+  UniFi, Home Assistant, GitLab, Mealie, Reactive Resume, Unraid, Synology
+  DSM and QNAP QuTS hero are always encrypted -
   see [Encrypted backups](../security.md#encrypted-backups).
 - [What each restore does](../restoring.md#what-each-restore-does) lists what
   happens when each app is restored.

@@ -11,6 +11,10 @@ backups, and Seerr's and Vaultwarden's folders, then hold everything but the
 database, so Backuparr also dumps the app's database and keeps both in one
 backup.
 
+Mealie's own backups hold its database, on SQLite or PostgreSQL alike. Its
+card takes the database login only for restores, which check it first: see
+[Restoring on PostgreSQL](apps/mealie.md#restoring-on-postgresql).
+
 ## Setting it up
 
 1. Let Backuparr reach the database: see [Networking](#networking).

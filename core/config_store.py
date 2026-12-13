@@ -30,7 +30,7 @@ class ConfigError(RuntimeError):
     truncated by a full disk, ...). The message says what to do about it."""
 
 
-APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf", "dispatcharr", "gitlab", "reactiveresume"]
+APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf", "dispatcharr", "gitlab", "reactiveresume", "mealie"]
 
 # encrypt: whether its backups are encrypted (#147) - on unless turned off,
 # and ignored for an app whose APP_META sets always_encrypted.
@@ -41,7 +41,7 @@ DEFAULT_APP = {"enabled": False, "url": "", "api_key": "", "username": "", "pass
 # archive names never change; each extra one is "<app>-<suffix>" (radarr-4k),
 # an id fixed when it's added because it names the instance's backup folder.
 # Only its display name can change later.
-MULTI_INSTANCE_APPS = ("radarr", "sonarr", "lidarr", "whisparr", "bookshelf", "pihole", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "synology", "qnap", "dispatcharr", "reactiveresume")
+MULTI_INSTANCE_APPS = ("radarr", "sonarr", "lidarr", "whisparr", "bookshelf", "pihole", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "synology", "qnap", "dispatcharr", "reactiveresume", "mealie")
 MAX_EXTRA_INSTANCES = 10
 _EXTRA_INSTANCE_ID = re.compile(rf"({'|'.join(MULTI_INSTANCE_APPS)})-([a-z0-9]+(?:-[a-z0-9]+)*)")
 _MAX_INSTANCE_ID_LENGTH = 40
@@ -88,7 +88,7 @@ def postgres_fields(main_database, name_help="the app's main database, not its l
 # database's name in their guides (#301).
 POSTGRES_APPS = {"radarr": "radarr-main", "sonarr": "sonarr-main", "lidarr": "lidarr-main",
                  "whisparr": "whisparr-main", "prowlarr": "prowlarr-main", "bookshelf": "readarr-main",
-                 "bazarr": "bazarr", "seerr": "seerr", "vaultwarden": "vaultwarden"}
+                 "bazarr": "bazarr", "seerr": "seerr", "vaultwarden": "vaultwarden", "mealie": "mealie"}
 
 # Apps whose "password" extra field is encrypted at rest.
 PASSWORD_APPS = ("bazarr", "nzbget", "radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "bookshelf", "pfsense", "unifi", "unraid", "synology", "qnap")
@@ -123,7 +123,7 @@ _APP_CATEGORY = {
     "pihole": "network", "opnsense": "network", "pfsense": "network", "unifi": "network",
     "bitwarden": "security", "vaultwarden": "security",
     "homeassistant": "home-automation",
-    "gitlab": "productivity", "reactiveresume": "productivity",
+    "gitlab": "productivity", "mealie": "productivity", "reactiveresume": "productivity",
     "qnap": "server", "synology": "server", "unraid": "server",
 }
 
@@ -780,6 +780,27 @@ APP_META = [
                 ]},
             ],
         },
+    },
+    {
+        "id": "mealie",
+        "label": "Mealie",
+        "icon": "mealie.svg",
+        # Mealie's backup API (3.25.0 and newer, #287) - see apps/mealie.py.
+        # Its database login is used only by restores on PostgreSQL, to check
+        # it can restore.
+        "key_required": True,
+        "key_label": "API token",
+        "key_help": "a long-lived API token of a dedicated admin account, from its profile's API Tokens page",
+        "url_placeholder": "http://mealie:9000",
+        "extra_fields": postgres_fields("mealie", name_help="Mealie's POSTGRES_DB; only restores use the database"),
+        "postgres": True,
+        "multi_instance": True,
+        "max_extra_instances": MAX_EXTRA_INSTANCES,
+        # Its signing key (.secret), API tokens, password hashes, reset and
+        # invite tokens, AI providers' keys and notification URLs.
+        "always_encrypted": True,
+        "pins_certificate": True,
+        "restore_warning": {"lead": "Replaces everything in Mealie", "text": "with the backup's - recipes, meal plans, users, households, settings, API tokens and files - and signs everyone out; Mealie makes a backup of its data first."},
     },
     {
         "id": "reactiveresume",

@@ -855,3 +855,47 @@ def test_vaultwardens_folder_check_asks_the_database_about_its_attachments(serve
     with pytest.raises(VaultwardenError, match="aren't this database's"):
         VaultwardenApp("http://vaultwarden", data_dir=str(other), db_postgresql=True)._require_attachments_known(
             app_login, major)
+
+
+def test_mealies_restore_checks_ask_what_its_restore_needs(server, monkeypatch):
+    """Mealie's checks before a restore (#287): its restore sets
+    session_replication_role, which takes a superuser or the grant; the
+    login must be the only one connected beside Backuparr's; the database
+    must hold the API token's user (a uuid column, as Mealie's GUID is on
+    PostgreSQL)."""
+    from apps.mealie import MealieApp, MealieError
+    major, names = server
+    app_login = at(major, names["db"], names["app"])
+    driver = MealieApp("http://mealie:9000", "token")
+    with pytest.raises(postgres.PostgresError, match="the database login isn't a superuser and doesn't have the "
+                                                     "permission Mealie needs to restore"):
+        driver._check_permission(app_login, major)
+    su(major, f"GRANT SET ON PARAMETER session_replication_role TO {names['app']}")
+    try:
+        driver._check_permission(app_login, major)
+        driver._check_permission(at(major, names["db"]), major)  # a superuser
+    finally:
+        su(major, f"REVOKE SET ON PARAMETER session_replication_role FROM {names['app']}")
+    # Nothing else connected: Mealie isn't seen.
+    with pytest.raises(MealieError, match="couldn't confirm that Mealie connects to this database with this login"):
+        driver._check_sessions(app_login, major)
+    mealie_session = _Session(app_login, major, "mealie")
+    try:
+        mealie_session.run("SELECT 1")
+        driver._check_sessions(app_login, major)
+        other = _Session(at(major, names["db"], names["ro"]), major, "pgadmin")
+        try:
+            other.run("SELECT 1")
+            with pytest.raises(MealieError, match="couldn't confirm"):
+                driver._check_sessions(app_login, major)
+        finally:
+            other.close()
+    finally:
+        mealie_session.close()
+    user = "6f1c0a8e-2b3d-4c5e-8f9a-0b1c2d3e4f50"
+    postgres.query("test", app_login, "CREATE TABLE public.users (id uuid PRIMARY KEY)", major=major, read_only=False)
+    monkeypatch.setattr(driver, "_json", lambda method, path: {"id": user})
+    with pytest.raises(MealieError, match="this database doesn't hold this Mealie's users"):
+        driver._prove_its_own(app_login, major)
+    postgres.query("test", app_login, f"INSERT INTO public.users VALUES ('{user}')", major=major, read_only=False)
+    driver._prove_its_own(app_login, major)
