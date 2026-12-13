@@ -12,6 +12,7 @@ import zipfile
 import pytest
 from ha_backup import make_ha_backup
 from gitlab_backup import backuparr_zip
+from reactiveresume_export import backuparr_zip as reactiveresume_zip
 from qnap_backup import make_bin
 from synology_backup import make_dss
 from unifi_backup import make_unf, make_unifi
@@ -101,6 +102,7 @@ def sound_archives(tmp_path):
         "qnap-hero": qnap_backup(tmp_path / "qnap-settings.bin"),
         "dispatcharr-2": dispatcharr_backup(tmp_path, db),
         "gitlab": backuparr_zip(tmp_path / "gitlab.zip"),
+        "reactiveresume-work": reactiveresume_zip(tmp_path / "reactiveresume.zip"),
     }
 
 

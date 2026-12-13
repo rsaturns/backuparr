@@ -1,7 +1,7 @@
 ---
 title: Radarr, Sonarr, Lidarr and Prowlarr
 parent: Apps
-nav_order: 19
+nav_order: 20
 ---
 
 # Radarr, Sonarr, Lidarr, Whisparr and Prowlarr

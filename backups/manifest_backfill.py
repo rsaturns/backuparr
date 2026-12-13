@@ -43,7 +43,7 @@ from core.config_store import enabled_destinations, has_metadata_option, instanc
 log = logging.getLogger("backuparr.manifest")
 
 _SERVARR = {"radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "bookshelf"}
-_OWN_MANIFEST = {"plex", "emby", "seerr", "nzbget", "vaultwarden", "dispatcharr", "gitlab"}
+_OWN_MANIFEST = {"plex", "emby", "seerr", "nzbget", "vaultwarden", "dispatcharr", "gitlab", "reactiveresume"}
 _MAX_MEMBER = 1024 * 1024  # A version file larger than this isn't one.
 
 _running = threading.Lock()
