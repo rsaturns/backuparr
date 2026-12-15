@@ -10,8 +10,8 @@ Stirling-PDF 2.4.0 or newer is backed up over its API: Backuparr has
 Stirling-PDF make a backup of its built-in database, downloads it, then
 deletes that copy from Stirling-PDF once its own backup is confirmed good
 ([The app's own copy](../backups.md#the-apps-own-copy)). The database holds
-its users, teams, API keys and their settings. Backups need login on, which
-is Stirling-PDF's default.
+its users, teams, API keys, shares, signing requests and settings. Backups
+need login on, which is Stirling-PDF's default.
 
 ## Setting it up
 
@@ -81,6 +81,8 @@ Backuparr's backup shows with them, on **Settings** > **Server** >
   leaves its copy if Stirling-PDF saves a backup over it later.
 - **After a failed run,** the copy Backuparr keeps stays in Stirling-PDF
   until a backup works, unless Stirling-PDF deletes it first as its oldest.
+- **Each restore** also has Stirling-PDF make a backup first, which stays
+  with its own backups until it drops it as its oldest.
 - **No new file:** Stirling-PDF answers that it made a backup even when it
   failed, and says why only in its log, so the run fails with "Stirling-PDF
   didn't make a backup: see its log."
@@ -91,20 +93,21 @@ Backuparr's backup shows with them, on **Settings** > **Server** >
 ## Restoring
 
 {: .important }
-A restore replaces all of Stirling-PDF's users, teams, API keys and their
-settings, and only goes onto the Stirling-PDF version the backup came from
+A restore replaces Stirling-PDF's whole database: users, teams, API keys,
+shares, signing requests and settings. It only goes onto the Stirling-PDF
+version the backup came from
 ([The version check](../restoring.md#the-version-check)).
 
 Stirling-PDF keeps running. Backuparr:
 
 1. checks the backup again,
 2. has Stirling-PDF make a backup of its data as it is now, which stays on
-   its **Backups & Restore** list if anything fails. If that fails, nothing
-   is restored.
+   its **Backups & Restore** list with its own backups until it drops it as
+   its oldest. If that fails, nothing is restored.
 3. sends Stirling-PDF a copy of the backup to import, waiting up to 30
    minutes,
 4. checks the card's key, and while it works, deletes the import's copy
-   (`backup_user_<date><time>.sql`) and the backup Stirling-PDF made first,
+   (`backup_user_<date><time>.sql`), which Stirling-PDF never drops itself,
 5. asks you to restart Stirling-PDF: it keeps its users cached until then.
 
 Good to know:
@@ -118,10 +121,16 @@ Good to know:
   itself isn't changed.
 - **A statement that fails** during the import shows only in Stirling-PDF's
   log: it still answers that the import worked. Check its log after a
-  restore.
+  restore, and if one failed, import the backup it made first.
+- **Stored files** aren't in the backup: files added since it was made stay
+  on disk without their records, and records of files deleted since come
+  back without them. With encryption at rest (a Pro or Enterprise feature),
+  file keys made or rotated since the backup are replaced too, so files
+  encrypted with them can't be read: restore a backup made after the last
+  key change.
 - **API keys:** the restored database has the keys it was backed up with,
   and they work at once. If the card's key isn't one of them, Backuparr says
-  so and names the files to delete: make a key for an admin of the restored
+  so and names the file to delete: make a key for an admin of the restored
   Stirling-PDF and enter it on the card.
 - **Two restores in one minute:** Stirling-PDF names its copy of an import by
   the minute, so it can't keep the second one's. The data is still restored,
@@ -149,6 +158,6 @@ its own key.
 
 The restored Stirling-PDF then has the backup's users and keys: the key you
 entered stops working unless the backup has it, and the card's key works if
-the backup has it. Backuparr names the files to delete on its **Backups &
-Restore** list. A new install needs the same version as the backup, with
+the backup has it. Backuparr names the import's copy to delete on its
+**Backups & Restore** list. A new install needs the same version as the backup, with
 login on.

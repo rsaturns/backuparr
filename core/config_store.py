@@ -854,7 +854,7 @@ APP_META = [
         # and the JWT signing keys.
         "always_encrypted": True,
         "pins_certificate": True,
-        "restore_warning": {"lead": "Replaces all of Stirling-PDF's users, teams, API keys and their settings", "text": "with the backup's; Stirling-PDF makes a backup of its data first."},
+        "restore_warning": {"lead": "Replaces Stirling-PDF's whole database", "text": "with the backup's: users, teams, API keys, shares, signing requests and settings; Stirling-PDF makes a backup of its data first."},
     },
 ]
 # Backuparr's own backup, shown as an app card in Server (#165). Not an

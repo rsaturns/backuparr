@@ -31,12 +31,16 @@ misreads ";", "--", "/*" and "*/" inside a value as SQL. So Backuparr uploads
 a copy where those values are written in short pieces and escapes that H2
 reads back as the same value (restorable_copy()); the backup itself stays as
 Stirling-PDF made it. Before the import, Stirling-PDF makes a backup of its
-data as it is now, which stays there if the restore fails. The import is
-kept as backup_user_<yyyyMMddHHmm>.sql: a second import in the same minute
-still runs, then answers HTTP 500 as that name is taken. Stirling-PDF keeps
-its users cached until it restarts. After a restore that worked, the card's
-key is checked at the card's own URL: while it works, the import's copy and
-the safety backup are deleted; otherwise the log names them.
+data as it is now, which Backuparr never deletes: a statement that fails
+during the import shows only in Stirling-PDF's log, and Stirling-PDF can
+save its own backup over that name in the same minute. It's named like
+Stirling-PDF's own, so it leaves with them, the oldest dropped past 5
+others. The import is kept as backup_user_<yyyyMMddHHmm>.sql, which
+Stirling-PDF never drops: a second import in the same minute still runs,
+then answers HTTP 500 as that name is taken. Stirling-PDF keeps its users
+cached until it restarts. After a restore that worked, the card's key is
+checked at the card's own URL: while it works, the import's copy is
+deleted; otherwise the log names it.
 """
 import logging
 import os
@@ -519,14 +523,12 @@ class StirlingPdfApp:
         return path
 
     # ---------------------------------------------------------- restore --
-    def _import(self, path, safety, own_safety):
+    def _import(self, path, safety):
         """Has Stirling-PDF import the script. Returns whether it kept its
         own copy of it (no: another import already has this minute's name).
-        Raises StirlingPdfError, saying whether anything changed."""
+        Raises StirlingPdfError, saying whether anything changed. safety: the
+        backup Stirling-PDF made first, which stays either way."""
         def unchanged(reason):
-            # Nothing was imported: the safety backup isn't needed.
-            if own_safety:
-                self._delete(safety)
             return StirlingPdfError(f"stirlingpdf: {reason}, so nothing was restored")
 
         def unsure(reason):
@@ -573,8 +575,9 @@ class StirlingPdfApp:
         Stirling-PDF made first, "imported": its copy of the import (None
         when it couldn't keep one, or it isn't known), "key_ok": the card's
         key works afterwards (None when it wasn't checked: another URL),
-        "cleaned": every file Backuparr left was deleted, "left": the files
-        still to delete by hand, as the log names them, or None}."""
+        "cleaned": the import's copy was deleted, "left": what's still to
+        delete by hand, as the log names it, or None}. The safety backup is
+        never deleted."""
         logger.info("stirlingpdf: checking the backup...")
         check_backup(local_path)
         self._check()
@@ -588,19 +591,20 @@ class StirlingPdfApp:
                             rewritten, "" if rewritten == 1 else "s", "is" if rewritten == 1 else "are",
                             "it" if rewritten == 1 else "them", "it" if rewritten == 1 else "them")
             try:
-                entry, replaced = self._make_backup(before, what="a backup of its data as it is now", late=False)
+                entry, _replaced = self._make_backup(before, what="a backup of its data as it is now", late=False)
             except StirlingPdfError as exc:
                 raise StirlingPdfError(_then(exc, "Nothing was restored.")) from None
             safety = entry["name"]
-            logger.info("stirlingpdf: Stirling-PDF saved its data as it is now as %s, which stays there until the "
-                        "restore has worked", safety)
+            logger.info("stirlingpdf: Stirling-PDF saved its data as it is now as %s, which stays with its own backups "
+                        "until it drops it as its oldest", safety)
             imports_before = {item["name"] for item in self._entries() if _IMPORT_NAME.fullmatch(item["name"])}
-            logger.info("stirlingpdf: importing the backup - it replaces all of Stirling-PDF's users, teams, API keys "
-                        "and their settings...")
-            kept_copy = self._import(upload, safety, own_safety=not replaced)
+            logger.info("stirlingpdf: importing the backup - it replaces Stirling-PDF's whole database: users, teams, "
+                        "API keys, shares, signing requests and settings...")
+            kept_copy = self._import(upload, safety)
         finally:
             shutil.rmtree(work, ignore_errors=True)
-        logger.info("stirlingpdf: Stirling-PDF imported the backup (a statement that failed shows only in its log)")
+        logger.info("stirlingpdf: Stirling-PDF imported the backup. A statement that failed shows only in its log: if "
+                    "one did, restore %s, the backup it made first, on %s", safety, _DATABASE_PAGE)
         if not kept_copy:
             logger.warning("stirlingpdf: Stirling-PDF couldn't keep its own copy of this import, as another import "
                            "this minute already took the name: nothing else is affected")
@@ -617,9 +621,9 @@ class StirlingPdfApp:
                 result["imported"] = new[0] if len(new) == 1 else None
             except (StirlingPdfError, requests.RequestException):
                 pass
-        # Backuparr's files: the import's copy, and the safety backup unless
-        # it was saved over one of Stirling-PDF's own.
-        known = [name for name in (result["imported"], None if replaced else safety) if name]
+        # Backuparr's file: the import's copy, which Stirling-PDF never drops.
+        # The safety backup stays (#285's review).
+        known = [result["imported"]] if result["imported"] else []
         unknown_copy = kept_copy and result["imported"] is None
         files = _named(known + (["this import's backup_user_ file"] if unknown_copy else []))
         if result["key_ok"]:

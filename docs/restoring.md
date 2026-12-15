@@ -97,7 +97,7 @@ Every restore also checks the file itself:
 | Immich | Immich restores in maintenance mode and restarts, also onto a new install. See the [Immich note](apps/immich.md). |
 | Dispatcharr | Dispatcharr keeps running and makes a backup of its own first. With a Data folder, its files are written back afterwards. See the [Dispatcharr note](apps/dispatcharr.md#restoring). |
 | Mealie | Mealie keeps running and makes a backup of its own first, which stays if the restore fails. Everyone is signed out. On PostgreSQL, the database login on its card is checked first. See the [Mealie note](apps/mealie.md#restoring). |
-| Stirling-PDF | Stirling-PDF keeps running and makes a backup of its own first, which stays if the restore fails. Restart it afterwards. See the [Stirling-PDF note](apps/stirling-pdf.md#restoring). |
+| Stirling-PDF | Stirling-PDF keeps running and makes a backup of its own first, which stays with its own backups. Its whole database is replaced; restart it afterwards. See the [Stirling-PDF note](apps/stirling-pdf.md#restoring). |
 | Home Assistant | Home Assistant restarts, and a token made after the backup stops working. See the [Home Assistant note](apps/homeassistant.md). |
 | Pi-hole | Pi-hole restarts, and the backup's passwords come back too. See the [Pi-hole note](apps/pihole.md). |
 | Emby, Plex, Seerr, LazyLibrarian and Vaultwarden | Stop the app, restore, then start it again. Seerr and Vaultwarden on PostgreSQL: their database comes first, with the app's own database login from its card. See the [Emby](apps/emby.md), [Plex](apps/plex.md), [Seerr](apps/seerr.md), [LazyLibrarian](apps/lazylibrarian.md) and [Vaultwarden](apps/vaultwarden.md) notes. |

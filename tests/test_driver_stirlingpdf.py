@@ -75,6 +75,7 @@ class FakeStirling:
         self.backup_error = None
         self.download_short = False
         self.import_status = None  # forces an answer
+        self.import_error = None  # raised once the import has run (its answer broke off)
         self.imports = []  # each upload's text
         self.keys_after_import = None  # the restored database's keys
         self.import_minute = "202612130310"
@@ -147,6 +148,9 @@ class FakeStirling:
             if self.keys_after_import is not None:
                 self.keys = self.keys_after_import
             name = f"backup_user_{self.import_minute}.sql"
+            if self.import_error:
+                self.files.setdefault(name, (text.encode(), self._when(), None))
+                raise self.import_error("Connection broken: IncompleteRead")
             if name in self.files:
                 return 500, {"error": "failedImportFile",
                              "message": f"Failed to import database: configs/backup/db/{name}"}
@@ -444,11 +448,13 @@ def test_a_restore_makes_a_backup_first_uploads_a_copy_the_check_reads_and_clean
     assert len(server.imports) == 1
     with open(tmp_path / "stirling-pdf.sql", encoding="utf-8") as f:
         assert literals(server.imports[0]) == literals(f.read())
-    # The safety backup comes before the import; both are deleted after.
+    # The safety backup comes before the import, and stays: only the import's
+    # copy, which Stirling-PDF never drops, is deleted (#285's review).
     order = [req.path_url for req, _kw in server.sent if "createDatabaseBackup" in req.path_url
              or "import-database" in req.path_url]
     assert order == ["/api/v1/database/createDatabaseBackup", "/api/v1/database/import-database"]
-    assert set(server.files) == {OWN}
+    assert set(server.files) == {OWN, safety}
+    assert not calls(server, "GET", f"/api/v1/database/delete/{safety}")
     assert "2 values in the backup are written in pieces for Stirling-PDF's import check" in caplog.text
     assert "restart Stirling-PDF so it loads the restored database" in caplog.text
     assert restore_actions.restore_message("stirlingpdf", {"kind": "stirlingpdf", **result}) == \
@@ -480,7 +486,7 @@ def test_when_the_card_key_doesnt_work_after_the_restore_the_files_are_named(ser
     server.keys_after_import = {"restored-key": True}
     with caplog.at_level(logging.WARNING, logger="backuparr.apps.stirlingpdf"):
         result = restore(server, tmp_path)
-    left = "backup_202612130300.sql and this import's backup_user_ file"
+    left = "this import's backup_user_ file"
     assert result == {"safety": "backup_202612130300.sql", "imported": None, "key_ok": False, "cleaned": False,
                       "left": left}
     assert "the API key in Settings doesn't work after the restore" in caplog.text and left in caplog.text
@@ -493,7 +499,7 @@ def test_a_restore_to_another_url_deletes_nothing(server, tmp_path, caplog):
     with caplog.at_level(logging.WARNING, logger="backuparr.apps.stirlingpdf"):
         result = restore(server, tmp_path, card_key=None, key=OTHER)
     assert result["key_ok"] is None and result["imported"] == "backup_user_202612130310.sql"
-    assert result["left"] == "backup_user_202612130310.sql and backup_202612130300.sql"
+    assert result["left"] == "backup_user_202612130310.sql"
     assert "backup_user_202612130310.sql" in server.files and "backup_202612130300.sql" in server.files
     assert not calls(server, "GET", "/api/v1/database/delete/backup_user_202612130310.sql")
 
@@ -507,6 +513,7 @@ def test_a_second_import_in_the_same_minute_still_restored(server, tmp_path, cap
     assert result == {"safety": "backup_202612130300.sql", "imported": None, "key_ok": True, "cleaned": True,
                       "left": None}
     assert "couldn't keep its own copy of this import" in caplog.text
+    assert "backup_202612130300.sql" in server.files
 
 
 def test_a_safety_backup_saved_over_one_of_its_own_stays(server, tmp_path):
@@ -523,11 +530,12 @@ def test_a_safety_backup_saved_over_one_of_its_own_stays(server, tmp_path):
     ((413, {"error": "too large"}), r"refused the backup as too large: raise its SPRING_SERVLET_MULTIPART_MAX_FILE_SIZE"
                                      r" .*, so nothing was restored$"),
 ])
-def test_a_refused_import_restores_nothing_and_the_safety_backup_goes(server, tmp_path, answer, error):
+def test_a_refused_import_restores_nothing_and_the_safety_backup_stays(server, tmp_path, answer, error):
     server.import_status = answer
     with pytest.raises(StirlingPdfError, match=error):
         restore(server, tmp_path)
-    assert set(server.files) == {OWN}
+    assert set(server.files) == {OWN, "backup_202612130300.sql"}
+    assert not [req for req, _kw in server.sent if "/database/delete/" in req.path_url]
 
 
 @pytest.mark.parametrize("answer, error", [
@@ -540,6 +548,34 @@ def test_an_import_that_may_have_run_names_the_safety_backup(server, tmp_path, a
                                                        r"backup_202612130300.sql, the backup it made first"):
         restore(server, tmp_path)
     assert "backup_202612130300.sql" in server.files
+
+
+@pytest.mark.parametrize("error", [requests.exceptions.ChunkedEncodingError, requests.exceptions.ContentDecodingError])
+def test_an_answer_that_broke_off_after_the_import_may_have_restored(server, tmp_path, error):
+    """Stirling-PDF answers only once the import has run: an answer that
+    broke off while it was read doesn't mean nothing was restored (#285's
+    review)."""
+    server.import_error = error
+    with pytest.raises(StirlingPdfError, match=r"the connection to Stirling-PDF dropped, so it may still be importing "
+                                               r"the backup: check its log\. If its data isn't as it was, restore "
+                                               r"backup_202612130300.sql"):
+        restore(server, tmp_path)
+    assert not [req for req, _kw in server.sent if "/database/delete/" in req.path_url]
+
+
+def test_a_safety_backup_stirling_pdf_saves_its_own_over_is_never_deleted(server, tmp_path):
+    """The safety backup is named by the minute: Stirling-PDF's own backup of
+    a user change in that minute replaces it, and it's never deleted (#285's
+    review)."""
+    real = server.handle
+
+    def user_change_then(request):
+        if "import-database" in request.path_url:
+            server.files["backup_202612130300.sql"] = (b"its own", "2026-12-13T03:00:59.000001", None)
+        return real(request)
+    server.handle = user_change_then
+    result = restore(server, tmp_path)
+    assert result["cleaned"] and server.files["backup_202612130300.sql"][0] == b"its own"
 
 
 def test_the_upload_holds_none_of_the_values_stirling_pdf_cant_read(server, tmp_path):
@@ -558,6 +594,7 @@ def test_it_is_registered_as_always_encrypted_productivity_with_its_own_restore(
     assert restore_supported("stirlingpdf") and "stirlingpdf" in restore_actions.RESTORES
     assert backup.DRIVERS["stirlingpdf"] is StirlingPdfApp
     assert docs_page("stirlingpdf") == "stirling-pdf"
-    assert meta["restore_warning"]["lead"] == "Replaces all of Stirling-PDF's users, teams, API keys and their settings"
+    assert meta["restore_warning"]["lead"] == "Replaces Stirling-PDF's whole database"
+    assert "users, teams, API keys, shares, signing requests and settings" in meta["restore_warning"]["text"]
     assert "stirlingpdf" not in restore_version.RECORDED_ONLY
     assert stirlingpdf.MIN_VERSION == (2, 4, 0)
