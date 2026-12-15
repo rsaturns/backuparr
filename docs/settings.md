@@ -56,7 +56,8 @@ instances with **Add as instance**.
 
 These apps can each run more than once: Radarr, Sonarr, Lidarr, Whisparr,
 Bookshelf, Pi-hole, OPNsense, pfSense, UniFi, Immich, Dispatcharr, Home
-Assistant, Unraid, Synology DSM, QNAP QuTS hero, Reactive Resume and Mealie.
+Assistant, Unraid, Synology DSM, QNAP QuTS hero, Reactive Resume, Mealie and
+Stirling-PDF.
 Each Dispatcharr instance has its own Data folder, and each Reactive Resume
 instance backs up one account.
 
@@ -77,8 +78,8 @@ entry, and can get its own
 Firewalls, NAS and other appliances often serve HTTPS with a self-signed
 certificate, which Backuparr refuses until you trust it on the app's card.
 OPNsense, pfSense, UniFi, Unraid, Synology DSM, QNAP QuTS hero, Home
-Assistant, Bitwarden, GitLab, Reactive Resume and Mealie can be trusted this
-way.
+Assistant, Bitwarden, GitLab, Reactive Resume, Mealie and Stirling-PDF can be
+trusted this way.
 
 1. Click **Test connection**. It says the certificate isn't trusted and shows
    it: its name and expiry, and its SHA-256 fingerprint when you point at the

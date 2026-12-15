@@ -55,6 +55,7 @@ from apps.profilarr import ProfilarrApp
 from apps.prowlarr import ProwlarrApp
 from apps.radarr import RadarrApp
 from apps.reactiveresume import ReactiveResumeApp
+from apps.stirlingpdf import StirlingPdfApp
 from apps.sabnzbd import SabnzbdApp
 from apps.seerr import SeerrApp
 from apps.servarr import UnsafeRedirectError
@@ -292,6 +293,7 @@ DRIVERS = {
     "gitlab": GitLabApp,
     "reactiveresume": ReactiveResumeApp,
     "mealie": MealieApp,
+    "stirlingpdf": StirlingPdfApp,
 }
 
 
