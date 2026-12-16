@@ -750,3 +750,47 @@ def test_an_unreachable_truenas_before_the_upload_restores_nothing(nas, tmp_path
         make().restore_from_file(make_backup(tmp_path / "b.tar"), card_key=KEY)
     assert str(exc.value) == "truenas: couldn't connect - check the URL and that it's reachable from this container"
     assert nas.uploaded is None
+
+
+# Review round 1 (#293) ----------------------------------------------------------
+
+def test_the_sessions_after_the_reboot_get_the_proxy_headers(nas, tmp_path, monkeypatch):
+    # A proxy in front of TrueNAS that wants the Service Authentication
+    # headers on every request: the boot id polls after the reboot too.
+    handle = FakeTrueNAS.handle
+    monkeypatch.setattr(FakeTrueNAS, "handle", lambda self, request: (
+        (401, b"proxy login") if request.headers.get("X-Proxy") != "pass" else handle(self, request)))
+    app = backup.build_app("truenas", {"url": URL, "api_key": KEY, "username": USER, "trusted_cert": CARD_CERT,
+                                       "request_headers": [{"name": "X-Proxy", "value": "pass"}]})
+    result = app.restore_from_file(make_backup(tmp_path / "b.tar"), card_key=KEY, card_username=USER,
+                                   card_cert=CARD_CERT)
+    assert result == {"back": True, "version": "25.10.9", "key_ok": True, "certificate": None}
+    assert all(r.headers.get("X-Proxy") == "pass" for r in nas.http)
+
+
+def test_a_file_a_newer_truenas_adds_is_kept_and_named(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    names = check_backup(make_backup(tmp_path / "x.tar", members={"future_settings": b"x"}))
+    assert names[-1] == "future_settings"
+    assert "the backup also holds future_settings, which this Backuparr doesn't know - kept as TrueNAS made it" \
+        in caplog.text
+
+
+@pytest.mark.parametrize("name", ["OTHER.DB", "/etc/passwd", "../outside"])
+def test_another_database_or_a_path_out_is_still_refused(tmp_path, name):
+    with pytest.raises(TrueNASError, match="which a TrueNAS configuration backup never does"):
+        check_backup(make_backup(tmp_path / "x.tar", members={name: b"SQLite format 3\x00"}))
+
+
+def test_without_a_card_certificate_the_key_goes_only_where_a_ca_vouches(nas, monkeypatch):
+    # The card pins nothing (a CA-signed certificate): the card's key after a
+    # restore never goes over the certificate trusted for that restore only.
+    offered = []
+
+    def record(url, app, trusted=None, timeout=10):
+        offered.append(trusted)
+        raise cert_pin.CertificateUntrusted("truenas", None, trusted)
+    monkeypatch.setattr(cert_pin, "connect_socket", record)
+    app = make(api_key=LATER_KEY, username="truenas_admin", trusted_cert=NEW_CERT)
+    assert app._card_key_works(KEY, USER, None) == (None, None)
+    assert offered == [None]

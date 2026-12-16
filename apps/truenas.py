@@ -60,6 +60,7 @@ import requests
 import websocket
 
 from apps import cert_pin
+from apps.http_headers import with_headers
 from apps.base import AppError, poll_until, reached_app
 from apps.multipart import MultipartFile
 from apps.servarr import SameHostSession
@@ -81,6 +82,8 @@ SECRET_SEED = "pwenc_secret"
 REQUIRED_MEMBERS = (DATABASE, SECRET_SEED)
 OPTIONAL_MEMBERS = ("root_authorized_keys", "admin_authorized_keys", "truenas_admin_authorized_keys",
                     "snmp_engine_id")
+# _open's certificate when none is given: the driver's own.
+_OWN_CERT = object()
 # config.upload refuses anything larger (plugins/config.py's max_size).
 MAX_UPLOAD = 10 * 1024 * 1024
 _SQLITE_MAGIC = b"SQLite format 3\x00"
@@ -155,11 +158,19 @@ def check_backup(path, check_db=None):
             for member in tar:
                 if member.name in names:
                     raise TrueNASError(f"truenas: it holds {member.name} twice")
-                if member.name not in REQUIRED_MEMBERS + OPTIONAL_MEMBERS:
-                    raise TrueNASError(f"truenas: it holds {member.name[:100]}, which a TrueNAS configuration "
-                                       "backup never does")
+                shown = "".join(c if c.isprintable() else "?" for c in member.name)[:100]
                 if not member.isfile():
-                    raise TrueNASError(f"truenas: {member.name} in it isn't a file")
+                    raise TrueNASError(f"truenas: {shown} in it isn't a file")
+                if member.name not in REQUIRED_MEMBERS + OPTIONAL_MEMBERS:
+                    # config.upload restores the first .db it finds in place
+                    # of freenas-v1.db, so another one is never let through.
+                    if member.name.lower().endswith(".db") or member.name.startswith("/") or ".." in member.name:
+                        raise TrueNASError(f"truenas: it holds {shown}, which a TrueNAS configuration backup never "
+                                           "does")
+                    # A file a newer TrueNAS adds (27 added snmp_engine_id):
+                    # kept, as TrueNAS made it (#293's review).
+                    logger.info("truenas: the backup also holds %s, which this Backuparr doesn't know - kept as "
+                                "TrueNAS made it", shown)
                 names.append(member.name)
                 with tar.extractfile(member) as f:
                     if member.name == DATABASE:
@@ -293,8 +304,8 @@ class TrueNASApp:
         self.username = (username or "").strip()
         self.trusted_cert = trusted_cert or None
         self.timeout = timeout
+        self.request_headers = {}  # configure_app_headers' rows, for the WebSocket and later sessions too
         self.session = self._session(self.trusted_cert)
-        self.request_headers = {}  # configure_app_headers' rows, for the WebSocket too
         self._made_version = None
 
     def set_request_headers(self, headers):
@@ -303,9 +314,15 @@ class TrueNASApp:
         self.request_headers = dict(headers)
 
     def _session(self, trusted_cert):
+        """A session to TrueNAS accepting trusted_cert, with the request
+        headers configure_app_headers gave this driver (the sessions after a
+        restore's reboot need them through a proxy too, #293's review)."""
         session = SameHostSession(self.url, strict=True)
         session.headers.update({"Accept": "application/json"})
         cert_pin.pin(session, "truenas", trusted_cert)
+        with_headers(session, self.url, self.request_headers)
+        if hasattr(self, "session"):
+            session.hooks["response"].extend(self.session.hooks["response"])  # note_refusals
         return session
 
     # ------------------------------------------------------------ checks --
@@ -372,10 +389,12 @@ class TrueNASApp:
         parts = urlsplit(self.url)
         return f"wss://{parts.netloc}{parts.path.rstrip('/')}/api/{API_VERSION}"
 
-    def _open(self, trusted_cert=None):
+    def _open(self, trusted_cert=_OWN_CERT):
         """A connected JSON-RPC session, not signed in yet. trusted_cert:
-        the certificate to accept, if not this driver's."""
-        trusted = trusted_cert if trusted_cert is not None else self.trusted_cert
+        the certificate to accept, if not this driver's; None accepts only
+        one a CA vouches for (the card's key after a restore, #293's
+        review)."""
+        trusted = self.trusted_cert if trusted_cert is _OWN_CERT else trusted_cert
         try:
             sock = cert_pin.connect_socket(self.url, "truenas", trusted, _CONNECT_S)
         except cert_pin.CertificateUntrusted:
