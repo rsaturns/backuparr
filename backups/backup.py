@@ -471,6 +471,13 @@ def _made_copy(app):
     return copy if isinstance(copy, dict) and copy.get("name") else None
 
 
+def _made_details(app):
+    """What the driver found in this backup for the Restore tab to say
+    before a restore (its made_details), or None."""
+    details = getattr(app, "made_details", None)
+    return details if isinstance(details, dict) and details else None
+
+
 def encrypt_archive(name, archive_path):
     """Encrypts a checked archive with the install's key (#147), checks the
     encrypted file decrypts back to it, and removes the plain one. Returns
@@ -652,7 +659,7 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
                     try:
                         manifest.record(name, archive_name, uploaded, app_version=app_version, sha256=sha256,
                                         size=size, backuparr_version=VERSION, encrypted=encrypted,
-                                        metadata=metadata, postgresql=postgresql)
+                                        metadata=metadata, postgresql=postgresql, details=_made_details(app))
                     except OSError as exc:
                         # The backup itself is uploaded; only its record is missing.
                         log.warning("%s: couldn't write the backup record: %s", name, exc.strerror or type(exc).__name__)

@@ -22,6 +22,7 @@ An app whose driver has check_restore_target() (Seerr, Vaultwarden) also
 has the folder and database a restore will replace checked here, while it
 still runs: a restore then refuses while that app answers."""
 from backups import manifest
+from apps import cert_pin
 from apps.base import AppError
 from backups.backup import build_app, humanize_error
 from core.config_store import app_meta, instance_type, recorded_metadata
@@ -88,6 +89,8 @@ def installed_version(app, app_cfg):
         if getattr(exc, "refusal", False):
             # It answered, and it's an app or version a restore can't use.
             raise RestoreVersionError(f"{app}: {detail}") from None
+        if isinstance(exc, cert_pin.CertificateUntrusted):
+            raise _untrusted(app, exc, f"{app}: {detail}") from None
         end = "" if detail.endswith((".", "?", "!")) else "."
         raise RestoreVersionError(
             f"{app}: couldn't ask {label} for its version, so the backup can't be checked against it - "
@@ -112,17 +115,35 @@ def _database(app, app_cfg):
         raise RestoreVersionError(f"{app}: couldn't ask {app_label(app)} which database it uses - {detail}") from None
 
 
+def _untrusted(app, exc, message):
+    """The RestoreVersionError for a check that stopped at the app's
+    certificate: it carries the certificate, so the Restore tab can show it
+    for an app whose restore trusts one for that restore only (#283)."""
+    error = RestoreVersionError(message)
+    error.certificate, error.trusted = exc.certificate, exc.trusted
+    return error
+
+
 def _check_target(app, app_cfg):
     """The driver's check_restore_target(), if it has one: the folder and
-    database a restore will replace belong to the app at this URL (#301)."""
+    database a restore will replace belong to the app at this URL (#301),
+    or Portainer is a new install (#283)."""
     driver = build_app(app, app_cfg)
     check_target = getattr(driver, "check_restore_target", None)
     if check_target is None:
         return
     try:
         check_target()
+    except cert_pin.CertificateUntrusted as exc:
+        raise _untrusted(app, exc, f"{app}: {humanize_error(exc, app_cfg.get('url'), app=app)}") from None
     except Exception as exc:
         raise RestoreVersionError(f"{app}: {humanize_error(exc, app_cfg.get('url'), app=app)}") from None
+
+
+def _notices(app, app_cfg, entry):
+    """The driver's restore_notices() for this backup's recorded details."""
+    notices = getattr(build_app(app, app_cfg), "restore_notices", None)
+    return notices((entry or {}).get("details") or {}) if notices else []
 
 
 def _no_version(app, label, postgresql=True):
@@ -131,6 +152,9 @@ def _no_version(app, label, postgresql=True):
 
 
 def _not_recorded(app, label):
+    if ((app_meta(instance_type(app)) or {}).get("manual_restore") or {}).get("alongside_restore"):
+        return (f"{app}: this backup wasn't recorded when Backuparr made it, so Backuparr doesn't restore it: use "
+                "Manual restore below.")
     return (f"{app}: this backup wasn't recorded when Backuparr made it, so it isn't restored: restore it by hand in "
             f"{label} (see its page in the docs).")
 
@@ -143,7 +167,9 @@ def check(app, file, app_cfg):
     "metadata" is whether a Jellyfin, Emby or Plex backup holds the app's
     metadata (#196), None when that isn't recorded. "postgresql": the backup
     holds a PostgreSQL dump (#301); "database": what the app uses now (None
-    for an app that can't use PostgreSQL)."""
+    for an app that can't use PostgreSQL). "notices": what the driver says
+    about this backup before its restore, from what was recorded when it was
+    made (Portainer's encrypted database, #283)."""
     label, app_type = app_label(app), instance_type(app)
     entry = manifest.get(app, file)
     backup_version = entry.get("app_version") if entry else None
@@ -165,7 +191,7 @@ def check(app, file, app_cfg):
         if postgresql and kind == "sqlite":
             raise RestoreVersionError(f"{app}: this backup holds a PostgreSQL database and {label} now uses SQLite.")
         _check_target(app, app_cfg)
-        return {"postgresql": postgresql, "database": kind}
+        return {"postgresql": postgresql, "database": kind, "notices": _notices(app, app_cfg, entry)}
     if not backup_version:
         reason = ("This backup doesn't record " + label + "'s version" if entry
                   else "This backup's version hasn't been read yet")

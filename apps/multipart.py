@@ -8,12 +8,16 @@ class MultipartFile:
     """A multipart/form-data body holding one file, read from disk while
     it's sent: requests' files= would build the whole body in memory, and
     a backup can be gigabytes. Pass it as data= with its content_type as
-    the Content-Type header, and close() it afterwards."""
+    the Content-Type header, and close() it afterwards. fields: text fields
+    sent before the file ({name: value}), such as Portainer's backup
+    password (#283)."""
 
-    def __init__(self, path, field, filename, content_type):
+    def __init__(self, path, field, filename, content_type, fields=None):
         boundary = secrets.token_hex(16)
         self.content_type = f"multipart/form-data; boundary={boundary}"
-        head = (f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; filename="{filename}"\r\n'
+        head = "".join(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'
+                       for name, value in (fields or {}).items())
+        head = (head + f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; filename="{filename}"\r\n'
                 f"Content-Type: {content_type}\r\n\r\n").encode()
         tail = f"\r\n--{boundary}--\r\n".encode()
         self._length = len(head) + os.path.getsize(path) + len(tail)

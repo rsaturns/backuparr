@@ -133,7 +133,14 @@ _APP_CATEGORY = {
 # Drives the web UI's forms generically. restore_warning is shown on the
 # Restore tab before an app's restore. manual_restore: an app Backuparr can't
 # restore itself - the Restore tab offers the backup's download, its "steps"
-# (one or more titled lists) and a link to its "docs" page (#151).
+# (one or more titled lists) and a link to its "docs" page (#151); with
+# "alongside_restore" they're shown under a Manual restore heading beside
+# Backuparr's own restore (#283). restore_fields: inputs the Restore tab asks
+# for, for that restore only and never saved (Portainer's setup token).
+# restore_trusts_certificate: its backup brings back its own certificate, so
+# a new install's is trusted on the Restore tab for that restore only.
+# restore_without_key: its restore goes onto a new install, which has no key
+# yet, so Restore to a different target needs none.
 # always_encrypted: True for an app whose backups hold secrets that must never
 # sit readable on a destination (#147) - its card has no "Encrypt backup"
 # toggle. pins_certificate: its self-signed HTTPS certificate can be trusted
@@ -1461,8 +1468,10 @@ def key_required(name):
 
 def restore_supported(name):
     """Whether Backuparr restores the app itself. An app with manual_restore
-    gets a download and steps on the Restore tab instead (#151)."""
-    return not (app_meta(name) or {}).get("manual_restore")
+    gets a download and steps on the Restore tab instead (#151), or beside
+    Backuparr's restore when they're "alongside_restore" (#283)."""
+    manual = (app_meta(name) or {}).get("manual_restore")
+    return not manual or bool(manual.get("alongside_restore"))
 
 
 def always_encrypted(name):

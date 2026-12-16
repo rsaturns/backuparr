@@ -614,7 +614,8 @@ def restore_app(app_name, app_cfg, tmp_dir, local_zip, **options):
     Bazarr; sabnzbd_password_prompt (and optionally a pre-loaded
     sabnzbd_config) for SABnzbd; card_key for the Servarr apps and Bookshelf,
     the card's own API key when the restore goes to the card's URL, to check
-    after it. For a
+    after it; restore_fields, what the Restore tab asked for that restore
+    only (Portainer's setup token). For a
     backup with a PostgreSQL dump (#301): check (the Restore tab's version
     check, which says what database the app used while it still ran) and
     elsewhere (the restore goes to another URL or database than the card's).

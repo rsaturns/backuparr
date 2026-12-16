@@ -122,9 +122,11 @@ def generation():
 
 
 def record(app, file, destinations, *, app_version, sha256, size, backuparr_version, encrypted=False, metadata=None,
-           postgresql=False):
+           postgresql=False, details=None):
     """A backup this run made, on the destinations it reached. postgresql:
-    it holds a PostgreSQL dump (#301)."""
+    it holds a PostgreSQL dump (#301). details: what the driver found in the
+    backup for the Restore tab to say before a restore (Portainer's
+    encrypted database, #283)."""
     with _lock:
         entries = _read()
         old = entries.get(key(app, file)) or {}
@@ -143,6 +145,8 @@ def record(app, file, destinations, *, app_version, sha256, size, backuparr_vers
             entries[key(app, file)]["metadata"] = metadata
         if postgresql:
             entries[key(app, file)]["postgresql"] = True
+        if details:
+            entries[key(app, file)]["details"] = details
         _write(entries)
 
 

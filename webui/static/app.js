@@ -3846,7 +3846,10 @@ function renderRestoreOverride() {
   block.appendChild(overrideField("URL", "blank keeps the app's own; the saved key, passwords, headers and folders only go there",
     { type: "text", id: "r-ovr-url", placeholder: ownUrl || meta.url_placeholder || "" }));
   if (!meta.no_api_key) {
-    const hint = meta.key_required ? meta.key_help : `optional${meta.key_help ? ` \u2014 ${meta.key_help}` : ""}`;
+    // Portainer's restore goes onto a new install, which has no key yet
+    // (#283): one given here is checked once the restored app is back.
+    const hint = meta.restore_without_key ? "optional - one from the backup, checked after the restore"
+      : meta.key_required ? meta.key_help : `optional${meta.key_help ? ` \u2014 ${meta.key_help}` : ""}`;
     block.appendChild(overrideField(meta.key_label || "API key", hint, { type: "password", id: "r-ovr-api_key" }));
   }
   // A restore never needs the app's web login (login_only fields). The
@@ -3887,6 +3890,32 @@ function readRestoreOverride() {
 // Each listed backup's recorded app version, by file name.
 let restoreVersions = {};
 
+// A new install's own certificate, trusted on the Restore tab for one
+// restore (#283, restore_trusts_certificate): {app, url, cert}. Never saved;
+// it goes with the check and the restore only while the app and the
+// target's URL are the ones it was read from.
+let RESTORE_CERT = null;
+
+function restoreTargetUrl(appId) {
+  const override = readRestoreOverride();
+  return (override && override.url) || appCard(appId)?.querySelector(".f-url")?.value.trim() || "";
+}
+
+function restoreCert(appId) {
+  return RESTORE_CERT && RESTORE_CERT.app === appId && RESTORE_CERT.url === restoreTargetUrl(appId)
+    ? RESTORE_CERT.cert : null;
+}
+
+// An app restored both ways (#283, alongside_restore): its Manual restore
+// comes after Backuparr's restore and its log; one restored only by hand
+// has just the manual panel, under the backup's picker.
+function placeManualRestore(alongside) {
+  const manual = document.getElementById("r-manual");
+  const anchor = alongside ? document.getElementById("restore-log").nextSibling : document.getElementById("r-auto");
+  manual.parentNode.insertBefore(manual, anchor);
+  manual.classList.toggle("restore-manual-alongside", alongside);
+}
+
 async function loadRestoreFiles() {
   const destId = document.getElementById("r-destination").value;
   const appId = document.getElementById("r-app").value;
@@ -3895,10 +3924,13 @@ async function loadRestoreFiles() {
   restoreVersions = {};
   document.getElementById("r-extra").innerHTML = "";
   showRestoreKeyField(false);
-  const manual = Boolean(appMeta(appId)?.manual_restore);
-  document.getElementById("r-auto").classList.toggle("hidden", manual);
+  RESTORE_CERT = null;
+  const manualMeta = appMeta(appId)?.manual_restore;
+  const manual = Boolean(manualMeta);
+  document.getElementById("r-auto").classList.toggle("hidden", manual && !manualMeta.alongside_restore);
   document.getElementById("r-manual").classList.toggle("hidden", !manual);
   document.getElementById("r-manual").replaceChildren();
+  placeManualRestore(Boolean(manualMeta?.alongside_restore));
   if (!destId) {
     fileSelect.innerHTML = "<option>No destinations enabled</option>";
     if (manual) renderManualRestore();
@@ -3962,9 +3994,18 @@ function renderManualRestore() {
   const meta = appMeta(appId);
   const root = document.getElementById("r-manual");
   root.replaceChildren();
+  const alongside = Boolean(meta.manual_restore.alongside_restore);
+  if (alongside) {
+    const heading = document.createElement("h3");
+    heading.className = "restore-manual-title";
+    heading.textContent = "Manual restore";
+    root.appendChild(heading);
+  }
   const intro = document.createElement("p");
   intro.className = "hint";
-  intro.textContent = `Backuparr can't restore ${meta.label} itself. Download the backup and follow these steps.`;
+  intro.textContent = alongside
+    ? `Or restore it in ${meta.label} yourself: download the backup and follow these steps.`
+    : `Backuparr can't restore ${meta.label} itself. Download the backup and follow these steps.`;
   root.appendChild(intro);
   // The app's own restore needs this version installed.
   const version = file && Object.hasOwn(restoreVersions, file) ? restoreVersions[file] : "";
@@ -3991,10 +4032,15 @@ function renderManualRestore() {
       root.appendChild(note);
     }
   }
-  meta.manual_restore.steps.forEach(({ title, steps }) => {
-    const heading = document.createElement("h3");
-    heading.className = "restore-steps-title";
-    heading.textContent = title;
+  const groups = meta.manual_restore.steps;
+  groups.forEach(({ title, steps }) => {
+    // Under the Manual restore heading, a lone list needs no title of its own.
+    if (!alongside || groups.length > 1) {
+      const heading = document.createElement("h3");
+      heading.className = "restore-steps-title";
+      heading.textContent = title;
+      root.appendChild(heading);
+    }
     const list = document.createElement("ol");
     list.className = "restore-steps";
     steps.forEach((step) => {
@@ -4002,7 +4048,7 @@ function renderManualRestore() {
       item.textContent = step;
       list.appendChild(item);
     });
-    root.append(heading, list);
+    root.appendChild(list);
   });
   const docs = document.createElement("a");
   docs.href = meta.manual_restore.docs;
@@ -4017,9 +4063,10 @@ function renderManualRestore() {
 async function renderRestoreExtra() {
   const destId = document.getElementById("r-destination").value;
   const appId = document.getElementById("r-app").value;
-  if (appMeta(appId)?.manual_restore) {
+  const manual = appMeta(appId)?.manual_restore;
+  if (manual) {
     renderManualRestore();
-    return;
+    if (!manual.alongside_restore) return;
   }
   const file = document.getElementById("r-file").value;
   const extraRoot = document.getElementById("r-extra");
@@ -4035,6 +4082,8 @@ async function renderRestoreExtra() {
   const body = { file };
   const override = readRestoreOverride();
   if (override) body.override = override;
+  const cert = restoreCert(appId);
+  if (cert) body.restore_cert = cert;
   let result;
   try {
     result = await whileStorageWakes(destId, apiFetch(`/api/restore/${destId}/${appId}/check`, {
@@ -4052,8 +4101,19 @@ async function renderRestoreExtra() {
     showRestoreCheckFailure(block, result.message);
     return;
   }
+  if (result.status === "certificate") {
+    showRestoreCertificate(block, appId, result);
+    return;
+  }
   block.textContent = sentence(result.message);
   block.classList.add(result.status === "match" ? "ok" : "warn");
+  // What the driver says about this backup (#283: Portainer's encrypted database).
+  (result.notices || []).forEach((text) => {
+    const note = document.createElement("div");
+    note.className = "extra-field-block";
+    note.textContent = text;
+    extraRoot.appendChild(note);
+  });
   if (typeof result.metadata === "boolean") extraRoot.appendChild(restoreMetadataNote(appId, result.metadata));
   if (result.postgresql) extraRoot.appendChild(restoreDatabaseBlock(appId));
   renderRestoreDetails(appId, extraRoot);
@@ -4094,6 +4154,55 @@ function showRestoreCheckFailure(block, message) {
   block.append(sentence(message), " ", again);
 }
 
+// A new install's own certificate (#283): shown with Trust, which reads it
+// again from the restore's target (it must still be this one) and keeps it
+// for this restore only - never saved, so the card keeps trusting its own.
+function showRestoreCertificate(block, appId, result) {
+  block.textContent = sentence(result.message);
+  const trust = document.createElement("div");
+  trust.className = "cert-trust";
+  if (!result.certificate) {
+    const note = document.createElement("p");
+    note.className = "hint";
+    note.textContent = "Backuparr couldn't read the certificate.";
+    trust.appendChild(note);
+  } else {
+    trust.appendChild(certificateDetails("Certificate", result.certificate));
+    if (result.trusted_certificate) trust.appendChild(certificateDetails("Trusted on the card", result.trusted_certificate));
+  }
+  const row = document.createElement("div");
+  row.className = "save-row";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = result.certificate ? "btn btn-primary btn-sm" : "btn btn-ghost btn-sm";
+  button.textContent = result.certificate ? "Trust" : "Check again";
+  const outcome = document.createElement("span");
+  outcome.className = "save-result";
+  row.append(button, outcome);
+  trust.appendChild(row);
+  block.appendChild(trust);
+  button.addEventListener("click", async () => {
+    if (!result.certificate) {
+      renderRestoreExtra();
+      return;
+    }
+    button.disabled = true;
+    const url = restoreTargetUrl(appId);
+    try {
+      const { trusted_cert: trusted } = await apiFetch(`/api/trust-certificate/${appId}`, {
+        method: "POST",
+        body: JSON.stringify({ url, sha256: result.certificate.sha256 }),
+      });
+      RESTORE_CERT = { app: appId, url, cert: trusted };
+      renderRestoreExtra();
+    } catch (e) {
+      outcome.textContent = sentence(e.message);
+      outcome.className = "save-result fail";
+      button.disabled = false;
+    }
+  });
+}
+
 function renderRestoreDetails(appId, extraRoot) {
   const warning = appMeta(appId)?.restore_warning;
   if (warning) {
@@ -4102,7 +4211,19 @@ function renderRestoreDetails(appId, extraRoot) {
     const lead = document.createElement("strong");
     if (warning.danger) lead.className = "danger-text";
     lead.textContent = warning.lead;
-    block.append(lead, ` ${warning.text}`);
+    block.append(lead, warning.text ? ` ${warning.text}` : "");
+    extraRoot.appendChild(block);
+  }
+  // Asked for this restore only, never saved (#283: Portainer's setup token).
+  const fields = appMeta(appId)?.restore_fields || [];
+  if (fields.length) {
+    const block = document.createElement("div");
+    block.className = "extra-field-block";
+    fields.forEach((f) => {
+      const field = overrideField(f.label, f.help, { type: f.type || "text", className: "r-restore-field" });
+      field.querySelector("input").dataset.field = f.name;
+      block.appendChild(field);
+    });
     extraRoot.appendChild(block);
   }
   if (appId === "bazarr") {
@@ -4205,6 +4326,13 @@ async function doRestore() {
     }
     payload.override = override;
   }
+  const cert = restoreCert(appId);
+  if (cert) payload.restore_cert = cert;
+  const fields = {};
+  document.querySelectorAll("#r-extra .r-restore-field").forEach((input) => {
+    if (input.value.trim()) fields[input.dataset.field] = input.value.trim();
+  });
+  if (Object.keys(fields).length) payload.restore_fields = fields;
   if (appId === "bazarr") {
     const dirInput = document.getElementById("r-bazarr-dir");
     if (dirInput && dirInput.value.trim()) payload.bazarr_backup_dir = dirInput.value.trim();
