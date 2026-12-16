@@ -1,0 +1,12 @@
+# Findings the image's Trivy scan (.github/workflows/checks.yml) accepts for
+# now, each with its reason. Remove an entry once the image no longer has it.
+
+# rclone 1.76.1's golang.org/x/net v0.62.0, fixed in 0.64.0, which no rclone
+# release has yet. Neither affects Backuparr (vex/backuparr.vex.json): x/net's
+# IDNA code is reached only through x/net/http2's client with its own
+# connection pool, which rclone doesn't use, and the ReverseProxy flaw is in an
+# HTTP/2 server, while Backuparr runs rclone only as a client. By ID, these
+# also cover Go's own copies, which the image's Go 1.27.5 already fixes.
+# Remove both once Backuparr's rclone ships golang.org/x/net 0.64.0 or newer.
+CVE-2026-97044
+CVE-2026-97047
