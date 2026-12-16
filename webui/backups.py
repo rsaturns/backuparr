@@ -17,6 +17,7 @@ from destinations import destination_util, rclone_util
 from backups import restore_actions as ra
 from backups import restore_version as rv
 from backups import storage_estimate
+from apps import cert_pin
 from apps.http_headers import app_connection_config, same_origin
 from backups.backup import branded, humanize_error, log_failure
 from core.config_store import (DEST_NAMES, SECRET_EXTRA_FIELDS, app_meta, instance_ids, instance_type, key_required, load_config,
@@ -25,7 +26,7 @@ from webui import cookies
 from webui.body import json_object
 from webui.jobs import OwnedJobs
 from webui.runs import _start_tracked_run, RESTORE_RUN_STATE, RUN_LOCK, RUN_STATE
-from webui.settings import _missing_required_field, _restore_override_fields, shared_folder_error
+from webui.settings import _missing_required_field, _restore_override_fields, shared_folder_error, text_error
 
 
 bp = Blueprint("backups", __name__)
@@ -599,9 +600,10 @@ def _restore_work(app_name, root, app_cfg, data, bazarr_backup_dir, card_key=Non
             return passwords.get(name) or None
 
         log.info("restore: %s...", ra.restore_step(app_name, postgresql=postgresql))
+        # Checked by api_restore before the run started.
         result = ra.restore_app(app_name, app_cfg, tmp_dir, local_zip, bazarr_backup_dir=bazarr_backup_dir,
                                 sabnzbd_password_prompt=password_prompt, card_key=card_key, check=check,
-                                elsewhere=elsewhere)
+                                elsewhere=elsewhere, restore_fields=data.get("restore_fields") or {})
         RESTORE_RUN_STATE["summary"] = result.get("summary")
         RESTORE_RUN_STATE["message"] = branded(ra.restore_message(app_name, result), app_cfg)
         RESTORE_RUN_STATE["warning"] = bool(result.get("attention"))
@@ -713,6 +715,10 @@ def api_restore(dest_id, app_name):
     cfg, root, app_cfg, error = _restore_target(dest_id, app_name, data)
     if error:
         return error
+    fields, error = _restore_fields(app_name, data)
+    if error:
+        return error
+    data = {**data, "restore_fields": fields}
 
     saved = cfg["apps"][app_name]
     bazarr_backup_dir = None
@@ -766,9 +772,50 @@ def api_restore_check(dest_id, app_name):
     try:
         result = rv.check(app_name, file, app_cfg)
     except rv.RestoreVersionError as exc:
+        if hasattr(exc, "certificate") and (app_meta(app_name) or {}).get("restore_trusts_certificate"):
+            # A new install's own certificate (#283): the Restore tab shows it,
+            # and Trust for this restore sends it back as restore_cert.
+            label = rv.app_label(app_name)
+            return jsonify({"status": "certificate", "certificate": exc.certificate,
+                            "trusted_certificate": exc.trusted,
+                            "message": f"{label}'s certificate at this URL isn't the one its card trusts. If this is "
+                                       f"the new {label} you're restoring to, check the certificate and trust it for "
+                                       "this restore."})
         return jsonify({"status": "refused", "message": humanize_error(exc, app=app_name)})
     _remember_check(app_name, file, app_cfg, result)
     return jsonify(result)
+
+
+def _restore_certificate(app_name, data, saved, app_cfg):
+    """For an app whose backup brings back its own certificate (#283): the
+    new install's certificate the Restore tab trusted, for this restore only
+    (never saved), and the card's own, which the restored app presents
+    afterwards. Returns an error response, or None."""
+    cert = data.get("restore_cert")
+    if not (app_meta(app_name) or {}).get("restore_trusts_certificate"):
+        return (jsonify({"error": f"{app_name}: a certificate is trusted on its card, not for one restore"}), 400) \
+            if cert else None
+    if cert and not (isinstance(cert, dict) and cert_pin.valid_trusted_cert(cert)):
+        return jsonify({"error": "restore_cert isn't a certificate Backuparr can trust"}), 400
+    app_cfg["card_trusted_cert"] = saved.get("trusted_cert") or None
+    if cert:
+        app_cfg["trusted_cert"] = cert
+    return None
+
+
+def _restore_fields(app_name, data):
+    """What the Restore tab asked for, for this restore only (restore_fields,
+    #283: Portainer's setup token): {name: text}, or an error response."""
+    given = data.get("restore_fields") or {}
+    names = {field["name"] for field in (app_meta(app_name) or {}).get("restore_fields", [])}
+    if not isinstance(given, dict) or not set(given) <= names:
+        return None, (jsonify({"error": f"{app_name}: restore_fields holds something this restore doesn't ask for"}),
+                      400)
+    for name, value in given.items():
+        problem = text_error(value, name)
+        if problem:
+            return None, (jsonify({"error": f"{app_name}: {problem}"}), 400)
+    return {name: value.strip() for name, value in given.items() if value.strip()}, None
 
 
 def _saved_secrets(app_name):
@@ -873,7 +920,9 @@ def _restore_target(dest_id, app_name, data):
                     value = override.get(field)
                     app_cfg[field] = value if isinstance(value, str) else ""
 
-    if elsewhere and key_required(app_name) and not app_cfg.get("api_key"):
+    # Portainer's restore goes onto a new install, which has no key yet (#283).
+    needs_key = key_required(app_name) and not (app_meta(app_name) or {}).get("restore_without_key")
+    if elsewhere and needs_key and not app_cfg.get("api_key"):
         label = (app_meta(app_name) or {}).get("key_label") or "API key"
         return None, None, None, (jsonify({"error": f"{app_name}: enter the {label} for that URL - the saved one "
                                                     "only goes to the app's own URL"}), 400)
@@ -884,8 +933,11 @@ def _restore_target(dest_id, app_name, data):
     if missing_folder:
         return None, None, None, (jsonify({"error": f"{app_name}: enter the {missing_folder['label']} for that URL - "
                                                     "the saved one only goes to the app's own URL"}), 400)
-    if not app_cfg.get("url") or (key_required(app_name) and not app_cfg.get("api_key")):
+    if not app_cfg.get("url") or (needs_key and not app_cfg.get("api_key")):
         return None, None, None, (jsonify({"error": f"{app_name} is not configured"}), 400)
+    error = _restore_certificate(app_name, data, cfg["apps"][app_name], app_cfg)
+    if error:
+        return None, None, None, error
     missing = _missing_required_field(app_name, app_cfg)
     if missing:
         return None, None, None, (jsonify({"error": f"{app_name}: {missing} is not configured"}), 400)

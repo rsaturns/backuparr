@@ -29,6 +29,8 @@ ROOT_FILES = {
     "ca_profile.xml",
     # Git's, and the settings of the tests and the linter.
     ".gitignore", "pytest.ini", "ruff.toml",
+    # Trivy reads it from the root: findings the image scan accepts, with why.
+    ".trivyignore",
     # Linked to on main, or read by the release workflow.
     "CHANGELOG.md", "CODE_OF_CONDUCT.md", "CONTRIBUTING.md", "LICENSE", "README.md", "SECURITY.md",
 }

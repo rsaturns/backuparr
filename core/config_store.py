@@ -30,7 +30,7 @@ class ConfigError(RuntimeError):
     truncated by a full disk, ...). The message says what to do about it."""
 
 
-APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf", "dispatcharr", "gitlab", "reactiveresume", "mealie", "stirlingpdf"]
+APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf", "dispatcharr", "gitlab", "reactiveresume", "mealie", "stirlingpdf", "portainer"]
 
 # encrypt: whether its backups are encrypted (#147) - on unless turned off,
 # and ignored for an app whose APP_META sets always_encrypted.
@@ -41,7 +41,7 @@ DEFAULT_APP = {"enabled": False, "url": "", "api_key": "", "username": "", "pass
 # archive names never change; each extra one is "<app>-<suffix>" (radarr-4k),
 # an id fixed when it's added because it names the instance's backup folder.
 # Only its display name can change later.
-MULTI_INSTANCE_APPS = ("radarr", "sonarr", "lidarr", "whisparr", "bookshelf", "pihole", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "synology", "qnap", "dispatcharr", "reactiveresume", "mealie", "stirlingpdf")
+MULTI_INSTANCE_APPS = ("radarr", "sonarr", "lidarr", "whisparr", "bookshelf", "pihole", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "synology", "qnap", "dispatcharr", "reactiveresume", "mealie", "stirlingpdf", "portainer")
 MAX_EXTRA_INSTANCES = 10
 _EXTRA_INSTANCE_ID = re.compile(rf"({'|'.join(MULTI_INSTANCE_APPS)})-([a-z0-9]+(?:-[a-z0-9]+)*)")
 _MAX_INSTANCE_ID_LENGTH = 40
@@ -94,6 +94,7 @@ POSTGRES_APPS = {"radarr": "radarr-main", "sonarr": "sonarr-main", "lidarr": "li
 PASSWORD_APPS = ("bazarr", "nzbget", "radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "bookshelf", "pfsense", "unifi", "unraid", "synology", "qnap")
 # Other extra fields encrypted at rest, by app type.
 SECRET_EXTRA_FIELDS = {"opnsense": ("api_secret",), "synology": ("device_token",), "qnap": ("device_token",),
+                       "portainer": ("backup_password",),
                        **{app: ("db_password",) for app in POSTGRES_APPS}}
 
 # Settings, History and the Restore and Run & Status pickers group the apps
@@ -125,7 +126,7 @@ _APP_CATEGORY = {
     "homeassistant": "home-automation",
     "gitlab": "productivity", "mealie": "productivity", "reactiveresume": "productivity",
     "stirlingpdf": "productivity",
-    "qnap": "server", "synology": "server", "unraid": "server",
+    "portainer": "server", "qnap": "server", "synology": "server", "unraid": "server",
 }
 
 # An app's "icon_dark", if any, replaces its "icon" in the dark theme: the
@@ -133,7 +134,14 @@ _APP_CATEGORY = {
 # Drives the web UI's forms generically. restore_warning is shown on the
 # Restore tab before an app's restore. manual_restore: an app Backuparr can't
 # restore itself - the Restore tab offers the backup's download, its "steps"
-# (one or more titled lists) and a link to its "docs" page (#151).
+# (one or more titled lists) and a link to its "docs" page (#151); with
+# "alongside_restore" they're shown under a Manual restore heading beside
+# Backuparr's own restore (#283). restore_fields: inputs the Restore tab asks
+# for, for that restore only and never saved (Portainer's setup token).
+# restore_trusts_certificate: its backup brings back its own certificate, so
+# a new install's is trusted on the Restore tab for that restore only.
+# restore_without_key: its restore goes onto a new install, which has no key
+# yet, so Restore to a different target needs none.
 # always_encrypted: True for an app whose backups hold secrets that must never
 # sit readable on a destination (#147) - its card has no "Encrypt backup"
 # toggle. pins_certificate: its self-signed HTTPS certificate can be trusted
@@ -615,6 +623,52 @@ APP_META = [
         "always_encrypted": True,
         "pins_certificate": True,
         "restore_warning": {"lead": "Home Assistant restarts", "text": "and is offline for a few minutes. The backup replaces its settings, and its history if the backup has it - on HA OS its apps and folders too. A token made after the backup stops working."},
+    },
+    {
+        "id": "portainer",
+        "label": "Portainer",
+        "icon": "portainer.svg",
+        # Portainer Community Edition's backup API (2.21.0 and newer, #283) -
+        # see apps/portainer.py. Backups need an admin's access token; the
+        # backup password is Portainer's own, optional.
+        "key_required": True,
+        "key_label": "Access token",
+        "key_help": "an admin's access token, from My account > Access tokens",
+        "url_placeholder": "https://portainer:9443",
+        "extra_fields": [
+            {"name": "backup_password", "label": "Backup password", "type": "password",
+             "help": "optional - Portainer encrypts its backups with it too"},
+        ],
+        "multi_instance": True,
+        "max_extra_instances": MAX_EXTRA_INSTANCES,
+        # Registry and Git logins, the users' password hashes, portainer.key,
+        # its HTTPS key, the Edge tunnel's key and the environments' TLS keys.
+        "always_encrypted": True,
+        "pins_certificate": True,
+        # Its backup brings back its own certificate, so a new install's is
+        # trusted on the Restore tab for that restore only, never saved.
+        "restore_trusts_certificate": True,
+        # Its restore goes onto a new install, which has no token yet.
+        "restore_without_key": True,
+        # Asked for on the Restore tab, for that restore only, never saved.
+        "restore_fields": [
+            {"name": "setup_token", "label": "Setup token", "type": "password",
+             "help": "the setup_token=... line in Portainer's log"},
+        ],
+        "restore_warning": {"lead": "Restore within 5 minutes of starting the new Portainer.", "text": ""},
+        # Backuparr's restore, and Portainer's own from its setup screen.
+        "manual_restore": {
+            "alongside_restore": True,
+            "docs": "https://docs.backuparr.com/apps/portainer/",
+            "steps": [
+                {"title": "Restore in Portainer", "steps": [
+                    "Download the backup.",
+                    "Start a new Portainer of this backup's version, with the same database secret if the old one used one.",
+                    "Within 5 minutes of its start, expand Restore Portainer from backup on its setup screen and select the file.",
+                    "Enter the backup password if one was set and the setup token from the setup_token=... line in Portainer's log, then click Restore Portainer.",
+                ]},
+            ],
+        },
     },
     {
         "id": "qnap",
@@ -1461,8 +1515,10 @@ def key_required(name):
 
 def restore_supported(name):
     """Whether Backuparr restores the app itself. An app with manual_restore
-    gets a download and steps on the Restore tab instead (#151)."""
-    return not (app_meta(name) or {}).get("manual_restore")
+    gets a download and steps on the Restore tab instead (#151), or beside
+    Backuparr's restore when they're "alongside_restore" (#283)."""
+    manual = (app_meta(name) or {}).get("manual_restore")
+    return not manual or bool(manual.get("alongside_restore"))
 
 
 def always_encrypted(name):

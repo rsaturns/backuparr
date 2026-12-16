@@ -12,7 +12,8 @@ Pi-hole's pihole.toml header (FTL's version, as apps/pihole.py records it); and
 for Plex, Emby, Seerr, NZBGet, Vaultwarden, Dispatcharr, GitLab and a standard
 Bitwarden the backuparr-<app>.json Backuparr writes (GitLab's from its
 backup_information.yml); lite Bitwarden's manifest.txt (its image
-tag, when lite knew it).
+tag, when lite knew it); Portainer's database export (export-<n>.json),
+unless the backup was made with Portainer's backup password.
 Bazarr, SABnzbd and Tdarr archives hold none, so theirs is recorded as
 unknown. For Jellyfin, Emby and Plex it also records whether the backup holds
 the app's metadata (#196): Jellyfin's manifest.json lists its options, and
@@ -36,7 +37,7 @@ import zlib
 
 from backups import archive_crypto, manifest
 from destinations import destination_util, rclone_util
-from apps import bitwarden, homeassistant, postgres, synology, unifi, unraid
+from apps import bitwarden, homeassistant, portainer, postgres, synology, unifi, unraid
 from apps.base import AppError
 from core.config_store import enabled_destinations, has_metadata_option, instance_type, load_config
 
@@ -204,6 +205,10 @@ def read_version(app_type, archive):
             return unraid.backup_version(archive)
         if app_type == "synology":
             return synology.backup_version(archive)
+        if app_type == "portainer":
+            # Its database export's SchemaVersion; none for one made with
+            # Portainer's backup password, which the backfill doesn't have.
+            return portainer.read_version(archive)
         if app_type == "bitwarden":
             if zipfile.is_zipfile(archive):
                 text = _zip_text(archive, bitwarden.MANIFEST)

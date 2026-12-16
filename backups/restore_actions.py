@@ -17,6 +17,7 @@ from apps import postgres
 from apps.base import AppError
 from apps.bazarr import BACK_UP_S as BAZARR_BACK_UP_S
 from apps.bookshelf import BACK_UP_S as BOOKSHELF_BACK_UP_S
+from apps.portainer import BACK_UP_S as PORTAINER_BACK_UP_S
 from apps.sabnzbd import MASKED
 from apps.servarr import START_WAIT_S, ServarrError
 from backups.backup import build_app, humanize_error
@@ -466,6 +467,35 @@ def _stirlingpdf_done(result):
     return "{name} restore complete: " + "; ".join(notes)
 
 
+def _portainer(app, tmp_dir, local_file, options):
+    # restore_fields: what the Restore tab asked for, for this restore only;
+    # card_trusted_cert: the card's certificate, which the restored data
+    # brings back (webui.backups._restore_certificate).
+    result = app.restore_from_file(local_file, setup_token=(options.get("restore_fields") or {}).get("setup_token"),
+                                   card_key=options.get("card_key"),
+                                   card_cert=(options.get("app_cfg") or {}).get("card_trusted_cert"))
+    return {**result, "attention": not result["back"] or result["certificate"] in ("untrusted", "kept")
+            or result["key_ok"] is False}
+
+
+def _portainer_done(result):
+    if not result.get("back"):
+        secret = (": its database is encrypted, so start it with the same secret it was backed up with"
+                  if result.get("encrypted_database") else "")
+        return (f"{{name}} restore sent, but Portainer didn't come back within {PORTAINER_BACK_UP_S // 60} minutes - "
+                f"start it again{secret}")
+    if result.get("certificate") == "untrusted":
+        return ("{name} restore complete, but Portainer came back with a certificate Backuparr doesn't trust - trust "
+                "it in Settings, then run Test connection")
+    if result.get("certificate") == "kept":
+        return ("{name} restore complete, but Portainer kept the certificate it was started with, which the card "
+                "doesn't trust - trust it in Settings, then run Test connection")
+    if result.get("key_ok") is False:
+        return ("{name} restore complete, but the access token doesn't work with the restored data - make one for an "
+                "admin of the restored Portainer and enter it in Settings")
+    return f"{{name}} restore complete, Portainer {result.get('version')} restarted with the restored data"
+
+
 def _homeassistant(app, tmp_dir, local_zip, options):
     result = app.restore_from_file(local_zip)
     return {**result, "attention": not result.get("token_ok")}
@@ -581,6 +611,8 @@ RESTORES = {
                       _mealie_done),
     "stirlingpdf": Restore("restoring {name}: Stirling-PDF makes a backup first, then replaces its database",
                            _stirlingpdf, _stirlingpdf_done),
+    "portainer": Restore("restoring {name} onto a new Portainer, which restarts with the backup's data", _portainer,
+                         _portainer_done),
 }
 
 
@@ -614,7 +646,8 @@ def restore_app(app_name, app_cfg, tmp_dir, local_zip, **options):
     Bazarr; sabnzbd_password_prompt (and optionally a pre-loaded
     sabnzbd_config) for SABnzbd; card_key for the Servarr apps and Bookshelf,
     the card's own API key when the restore goes to the card's URL, to check
-    after it. For a
+    after it; restore_fields, what the Restore tab asked for that restore
+    only (Portainer's setup token). For a
     backup with a PostgreSQL dump (#301): check (the Restore tab's version
     check, which says what database the app used while it still ran) and
     elsewhere (the restore goes to another URL or database than the card's).

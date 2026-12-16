@@ -102,7 +102,9 @@ def test_every_app_with_automated_restore_has_a_restore_and_no_other_does():
 def test_restore_warnings_have_a_lead_and_text():
     from core.config_store import APP_META
     warnings = [m["restore_warning"] for m in APP_META if "restore_warning" in m]
-    assert warnings and all(w["lead"] and w["text"] and set(w) <= {"lead", "text", "danger"} for w in warnings)
+    # Portainer's is one sentence, all lead (#283).
+    assert warnings and all(w["lead"] and (w["text"] or w["lead"].endswith(".")) and set(w) <= {"lead", "text", "danger"}
+                            for w in warnings)
 
 
 @pytest.mark.parametrize("app, result, message", [

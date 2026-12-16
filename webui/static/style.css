@@ -1101,6 +1101,9 @@ a.help-tip-link:focus::after { left: auto; right: -6px; transform: none; }
 .restore-steps { margin: 0 0 8px; padding-left: 22px; }
 .restore-steps li { margin: 4px 0; line-height: 1.45; }
 .restore-manual a:not(.btn) { color: var(--accent); }
+/* Beside Backuparr's own restore (#283): after it, under its own heading. */
+.restore-manual-alongside { margin-top: 24px; padding-top: 8px; border-top: 1px solid var(--border); }
+.restore-manual-title { font-size: 17px; margin: 8px 0 4px; }
 
 .server-pw-row {
   display: flex;

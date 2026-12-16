@@ -81,6 +81,7 @@ in, it needs its login on the card or **Disabled for Local Addresses** - see
 
 | App | Backed up | Restored |
 |---|---|---|
+| [Portainer](portainer.md) (Community Edition, 2.21.0+) | Its own backup, over its API | From the web UI onto a new install, or by hand |
 | [Unraid](unraid.md) | Its boot device, from its web UI | By hand |
 | [Synology DSM](synology.md) (7 and 6.2) | Its settings, not your data, from its web UI | By hand |
 | [QNAP QuTS hero](qnap.md) (h5.2+) | Its settings, not your data, from its web UI | By hand |
@@ -89,7 +90,7 @@ in, it needs its login on the card or **Disabled for Local Addresses** - see
 
 - Backups of Bookshelf, Pi-hole, Bitwarden, Vaultwarden, OPNsense, pfSense,
   UniFi, Home Assistant, GitLab, Mealie, Reactive Resume, Stirling-PDF,
-  Unraid, Synology
+  Portainer, Unraid, Synology
   DSM and QNAP QuTS hero are always encrypted -
   see [Encrypted backups](../security.md#encrypted-backups).
 - [What each restore does](../restoring.md#what-each-restore-does) lists what

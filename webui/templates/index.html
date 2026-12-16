@@ -589,7 +589,8 @@
         <span class="field-label">Backup file</span>
         <select id="r-file"></select>
       </label>
-      <!-- An app Backuparr can't restore itself: its download and steps (#151). -->
+      <!-- An app Backuparr can't restore itself: its download and steps (#151).
+           For an app restored both ways (#283) app.js moves it after the log. -->
       <div id="r-manual" class="restore-manual hidden"></div>
       <div id="r-auto">
         <label class="field checkbox-field">
