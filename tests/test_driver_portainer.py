@@ -590,6 +590,8 @@ def test_restore_to_a_different_target_needs_no_token(authed_client, monkeypatch
     cfg = seen["app_cfg"]
     # Neither the card's token nor its backup password goes to another URL.
     assert cfg["url"] == "https://new-portainer:9443" and not cfg["api_key"] and not cfg["backup_password"]
+    # The run gets the setup token as checked here.
+    assert seen["data"]["restore_fields"] == {"setup_token": SETUP}
 
 
 def test_restore_fields_are_only_the_apps_own(authed_client, monkeypatch):

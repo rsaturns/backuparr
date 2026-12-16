@@ -600,10 +600,10 @@ def _restore_work(app_name, root, app_cfg, data, bazarr_backup_dir, card_key=Non
             return passwords.get(name) or None
 
         log.info("restore: %s...", ra.restore_step(app_name, postgresql=postgresql))
-        fields, _error = _restore_fields(app_name, data)
+        # Checked by api_restore before the run started.
         result = ra.restore_app(app_name, app_cfg, tmp_dir, local_zip, bazarr_backup_dir=bazarr_backup_dir,
                                 sabnzbd_password_prompt=password_prompt, card_key=card_key, check=check,
-                                elsewhere=elsewhere, restore_fields=fields or {})
+                                elsewhere=elsewhere, restore_fields=data.get("restore_fields") or {})
         RESTORE_RUN_STATE["summary"] = result.get("summary")
         RESTORE_RUN_STATE["message"] = branded(ra.restore_message(app_name, result), app_cfg)
         RESTORE_RUN_STATE["warning"] = bool(result.get("attention"))
@@ -715,9 +715,10 @@ def api_restore(dest_id, app_name):
     cfg, root, app_cfg, error = _restore_target(dest_id, app_name, data)
     if error:
         return error
-    _fields, error = _restore_fields(app_name, data)
+    fields, error = _restore_fields(app_name, data)
     if error:
         return error
+    data = {**data, "restore_fields": fields}
 
     saved = cfg["apps"][app_name]
     bazarr_backup_dir = None
