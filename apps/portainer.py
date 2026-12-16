@@ -52,6 +52,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
 
 from apps import cert_pin
+from apps.http_headers import with_headers
 from apps.base import AppError, poll_until
 from apps.multipart import MultipartFile
 from apps.servarr import SameHostSession
@@ -286,15 +287,25 @@ class PortainerApp:
         self.backup_password = backup_password or None
         self.trusted_cert = trusted_cert
         self.timeout = timeout
+        self.request_headers = {}  # configure_app_headers' rows, for the sessions after a restore too
         self.session = self._session(trusted_cert)
         self._made_version = None
         self.made_details = None
+
+    def set_request_headers(self, headers):
+        """The global request headers (apps/http_headers): the sessions made
+        after a restore's restart need them through a proxy too (#293's
+        review)."""
+        self.request_headers = dict(headers)
 
     # ----------------------------------------------------------------- API --
     def _session(self, trusted_cert):
         session = SameHostSession(self.url)
         session.headers.update({"Accept": "application/json"})
         cert_pin.pin(session, "portainer", trusted_cert)
+        with_headers(session, self.url, self.request_headers)
+        if hasattr(self, "session"):
+            session.hooks["response"].extend(self.session.hooks["response"])  # note_refusals
         return session
 
     def _request(self, method, path, key=None, session=None, **kwargs):
