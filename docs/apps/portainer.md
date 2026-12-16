@@ -104,7 +104,8 @@ Good to know:
   Backuparr says so. Restart it, then restore again.
 - **The certificate:** Portainer comes back with the backed-up certificate,
   which the card trusts, so backups carry on. Started with its own
-  certificate (`--sslcert` and `--sslkey`), it keeps that one.
+  certificate (`--sslcert` and `--sslkey`), it keeps that one: Backuparr says
+  so, and you trust it on the card. Until then the card's token isn't sent.
 - **The backup password:** Backuparr uses the card's. A backup made with an
   earlier one needs that password under **Restore to a different target**.
 - **An encrypted database:** the Restore tab says when the backup's database

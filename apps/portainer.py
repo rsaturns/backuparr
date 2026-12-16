@@ -530,7 +530,9 @@ class PortainerApp:
         "key_ok": the card's token (or the one given for this restore)
         works, None when there was none to check, "certificate":
         "untrusted" when it came back with one Backuparr doesn't trust,
-        "encrypted_database": the backup's database is encrypted}."""
+        "kept" when, at the card's URL, it kept the certificate trusted for
+        this restore (started with --sslcert) and the card's token wasn't
+        sent, "encrypted_database": the backup's database is encrypted}."""
         logger.info("portainer: checking the backup...")
         password, info = self._password_for(local_path)
         self.check_restore_target()
@@ -545,17 +547,18 @@ class PortainerApp:
         same = self._session(self.trusted_cert)
 
         def back():
-            try:
-                return self._answers(after)
-            except cert_pin.CertificateUntrusted:
-                pass
-            try:
-                return self._answers(same)
-            except cert_pin.CertificateUntrusted:
-                return "untrusted"
+            """(its version, which certificate it answered with), or None."""
+            for session, which in ((after, "card"), (same, "restore")):
+                try:
+                    version = self._answers(session)
+                    return (version, which) if version else None
+                except cert_pin.CertificateUntrusted:
+                    continue
+            return "untrusted", None
 
-        version = poll_until(back, BACK_UP_S, _POLL_S, on_wait=lambda seconds: logger.info(
+        answered = poll_until(back, BACK_UP_S, _POLL_S, on_wait=lambda seconds: logger.info(
             "portainer: still waiting for Portainer to come back online (%ds)...", seconds))
+        version, which = answered or (None, None)
         result = {"back": version is not None, "version": None, "key_ok": None, "certificate": None,
                   "encrypted_database": info["encrypted_database"]}
         if version is None:
@@ -573,20 +576,24 @@ class PortainerApp:
             return result
         result["version"] = version
         logger.info("portainer: Portainer %s is back", version)
+        if which == "restore" and card_key:
+            # Started with its own certificate (--sslcert), it keeps it, and the
+            # card trusts the backup's: never the card's token over it (#283's review).
+            result["certificate"] = "kept"
+            logger.warning("portainer: Portainer kept the certificate it was started with, which the card doesn't "
+                           "trust - trust it in Settings, then run Test connection")
+            return result
         # The card's token at the card's URL; at another, only one given for
         # this restore (a saved token never goes there).
         key = card_key or self.api_key or None
         if key:
-            res = None
-            for session in (after, same):
-                try:
-                    res = self._request("GET", "/api/users/me", key=key, session=session)
-                    break
-                except cert_pin.CertificateUntrusted:
-                    continue
-                except requests.RequestException:
-                    break
-            result["key_ok"] = res is not None and res.status_code == 200
+            # Over the certificate Portainer just answered with: the card's, or
+            # at another URL the one trusted for this restore.
+            try:
+                res = self._request("GET", "/api/users/me", key=key, session=after if which == "card" else same)
+                result["key_ok"] = res.status_code == 200
+            except (cert_pin.CertificateUntrusted, requests.RequestException):
+                result["key_ok"] = False
             if not result["key_ok"]:
                 logger.warning("portainer: the access token doesn't work with the restored data: make one for an "
                                "admin of the restored Portainer and enter it in Settings")

@@ -549,6 +549,66 @@ def test_after_the_restore_the_cards_certificate_is_trusted_first(fresh, tmp_pat
     assert "certificate Backuparr doesn't trust" in restore_actions.restore_message("portainer", result)
 
 
+def _answers_only_with(trusted):
+    """PortainerApp._answers as a Portainer that answers only over the session
+    pinned to the certificate trusted, and refuses any other."""
+    def answers(self, session):
+        if session.adapters["https://"].trusted is not trusted:
+            raise cert_pin.CertificateUntrusted("portainer", {"sha256": "c" * 64}, None)
+        return "2.45.5"
+    return answers
+
+
+def _token_checks(monkeypatch):
+    """Each /api/users/me the driver sends, with the token and the pin."""
+    sent, real = [], PortainerApp._request
+
+    def request(self, method, path, key=None, session=None, **kwargs):
+        if path == "/api/users/me":
+            sent.append((key, (session or self.session).adapters["https://"].trusted))
+            return type("Answer", (), {"status_code": 200})()
+        return real(self, method, path, key=key, session=session, **kwargs)
+    monkeypatch.setattr(PortainerApp, "_request", request)
+    return sent
+
+
+CARD_CERT = {"sha256": "a" * 64, "subject": "card", "not_after": "2031-01-01"}
+NEW_CERT = {"sha256": "b" * 64, "subject": "new", "not_after": "2031-01-01"}
+
+
+def test_a_portainer_that_kept_its_own_certificate_says_so_and_gets_no_card_token(fresh, tmp_path, monkeypatch):
+    """#283's review: started with --sslcert, Portainer keeps the certificate
+    trusted for this restore. The card's token never goes over it, and the
+    restore says to trust it in Settings, as the next backup would fail."""
+    monkeypatch.setattr(PortainerApp, "_answers", _answers_only_with(NEW_CERT))
+    sent = _token_checks(monkeypatch)
+    result = app(trusted_cert=NEW_CERT).restore_from_file(make_backup(tmp_path / "b.tar.gz"), setup_token=SETUP,
+                                                         card_key=TOKEN, card_cert=CARD_CERT)
+    assert result["back"] is True and result["certificate"] == "kept" and result["key_ok"] is None
+    assert sent == []
+    done = restore_actions.restore_message("portainer", result)
+    assert done.endswith("kept the certificate it was started with, which the card doesn't trust - trust it in "
+                         "Settings, then run Test connection")
+
+
+def test_the_cards_token_is_checked_over_the_cards_certificate(fresh, tmp_path, monkeypatch):
+    monkeypatch.setattr(PortainerApp, "_answers", _answers_only_with(CARD_CERT))
+    sent = _token_checks(monkeypatch)
+    result = app(trusted_cert=NEW_CERT).restore_from_file(make_backup(tmp_path / "b.tar.gz"), setup_token=SETUP,
+                                                         card_key=TOKEN, card_cert=CARD_CERT)
+    assert result["certificate"] is None and result["key_ok"] is True
+    assert sent == [(TOKEN, CARD_CERT)]
+
+
+def test_at_another_url_a_token_given_for_the_restore_is_checked_over_its_certificate(fresh, tmp_path, monkeypatch):
+    monkeypatch.setattr(PortainerApp, "_answers", _answers_only_with(NEW_CERT))
+    sent = _token_checks(monkeypatch)
+    result = app(key="one-off", trusted_cert=NEW_CERT).restore_from_file(
+        make_backup(tmp_path / "b.tar.gz"), setup_token=SETUP, card_cert=CARD_CERT)
+    assert result["certificate"] is None and result["key_ok"] is True
+    assert sent[-1] == ("one-off", NEW_CERT)
+
+
 def test_the_finished_messages():
     done = lambda result: restore_actions.restore_message("portainer", result)  # noqa: E731
     assert done({"back": True, "version": "2.45.5", "key_ok": True}) == \

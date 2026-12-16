@@ -474,7 +474,7 @@ def _portainer(app, tmp_dir, local_file, options):
     result = app.restore_from_file(local_file, setup_token=(options.get("restore_fields") or {}).get("setup_token"),
                                    card_key=options.get("card_key"),
                                    card_cert=(options.get("app_cfg") or {}).get("card_trusted_cert"))
-    return {**result, "attention": not result["back"] or result["certificate"] == "untrusted"
+    return {**result, "attention": not result["back"] or result["certificate"] in ("untrusted", "kept")
             or result["key_ok"] is False}
 
 
@@ -487,6 +487,9 @@ def _portainer_done(result):
     if result.get("certificate") == "untrusted":
         return ("{name} restore complete, but Portainer came back with a certificate Backuparr doesn't trust - trust "
                 "it in Settings, then run Test connection")
+    if result.get("certificate") == "kept":
+        return ("{name} restore complete, but Portainer kept the certificate it was started with, which the card "
+                "doesn't trust - trust it in Settings, then run Test connection")
     if result.get("key_ok") is False:
         return ("{name} restore complete, but the access token doesn't work with the restored data - make one for an "
                 "admin of the restored Portainer and enter it in Settings")
