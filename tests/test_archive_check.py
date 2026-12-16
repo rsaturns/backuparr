@@ -13,6 +13,7 @@ import pytest
 from ha_backup import make_ha_backup
 from gitlab_backup import backuparr_zip
 from reactiveresume_export import backuparr_zip as reactiveresume_zip
+from portainer_backup import make_backup as portainer_backup
 from stirlingpdf_dump import make_dump as stirlingpdf_dump
 from qnap_backup import make_bin
 from synology_backup import make_dss
@@ -110,6 +111,8 @@ def sound_archives(tmp_path):
             "data/.secret": "signing-key", "data/recipes/1/images/original.webp": b"RIFF"}),
         # Stirling-PDF's own database script, as it makes it (#285).
         "stirlingpdf-office": stirlingpdf_dump(tmp_path / "stirling-pdf.sql"),
+        # Portainer's own tar.gz, as it makes it (#283).
+        "portainer-edge": portainer_backup(tmp_path / "portainer-backup.tar.gz"),
     }
 
 

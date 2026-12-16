@@ -26,8 +26,8 @@ import tarfile
 import tempfile
 import zipfile
 
-from apps import (bitwarden, dispatcharr, gitlab, homeassistant, immich, mealie, opnsense, pfsense, postgres, qnap,
-                  reactiveresume, stirlingpdf, synology, unifi, unraid)
+from apps import (bitwarden, dispatcharr, gitlab, homeassistant, immich, mealie, opnsense, pfsense, portainer, postgres,
+                  qnap, reactiveresume, stirlingpdf, synology, unifi, unraid)
 from apps.base import AppError
 from apps.sqlite_snapshot import quick_check
 from apps.tdarr import COLLECTIONS as TDARR_COLLECTIONS
@@ -234,7 +234,10 @@ _SINGLE_FILE = {"opnsense": opnsense.check_config, "pfsense": pfsense.check_conf
                 # Mealie's own backup zip, unchanged (#287).
                 "mealie": mealie.check_backup,
                 # Stirling-PDF's own database script, unchanged (#285).
-                "stirlingpdf": stirlingpdf.check_backup}
+                "stirlingpdf": stirlingpdf.check_backup,
+                # Portainer's own backup, unchanged; the driver checks inside
+                # one made with Portainer's backup password, as it makes it (#283).
+                "portainer": portainer.check_backup}
 
 
 def holds_postgresql(path):

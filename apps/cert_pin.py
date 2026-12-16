@@ -42,7 +42,8 @@ UNTRUSTED_TEXT = "{whose} certificate isn't trusted. Check it and trust it in Se
 # Whose certificate the messages name, by app type; the rest are firewalls.
 _WHOSE = {"homeassistant": "Home Assistant's", "unifi": "UniFi's", "unraid": "Unraid's", "bitwarden": "Bitwarden's",
           "synology": "DSM's", "qnap": "QNAP's", "dispatcharr": "Dispatcharr's", "gitlab": "GitLab's",
-          "reactiveresume": "Reactive Resume's", "mealie": "Mealie's", "stirlingpdf": "Stirling-PDF's"}
+          "reactiveresume": "Reactive Resume's", "mealie": "Mealie's", "stirlingpdf": "Stirling-PDF's",
+          "portainer": "Portainer's"}
 _FIREWALLS = "the firewall's"
 
 

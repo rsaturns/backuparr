@@ -55,6 +55,7 @@ from apps.profilarr import ProfilarrApp
 from apps.prowlarr import ProwlarrApp
 from apps.radarr import RadarrApp
 from apps.reactiveresume import ReactiveResumeApp
+from apps.portainer import PortainerApp
 from apps.stirlingpdf import StirlingPdfApp
 from apps.sabnzbd import SabnzbdApp
 from apps.seerr import SeerrApp
@@ -294,6 +295,7 @@ DRIVERS = {
     "reactiveresume": ReactiveResumeApp,
     "mealie": MealieApp,
     "stirlingpdf": StirlingPdfApp,
+    "portainer": PortainerApp,
 }
 
 
@@ -317,7 +319,8 @@ def _build_app(name, app_cfg):
     return DRIVERS[name](app_cfg["url"], app_cfg.get("api_key", ""), **extras)
 
 
-_DOUBLE_SUFFIX = re.compile(r"\.(?:tar|sql)\.(?:gz|bz2|xz|zst)$")
+# Portainer's backup made with its backup password ends .tar.gz.encrypted (#283).
+_DOUBLE_SUFFIX = re.compile(r"\.(?:tar|sql)\.(?:gz|bz2|xz|zst)(?:\.encrypted)?$")
 
 
 def archive_suffix(path):

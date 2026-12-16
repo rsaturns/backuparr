@@ -800,15 +800,19 @@ def test_every_manual_restore_has_steps_and_a_docs_page():
     from core.config_store import APP_META, restore_supported
     from backups.restore_actions import RESTORES
     manual = [m for m in APP_META if m.get("manual_restore")]
-    assert [m["id"] for m in manual] == ["profilarr", "opnsense", "pfsense", "unifi", "bitwarden", "qnap", "synology", "unraid",
-                                         "gitlab", "reactiveresume"]
+    assert [m["id"] for m in manual] == ["profilarr", "opnsense", "pfsense", "unifi", "bitwarden", "portainer", "qnap",
+                                         "synology", "unraid", "gitlab", "reactiveresume"]
     for meta in manual:
         info = meta["manual_restore"]
         assert info["docs"].startswith("https://docs.backuparr.com/apps/")
         assert info["steps"] and all(group["title"] and group["steps"] for group in info["steps"])
         assert all(isinstance(step, str) and step.endswith((".", '."')) for group in info["steps"] for step in group["steps"])
-        # Backuparr itself never restores it.
-        assert not restore_supported(meta["id"]) and meta["id"] not in RESTORES
+        assert set(info) <= {"docs", "steps", "alongside_restore"}
+        # Backuparr itself never restores it, unless the steps are beside its own restore (#283).
+        if info.get("alongside_restore"):
+            assert restore_supported(meta["id"]) and meta["id"] in RESTORES
+        else:
+            assert not restore_supported(meta["id"]) and meta["id"] not in RESTORES
 
 
 def test_a_manual_restore_apps_backup_downloads_decrypted(authed_client, rclone, isolated_webui):
