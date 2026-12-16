@@ -482,8 +482,8 @@ class StirlingPdfApp:
         if not new and not replaced:
             raise StirlingPdfError("stirlingpdf: Stirling-PDF didn't make a backup: see its log.")
         if replaced:
-            logger.warning("stirlingpdf: Stirling-PDF saved this backup over %s, one it made itself in the same "
-                           "minute, so Backuparr leaves it there", replaced[0]["name"])
+            logger.warning("stirlingpdf: Stirling-PDF saved this backup over %s, a backup of the same minute, so "
+                           "Backuparr leaves it there", replaced[0]["name"])
             return replaced[0], True
         return new[0], False
 

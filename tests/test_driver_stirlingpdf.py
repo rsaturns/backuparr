@@ -277,7 +277,7 @@ def test_a_backup_saved_over_one_of_its_own_isnt_deleted(server, tmp_path, caplo
     with caplog.at_level(logging.WARNING, logger="backuparr.apps.stirlingpdf"):
         driver.backup(str(tmp_path))
     assert getattr(driver, "made_copy", None) is None
-    assert f"saved this backup over {OWN}, one it made itself in the same minute" in caplog.text
+    assert f"saved this backup over {OWN}, a backup of the same minute, so Backuparr leaves it there" in caplog.text
 
 
 def test_no_new_backup_fails_the_run(server, tmp_path):
