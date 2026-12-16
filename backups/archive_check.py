@@ -27,7 +27,7 @@ import tempfile
 import zipfile
 
 from apps import (bitwarden, dispatcharr, gitlab, homeassistant, immich, mealie, opnsense, pfsense, portainer, postgres,
-                  qnap, reactiveresume, stirlingpdf, synology, unifi, unraid)
+                  qnap, reactiveresume, stirlingpdf, synology, truenas, unifi, unraid)
 from apps.base import AppError
 from apps.sqlite_snapshot import quick_check
 from apps.tdarr import COLLECTIONS as TDARR_COLLECTIONS
@@ -209,6 +209,16 @@ def _check_homeassistant(path):
         shutil.rmtree(work_dir, ignore_errors=True)
 
 
+def _check_truenas(path):
+    """TrueNAS's configuration (a tar): see apps/truenas.py. Its database
+    gets SQLite's quick check like any other app's."""
+    work_dir = tempfile.mkdtemp(prefix="backuparr-check-", dir=os.path.dirname(path) or None)
+    try:
+        truenas.check_backup(path, lambda fileobj: _quick_check_file(fileobj, work_dir))
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
 def _check_synology(path):
     """DSM's configuration backup (an xz tar): see apps/synology.py. Its
     settings database gets SQLite's quick check like any other app's."""
@@ -237,7 +247,9 @@ _SINGLE_FILE = {"opnsense": opnsense.check_config, "pfsense": pfsense.check_conf
                 "stirlingpdf": stirlingpdf.check_backup,
                 # Portainer's own backup, unchanged; the driver checks inside
                 # one made with Portainer's backup password, as it makes it (#283).
-                "portainer": portainer.check_backup}
+                "portainer": portainer.check_backup,
+                # TrueNAS's own configuration tar, unchanged (#293).
+                "truenas": _check_truenas}
 
 
 def holds_postgresql(path):

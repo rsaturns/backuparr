@@ -68,6 +68,7 @@ from apps.bitwarden import BitwardenApp
 from apps.whisparr import WhisparrApp
 from apps.unifi import UnifiApp
 from apps.synology import SynologyApp
+from apps.truenas import TrueNASApp
 from apps.qnap import QnapApp
 from apps.unraid import UnraidApp
 from core.config_store import (ConfigError, app_label, app_meta, enabled_apps, enabled_destinations, encrypts, instance_type, retention_days,
@@ -296,6 +297,7 @@ DRIVERS = {
     "mealie": MealieApp,
     "stirlingpdf": StirlingPdfApp,
     "portainer": PortainerApp,
+    "truenas": TrueNASApp,
 }
 
 

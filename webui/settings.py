@@ -228,6 +228,10 @@ def _validate_config(data, cfg):
         # Every card comes with a save; only an enabled app's URL has to work.
         if app_data.get("enabled") and app_data.get("url") and not _web_url(app_data["url"]):
             return f"{name}: the URL must start with http:// or https://"
+        # TrueNAS revokes a key sent over plain HTTP (#293); its driver refuses one too.
+        if (meta.get("https_only") and app_data.get("enabled") and app_data.get("url")
+                and not app_data["url"].lower().startswith("https://")):
+            return f"{name}: the URL must start with https:// - {meta['label']} revokes an API key sent over plain HTTP"
         error = _extra_field_error(name, meta, app_data)
         if error:
             return error

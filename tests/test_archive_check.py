@@ -17,6 +17,7 @@ from portainer_backup import make_backup as portainer_backup
 from stirlingpdf_dump import make_dump as stirlingpdf_dump
 from qnap_backup import make_bin
 from synology_backup import make_dss
+from truenas_backup import make_backup as truenas_backup
 from unifi_backup import make_unf, make_unifi
 
 from backups import archive_check, backup, manifest
@@ -113,6 +114,8 @@ def sound_archives(tmp_path):
         "stirlingpdf-office": stirlingpdf_dump(tmp_path / "stirling-pdf.sql"),
         # Portainer's own tar.gz, as it makes it (#283).
         "portainer-edge": portainer_backup(tmp_path / "portainer-backup.tar.gz"),
+        # TrueNAS's own configuration tar, as config.save makes it (#293).
+        "truenas-office": truenas_backup(tmp_path / "truenas-config.tar"),
     }
 
 

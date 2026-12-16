@@ -29,9 +29,10 @@ Reactive Resume. Picking one shows these in place of **Restore**:
 - the steps for restoring it by hand
 - a link to its page here
 
-**Portainer** has both: Backuparr's **Restore** onto a new install, and below
-it a **Manual restore** heading with the same download and Portainer's own
-steps, for any backup. See [Restoring Portainer](apps/portainer.md#restoring).
+**Portainer** and **TrueNAS** have both: Backuparr's **Restore**, and below it
+a **Manual restore** heading with the same download and the app's own steps,
+for any backup. See [Restoring Portainer](apps/portainer.md#restoring) and
+[Restoring TrueNAS](apps/truenas.md#restoring).
 
 ### Restore to a different target
 
@@ -72,6 +73,7 @@ install. Install it, restore, then update the app as usual.
 | Bazarr, SABnzbd and Tdarr | Backups made before 2.5.0 don't record a version. They restore with a warning. |
 | Dispatcharr, Mealie and Stirling-PDF | Only backups Backuparr recorded when it made them are restored. See [Dispatcharr's](apps/dispatcharr.md#by-hand), [Mealie's](apps/mealie.md#by-hand) and [Stirling-PDF's](apps/stirling-pdf.md#by-hand) By hand for others. |
 | Portainer | The same, onto a new install: the check asks it for its version without a sign-in. [Manual restore](apps/portainer.md#manual-restore) takes any backup. |
+| TrueNAS | The same: its configuration doesn't record TrueNAS's version, so the check uses the one Backuparr recorded. [Manual restore](apps/truenas.md#manual-restore) takes any backup. |
 | Emby, Plex, Seerr, LazyLibrarian and Vaultwarden | They must be stopped to restore. Pick the backup while the app is still running, then stop it and restore within 6 hours. |
 | Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf and Bazarr on PostgreSQL | The same: they're stopped while their database is restored. See [PostgreSQL databases](postgresql.md#restoring). |
 
@@ -79,8 +81,8 @@ Every restore also checks the file itself:
 
 - **Checksum:** each download is checked against the checksum recorded when
   the backup was made. A backup with a PostgreSQL database, and any
-  Dispatcharr, Mealie, Stirling-PDF or Portainer backup, is only restored
-  when it was recorded, with the app's version, and matches.
+  Dispatcharr, Mealie, Stirling-PDF, Portainer or TrueNAS backup, is only
+  restored when it was recorded, with the app's version, and matches.
 - **Encryption:** an [encrypted backup](security.md#encrypted-backups) is
   decrypted after that check. One made with another encryption key asks for
   that key on the Restore tab: enter it and restore again.
@@ -104,6 +106,7 @@ Every restore also checks the file itself:
 | Mealie | Mealie keeps running and makes a backup of its own first, which stays if the restore fails. Everyone is signed out. On PostgreSQL, the database login on its card is checked first. See the [Mealie note](apps/mealie.md#restoring). |
 | Stirling-PDF | Stirling-PDF keeps running and makes a backup of its own first, which stays with its own backups. Its whole database is replaced; restart it afterwards. See the [Stirling-PDF note](apps/stirling-pdf.md#restoring). |
 | Portainer | Only onto a new install, within 5 minutes of its start, with the setup token from its log. A new install's certificate is trusted for that restore only. Portainer restarts itself with the restored data, then Backuparr checks the token on the card. See the [Portainer note](apps/portainer.md#restoring). |
+| TrueNAS | Its whole configuration is replaced and the NAS reboots; Backuparr then checks the key on the card. The upload uses a one-time token, never the API key. A new install's certificate is trusted for that restore only. See the [TrueNAS note](apps/truenas.md#restoring). |
 | Home Assistant | Home Assistant restarts, and a token made after the backup stops working. See the [Home Assistant note](apps/homeassistant.md). |
 | Pi-hole | Pi-hole restarts, and the backup's passwords come back too. See the [Pi-hole note](apps/pihole.md). |
 | Emby, Plex, Seerr, LazyLibrarian and Vaultwarden | Stop the app, restore, then start it again. Seerr and Vaultwarden on PostgreSQL: their database comes first, with the app's own database login from its card. See the [Emby](apps/emby.md), [Plex](apps/plex.md), [Seerr](apps/seerr.md), [LazyLibrarian](apps/lazylibrarian.md) and [Vaultwarden](apps/vaultwarden.md) notes. |
