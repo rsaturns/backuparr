@@ -542,12 +542,46 @@ def test_a_refused_import_restores_nothing_and_the_safety_backup_stays(server, t
     ((500, {"title": "Internal Server Error"}), r"Stirling-PDF's import failed \(HTTP 500\) - its log says why"),
     ((504, {}), r"gave up waiting \(HTTP 504\), so it may still be importing the backup: check its log"),
 ])
-def test_an_import_that_may_have_run_names_the_safety_backup(server, tmp_path, answer, error):
+def test_an_import_that_may_have_run_names_the_way_back(server, tmp_path, answer, error):
+    """Backuparr's own backup first (Stirling-PDF's import can't read most of
+    its own 3.x backups, #8244), then the safety backup, still as it was made."""
     server.import_status = answer
-    with pytest.raises(StirlingPdfError, match=error + r"\. If its data isn't as it was, restore "
-                                                       r"backup_202612130300.sql, the backup it made first"):
+    with pytest.raises(StirlingPdfError, match=error + r"\. If its data isn't as it was, restore Backuparr's newest "
+                                                       r"backup from before this restore, or import "
+                                                       r"backup_202612130300.sql, the backup Stirling-PDF made first, on "
+                                                       r"Stirling-PDF's Database page"):
         restore(server, tmp_path)
     assert "backup_202612130300.sql" in server.files
+
+
+def test_a_safety_backup_saved_over_since_isnt_named_as_the_way_back(server, tmp_path):
+    """Stirling-PDF's own backup of a user change after the import, in the
+    same minute, replaces the safety backup with the restored data: it's not
+    a way back any more (#285's review)."""
+    server.import_status = (504, {})
+    real = server.handle
+
+    def user_change_after(request):
+        answer = real(request)
+        if "import-database" in request.path_url:
+            server.files["backup_202612130300.sql"] = (b"restored data", "2026-12-13T03:00:59.000001", None)
+        return answer
+    server.handle = user_change_after
+    with pytest.raises(StirlingPdfError) as caught:
+        restore(server, tmp_path)
+    assert str(caught.value).endswith("If its data isn't as it was, restore Backuparr's newest backup from before this "
+                                      "restore: Stirling-PDF has since saved over backup_202612130300.sql, the backup it "
+                                      "made first")
+
+
+def test_when_the_way_back_cant_be_checked_it_says_so(server, tmp_path, caplog):
+    """After the import the key may no longer work (the restored keys): the
+    safety backup is named with a caveat."""
+    server.keys_after_import = {"restored-key": True}
+    with caplog.at_level(logging.INFO, logger="backuparr.apps.stirlingpdf"):
+        restore(server, tmp_path)
+    assert ("if one did, restore Backuparr's newest backup from before this restore, or import backup_202612130300.sql, "
+            "the backup Stirling-PDF made first, unless Stirling-PDF has saved over it since") in caplog.text
 
 
 @pytest.mark.parametrize("error", [requests.exceptions.ChunkedEncodingError, requests.exceptions.ContentDecodingError])
@@ -558,6 +592,7 @@ def test_an_answer_that_broke_off_after_the_import_may_have_restored(server, tmp
     server.import_error = error
     with pytest.raises(StirlingPdfError, match=r"the connection to Stirling-PDF dropped, so it may still be importing "
                                                r"the backup: check its log\. If its data isn't as it was, restore "
+                                               r"Backuparr's newest backup from before this restore, or import "
                                                r"backup_202612130300.sql"):
         restore(server, tmp_path)
     assert not [req for req, _kw in server.sent if "/database/delete/" in req.path_url]
@@ -596,5 +631,19 @@ def test_it_is_registered_as_always_encrypted_productivity_with_its_own_restore(
     assert docs_page("stirlingpdf") == "stirling-pdf"
     assert meta["restore_warning"]["lead"] == "Replaces Stirling-PDF's whole database"
     assert "users, teams, API keys, shares, signing requests and settings" in meta["restore_warning"]["text"]
-    assert "stirlingpdf" not in restore_version.RECORDED_ONLY
+    # Only backups recorded when made, with their checksum (#285's review): a
+    # plain script left at a destination could otherwise add an admin.
+    assert restore_version.recorded_only("stirlingpdf") and restore_version.recorded_only("stirlingpdf-office")
     assert stirlingpdf.MIN_VERSION == (2, 4, 0)
+
+
+@pytest.mark.version_check
+def test_a_backup_without_its_record_isnt_restored(monkeypatch):
+    """A plain script named like a backup and left at a destination has no
+    record: it's refused before anything is asked of Stirling-PDF (#285's
+    review)."""
+    from backups import manifest
+    monkeypatch.setattr(manifest, "get", lambda app, file: None)
+    monkeypatch.setattr(restore_version, "installed_version", lambda *a: pytest.fail("Stirling-PDF was asked"))
+    with pytest.raises(restore_version.BackupRefused, match="wasn't recorded when Backuparr made it, so it isn't restored"):
+        restore_version.check("stirlingpdf", "stirlingpdf_20261215_220000.sql", {"url": "http://stirling-pdf:8080"})

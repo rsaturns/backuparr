@@ -94,9 +94,10 @@ Backuparr's backup shows with them, on **Settings** > **Server** >
 
 {: .important }
 A restore replaces Stirling-PDF's whole database: users, teams, API keys,
-shares, signing requests and settings. It only goes onto the Stirling-PDF
-version the backup came from
-([The version check](../restoring.md#the-version-check)).
+shares, signing requests and settings. Only backups Backuparr recorded when
+it made them are restored, and only onto the Stirling-PDF version they came
+from ([The version check](../restoring.md#the-version-check)). For any other,
+see [By hand](#by-hand).
 
 Stirling-PDF keeps running. Backuparr:
 
@@ -121,7 +122,7 @@ Good to know:
   itself isn't changed.
 - **A statement that fails** during the import shows only in Stirling-PDF's
   log: it still answers that the import worked. Check its log after a
-  restore, and if one failed, import the backup it made first.
+  restore, and if one failed, see [If the restore fails](#if-the-restore-fails).
 - **Stored files** aren't in the backup: files added since it was made stay
   on disk without their records, and records of files deleted since come
   back without them. With encryption at rest (a Pro or Enterprise feature),
@@ -143,11 +144,15 @@ Good to know:
 
 ### If the restore fails
 
-Backuparr names the backup Stirling-PDF made first. If Stirling-PDF's data
-isn't as it was, restore Backuparr's newest backup from before the restore,
-or import that file on **Settings** > **Server** > **Database** > **Backups &
-Restore**, then restart Stirling-PDF. Stirling-PDF's own import of it can fail with an
-error until Java has warmed up (issue #8244): try it again a few times.
+If Stirling-PDF's data isn't as it was, restore Backuparr's newest backup
+from before the restore, then restart Stirling-PDF: Backuparr sends a copy
+Stirling-PDF's import can read.
+
+Backuparr also names the backup Stirling-PDF made first, unless Stirling-PDF
+has saved over it since. Importing that file on **Settings** > **Server** >
+**Database** > **Backups & Restore** works on 2.x. On 3.0.0 and newer,
+Stirling-PDF's own import of it fails until Java has warmed up, and every
+time a value holds `;` or `--` (issue #8244).
 
 ### Restore to a different target
 
@@ -161,3 +166,12 @@ entered stops working unless the backup has it, and the card's key works if
 the backup has it. Backuparr names the import's copy to delete on its
 **Backups & Restore** list. A new install needs the same version as the backup, with
 login on.
+
+### By hand
+
+For a backup Backuparr won't restore, download it from **History** (it comes
+decrypted). It's Stirling-PDF's own backup script: import it with **Upload &
+import** on **Settings** > **Server** > **Database** > **Backups & Restore**,
+on the version that made it
+([Stirling-PDF's guide](https://docs.stirlingpdf.com/Server/Storage/Database/#backups)).
+On 3.0.0 and newer, the same limits as above apply (issue #8244).

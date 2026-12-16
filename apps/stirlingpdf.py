@@ -523,17 +523,34 @@ class StirlingPdfApp:
         return path
 
     # ---------------------------------------------------------- restore --
+    def _way_back(self, safety):
+        """What to restore if the import went wrong. Backuparr's own backup
+        first: it sends a copy Stirling-PDF's import can read, and Stirling-PDF's
+        own import of the safety backup can't read most 3.x backups (#8244).
+        The safety backup only while it's still listed as it was made: one
+        Stirling-PDF saved over in the same minute may hold the restored data
+        (#285's review)."""
+        newest = "Backuparr's newest backup from before this restore"
+        try:
+            intact = listed(safety, self._entries())
+        except (StirlingPdfError, requests.RequestException):
+            intact = None
+        if intact is False:
+            return f"restore {newest}: Stirling-PDF has since saved over {safety['name']}, the backup it made first"
+        unless = "" if intact else ", unless Stirling-PDF has saved over it since"
+        return (f"restore {newest}, or import {safety['name']}, the backup Stirling-PDF made first{unless}, on "
+                f"{_DATABASE_PAGE} (see the docs)")
+
     def _import(self, path, safety):
         """Has Stirling-PDF import the script. Returns whether it kept its
         own copy of it (no: another import already has this minute's name).
         Raises StirlingPdfError, saying whether anything changed. safety: the
-        backup Stirling-PDF made first, which stays either way."""
+        backup Stirling-PDF made first, as listed, which stays either way."""
         def unchanged(reason):
             return StirlingPdfError(f"stirlingpdf: {reason}, so nothing was restored")
 
         def unsure(reason):
-            return StirlingPdfError(f"stirlingpdf: {reason}. If its data isn't as it was, restore {safety}, the backup "
-                                    f"it made first, on {_DATABASE_PAGE} (see the docs)")
+            return StirlingPdfError(f"stirlingpdf: {reason}. If its data isn't as it was, {self._way_back(safety)}")
         body = MultipartFile(path, "fileInput", "backuparr-restore.sql", "application/sql")
         try:
             res = self._request("POST", "/api/v1/database/import-database", data=body,
@@ -600,11 +617,11 @@ class StirlingPdfApp:
             imports_before = {item["name"] for item in self._entries() if _IMPORT_NAME.fullmatch(item["name"])}
             logger.info("stirlingpdf: importing the backup - it replaces Stirling-PDF's whole database: users, teams, "
                         "API keys, shares, signing requests and settings...")
-            kept_copy = self._import(upload, safety)
+            kept_copy = self._import(upload, entry)
         finally:
             shutil.rmtree(work, ignore_errors=True)
         logger.info("stirlingpdf: Stirling-PDF imported the backup. A statement that failed shows only in its log: if "
-                    "one did, restore %s, the backup it made first, on %s", safety, _DATABASE_PAGE)
+                    "one did, %s", self._way_back(entry))
         if not kept_copy:
             logger.warning("stirlingpdf: Stirling-PDF couldn't keep its own copy of this import, as another import "
                            "this minute already took the name: nothing else is affected")
