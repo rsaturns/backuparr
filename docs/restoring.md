@@ -66,7 +66,7 @@ install. Install it, restore, then update the app as usual.
 | LazyLibrarian | It has no release numbers, so the message names the commit that its Docker image tag starts with. |
 | Pi-hole | The version is its FTL version, shown at the bottom of Pi-hole's web page (for example `FTL v6.8`). |
 | Bazarr, SABnzbd and Tdarr | Backups made before 2.5.0 don't record a version. They restore with a warning. |
-| Dispatcharr and Mealie | Only backups Backuparr recorded when it made them are restored. See [Dispatcharr's](apps/dispatcharr.md#by-hand) and [Mealie's](apps/mealie.md#by-hand) By hand for others. |
+| Dispatcharr, Mealie and Stirling-PDF | Only backups Backuparr recorded when it made them are restored. See [Dispatcharr's](apps/dispatcharr.md#by-hand), [Mealie's](apps/mealie.md#by-hand) and [Stirling-PDF's](apps/stirling-pdf.md#by-hand) By hand for others. |
 | Emby, Plex, Seerr, LazyLibrarian and Vaultwarden | They must be stopped to restore. Pick the backup while the app is still running, then stop it and restore within 6 hours. |
 | Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf and Bazarr on PostgreSQL | The same: they're stopped while their database is restored. See [PostgreSQL databases](postgresql.md#restoring). |
 
@@ -74,8 +74,8 @@ Every restore also checks the file itself:
 
 - **Checksum:** each download is checked against the checksum recorded when
   the backup was made. A backup with a PostgreSQL database, and any
-  Dispatcharr or Mealie backup, is only restored when it was recorded, with
-  the app's version, and matches.
+  Dispatcharr, Mealie or Stirling-PDF backup, is only restored when it was
+  recorded, with the app's version, and matches.
 - **Encryption:** an [encrypted backup](security.md#encrypted-backups) is
   decrypted after that check. One made with another encryption key asks for
   that key on the Restore tab: enter it and restore again.
@@ -97,6 +97,7 @@ Every restore also checks the file itself:
 | Immich | Immich restores in maintenance mode and restarts, also onto a new install. See the [Immich note](apps/immich.md). |
 | Dispatcharr | Dispatcharr keeps running and makes a backup of its own first. With a Data folder, its files are written back afterwards. See the [Dispatcharr note](apps/dispatcharr.md#restoring). |
 | Mealie | Mealie keeps running and makes a backup of its own first, which stays if the restore fails. Everyone is signed out. On PostgreSQL, the database login on its card is checked first. See the [Mealie note](apps/mealie.md#restoring). |
+| Stirling-PDF | Stirling-PDF keeps running and makes a backup of its own first, which stays with its own backups. Its whole database is replaced; restart it afterwards. See the [Stirling-PDF note](apps/stirling-pdf.md#restoring). |
 | Home Assistant | Home Assistant restarts, and a token made after the backup stops working. See the [Home Assistant note](apps/homeassistant.md). |
 | Pi-hole | Pi-hole restarts, and the backup's passwords come back too. See the [Pi-hole note](apps/pihole.md). |
 | Emby, Plex, Seerr, LazyLibrarian and Vaultwarden | Stop the app, restore, then start it again. Seerr and Vaultwarden on PostgreSQL: their database comes first, with the app's own database login from its card. See the [Emby](apps/emby.md), [Plex](apps/plex.md), [Seerr](apps/seerr.md), [LazyLibrarian](apps/lazylibrarian.md) and [Vaultwarden](apps/vaultwarden.md) notes. |

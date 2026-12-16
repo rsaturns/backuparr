@@ -30,7 +30,7 @@ class ConfigError(RuntimeError):
     truncated by a full disk, ...). The message says what to do about it."""
 
 
-APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf", "dispatcharr", "gitlab", "reactiveresume", "mealie"]
+APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf", "dispatcharr", "gitlab", "reactiveresume", "mealie", "stirlingpdf"]
 
 # encrypt: whether its backups are encrypted (#147) - on unless turned off,
 # and ignored for an app whose APP_META sets always_encrypted.
@@ -41,7 +41,7 @@ DEFAULT_APP = {"enabled": False, "url": "", "api_key": "", "username": "", "pass
 # archive names never change; each extra one is "<app>-<suffix>" (radarr-4k),
 # an id fixed when it's added because it names the instance's backup folder.
 # Only its display name can change later.
-MULTI_INSTANCE_APPS = ("radarr", "sonarr", "lidarr", "whisparr", "bookshelf", "pihole", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "synology", "qnap", "dispatcharr", "reactiveresume", "mealie")
+MULTI_INSTANCE_APPS = ("radarr", "sonarr", "lidarr", "whisparr", "bookshelf", "pihole", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "synology", "qnap", "dispatcharr", "reactiveresume", "mealie", "stirlingpdf")
 MAX_EXTRA_INSTANCES = 10
 _EXTRA_INSTANCE_ID = re.compile(rf"({'|'.join(MULTI_INSTANCE_APPS)})-([a-z0-9]+(?:-[a-z0-9]+)*)")
 _MAX_INSTANCE_ID_LENGTH = 40
@@ -124,6 +124,7 @@ _APP_CATEGORY = {
     "bitwarden": "security", "vaultwarden": "security",
     "homeassistant": "home-automation",
     "gitlab": "productivity", "mealie": "productivity", "reactiveresume": "productivity",
+    "stirlingpdf": "productivity",
     "qnap": "server", "synology": "server", "unraid": "server",
 }
 
@@ -836,6 +837,25 @@ APP_META = [
             ],
         },
     },
+    {
+        "id": "stirlingpdf",
+        "label": "Stirling-PDF",
+        "icon": "stirling-pdf.svg",
+        # Stirling-PDF's own database backup over its API (2.4.0 and newer,
+        # #285), with login on and its built-in database - see
+        # apps/stirlingpdf.py. The backup API is for admins only.
+        "key_required": True,
+        "key_help": "an admin's API key, from Settings > Preferences > API Keys",
+        "url_placeholder": "http://stirling-pdf:8080",
+        "extra_fields": [],
+        "multi_instance": True,
+        "max_extra_instances": MAX_EXTRA_INSTANCES,
+        # The older API keys in plain text, password hashes, TOTP secrets
+        # and the JWT signing keys.
+        "always_encrypted": True,
+        "pins_certificate": True,
+        "restore_warning": {"lead": "Replaces Stirling-PDF's whole database", "text": "with the backup's: users, teams, API keys, shares, signing requests and settings; Stirling-PDF makes a backup of its data first."},
+    },
 ]
 # Backuparr's own backup, shown as an app card in Server (#165). Not an
 # APP_META app: it has no URL or key, its switch is cfg["self_backup"], and
@@ -848,7 +868,7 @@ SELF_APP = {"id": "backuparr", "label": "Backuparr", "icon": "logo.png", "catego
 DOCS_URL = "https://docs.backuparr.com/"
 SETUP_SECTION = "setting-it-up"
 _DOCS_PAGE = {"radarr": "servarr", "sonarr": "servarr", "lidarr": "servarr", "prowlarr": "servarr",
-              "reactiveresume": "reactive-resume"}
+              "reactiveresume": "reactive-resume", "stirlingpdf": "stirling-pdf"}
 
 
 def docs_page(app_type):

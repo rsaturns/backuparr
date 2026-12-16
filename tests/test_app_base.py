@@ -35,5 +35,8 @@ def test_reached_app_tells_a_request_the_app_got_from_one_it_never_did():
     refused = requests.ConnectionError(MaxRetryError(None, "/", reason=NewConnectionError(None, "refused")))
     dropped = requests.ConnectionError(ProtocolError("Connection aborted.", ConnectionResetError()))
     assert base.reached_app(requests.ReadTimeout()) and base.reached_app(dropped)
+    # The app answered, and its answer broke off or couldn't be decoded (#285's review).
+    assert base.reached_app(requests.exceptions.ChunkedEncodingError(ProtocolError("Connection broken: IncompleteRead")))
+    assert base.reached_app(requests.exceptions.ContentDecodingError("bad gzip"))
     for never in (requests.ConnectTimeout(), refused, requests.exceptions.SSLError(), base.AppError("x: y"), ValueError()):
         assert not base.reached_app(never)

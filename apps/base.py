@@ -41,11 +41,14 @@ def note_late(driver, label, before=None, name=None):
 
 def reached_app(exc):
     """Whether a failed request got to the app, which may then still act on
-    it: a read timeout or a connection dropped mid-answer, not one that never
-    connected (refused, timed out, a name that didn't resolve, TLS)."""
+    it: a read timeout, a connection dropped mid-answer, or an answer that broke
+    off or couldn't be decoded while it was read (the app had answered), not
+    one that never connected (refused, timed out, a name that didn't resolve,
+    TLS)."""
     if isinstance(exc, (requests.ConnectTimeout, requests.exceptions.SSLError, requests.exceptions.ProxyError)):
         return False
-    if isinstance(exc, requests.ReadTimeout):
+    if isinstance(exc, (requests.ReadTimeout, requests.exceptions.ChunkedEncodingError,
+                        requests.exceptions.ContentDecodingError)):
         return True
     if isinstance(exc, requests.ConnectionError):
         cause = exc.args[0] if exc.args else None

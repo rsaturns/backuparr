@@ -27,7 +27,7 @@ import tempfile
 import zipfile
 
 from apps import (bitwarden, dispatcharr, gitlab, homeassistant, immich, mealie, opnsense, pfsense, postgres, qnap,
-                  reactiveresume, synology, unifi, unraid)
+                  reactiveresume, stirlingpdf, synology, unifi, unraid)
 from apps.base import AppError
 from apps.sqlite_snapshot import quick_check
 from apps.tdarr import COLLECTIONS as TDARR_COLLECTIONS
@@ -232,7 +232,9 @@ _SINGLE_FILE = {"opnsense": opnsense.check_config, "pfsense": pfsense.check_conf
                 # Backuparr's zip of one Reactive Resume account's export (#270).
                 "reactiveresume": reactiveresume.check_backup,
                 # Mealie's own backup zip, unchanged (#287).
-                "mealie": mealie.check_backup}
+                "mealie": mealie.check_backup,
+                # Stirling-PDF's own database script, unchanged (#285).
+                "stirlingpdf": stirlingpdf.check_backup}
 
 
 def holds_postgresql(path):

@@ -13,6 +13,7 @@ import pytest
 from ha_backup import make_ha_backup
 from gitlab_backup import backuparr_zip
 from reactiveresume_export import backuparr_zip as reactiveresume_zip
+from stirlingpdf_dump import make_dump as stirlingpdf_dump
 from qnap_backup import make_bin
 from synology_backup import make_dss
 from unifi_backup import make_unf, make_unifi
@@ -107,6 +108,8 @@ def sound_archives(tmp_path):
         "mealie-family": make_zip(tmp_path / "mealie.zip", {
             "database.json": j({"alembic_version": [{"version_num": "a136609cde0f"}], "recipes": []}),
             "data/.secret": "signing-key", "data/recipes/1/images/original.webp": b"RIFF"}),
+        # Stirling-PDF's own database script, as it makes it (#285).
+        "stirlingpdf-office": stirlingpdf_dump(tmp_path / "stirling-pdf.sql"),
     }
 
 

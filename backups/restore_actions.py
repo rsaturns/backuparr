@@ -448,6 +448,24 @@ def _mealie_done(result):
     return "{name} restore complete" + (": " + "; ".join(notes) if notes else "")
 
 
+def _stirlingpdf(app, tmp_dir, local_file, options):
+    result = app.restore_from_file(local_file, card_key=options.get("card_key"))
+    return {**result, "attention": not result["cleaned"]}
+
+
+def _stirlingpdf_done(result):
+    """Stirling-PDF's finished message; the log names each file."""
+    notes = []
+    left = result.get("left")
+    if result.get("key_ok") is False:
+        notes.append("the API key in Settings doesn't work, as the restored database has the keys it was backed up "
+                     "with: make one for an admin of the restored Stirling-PDF")
+    if left:
+        notes.append(f"delete {left} on Stirling-PDF's Database page once you've checked the restore")
+    notes.append("restart Stirling-PDF so it loads the restored database")
+    return "{name} restore complete: " + "; ".join(notes)
+
+
 def _homeassistant(app, tmp_dir, local_zip, options):
     result = app.restore_from_file(local_zip)
     return {**result, "attention": not result.get("token_ok")}
@@ -561,6 +579,8 @@ RESTORES = {
                            _dispatcharr, _dispatcharr_done),
     "mealie": Restore("restoring {name}: Mealie makes a backup first, then replaces all of its data", _mealie,
                       _mealie_done),
+    "stirlingpdf": Restore("restoring {name}: Stirling-PDF makes a backup first, then replaces its database",
+                           _stirlingpdf, _stirlingpdf_done),
 }
 
 
