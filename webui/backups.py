@@ -20,7 +20,7 @@ from backups import storage_estimate
 from apps import cert_pin
 from apps.http_headers import app_connection_config, same_origin
 from backups.backup import branded, humanize_error, log_failure
-from core.config_store import (DEST_NAMES, SECRET_EXTRA_FIELDS, app_meta, instance_ids, instance_type, key_required, load_config,
+from core.config_store import (DEST_NAMES, SECRET_EXTRA_FIELDS, app_meta, field_shown, instance_ids, instance_type, key_required, load_config,
                                recorded_metadata, restore_supported)
 from webui import cookies
 from webui.body import json_object
@@ -522,9 +522,10 @@ def _checked_target(app_cfg):
     """What a remembered check is about: the URL, and the folder and
     database a restore replaces (#301: Seerr's check proves they're the
     app's at that URL), so a check of one target never stands in for
-    another."""
+    another. AdGuard Home's (#294): its two folders and how it's backed up."""
     return (app_cfg.get("url"), app_cfg.get("data_dir"), bool(app_cfg.get("db_postgresql")), app_cfg.get("db_host"),
-            str(app_cfg.get("db_port") or ""), app_cfg.get("db_name"))
+            str(app_cfg.get("db_port") or ""), app_cfg.get("db_name"), app_cfg.get("config_dir"),
+            app_cfg.get("work_dir"), app_cfg.get("method"))
 
 
 def _remember_check(app_name, file, app_cfg, result):
@@ -929,12 +930,17 @@ def _restore_target(dest_id, app_name, data):
         label = (app_meta(app_name) or {}).get("key_label") or "API key"
         return None, None, None, (jsonify({"error": f"{app_name}: enter the {label} for that URL - the saved one "
                                                     "only goes to the app's own URL"}), 400)
-    # An optional folder (Dispatcharr's Data folder) may be left out: the
-    # restore then says it didn't write the files back.
-    missing_folder = next((f for f in _folder_fields(app_name)
-                           if f.get("required") and elsewhere and not app_cfg.get(f["name"])), None)
-    if missing_folder:
-        return None, None, None, (jsonify({"error": f"{app_name}: enter the {missing_folder['label']} for that URL - "
+    # A required folder or password the card shows, which only goes to the
+    # card's own URL: another needs its own (AdGuard Home's login and
+    # folders, #294; not its folders for the API method). An optional folder
+    # (Dispatcharr's Data folder) may be left out: the restore then says it
+    # didn't write the files back.
+    fields = (app_meta(app_name) or {}).get("extra_fields", [])
+    missing = next((f for f in fields if elsewhere and f.get("required") and not app_cfg.get(f["name"])
+                    and (f["name"].endswith("_dir") or f.get("type") == "password")
+                    and field_shown(fields, f, app_cfg)), None)
+    if missing:
+        return None, None, None, (jsonify({"error": f"{app_name}: enter the {missing['label']} for that URL - "
                                                     "the saved one only goes to the app's own URL"}), 400)
     if not app_cfg.get("url") or (needs_key and not app_cfg.get("api_key")):
         return None, None, None, (jsonify({"error": f"{app_name} is not configured"}), 400)

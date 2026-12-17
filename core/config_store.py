@@ -30,7 +30,7 @@ class ConfigError(RuntimeError):
     truncated by a full disk, ...). The message says what to do about it."""
 
 
-APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf", "dispatcharr", "gitlab", "reactiveresume", "mealie", "stirlingpdf", "portainer", "truenas"]
+APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf", "dispatcharr", "gitlab", "reactiveresume", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome"]
 
 # encrypt: whether its backups are encrypted (#147) - on unless turned off,
 # and ignored for an app whose APP_META sets always_encrypted.
@@ -41,7 +41,7 @@ DEFAULT_APP = {"enabled": False, "url": "", "api_key": "", "username": "", "pass
 # archive names never change; each extra one is "<app>-<suffix>" (radarr-4k),
 # an id fixed when it's added because it names the instance's backup folder.
 # Only its display name can change later.
-MULTI_INSTANCE_APPS = ("radarr", "sonarr", "lidarr", "whisparr", "bookshelf", "pihole", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "synology", "qnap", "dispatcharr", "reactiveresume", "mealie", "stirlingpdf", "portainer", "truenas")
+MULTI_INSTANCE_APPS = ("radarr", "sonarr", "lidarr", "whisparr", "bookshelf", "pihole", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "synology", "qnap", "dispatcharr", "reactiveresume", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome")
 MAX_EXTRA_INSTANCES = 10
 _EXTRA_INSTANCE_ID = re.compile(rf"({'|'.join(MULTI_INSTANCE_APPS)})-([a-z0-9]+(?:-[a-z0-9]+)*)")
 _MAX_INSTANCE_ID_LENGTH = 40
@@ -91,7 +91,7 @@ POSTGRES_APPS = {"radarr": "radarr-main", "sonarr": "sonarr-main", "lidarr": "li
                  "bazarr": "bazarr", "seerr": "seerr", "vaultwarden": "vaultwarden", "mealie": "mealie"}
 
 # Apps whose "password" extra field is encrypted at rest.
-PASSWORD_APPS = ("bazarr", "nzbget", "radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "bookshelf", "pfsense", "unifi", "unraid", "synology", "qnap")
+PASSWORD_APPS = ("bazarr", "nzbget", "radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "bookshelf", "pfsense", "unifi", "unraid", "synology", "qnap", "adguardhome")
 # Other extra fields encrypted at rest, by app type.
 SECRET_EXTRA_FIELDS = {"opnsense": ("api_secret",), "synology": ("device_token",), "qnap": ("device_token",),
                        "portainer": ("backup_password",),
@@ -121,7 +121,7 @@ _APP_CATEGORY = {
     "sabnzbd": "downloaders", "nzbget": "downloaders",
     "plex": "media-servers", "jellyfin": "media-servers", "emby": "media-servers", "tautulli": "media-servers",
     "seerr": "media-servers", "immich": "media-servers", "dispatcharr": "media-servers",
-    "pihole": "network", "opnsense": "network", "pfsense": "network", "unifi": "network",
+    "adguardhome": "network", "pihole": "network", "opnsense": "network", "pfsense": "network", "unifi": "network",
     "bitwarden": "security", "vaultwarden": "security",
     "homeassistant": "home-automation",
     "gitlab": "productivity", "mealie": "productivity", "reactiveresume": "productivity",
@@ -132,11 +132,15 @@ _APP_CATEGORY = {
 # An app's "icon_dark", if any, replaces its "icon" in the dark theme: the
 # card, the Overview and the status bar follow the theme toggle.
 # Drives the web UI's forms generically. restore_warning is shown on the
-# Restore tab before an app's restore. manual_restore: an app Backuparr can't
+# Restore tab before an app's restore; for an app with two kinds of backup
+# (AdGuard Home's folders and its API, #294) it's a list, each with "files",
+# a pattern of the backup names it's for (restore_warning_for()).
+# manual_restore: an app Backuparr can't
 # restore itself - the Restore tab offers the backup's download, its "steps"
 # (one or more titled lists) and a link to its "docs" page (#151); with
 # "alongside_restore" they're shown under a Manual restore heading beside
-# Backuparr's own restore (#283). restore_fields: inputs the Restore tab asks
+# Backuparr's own restore (#283), and with "files" only for the backups whose
+# names match that pattern (#294). restore_fields: inputs the Restore tab asks
 # for, for that restore only and never saved (Portainer's setup token).
 # restore_trusts_certificate: its backup brings back its own certificate, so
 # a new install's is trusted on the Restore tab for that restore only.
@@ -161,7 +165,10 @@ _APP_CATEGORY = {
 # nothing; a "not_saved" field is sent with a Test connection only (a 2FA
 # code). "option": a backup option, never asked for by the Restore tab.
 # "only_install": shown once a Test connection (install_type) found that
-# kind of install.
+# kind of install. "show_if": [{field: [values]}, ...], shown while every
+# field of any one condition has one of its values (UniFi's History, #161;
+# AdGuard Home's folders, only for its Mounted folders method, #294); a
+# field it hides is neither required nor used (field_shown()).
 # "reveals_database": a switch saying the app keeps its data in PostgreSQL,
 # for an app that doesn't say so itself (Seerr and Vaultwarden, #301):
 # turned on, its database fields are shown.
@@ -349,6 +356,76 @@ APP_META = [
              "help": "LazyLibrarian's /config folder as mounted here; read-write to restore"},
         ],
         "restore_warning": {"lead": "Stop LazyLibrarian first", "text": "- the restore is refused while it's running. It replaces LazyLibrarian's database and settings with the backup's, its API key included. Anything added since is lost. Start LazyLibrarian again afterwards."},
+    },
+    {
+        "id": "adguardhome",
+        "label": "AdGuard Home",
+        "icon": "adguard-home.svg",
+        # No backup API (#294): its mounted folders, or only the settings its
+        # API returns - see apps/adguardhome.py. A login, as it has no API
+        # keys; every user can change every setting.
+        "key_required": False,
+        "no_api_key": True,
+        "url_placeholder": "http://adguardhome",
+        "extra_fields": [
+            {"name": "username", "label": "Username", "type": "text", "required": True,
+             "help": "a dedicated AdGuard Home user - see the docs"},
+            {"name": "password", "label": "Password", "type": "password", "required": True},
+            {"name": "method", "label": "Backup method", "type": "select", "default": "folders", "option": True,
+             "help": "API for AdGuard Home on another machine",
+             "choices": [{"value": "folders", "label": "Mounted folders"},
+                         {"value": "api", "label": "API (settings only)"}]},
+            {"name": "config_dir", "label": "Config folder", "type": "text", "required": True,
+             "placeholder": "/mnt/adguardhome/conf", "show_if": [{"method": ["folders"]}],
+             "help": "AdGuard Home's /opt/adguardhome/conf as mounted here; read-write to restore"},
+            {"name": "work_dir", "label": "Work folder", "type": "text", "required": True,
+             "placeholder": "/mnt/adguardhome/work", "show_if": [{"method": ["folders"]}],
+             "help": "AdGuard Home's /opt/adguardhome/work as mounted here; read-write to restore"},
+            {"name": "querylog", "label": "Include query log and statistics", "type": "switch", "default": False,
+             "option": True, "show_if": [{"method": ["folders"]}]},
+        ],
+        "multi_instance": True,
+        "max_extra_instances": MAX_EXTRA_INSTANCES,
+        # Folder backups: every web user's password hash, a pasted-in TLS
+        # private key and any proxy login; both kinds: tokens in the
+        # addresses of DNS servers and filter lists.
+        "always_encrypted": True,
+        "pins_certificate": True,
+        # Its two kinds of backup, by name: a folder backup is a zip, an API
+        # backup JSON (apps/adguardhome.py's FOLDER_FILES and API_FILES).
+        "restore_warning": [
+            {"files": r"\.zip(\.enc)?$", "lead": "Stop AdGuard Home first",
+             "text": "- the restore is refused while it's running, and devices that only use it for DNS have none "
+                     "until it's started again. It replaces AdGuard Home's settings with the backup's: users, DNS "
+                     "settings, filter lists and rules, clients, rewrites, DHCP settings and leases. It also "
+                     "replaces the query log and statistics if they're in the backup. Anything changed since is "
+                     "lost. On another server, check its web and DNS addresses in AdGuardHome.yaml before starting "
+                     "it."},
+            {"files": r"\.json(\.enc)?$", "lead": "Replaces AdGuard Home's settings",
+             "text": "- those in the backup replace its current ones, and filter lists, rules, rewrites, clients "
+                     "and static leases that aren't in the backup are removed. Changes affect your network straight "
+                     "away and can't be undone. Users, TLS and settings only its file has don't change. DHCP is "
+                     "never turned on; if it's already on, its settings and leases are skipped. If it stops "
+                     "partway, some settings may already have changed: run it again."},
+        ],
+        # Backuparr's restore, and for folder backups the same by hand.
+        "manual_restore": {
+            "alongside_restore": True,
+            "files": r"\.zip(\.enc)?$",
+            "docs": "https://docs.backuparr.com/apps/adguardhome/",
+            "steps": [
+                {"title": "Restore the folders by hand", "steps": [
+                    "Install and set up the backup's exact version.",
+                    "Download the backup (it comes back decrypted) and unzip it.",
+                    "Stop AdGuard Home.",
+                    "Copy AdGuardHome.yaml into its config folder, and data and userfilters (if included) into its "
+                    "work folder. Anything not in the backup stays.",
+                    "Set the copied files' owner to the user AdGuard Home runs as.",
+                    "On another server, check its web and DNS addresses in AdGuardHome.yaml.",
+                    "Start AdGuard Home.",
+                ]},
+            ],
+        },
     },
     {
         "id": "pihole",
@@ -1205,17 +1282,22 @@ DESTINATION_META = [
     },
 ]
 
-def folder_in_use(cfg, app_id, field, folder):
+def folder_in_use(cfg, app_id, field, folder, fields=()):
     """Another instance of app_id's app whose folder setting field is
     folder, holds it or is inside it, or None: each instance's mounted
     folder is its own (Dispatcharr's Data folder, #292), as a restore
-    writes there."""
+    writes there. fields: the app's extra_fields, so a folder another
+    instance's card hides (field_shown, #294) doesn't count."""
     if not folder or not isinstance(folder, str):
         return None
     mine = os.path.realpath(folder)
+    spec = next((f for f in fields if f["name"] == field), None)
     for other in instance_ids(cfg):
-        theirs = (cfg["apps"].get(other) or {}).get(field)
+        values = cfg["apps"].get(other) or {}
+        theirs = values.get(field)
         if other == app_id or instance_type(other) != instance_type(app_id) or not isinstance(theirs, str) or not theirs:
+            continue
+        if spec is not None and not field_shown(fields, spec, values):
             continue
         theirs = os.path.realpath(theirs)
         if mine == theirs or mine.startswith(theirs.rstrip("/") + "/") or theirs.startswith(mine.rstrip("/") + "/"):
@@ -1521,6 +1603,42 @@ def run_app_ids(cfg):
 # These take an app or an instance id: an instance shares its app's metadata.
 def app_meta(name):
     return next((m for m in APP_META if m["id"] == instance_type(name)), None)
+
+
+def field_shown(fields, field, values):
+    """Whether field, one of an app's extra_fields (fields), is shown on its
+    card for these settings (a card's values): one without show_if always
+    is; one with it while every field of any one condition has one of its
+    values, an unset one taken at its field's default. A hidden field is
+    neither required nor used (#294)."""
+    conditions = field.get("show_if")
+    if not conditions:
+        return True
+    defaults = {f["name"]: f.get("default", "") for f in fields}
+
+    def value(name):
+        found = values.get(name)
+        return found if found not in (None, "") else defaults.get(name, "")
+    return any(all(value(name) in allowed for name, allowed in condition.items()) for condition in conditions)
+
+
+def restore_warning_for(name, file):
+    """The Restore tab's warning for this backup of app name, or None: its
+    restore_warning, or for an app with two kinds of backup (#294) the one
+    whose "files" pattern matches the backup's name."""
+    warning = (app_meta(name) or {}).get("restore_warning")
+    if isinstance(warning, list):
+        return next((w for w in warning if re.search(w["files"], file or "")), None)
+    return warning
+
+
+def manual_restore_for(name, file):
+    """The app's manual_restore if it's offered for this backup: one with
+    "files" only for the backups whose names match it (#294)."""
+    manual = (app_meta(name) or {}).get("manual_restore")
+    if manual and manual.get("files") and not re.search(manual["files"], file or ""):
+        return None
+    return manual
 
 
 def has_metadata_option(name):

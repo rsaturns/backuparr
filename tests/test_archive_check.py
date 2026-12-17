@@ -10,6 +10,7 @@ import tarfile
 import zipfile
 
 import pytest
+from adguardhome_backup import api_backup as adguardhome_api_backup, folder_backup as adguardhome_folder_backup
 from ha_backup import make_ha_backup
 from gitlab_backup import backuparr_zip
 from reactiveresume_export import backuparr_zip as reactiveresume_zip
@@ -116,6 +117,11 @@ def sound_archives(tmp_path):
         "portainer-edge": portainer_backup(tmp_path / "portainer-backup.tar.gz"),
         # TrueNAS's own configuration tar, as config.save makes it (#293).
         "truenas-office": truenas_backup(tmp_path / "truenas-config.tar"),
+        # Backuparr's zip of AdGuard Home's files, and its JSON of AdGuard
+        # Home's API answers (#294), from real ones.
+        "adguardhome": adguardhome_folder_backup(tmp_path / "adguardhome.zip", querylog=True, members={
+            "data/stats.db": b"bbolt, not SQLite", "data/querylog.json": '{"T":"2026-12-16T03:00:00Z"}\n'}),
+        "adguardhome-pi": adguardhome_api_backup(tmp_path / "adguardhome.json"),
     }
 
 

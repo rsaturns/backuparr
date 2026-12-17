@@ -186,16 +186,17 @@
                   {% set install_cls = ' only-install' if f.only_install else '' %}
                   {# The database's settings (#301): shown once a test finds PostgreSQL, a reveals_database switch is on, or once they hold a value. #}
                   {% set database_cls = ' database-field hidden' if f.database else '' %}
+                  {# show_if (#161, #294): shown while any one of its conditions holds. #}
+                  {% set show_cls = ' show-if hidden' if f.show_if else '' %}
                   {% if f.name == 'db_host' %}<p class="field-group-label database-field hidden">PostgreSQL database</p>{% endif %}
                   {% if f.type == 'switch' %}
                   {# A backup option (#155); a locked one is always on and saves nothing. #}
-                  <label class="field toggle-field{{ install_cls }}{{ database_cls }}"{% if f.only_install %} data-only-install="{{ f.only_install }}"{% endif %}>
+                  <label class="field toggle-field{{ install_cls }}{{ database_cls }}{{ show_cls }}"{% if f.only_install %} data-only-install="{{ f.only_install }}"{% endif %}{% if f.show_if %} data-show-if='{{ f.show_if | tojson }}'{% endif %}>
                     <span class="switch">{% if f.locked %}<input type="checkbox" checked disabled>{% else %}<input type="checkbox" class="f-extra" data-field="{{ f.name }}" data-default="{{ 'true' if f.default else 'false' }}"{% if f.reveals_database %} data-reveals-database{% endif %}>{% endif %}<span class="slider"></span></span>
                     <span>{{ f.label }}{% if f.help %} <span class="muted">({{ f.help }})</span>{% endif %}</span>
                   </label>
                   {% elif f.type == 'select' %}
-                  {# show_if (#161): shown while any one of its conditions holds. #}
-                  <label class="field{{ install_cls }}{% if f.show_if %} show-if hidden{% endif %}"{% if f.only_install %} data-only-install="{{ f.only_install }}"{% endif %}{% if f.show_if %} data-show-if='{{ f.show_if | tojson }}'{% endif %}>
+                  <label class="field{{ install_cls }}{{ show_cls }}"{% if f.only_install %} data-only-install="{{ f.only_install }}"{% endif %}{% if f.show_if %} data-show-if='{{ f.show_if | tojson }}'{% endif %}>
                     <span class="field-label">{{ f.label }}{% if f.help %} <span class="muted">({{ f.help }})</span>{% endif %}</span>
                     <select class="f-extra" data-field="{{ f.name }}" data-default="{{ f.default }}">
                       {% for c in f.choices %}<option value="{{ c.value }}">{{ c.label }}</option>{% endfor %}
@@ -211,7 +212,7 @@
                   {% elif f.type == 'hidden' %}
                   <input type="hidden" class="f-extra" data-field="{{ f.name }}">
                   {% else %}
-                  <label class="field{% if f.login_only %} login-field hidden{% endif %}{{ database_cls }}">
+                  <label class="field{% if f.login_only %} login-field hidden{% endif %}{{ database_cls }}{{ show_cls }}"{% if f.show_if %} data-show-if='{{ f.show_if | tojson }}'{% endif %}>
                     <span class="field-label">{{ f.label }} {% if f.help %}<span class="muted">({{ f.help }})</span>{% endif %}</span>
                     <input type="{{ f.type }}" class="f-extra" data-field="{{ f.name }}"{% if f.placeholder %} placeholder="{{ f.placeholder }}"{% endif %} autocomplete="off">
                     {# NZBGet's discovered secret is its password: its note goes here. #}

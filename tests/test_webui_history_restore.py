@@ -800,14 +800,16 @@ def test_every_manual_restore_has_steps_and_a_docs_page():
     from core.config_store import APP_META, restore_supported
     from backups.restore_actions import RESTORES
     manual = [m for m in APP_META if m.get("manual_restore")]
-    assert [m["id"] for m in manual] == ["profilarr", "opnsense", "pfsense", "unifi", "bitwarden", "portainer", "qnap",
+    assert [m["id"] for m in manual] == ["profilarr", "adguardhome", "opnsense", "pfsense", "unifi", "bitwarden", "portainer", "qnap",
                                          "synology", "truenas", "unraid", "gitlab", "reactiveresume"]
     for meta in manual:
         info = meta["manual_restore"]
         assert info["docs"].startswith("https://docs.backuparr.com/apps/")
         assert info["steps"] and all(group["title"] and group["steps"] for group in info["steps"])
         assert all(isinstance(step, str) and step.endswith((".", '."')) for group in info["steps"] for step in group["steps"])
-        assert set(info) <= {"docs", "steps", "alongside_restore"}
+        # files: only for the backups whose names match (#294).
+        assert set(info) <= {"docs", "steps", "alongside_restore", "files"}
+        assert "files" not in info or info.get("alongside_restore")
         # Backuparr itself never restores it, unless the steps are beside its own restore (#283).
         if info.get("alongside_restore"):
             assert restore_supported(meta["id"]) and meta["id"] in RESTORES

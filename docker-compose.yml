@@ -47,6 +47,11 @@ services:
       # Needed to back up Vaultwarden - the folder Vaultwarden has at /data.
       # Read-only is enough for backups; read-write to restore.
       # - /share/Container/vaultwarden/data:/mnt/vaultwarden:ro
+      # Needed to back up AdGuard Home from its folders - the two it has at
+      # /opt/adguardhome/conf and /opt/adguardhome/work, by the host paths its
+      # container uses. Read-only is enough for backups; read-write to restore.
+      # - /share/Container/adguardhome/conf:/mnt/adguardhome/conf:ro
+      # - /share/Container/adguardhome/work:/mnt/adguardhome/work:ro
       # Optional for Dispatcharr - the folder it has at /data, for the files its
       # own backups leave out. Read-only is enough for backups; read-write to restore.
       # - /share/Container/dispatcharr/data:/mnt/dispatcharr:ro

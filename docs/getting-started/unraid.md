@@ -60,6 +60,7 @@ Backuparr needs none of them changed.
 | **Bitwarden folder** | Optional | Needed to back up [Bitwarden](../apps/bitwarden.md): a standard install's `bwdata` folder, or Bitwarden lite's `/backups` folder. Read only is enough. |
 | **Vaultwarden data folder** | Optional | Needed to back up [Vaultwarden](../apps/vaultwarden.md): its `/data` folder. Read only; set **Read/Write** to restore from the web UI. |
 | **GitLab backups folder** | Optional | Needed to back up [GitLab](../apps/gitlab.md): its backups folder, `backups` in its data folder (`/var/opt/gitlab/backups` in GitLab). Read only is enough. |
+| **AdGuard Home config folder** and **AdGuard Home work folder** | Optional | Needed to back up [AdGuard Home](../apps/adguardhome.md) from its folders: its `/opt/adguardhome/conf` and `/opt/adguardhome/work`, by the same paths its container uses. Read only; set **Read/Write** to restore from the web UI. Not needed for its API method. |
 | **Dispatcharr data folder** | Optional | For [Dispatcharr](../apps/dispatcharr.md): its `/data` folder, for the files its own backups leave out. Read only; set **Read/Write** to restore them from the web UI. |
 | **Bazarr backup folder** | Optional | Needed only to restore [Bazarr](../apps/bazarr.md): its backup folder. Read/write. Its backups don't need it. |
 

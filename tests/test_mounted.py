@@ -345,3 +345,44 @@ def test_open_in_place_reads_a_file_but_never_through_a_link(tmp_path):
     assert mounted.open_in_place(str(root), "gone/f1") is None and mounted.open_in_place(str(root), "gone") is None
     os.mkfifo(root / "fifo")
     assert mounted.open_in_place(str(root), "fifo") is None
+
+
+# ---- lock_held (#294: AdGuard Home's sessions.db, a bbolt database) ----------
+
+def test_a_flock_held_by_another_open_file_is_seen_and_never_kept(tmp_path):
+    import fcntl
+    (tmp_path / "data").mkdir()
+    db = tmp_path / "data" / "sessions.db"
+    db.write_bytes(b"bbolt")
+    assert mounted.lock_held(str(tmp_path), "data/sessions.db") is False
+    # Nothing kept: an exclusive lock, as bbolt takes, is still free to take.
+    with open(db, "rb") as app:
+        fcntl.flock(app.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert mounted.lock_held(str(tmp_path), "data/sessions.db") is True
+        fcntl.flock(app.fileno(), fcntl.LOCK_UN)
+    # A shared lock (a read-only bbolt) doesn't stop a shared one either.
+    with open(db, "rb") as app:
+        fcntl.flock(app.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+        assert mounted.lock_held(str(tmp_path), "data/sessions.db") is False
+
+
+def test_a_lock_cant_be_told_without_a_regular_file(tmp_path):
+    import os
+    (tmp_path / "data").mkdir()
+    assert mounted.lock_held(str(tmp_path), "data/sessions.db") is None  # missing
+    (tmp_path / "elsewhere.db").write_bytes(b"x")
+    os.symlink(tmp_path / "elsewhere.db", tmp_path / "data" / "sessions.db")
+    assert mounted.lock_held(str(tmp_path), "data/sessions.db") is None  # a link
+    os.remove(tmp_path / "data" / "sessions.db")
+    os.mkfifo(tmp_path / "data" / "sessions.db")
+    assert mounted.lock_held(str(tmp_path), "data/sessions.db") is None  # not a file, and no hang
+
+
+def test_a_filesystem_that_refuses_flock_cant_tell(tmp_path, monkeypatch):
+    import errno
+    (tmp_path / "sessions.db").write_bytes(b"x")
+
+    def refuse(fd, operation):
+        raise OSError(errno.ENOLCK, "No locks available")
+    monkeypatch.setattr(mounted.fcntl, "flock", refuse)
+    assert mounted.lock_held(str(tmp_path), "sessions.db") is None

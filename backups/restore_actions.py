@@ -497,6 +497,32 @@ def _portainer_done(result):
     return f"{{name}} restore complete, Portainer {result.get('version')} restarted with the restored data"
 
 
+def _adguardhome(app, tmp_dir, local_file, options):
+    """AdGuard Home's restore (#294): a folder backup's files, written while
+    it's stopped, or an API backup's settings, applied while it runs."""
+    result = app.restore_from_file(local_file)
+    return {**result, "attention": bool(result.get("modes_kept") or result.get("lists_failed")
+                                        or result.get("dhcp_skipped"))}
+
+
+def _adguardhome_done(result):
+    if result.get("method") == "folders":
+        kept = result.get("modes_kept") or []
+        note = (f" ({len(kept)} file(s) kept their old mode, as Backuparr's user doesn't own them)" if kept else "")
+        return (f"{{name}} restore complete{note}. Start AdGuard Home, then Test connection: the login must be a user "
+                "in the restored settings.")
+    notes = []
+    if result.get("lists_failed"):
+        notes.append("these filter lists couldn't be restored, as AdGuard Home couldn't download or read them: "
+                     + ", ".join(result["lists_failed"]))
+    if result.get("dhcp_skipped") == "none":
+        notes.append("it has no DHCP server on its system, so the backup's DHCP settings and static leases were left "
+                     "out")
+    elif result.get("dhcp_skipped"):
+        notes.append("its DHCP server is on, so the backup's DHCP settings and static leases were left out")
+    return "{name} restore complete" + (": " + "; ".join(notes) if notes else ", AdGuard Home has the backup's settings")
+
+
 def _truenas(app, tmp_dir, local_file, options):
     # card_key: the card's own key, None when the restore goes to another URL
     # (webui.backups._card_key); card_username: the account it belongs to;
@@ -653,6 +679,7 @@ RESTORES = {
                          _portainer_done),
     "truenas": Restore("restoring {name}: TrueNAS replaces its configuration with the backup's and reboots", _truenas,
                        _truenas_done),
+    "adguardhome": Restore("restoring {name}", _adguardhome, _adguardhome_done),
 }
 
 

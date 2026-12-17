@@ -3830,6 +3830,15 @@ function overrideSwitch(caption, hint, checked) {
   return label;
 }
 
+// Whether the app's card shows field f with its current settings (show_if:
+// AdGuard Home's folders only for its Mounted folders method, #294).
+function fieldShownOnCard(appId, f) {
+  if (!f.show_if) return true;
+  const card = appCard(appId);
+  const value = (name) => card?.querySelector(`.f-extra[data-field="${name}"]`)?.value || "";
+  return f.show_if.some((cond) => Object.entries(cond).every(([name, values]) => values.includes(value(name))));
+}
+
 function renderRestoreOverride() {
   const appId = document.getElementById("r-app").value;
   const meta = appMeta(appId);
@@ -3855,7 +3864,7 @@ function renderRestoreOverride() {
   // A restore never needs the app's web login (login_only fields). The
   // database's login (#301) is given for another database: the saved one
   // only goes to the app's own.
-  (meta.extra_fields || []).filter((f) => !f.login_only && !f.option).forEach((f) => {
+  (meta.extra_fields || []).filter((f) => !f.login_only && !f.option && fieldShownOnCard(appId, f)).forEach((f) => {
     const hint = f.name === "db_username" ? "blank keeps the saved one, which only goes to the app's own database" : f.help;
     const field = f.type === "switch"
       ? overrideSwitch(f.label, f.help, appCard(appId)?.querySelector(`.f-extra[data-field="${f.name}"]`)?.checked)
@@ -3994,6 +4003,11 @@ function renderManualRestore() {
   const meta = appMeta(appId);
   const root = document.getElementById("r-manual");
   root.replaceChildren();
+  // Steps with "files" are only for the backups they match (#294: AdGuard
+  // Home's folder backups, not its API ones).
+  const forFile = !meta.manual_restore.files || new RegExp(meta.manual_restore.files).test(file || "");
+  root.classList.toggle("hidden", !forFile);
+  if (!forFile) return;
   const alongside = Boolean(meta.manual_restore.alongside_restore);
   if (alongside) {
     const heading = document.createElement("h3");
@@ -4203,8 +4217,15 @@ function showRestoreCertificate(block, appId, result) {
   });
 }
 
-function renderRestoreDetails(appId, extraRoot) {
+// The Restore tab's warning for this backup: an app with two kinds of
+// backup (#294) has one for each, by the backup's name.
+function restoreWarningFor(appId, file) {
   const warning = appMeta(appId)?.restore_warning;
+  return Array.isArray(warning) ? warning.find((w) => new RegExp(w.files).test(file || "")) : warning;
+}
+
+function renderRestoreDetails(appId, extraRoot) {
+  const warning = restoreWarningFor(appId, document.getElementById("r-file").value);
   if (warning) {
     const block = document.createElement("div");
     block.className = "extra-field-block";

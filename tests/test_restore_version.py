@@ -80,6 +80,57 @@ def test_an_apps_restore_target_is_checked_while_it_runs(monkeypatch):
     assert str(exc.value) == ("seerr: db/db.sqlite3 in /mnt/seerr isn't the database this Seerr uses now: if Seerr "
                               "uses PostgreSQL, turn on Uses PostgreSQL and add its database login.")
 
+class BackupCheckingApp(TargetApp):
+    """An app whose driver also checks the backup picked (#294: AdGuard Home's
+    two kinds of backup)."""
+
+    def __init__(self, version, refuse=None):
+        super().__init__(version)
+        self.refuse, self.asked = refuse, []
+
+    def check_restore_backup(self, file, details):
+        self.asked.append((file, details))
+        if self.refuse:
+            raise self.refuse
+
+
+def test_the_driver_is_asked_about_the_backup_before_its_target(monkeypatch):
+    manifest.record("seerr", "seerr_1.zip", ["local"], app_version="3.5.2", sha256="a", size=1,
+                    backuparr_version="3.5.0", details={"method": "folders"})
+    app = BackupCheckingApp("3.5.2")
+    monkeypatch.setattr(rv, "build_app", lambda name, app_cfg: app)
+    assert rv.check("seerr", "seerr_1.zip", {"url": "http://seerr:5055"})["status"] == "match"
+    assert app.asked == [("seerr_1.zip", {"method": "folders"})] and app.checked == 1
+    from apps.seerr import SeerrError
+    app.refuse = SeerrError("seerr: this backup was made another way.")
+    with pytest.raises(rv.RestoreVersionError, match="^seerr: this backup was made another way.$"):
+        rv.check("seerr", "seerr_1.zip", {"url": "http://seerr:5055"})
+    assert app.checked == 1  # the target isn't checked for a backup the driver refused
+
+
+def test_an_unrecorded_backup_points_to_manual_restore_only_where_its_steps_are_shown(monkeypatch):
+    """#294: an app's Manual restore can be for some of its backups only."""
+    from core import config_store
+    meta = dict(config_store.app_meta("portainer"))
+    meta["manual_restore"] = {**meta["manual_restore"], "files": r"\.zip(?:\.enc)?$"}
+    monkeypatch.setattr(config_store, "app_meta", lambda name: meta)
+    assert rv._not_recorded("portainer", "Portainer", "portainer_1.zip.enc").endswith("use Manual restore below.")
+    assert rv._not_recorded("portainer", "Portainer", "portainer_1.json.enc") == (
+        "portainer: this backup wasn't recorded when Backuparr made it, so it isn't restored: restore it by hand in "
+        "Portainer (see its page in the docs).")
+
+
+def test_an_app_can_be_restored_stopped_for_only_some_of_its_backups(monkeypatch):
+    """#294: AdGuard Home's folder backups (zips) are restored while it's
+    stopped, its API backups while it runs."""
+    import re
+    monkeypatch.setattr(rv, "STOPPED_FOR_RESTORE_FILES", {"radarr": re.compile(r"\.zip(?:\.enc)?$")})
+    assert rv.stopped_for_restore("radarr-4k", "radarr-4k_20261216_030000.zip.enc")
+    assert rv.stopped_for_restore("radarr", "radarr_20261216_030000.zip")
+    assert not rv.stopped_for_restore("radarr", "radarr_20261216_030000.json.enc")
+    assert not rv.stopped_for_restore("sonarr", "sonarr_20261216_030000.zip")
+
+
 def test_matching_versions_pass(installed):
     installed["radarr"] = "6.4.4.10685"
     record("radarr", "radarr_1.zip", "6.4.4.10685")
