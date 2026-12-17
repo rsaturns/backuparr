@@ -8,7 +8,7 @@ from destinations import destination_util, s3_storage
 from apps import cert_pin, postgres
 from apps.http_headers import headers_for_app, refusal_hint, RequestHeadersError, validate_request_headers
 from backups.backup import branded, build_app, humanize_error, notify
-from core.config_store import acknowledge_encryption_notice, app_label, app_meta, APP_NAMES, CONFIG_LOCK, DEFAULT_APP, DEFAULT_INSTANCE, DEST_EDITABLE_FIELDS, DEST_NAMES, folder_in_use, instance_ids, instance_type, key_required, load_config, MAX_EXTRA_INSTANCES, MULTI_INSTANCE_APPS, save_config, valid_schedule
+from core.config_store import acknowledge_encryption_notice, app_label, app_meta, APP_NAMES, CONFIG_LOCK, DEFAULT_APP, DEFAULT_INSTANCE, DEST_EDITABLE_FIELDS, DEST_NAMES, field_shown, folder_in_use, instance_ids, instance_type, key_required, load_config, MAX_EXTRA_INSTANCES, MULTI_INSTANCE_APPS, save_config, valid_schedule
 from webui import runs
 from webui.body import json_object
 
@@ -79,9 +79,11 @@ def _extra_field_error(name, meta, app_data):
 
 def _missing_required_field(app_name, app_data):
     """Label of the first required extra field (e.g. Jellyfin's backups
-    folder) left empty, or None."""
-    meta = app_meta(app_name) or {}
-    return next((f["label"] for f in meta.get("extra_fields", []) if f.get("required") and not app_data.get(f["name"])), None)
+    folder) left empty, or None. One the card hides (show_if: AdGuard Home's
+    folders for its API method, #294) isn't required."""
+    fields = (app_meta(app_name) or {}).get("extra_fields", [])
+    return next((f["label"] for f in fields if f.get("required") and not app_data.get(f["name"])
+                 and field_shown(fields, f, app_data)), None)
 
 # -------------------------------------------------------------- config ----
 @bp.get("/api/config")
@@ -294,13 +296,17 @@ def shared_folder_error(cfg, app_id, values):
     settings) can't be used: another instance of the app uses it, or one
     holding it or inside it, and a restore writes there (#292). None when
     none does."""
-    for field in (app_meta(app_id) or {}).get("extra_fields", []):
-        if not field["name"].endswith("_dir"):
+    fields = (app_meta(app_id) or {}).get("extra_fields", [])
+    folders = [f for f in fields if f["name"].endswith("_dir")]
+    for field in folders:
+        if not field_shown(fields, field, values):
             continue
-        other = folder_in_use(cfg, app_id, field["name"], values.get(field["name"]))
-        if other:
-            return (f"{app_id}: {values[field['name']]} is {app_label(other, cfg['apps'][other])}'s {field['label']} "
-                    "too - give each instance its own")
+        # Against each of the other instances' folders: AdGuard Home has two (#294).
+        for theirs in folders:
+            other = folder_in_use(cfg, app_id, theirs["name"], values.get(field["name"]), fields)
+            if other:
+                return (f"{app_id}: {values[field['name']]} is {app_label(other, cfg['apps'][other])}'s "
+                        f"{theirs['label']} too - give each instance its own")
     return None
 
 

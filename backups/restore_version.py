@@ -21,16 +21,26 @@ version and a matching checksum, is restored.
 
 An app whose driver has check_restore_target() (Seerr, Vaultwarden) also
 has the folder and database a restore will replace checked here, while it
-still runs: a restore then refuses while that app answers."""
+still runs: a restore then refuses while that app answers. A driver with
+check_restore_backup(file, details) is asked whether it can restore this
+backup there, from its name and what was recorded when it was made
+(AdGuard Home's two kinds of backup, #294).
+
+An app with two kinds of backup can be restored stopped for only one of
+them, told by the backup's name (STOPPED_FOR_RESTORE_FILES: AdGuard Home's
+folder backups, #294)."""
 from backups import manifest
 from apps import cert_pin
 from apps.base import AppError
 from backups.backup import build_app, humanize_error
-from core.config_store import app_meta, instance_type, recorded_metadata
+from core.config_store import app_meta, instance_type, manual_restore_for, recorded_metadata
 
 # Restored while stopped: they can't be asked their version at restore time,
 # so the check runs on the Restore tab first, while they're still running.
 STOPPED_FOR_RESTORE = {"emby", "plex", "seerr", "lazylibrarian", "vaultwarden"}
+# The same for only some of an app's backups: app type -> a compiled pattern
+# of those backups' names (#294).
+STOPPED_FOR_RESTORE_FILES = {}
 # Restored only from a backup recorded when it was made, with the app's
 # version (Tim's call for each): an older install isn't updated to match a
 # backup from a newer one, and without the record that can't be checked.
@@ -48,7 +58,9 @@ def stopped_for_restore(app, file):
     """Whether this backup is restored with the app stopped: the app's own
     kind of restore, or a backup with a PostgreSQL dump (#301)."""
     entry = manifest.get(app, file)
-    return instance_type(app) in STOPPED_FOR_RESTORE or bool(entry and entry.get("postgresql"))
+    by_name = STOPPED_FOR_RESTORE_FILES.get(instance_type(app))
+    return (instance_type(app) in STOPPED_FOR_RESTORE or bool(entry and entry.get("postgresql"))
+            or bool(by_name and by_name.search(file or "")))
 
 
 class RestoreVersionError(AppError):
@@ -125,16 +137,20 @@ def _untrusted(app, exc, message):
     return error
 
 
-def _check_target(app, app_cfg):
-    """The driver's check_restore_target(), if it has one: the folder and
-    database a restore will replace belong to the app at this URL (#301),
-    or Portainer is a new install (#283)."""
+def _check_target(app, app_cfg, file=None, entry=None):
+    """The driver's check_restore_backup() and check_restore_target(), if it
+    has them: it can restore this backup here (AdGuard Home's two kinds of
+    backup, #294), and the folder and database a restore will replace
+    belong to the app at this URL (#301), or Portainer is a new install
+    (#283)."""
     driver = build_app(app, app_cfg)
-    check_target = getattr(driver, "check_restore_target", None)
-    if check_target is None:
-        return
+    checks = [getattr(driver, "check_restore_target", None)]
+    check_backup = getattr(driver, "check_restore_backup", None)
+    if check_backup is not None:
+        checks.insert(0, lambda: check_backup(file, (entry or {}).get("details") or {}))
     try:
-        check_target()
+        for check_one in filter(None, checks):
+            check_one()
     except cert_pin.CertificateUntrusted as exc:
         raise _untrusted(app, exc, f"{app}: {humanize_error(exc, app_cfg.get('url'), app=app)}") from None
     except Exception as exc:
@@ -152,8 +168,8 @@ def _no_version(app, label, postgresql=True):
     return f"{app}: this backup{holds} doesn't say which {label} version made it, so it isn't restored."
 
 
-def _not_recorded(app, label):
-    if ((app_meta(instance_type(app)) or {}).get("manual_restore") or {}).get("alongside_restore"):
+def _not_recorded(app, label, file):
+    if (manual_restore_for(app, file) or {}).get("alongside_restore"):
         return (f"{app}: this backup wasn't recorded when Backuparr made it, so Backuparr doesn't restore it: use "
                 "Manual restore below.")
     return (f"{app}: this backup wasn't recorded when Backuparr made it, so it isn't restored: restore it by hand in "
@@ -181,7 +197,7 @@ def check(app, file, app_cfg):
         raise BackupRefused(_no_version(app, label))
     if recorded_only(app):
         if not (entry and entry.get("backuparr_version")):
-            raise BackupRefused(_not_recorded(app, label))
+            raise BackupRefused(_not_recorded(app, label, file))
         if not backup_version:
             raise BackupRefused(_no_version(app, label, postgresql=False))
     installed = installed_version(app, app_cfg)
@@ -191,7 +207,7 @@ def check(app, file, app_cfg):
         kind = _database(app, app_cfg)
         if postgresql and kind == "sqlite":
             raise RestoreVersionError(f"{app}: this backup holds a PostgreSQL database and {label} now uses SQLite.")
-        _check_target(app, app_cfg)
+        _check_target(app, app_cfg, file, entry)
         return {"postgresql": postgresql, "database": kind, "notices": _notices(app, app_cfg, entry)}
     if not backup_version:
         reason = ("This backup doesn't record " + label + "'s version" if entry
@@ -237,7 +253,7 @@ def require_recorded(app, file, checksum_matched, postgresql=True):
     label = app_label(app)
     if not postgresql:
         if not (entry and entry.get("backuparr_version") and checksum_matched):
-            raise RestoreVersionError(_not_recorded(app, label))
+            raise RestoreVersionError(_not_recorded(app, label, file))
         if not entry.get("app_version"):
             raise BackupRefused(_no_version(app, label, postgresql=False))
         return

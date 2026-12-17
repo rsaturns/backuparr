@@ -522,9 +522,10 @@ def _checked_target(app_cfg):
     """What a remembered check is about: the URL, and the folder and
     database a restore replaces (#301: Seerr's check proves they're the
     app's at that URL), so a check of one target never stands in for
-    another."""
+    another. AdGuard Home's (#294): its two folders and how it's backed up."""
     return (app_cfg.get("url"), app_cfg.get("data_dir"), bool(app_cfg.get("db_postgresql")), app_cfg.get("db_host"),
-            str(app_cfg.get("db_port") or ""), app_cfg.get("db_name"))
+            str(app_cfg.get("db_port") or ""), app_cfg.get("db_name"), app_cfg.get("config_dir"),
+            app_cfg.get("work_dir"), app_cfg.get("method"))
 
 
 def _remember_check(app_name, file, app_cfg, result):

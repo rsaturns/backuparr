@@ -132,11 +132,15 @@ _APP_CATEGORY = {
 # An app's "icon_dark", if any, replaces its "icon" in the dark theme: the
 # card, the Overview and the status bar follow the theme toggle.
 # Drives the web UI's forms generically. restore_warning is shown on the
-# Restore tab before an app's restore. manual_restore: an app Backuparr can't
+# Restore tab before an app's restore; for an app with two kinds of backup
+# (AdGuard Home's folders and its API, #294) it's a list, each with "files",
+# a pattern of the backup names it's for (restore_warning_for()).
+# manual_restore: an app Backuparr can't
 # restore itself - the Restore tab offers the backup's download, its "steps"
 # (one or more titled lists) and a link to its "docs" page (#151); with
 # "alongside_restore" they're shown under a Manual restore heading beside
-# Backuparr's own restore (#283). restore_fields: inputs the Restore tab asks
+# Backuparr's own restore (#283), and with "files" only for the backups whose
+# names match that pattern (#294). restore_fields: inputs the Restore tab asks
 # for, for that restore only and never saved (Portainer's setup token).
 # restore_trusts_certificate: its backup brings back its own certificate, so
 # a new install's is trusted on the Restore tab for that restore only.
@@ -161,7 +165,10 @@ _APP_CATEGORY = {
 # nothing; a "not_saved" field is sent with a Test connection only (a 2FA
 # code). "option": a backup option, never asked for by the Restore tab.
 # "only_install": shown once a Test connection (install_type) found that
-# kind of install.
+# kind of install. "show_if": [{field: [values]}, ...], shown while every
+# field of any one condition has one of its values (UniFi's History, #161;
+# AdGuard Home's folders, only for its Mounted folders method, #294); a
+# field it hides is neither required nor used (field_shown()).
 # "reveals_database": a switch saying the app keeps its data in PostgreSQL,
 # for an app that doesn't say so itself (Seerr and Vaultwarden, #301):
 # turned on, its database fields are shown.
@@ -1205,17 +1212,22 @@ DESTINATION_META = [
     },
 ]
 
-def folder_in_use(cfg, app_id, field, folder):
+def folder_in_use(cfg, app_id, field, folder, fields=()):
     """Another instance of app_id's app whose folder setting field is
     folder, holds it or is inside it, or None: each instance's mounted
     folder is its own (Dispatcharr's Data folder, #292), as a restore
-    writes there."""
+    writes there. fields: the app's extra_fields, so a folder another
+    instance's card hides (field_shown, #294) doesn't count."""
     if not folder or not isinstance(folder, str):
         return None
     mine = os.path.realpath(folder)
+    spec = next((f for f in fields if f["name"] == field), None)
     for other in instance_ids(cfg):
-        theirs = (cfg["apps"].get(other) or {}).get(field)
+        values = cfg["apps"].get(other) or {}
+        theirs = values.get(field)
         if other == app_id or instance_type(other) != instance_type(app_id) or not isinstance(theirs, str) or not theirs:
+            continue
+        if spec is not None and not field_shown(fields, spec, values):
             continue
         theirs = os.path.realpath(theirs)
         if mine == theirs or mine.startswith(theirs.rstrip("/") + "/") or theirs.startswith(mine.rstrip("/") + "/"):
@@ -1521,6 +1533,42 @@ def run_app_ids(cfg):
 # These take an app or an instance id: an instance shares its app's metadata.
 def app_meta(name):
     return next((m for m in APP_META if m["id"] == instance_type(name)), None)
+
+
+def field_shown(fields, field, values):
+    """Whether field, one of an app's extra_fields (fields), is shown on its
+    card for these settings (a card's values): one without show_if always
+    is; one with it while every field of any one condition has one of its
+    values, an unset one taken at its field's default. A hidden field is
+    neither required nor used (#294)."""
+    conditions = field.get("show_if")
+    if not conditions:
+        return True
+    defaults = {f["name"]: f.get("default", "") for f in fields}
+
+    def value(name):
+        found = values.get(name)
+        return found if found not in (None, "") else defaults.get(name, "")
+    return any(all(value(name) in allowed for name, allowed in condition.items()) for condition in conditions)
+
+
+def restore_warning_for(name, file):
+    """The Restore tab's warning for this backup of app name, or None: its
+    restore_warning, or for an app with two kinds of backup (#294) the one
+    whose "files" pattern matches the backup's name."""
+    warning = (app_meta(name) or {}).get("restore_warning")
+    if isinstance(warning, list):
+        return next((w for w in warning if re.search(w["files"], file or "")), None)
+    return warning
+
+
+def manual_restore_for(name, file):
+    """The app's manual_restore if it's offered for this backup: one with
+    "files" only for the backups whose names match it (#294)."""
+    manual = (app_meta(name) or {}).get("manual_restore")
+    if manual and manual.get("files") and not re.search(manual["files"], file or ""):
+        return None
+    return manual
 
 
 def has_metadata_option(name):

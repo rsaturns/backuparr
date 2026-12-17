@@ -102,6 +102,11 @@ def test_every_app_with_automated_restore_has_a_restore_and_no_other_does():
 def test_restore_warnings_have_a_lead_and_text():
     from core.config_store import APP_META
     warnings = [m["restore_warning"] for m in APP_META if "restore_warning" in m]
+    # An app with two kinds of backup has one for each, by name (#294).
+    kinds = [w for kind in warnings if isinstance(kind, list) for w in kind]
+    assert all(w["files"] for w in kinds)
+    warnings = [w for w in warnings if not isinstance(w, list)] + [{k: v for k, v in w.items() if k != "files"}
+                                                                   for w in kinds]
     # Portainer's is one sentence, all lead (#283).
     assert warnings and all(w["lead"] and (w["text"] or w["lead"].endswith(".")) and set(w) <= {"lead", "text", "danger"}
                             for w in warnings)
