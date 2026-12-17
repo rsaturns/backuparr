@@ -43,7 +43,7 @@ UNTRUSTED_TEXT = "{whose} certificate isn't trusted. Check it and trust it in Se
 _WHOSE = {"homeassistant": "Home Assistant's", "unifi": "UniFi's", "unraid": "Unraid's", "bitwarden": "Bitwarden's",
           "synology": "DSM's", "qnap": "QNAP's", "dispatcharr": "Dispatcharr's", "gitlab": "GitLab's",
           "reactiveresume": "Reactive Resume's", "mealie": "Mealie's", "stirlingpdf": "Stirling-PDF's",
-          "portainer": "Portainer's"}
+          "portainer": "Portainer's", "truenas": "TrueNAS's"}
 _FIREWALLS = "the firewall's"
 
 

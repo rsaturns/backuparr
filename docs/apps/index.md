@@ -85,13 +85,14 @@ in, it needs its login on the card or **Disabled for Local Addresses** - see
 | [Unraid](unraid.md) | Its boot device, from its web UI | By hand |
 | [Synology DSM](synology.md) (7 and 6.2) | Its settings, not your data, from its web UI | By hand |
 | [QNAP QuTS hero](qnap.md) (h5.2+) | Its settings, not your data, from its web UI | By hand |
+| [TrueNAS](truenas.md) (25.10+) | Its configuration, not your data, over its API | From the web UI, or by hand |
 
 ## Good to know
 
 - Backups of Bookshelf, Pi-hole, Bitwarden, Vaultwarden, OPNsense, pfSense,
   UniFi, Home Assistant, GitLab, Mealie, Reactive Resume, Stirling-PDF,
   Portainer, Unraid, Synology
-  DSM and QNAP QuTS hero are always encrypted -
+  DSM, QNAP QuTS hero and TrueNAS are always encrypted -
   see [Encrypted backups](../security.md#encrypted-backups).
 - [What each restore does](../restoring.md#what-each-restore-does) lists what
   happens when each app is restored.

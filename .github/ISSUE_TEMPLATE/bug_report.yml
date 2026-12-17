@@ -50,6 +50,7 @@ body:
         - Unraid
         - Synology DSM
         - QNAP QuTS hero
+        - TrueNAS
         - Web UI / general
         - Not app-specific
     validations:

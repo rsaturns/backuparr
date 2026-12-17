@@ -20,6 +20,7 @@ from apps.bookshelf import BACK_UP_S as BOOKSHELF_BACK_UP_S
 from apps.portainer import BACK_UP_S as PORTAINER_BACK_UP_S
 from apps.sabnzbd import MASKED
 from apps.servarr import START_WAIT_S, ServarrError
+from apps.truenas import BACK_UP_S as TRUENAS_BACK_UP_S
 from backups.backup import build_app, humanize_error
 from core.config_store import instance_type
 from destinations.destination_util import is_backup_name
@@ -496,6 +497,43 @@ def _portainer_done(result):
     return f"{{name}} restore complete, Portainer {result.get('version')} restarted with the restored data"
 
 
+def _truenas(app, tmp_dir, local_file, options):
+    # card_key: the card's own key, None when the restore goes to another URL
+    # (webui.backups._card_key); card_username: the account it belongs to;
+    # card_trusted_cert: the card's certificate, which the restored
+    # configuration brings back; check: the Restore tab's version check.
+    app_cfg = options.get("app_cfg") or {}
+    elsewhere = options.get("card_key") is None
+    result = app.restore_from_file(local_file, expected_version=(options.get("check") or {}).get("backup_version"),
+                                   card_key=options.get("card_key"), card_username=app_cfg.get("card_username"),
+                                   card_cert=app_cfg.get("card_trusted_cert"))
+    unchecked = result["back"] and not elsewhere and result["key_ok"] is None and result["certificate"] is None
+    return {**result, "elsewhere": elsewhere,
+            "attention": not result["back"] or result["certificate"] is not None or result["key_ok"] is False
+            or unchecked}
+
+
+def _truenas_done(result):
+    if result.get("certificate") == "untrusted":
+        return ("{name} restore complete, but TrueNAS came back with a certificate Backuparr doesn't trust - trust it "
+                "in Settings, then run Test connection")
+    if not result.get("back"):
+        return (f"{{name}} restore sent and TrueNAS accepted it, but it didn't come back within "
+                f"{TRUENAS_BACK_UP_S // 60} minutes - check it")
+    if result.get("certificate") == "kept":
+        return ("{name} restore complete, but TrueNAS answered with the certificate trusted for this restore only - "
+                "trust it in Settings, then run Test connection")
+    if result.get("elsewhere"):
+        return "{name} restore complete: TrueNAS rebooted with the restored configuration, which has the backup's API keys"
+    if result.get("key_ok") is False:
+        return ("{name} restore complete, but the API key in Settings isn't in the restored configuration - make one "
+                "for an account with the Full Admin role and enter it in Settings")
+    if result.get("key_ok") is None:
+        return (f"{{name}} restore complete and TrueNAS rebooted, but it didn't let Backuparr sign in within "
+                f"{TRUENAS_BACK_UP_S // 60} minutes - check it, then run Test connection")
+    return f"{{name}} restore complete, TrueNAS {result.get('version')} rebooted with the restored configuration"
+
+
 def _homeassistant(app, tmp_dir, local_zip, options):
     result = app.restore_from_file(local_zip)
     return {**result, "attention": not result.get("token_ok")}
@@ -613,6 +651,8 @@ RESTORES = {
                            _stirlingpdf, _stirlingpdf_done),
     "portainer": Restore("restoring {name} onto a new Portainer, which restarts with the backup's data", _portainer,
                          _portainer_done),
+    "truenas": Restore("restoring {name}: TrueNAS replaces its configuration with the backup's and reboots", _truenas,
+                       _truenas_done),
 }
 
 
@@ -646,7 +686,8 @@ def restore_app(app_name, app_cfg, tmp_dir, local_zip, **options):
     Bazarr; sabnzbd_password_prompt (and optionally a pre-loaded
     sabnzbd_config) for SABnzbd; card_key for the Servarr apps and Bookshelf,
     the card's own API key when the restore goes to the card's URL, to check
-    after it; restore_fields, what the Restore tab asked for that restore
+    after it, and card_username in app_cfg, its account (TrueNAS);
+    restore_fields, what the Restore tab asked for that restore
     only (Portainer's setup token). For a
     backup with a PostgreSQL dump (#301): check (the Restore tab's version
     check, which says what database the app used while it still ran) and

@@ -30,7 +30,7 @@ class ConfigError(RuntimeError):
     truncated by a full disk, ...). The message says what to do about it."""
 
 
-APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf", "dispatcharr", "gitlab", "reactiveresume", "mealie", "stirlingpdf", "portainer"]
+APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf", "dispatcharr", "gitlab", "reactiveresume", "mealie", "stirlingpdf", "portainer", "truenas"]
 
 # encrypt: whether its backups are encrypted (#147) - on unless turned off,
 # and ignored for an app whose APP_META sets always_encrypted.
@@ -41,7 +41,7 @@ DEFAULT_APP = {"enabled": False, "url": "", "api_key": "", "username": "", "pass
 # archive names never change; each extra one is "<app>-<suffix>" (radarr-4k),
 # an id fixed when it's added because it names the instance's backup folder.
 # Only its display name can change later.
-MULTI_INSTANCE_APPS = ("radarr", "sonarr", "lidarr", "whisparr", "bookshelf", "pihole", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "synology", "qnap", "dispatcharr", "reactiveresume", "mealie", "stirlingpdf", "portainer")
+MULTI_INSTANCE_APPS = ("radarr", "sonarr", "lidarr", "whisparr", "bookshelf", "pihole", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "synology", "qnap", "dispatcharr", "reactiveresume", "mealie", "stirlingpdf", "portainer", "truenas")
 MAX_EXTRA_INSTANCES = 10
 _EXTRA_INSTANCE_ID = re.compile(rf"({'|'.join(MULTI_INSTANCE_APPS)})-([a-z0-9]+(?:-[a-z0-9]+)*)")
 _MAX_INSTANCE_ID_LENGTH = 40
@@ -126,7 +126,7 @@ _APP_CATEGORY = {
     "homeassistant": "home-automation",
     "gitlab": "productivity", "mealie": "productivity", "reactiveresume": "productivity",
     "stirlingpdf": "productivity",
-    "portainer": "server", "qnap": "server", "synology": "server", "unraid": "server",
+    "portainer": "server", "qnap": "server", "synology": "server", "truenas": "server", "unraid": "server",
 }
 
 # An app's "icon_dark", if any, replaces its "icon" in the dark theme: the
@@ -146,6 +146,8 @@ _APP_CATEGORY = {
 # sit readable on a destination (#147) - its card has no "Encrypt backup"
 # toggle. pins_certificate: its self-signed HTTPS certificate can be trusted
 # on the card and is then pinned (trusted_cert, apps/cert_pin.py, #153).
+# https_only: its card takes only an https:// URL, as the app revokes a key
+# sent over plain HTTP (TrueNAS, #293); the driver refuses one too.
 # postgres: it can keep its data in PostgreSQL (#301): its extra_fields hold
 # postgres_fields(), and its database's certificate can be pinned the same
 # way (db_trusted_cert).
@@ -745,6 +747,46 @@ APP_META = [
                     "Download the backup: DSM's .dss configuration file.",
                     "In DSM, open Control Panel > Update & Restore > Configuration Backup and click Restore configuration.",
                     "Browse to the .dss, tick the settings to restore, and Overwrite conflicting settings to replace ones that exist now. Click OK, then Yes: DSM stops its services while it restores.",
+                ]},
+            ],
+        },
+    },
+    {
+        "id": "truenas",
+        "label": "TrueNAS",
+        "icon": "truenas.svg",
+        # TrueNAS's configuration (25.10 and newer, #293) - its settings, not
+        # the data in its pools - over its JSON-RPC API, with the API key of an
+        # account with the Full Admin role: see apps/truenas.py.
+        "key_required": True,
+        "key_help": "the API key of an account with the Full Admin role",
+        "url_placeholder": "https://192.168.1.40",
+        # TrueNAS revokes an API key sent over plain HTTP.
+        "https_only": True,
+        "extra_fields": [
+            {"name": "username", "label": "Username", "type": "text", "required": True,
+             "help": "the account the API key belongs to"},
+        ],
+        "multi_instance": True,
+        "max_extra_instances": MAX_EXTRA_INSTANCES,
+        # The secret seed, password hashes, the keys of key-encrypted datasets,
+        # SSH keys, certificates' private keys and stored credentials.
+        "always_encrypted": True,
+        "pins_certificate": True,
+        # The restored configuration brings back its own web UI certificate,
+        # so a new install's is trusted on the Restore tab for that restore only.
+        "restore_trusts_certificate": True,
+        "restore_warning": {"lead": "Replaces TrueNAS's whole configuration", "text": "with the backup's - accounts, shares, network, apps' settings, API keys and dataset keys - and reboots the NAS; the API key in Settings works afterwards only if it's in the backup."},
+        # Backuparr's restore, and TrueNAS's own Upload File.
+        "manual_restore": {
+            "alongside_restore": True,
+            "docs": "https://docs.backuparr.com/apps/truenas/",
+            "steps": [
+                {"title": "Upload it in TrueNAS", "steps": [
+                    "Download the backup: TrueNAS's configuration with its secret seed and the accounts' SSH keys. It holds TrueNAS's settings, not the data in its pools.",
+                    "Install the TrueNAS version this backup came from, or a newer one: TrueNAS refuses a configuration from a newer version.",
+                    "In TrueNAS, open System > Advanced Settings, click Manage Configuration and choose Upload File.",
+                    "Select the file and click Upload: TrueNAS checks it, then reboots with the restored configuration.",
                 ]},
             ],
         },

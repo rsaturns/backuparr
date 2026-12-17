@@ -731,3 +731,17 @@ def test_the_check_passes_on_notices_from_the_record(authed_client, monkeypatch)
                                 json={"file": "portainer_20261216_030000.tar.gz.enc"}).get_json()
     assert answer["status"] == "match" and answer["notices"] == [
         "This backup's database is encrypted: start the new Portainer with the same secret before restoring."]
+
+
+def test_the_sessions_after_the_restart_get_the_proxy_headers(fresh, tmp_path, monkeypatch):
+    # #293's review: a proxy in front of Portainer that wants the Service
+    # Authentication headers on every request, the polls after the restart too.
+    monkeypatch.setattr(portainer, "BACK_UP_S", 5)  # real seconds: without the headers it never comes back
+    handle = FakePortainer.handle
+    monkeypatch.setattr(FakePortainer, "handle", lambda self, request: (
+        (401, {"message": "proxy login"}) if request.headers.get("X-Proxy") != "pass" else handle(self, request)))
+    restorer = backup.build_app("portainer", {"url": URL, "api_key": TOKEN,
+                                              "request_headers": [{"name": "X-Proxy", "value": "pass"}]})
+    result = restorer.restore_from_file(make_backup(tmp_path / "b.tar.gz"), setup_token=SETUP, card_key=TOKEN)
+    assert result["back"] is True and result["key_ok"] is True
+    assert all(request.headers.get("X-Proxy") == "pass" for request in fresh.sent)

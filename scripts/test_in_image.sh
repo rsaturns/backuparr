@@ -15,7 +15,8 @@ TAG="backuparr-tests:$$"
 trap 'docker rmi -f "$TAG" >/dev/null 2>&1 || true' EXIT
 
 # Alpine's security updates, as the Dockerfile installs them; bash for the
-# entrypoint tests; the image's PostgreSQL clients (#301); a user with the
+# entrypoint tests; the image's PostgreSQL clients (#301); git for the TrueNAS
+# API check (tests/test_truenas_api.py, #293); a user with the
 # caller's uid, so tests that expect a permission error get one (root would
 # bypass it).
 docker build -q -t "$TAG" --build-arg BASE="$BASE" --build-arg TEST_UID="$(id -u)" - >/dev/null <<'EOF'
@@ -23,7 +24,7 @@ ARG BASE
 FROM ${BASE}
 ARG TEST_UID
 RUN apk upgrade --no-cache \
-    && apk add --no-cache bash postgresql17-client postgresql18-client postgresql19-client \
+    && apk add --no-cache bash git postgresql17-client postgresql18-client postgresql19-client \
     && { grep -q "^[^:]*:[^:]*:${TEST_UID}:" /etc/passwd || adduser -D -u "${TEST_UID}" tester; }
 USER ${TEST_UID}
 EOF

@@ -7,7 +7,7 @@ nav_order: 2
 
 ## Apps
 
-Backuparr backs up 34 apps:
+Backuparr backs up 35 apps:
 
 - Radarr
 - Sonarr
@@ -43,6 +43,7 @@ Backuparr backs up 34 apps:
 - Unraid (its boot device)
 - Synology DSM (its settings)
 - QNAP QuTS hero (its settings)
+- TrueNAS (its configuration)
 {: .columns-2 }
 
 See [Apps](apps/index.md) for how each one is backed up and restored.
@@ -59,7 +60,7 @@ See [Apps](apps/index.md) for how each one is backed up and restored.
   and saved metadata, custom artwork too. History shows which backups have it.
 - **Up to 10 extra instances** each of Radarr, Sonarr, Lidarr, Whisparr,
   Bookshelf, Pi-hole, OPNsense, pfSense, UniFi, Immich, Dispatcharr, Home Assistant,
-  Mealie, Reactive Resume, Stirling-PDF, Portainer, Unraid, Synology DSM and QNAP QuTS hero, such as a 4K Radarr or a second firewall. See
+  Mealie, Reactive Resume, Stirling-PDF, Portainer, Unraid, Synology DSM, QNAP QuTS hero and TrueNAS, such as a 4K Radarr or a second firewall. See
   [More than one instance](settings.md#more-than-one-instance).
 - **Prowlarr discovery** fills in the apps Prowlarr already knows, API keys
   included. See [Prowlarr discovery](settings.md#prowlarr-discovery).

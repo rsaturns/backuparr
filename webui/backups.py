@@ -746,6 +746,9 @@ def api_restore(dest_id, app_name):
 
     # Another URL, or another database at the app's own (#326's review).
     elsewhere = app_cfg.get("url") != saved.get("url") or _other_database(saved, app_cfg)
+    # The account the card's key belongs to, checked with it after the
+    # restore at the card's own URL (#293: TrueNAS signs in with both).
+    app_cfg["card_username"] = (saved.get("username") or None) if app_cfg.get("url") == saved.get("url") else None
     if not _start_restore_run(app_name, root, app_cfg, data, bazarr_backup_dir, _card_key(cfg, app_name, app_cfg),
                               elsewhere):
         if RUN_STATE["running"]:
