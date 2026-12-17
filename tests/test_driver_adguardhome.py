@@ -11,6 +11,7 @@ import logging
 import os
 import stat
 import zipfile
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
@@ -45,7 +46,8 @@ class FakeAdGuard:
         self.fail_lists = set()  # list URLs AdGuard Home can't download
         self.drop_at = None  # the write the connection breaks on
         self.writes = 0
-        self.dhcp_501 = False
+        self.dhcp_501 = False  # no DHCP server on its system (Windows): every DHCP route answers 501
+        self.get_status = {}  # route -> status for a GET
 
     def logins(self):
         return [r for r in self.sent if urlsplit(r.url).path.startswith("/control")]
@@ -64,9 +66,11 @@ class FakeAdGuard:
         if login not in self.users:
             return 401, b""
         route = path.removeprefix("/control")
+        if route.startswith("/dhcp/") and self.dhcp_501:
+            return 501, b'{"message":"dhcp: not supported on windows"}'
         if request.method == "GET":
-            if route == "/dhcp/status" and self.dhcp_501:
-                return 501, b"dhcp is not supported"
+            if route in self.get_status:
+                return self.get_status[route], b"internal error"
             for part, (part_path, _keys) in adguardhome.PARTS.items():
                 if route == part_path and part in self.parts:
                     return 200, self.parts[part]
@@ -75,7 +79,9 @@ class FakeAdGuard:
         if self.drop_at == self.writes:
             raise requests.ConnectionError("Connection aborted.")
         if route in self.refuse:
-            return self.refuse[route], b"refused by the fake\n"
+            status, text = self.refuse[route] if isinstance(self.refuse[route], tuple) else (self.refuse[route],
+                                                                                              "refused by the fake")
+            return status, text.encode() + b"\n"
         body = json.loads(request.body) if request.body else None
         return self.write(route, body)
 
@@ -405,7 +411,7 @@ def test_an_api_backup_holds_every_part_and_who_made_it(server, tmp_path):
     driver = app("api")
     path = driver.backup(str(tmp_path))
     assert path.endswith("adguardhome.json")
-    data = json.loads(open(path).read())
+    data = json.loads(Path(path).read_text())
     assert list(data) == ["backuparr", *adguardhome.PARTS]
     assert data["backuparr"]["adguardhome_version"] == "v1.0.2" and data["backuparr"]["method"] == "api"
     assert data["filtering"] == API_V1_0_2["filtering"] and data["dhcp"]["static_leases"] == API_V1_0_2["dhcp"]["static_leases"]
@@ -854,3 +860,63 @@ def test_restore_to_another_adguard_home_over_the_api_needs_no_folders(authed_cl
         "override": {"url": "http://new-adguard", "username": "admin", "password": "its-own"}})
     assert answer.status_code == 200, answer.get_json()
     assert (seen["app_cfg"]["username"], seen["app_cfg"]["method"]) == ("admin", "api")
+
+
+# ------------------------------------------------------- review round 1 (#294) --
+
+def test_an_api_backup_of_adguard_home_without_a_dhcp_server(server, tmp_path):
+    """Windows: every DHCP route answers 501 (internal/dhcpd/http_windows.go)."""
+    server.dhcp_501 = True
+    path = app("api").backup(str(tmp_path))
+    held = json.loads(Path(path).read_text())
+    assert held["dhcp"] == adguardhome.NO_DHCP
+    check_backup(path)
+
+
+def test_an_api_restore_onto_adguard_home_without_a_dhcp_server_leaves_dhcp_out(its_own, tmp_path, caplog):
+    its_own.dhcp_501 = True
+    with caplog.at_level(logging.WARNING):
+        result = restore_actions.restore_app("adguardhome", {"url": URL, "username": USER, "password": PASSWORD,
+                                                             "method": "api"}, str(tmp_path), api_backup(tmp_path / "b.json"))
+    assert result["dhcp_skipped"] == "none" and result["attention"]
+    assert restore_actions.restore_message("adguardhome", result) == (
+        "adguardhome restore complete: it has no DHCP server on its system, so the backup's DHCP settings and static "
+        "leases were left out")
+    assert not any(urlsplit(r.url).path.startswith("/control/dhcp/") and r.method == "POST" for r in its_own.sent)
+    assert covered(its_own.parts)["clients"] == covered(API_V1_0_2)["clients"]  # the rest went back
+
+
+def test_a_backup_from_adguard_home_without_a_dhcp_server_leaves_this_ones_dhcp_alone(its_own, tmp_path):
+    own = copy.deepcopy(its_own.parts["dhcp"])
+    result = app("api").restore_from_file(api_backup(tmp_path / "b.json", dhcp=dict(adguardhome.NO_DHCP)))
+    assert its_own.parts["dhcp"] == own and result["dhcp_skipped"] is False
+
+
+def test_a_refusal_never_shows_the_address_adguard_home_repeats(its_own, tmp_path):
+    """AdGuard Home repeats what it refused, as the lab showed: an address can hold a private token."""
+    its_own.refuse = {"/dns_config": (400, "validating dns config: checking bootstrap https://dns.example/SECRET-1: "
+                                           "not a bootstrap; failed to parse sdns://SECRET2")}
+    with pytest.raises(AdGuardHomeError) as exc:
+        app("api").restore_from_file(api_backup(tmp_path / "b.json"))
+    assert "SECRET" not in str(exc.value)
+    assert str(exc.value) == ("adguardhome: AdGuard Home refused the DNS settings (HTTP 400: validating dns config: "
+                              "checking bootstrap <address> not a bootstrap; failed to parse <address>) - some settings "
+                              "may already have changed: run the restore again")
+
+
+def test_an_unnamed_list_that_cant_be_added_is_named_by_its_host_only(its_own, tmp_path):
+    lists = copy.deepcopy(API_V1_0_2["filtering"])
+    lists["filters"].append({"url": "https://lists.example/SECRET-TOKEN.txt", "name": "", "id": 9, "rules_count": 0,
+                             "enabled": True})
+    its_own.fail_lists = {"https://lists.example/SECRET-TOKEN.txt"}
+    result = app("api").restore_from_file(api_backup(tmp_path / "b.json", filtering=lists))
+    assert result["lists_failed"] == ["an unnamed list at lists.example"]
+
+
+def test_a_restore_that_fails_before_changing_anything_says_so(its_own, tmp_path):
+    its_own.get_status = {"/clients": 500}
+    with pytest.raises(AdGuardHomeError) as exc:
+        app("api").restore_from_file(api_backup(tmp_path / "b.json"))
+    assert str(exc.value) == ("adguardhome: AdGuard Home answered HTTP 500 to /clients (see its log) - nothing was "
+                              "changed")
+    assert its_own.writes == 0

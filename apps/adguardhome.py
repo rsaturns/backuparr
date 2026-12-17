@@ -76,6 +76,7 @@ import shutil
 import tempfile
 import zipfile
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 import requests
 
@@ -142,6 +143,12 @@ _JSON_MAX = 128 * 1024 * 1024
 _MIB = 1024 * 1024
 _ZIP64_FROM = 0x7FFFFFFF
 _AGAIN = "some settings may already have changed: run the restore again"
+# What /dhcp/status stands for on a system without a DHCP server (Windows:
+# every DHCP route answers 501, internal/dhcpd/http_windows.go at v1.0.2).
+NO_DHCP = {"enabled": False, "v4": {}, "v6": {}, "static_leases": [], "unsupported": True}
+# An address in AdGuard Home's refusal text, which repeats what it refused:
+# a DNS server's or list's can hold a private token (#294's review).
+_ADDRESS = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://\S+")
 _ADDRESSES = ("on another server, AdGuard Home may not start until the web and DNS addresses in AdGuardHome.yaml "
               "are ones that server has - see the docs")
 
@@ -365,7 +372,10 @@ class AdGuardHomeApp:
         return res
 
     def _json(self, path):
-        res = self._request("GET", path)
+        return self._parsed(self._request("GET", path), path)
+
+    @staticmethod
+    def _parsed(res, path):
         if res.status_code == 404:
             raise AdGuardHomeError(f"adguardhome: AdGuard Home has no {path} route - check the URL is AdGuard Home's")
         res.raise_for_status()
@@ -602,10 +612,12 @@ class AdGuardHomeApp:
 
     # ----------------------------------------------------------------- API --
     def _api_parts(self):
-        """Each part's answer, checked (_check_parts)."""
+        """Each part's answer, checked (_check_parts). With no DHCP server
+        on AdGuard Home's system, its DHCP part is NO_DHCP."""
         data = {}
         for part, (path, _keys) in PARTS.items():
-            data[part] = self._json(path)
+            res = self._request("GET", path)
+            data[part] = dict(NO_DHCP) if part == "dhcp" and res.status_code == 501 else self._parsed(res, path)
         _check_parts(data)
         return data
 
@@ -723,11 +735,17 @@ class AdGuardHomeApp:
 
     def _restore_api(self, local_path):
         backup = read_api_backup(local_path)
+        restore = _ApiRestore(self, backup)
         try:
-            return _ApiRestore(self, backup).run()
+            return restore.run()
         except requests.RequestException as exc:
+            after = _AGAIN if restore.calls else "nothing was changed"
+            if isinstance(exc, requests.HTTPError) and exc.response is not None:
+                path = urlsplit(exc.response.url or "").path.removeprefix("/control")
+                raise AdGuardHomeError(f"adguardhome: AdGuard Home answered HTTP {exc.response.status_code} to "
+                                       f"{path} (see its log) - {after}") from None
             raise AdGuardHomeError(f"adguardhome: the connection to AdGuard Home was lost ({type(exc).__name__}) - "
-                                   f"{_AGAIN}") from None
+                                   f"{after}") from None
 
 
 def _now():
@@ -753,9 +771,10 @@ class _ApiRestore:
             return True
         if soft:
             return False
-        reason = (res.text or "").strip().splitlines()[0][:120] if (res.text or "").strip() else ""
+        text = (res.text or "").strip()
+        reason = _ADDRESS.sub("<address>", text.splitlines()[0])[:120] if text else ""
         raise AdGuardHomeError(f"adguardhome: AdGuard Home refused the {what} (HTTP {res.status_code}"
-                               f"{': ' + reason if reason else ''}) - {_AGAIN}")
+                               f"{': ' + reason if reason else ' - see its log'}) - {_AGAIN}")
 
     def run(self):
         b, now = self.backup, self.app._api_parts()
@@ -809,7 +828,8 @@ class _ApiRestore:
             for url in have.keys() - want.keys():
                 self.call("removal of a filter list", "POST", "/filtering/remove_url", {"url": url, "whitelist": allow})
             for url, wanted in want.items():
-                name = wanted.get("name") or url
+                # Named by its name, never its address, which can hold a token.
+                name = wanted.get("name") or f"an unnamed list at {urlsplit(url).hostname or 'a local file'}"
                 current = have.get(url)
                 if current is None:
                     if not self.call("filter list", "POST", "/filtering/add_url",
@@ -848,12 +868,24 @@ class _ApiRestore:
     def _dhcp(self, now):
         """The backup's DHCP settings, left off, and its static leases; none
         of it when DHCP is on here, so a restore never adds a second DHCP
-        server. Returns whether it was skipped."""
+        server. Returns why it was skipped ("on", or "none" for a system
+        without a DHCP server), or False. A backup from such a system holds
+        no DHCP settings, so this install's are left as they are."""
+        dhcp = self.backup["dhcp"]
+        if dhcp.get("unsupported"):
+            logger.info("adguardhome: the backup has no DHCP settings (AdGuard Home had no DHCP server there), so "
+                        "this one's were left as they are")
+            return False
+        if now["dhcp"].get("unsupported"):
+            if (dhcp.get("v4") or {}).get("gateway_ip") or dhcp.get("static_leases"):
+                logger.warning("adguardhome: AdGuard Home has no DHCP server on this system, so the backup's DHCP "
+                               "settings and static leases were left out")
+                return "none"
+            return False
         if now["dhcp"].get("enabled"):
             logger.warning("adguardhome: AdGuard Home's DHCP server is on here, so the backup's DHCP settings and "
                            "static leases were left out")
-            return True
-        dhcp = self.backup["dhcp"]
+            return "on"
         if (dhcp.get("v4") or {}).get("gateway_ip"):
             self.call("DHCP settings", "POST", "/dhcp/set_config",
                       {"enabled": False, "interface_name": now["dhcp"].get("interface_name") or "",

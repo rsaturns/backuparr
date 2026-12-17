@@ -218,7 +218,9 @@ straight away and can't be undone.
   safe.
 - **DHCP is never turned on.** If it's already on there, the backup's DHCP
   settings and static leases are skipped. Otherwise they're restored with
-  DHCP off: check the network interface, then turn DHCP on.
+  DHCP off: check the network interface, then turn DHCP on. AdGuard Home on
+  Windows has no DHCP server, so its backups hold no DHCP settings, and a
+  restore onto it skips them.
 - **Protection** paused when the backup was made comes back on; turned off
   with no time limit, it stays off.
 - **Restore to a different target:** enter the other AdGuard Home's URL and

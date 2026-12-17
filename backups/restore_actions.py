@@ -515,7 +515,10 @@ def _adguardhome_done(result):
     if result.get("lists_failed"):
         notes.append("these filter lists couldn't be restored, as AdGuard Home couldn't download or read them: "
                      + ", ".join(result["lists_failed"]))
-    if result.get("dhcp_skipped"):
+    if result.get("dhcp_skipped") == "none":
+        notes.append("it has no DHCP server on its system, so the backup's DHCP settings and static leases were left "
+                     "out")
+    elif result.get("dhcp_skipped"):
         notes.append("its DHCP server is on, so the backup's DHCP settings and static leases were left out")
     return "{name} restore complete" + (": " + "; ".join(notes) if notes else ", AdGuard Home has the backup's settings")
 
