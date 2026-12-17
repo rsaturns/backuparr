@@ -759,9 +759,7 @@ class _ApiRestore:
 
     def run(self):
         b, now = self.backup, self.app._api_parts()
-        self.call("language and theme", "PUT", "/profile/update",
-                  {"name": now["profile"].get("name") or "", "language": b["profile"]["language"],
-                   "theme": b["profile"]["theme"]})
+        self._profile(now)
         dns = {key: value for key, value in b["dns"].items() if key not in _DNS_NOT_SENT}
         if b["status"].get("protection_disabled_duration"):
             dns["protection_enabled"] = True  # only paused when the backup was made
@@ -785,6 +783,24 @@ class _ApiRestore:
             logger.warning("adguardhome: these filter lists couldn't be restored, as AdGuard Home couldn't download or "
                            "read them: %s", ", ".join(self.lists_failed))
         return {"method": API, "lists_failed": self.lists_failed, "dhcp_skipped": dhcp_skipped, "calls": self.calls}
+
+    def _profile(self, now):
+        """The web interface's language and theme. An empty language follows
+        the browser's, and /profile/update refuses one (validateLang at
+        v1.0.2, the same on v0.107.68 in the lab), so it can't be set back
+        over the API: the install's own language stays, and with none set the
+        theme can't be sent either."""
+        wanted, theme = self.backup["profile"]["language"], self.backup["profile"]["theme"]
+        language = wanted or now["profile"].get("language")
+        if language:
+            self.call("language and theme", "PUT", "/profile/update",
+                      {"name": now["profile"].get("name") or "", "language": language, "theme": theme})
+            if not wanted:
+                logger.info("adguardhome: the web interface keeps its own language, %s: the backup's follows the "
+                            "browser, which AdGuard Home's API can't set", language)
+        elif theme != now["profile"].get("theme"):
+            logger.warning("adguardhome: the web interface's theme wasn't restored: AdGuard Home's API takes it only "
+                           "with a language, and neither the backup nor this install has one set")
 
     def _lists(self, now):
         for key, allow in (("filters", False), ("whitelist_filters", True)):

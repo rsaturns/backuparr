@@ -208,8 +208,9 @@ straight away and can't be undone.
 
 - **Not changed:** users and passwords, so the card's login still works;
   TLS, which you set up by hand on a new install
-  ([Encryption](https://adguard-dns.io/kb/adguard-home/encryption/)); and
-  settings only its file has.
+  ([Encryption](https://adguard-dns.io/kb/adguard-home/encryption/));
+  settings only its file has; and the web interface's language, when the
+  backup's follows the browser, which its API can't set.
 - **A list that can't be added** (AdGuard Home can't download or read it,
   even if it's turned off) is skipped, and the restore names it at the end.
 - **If it stops partway** (another refused change, or a lost connection),

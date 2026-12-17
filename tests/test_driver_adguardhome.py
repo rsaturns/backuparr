@@ -82,6 +82,8 @@ class FakeAdGuard:
     def write(self, route, body):
         p = self.parts
         if route == "/profile/update":
+            if not body["language"]:  # validateLang(lang, false) at v1.0.2
+                return 400, b'unknown language: ""\n'
             p["profile"].update(language=body["language"], theme=body["theme"])
         elif route == "/dns_config":
             p["dns"].update(body)
@@ -594,7 +596,8 @@ def covered(parts):
     p = copy.deepcopy(parts)
     lists = {k: sorted((f["url"], f["name"], f["enabled"]) for f in p["filtering"][k] or [])
              for k in ("filters", "whitelist_filters")}
-    return {"profile": (p["profile"]["language"], p["profile"]["theme"]), "lists": lists,
+    # The language: the backup's is empty, which keeps the install's own (test_the_language_and_theme).
+    return {"theme": p["profile"]["theme"], "lists": lists,
             "rules": p["filtering"]["user_rules"], "rewrites": sorted(map(json.dumps, p["rewrites"] or [])),
             "clients": sorted(c["name"] for c in p["clients"]["clients"] or []), "access": p["access"],
             "leases": sorted(map(json.dumps, p["dhcp"]["static_leases"] or [])), "v4": p["dhcp"]["v4"],
@@ -627,6 +630,22 @@ def test_an_api_restore_replaces_what_it_covers(its_own, tmp_path, caplog):
     assert restore_actions.restore_message("adguardhome", result) == \
         "adguardhome restore complete, AdGuard Home has the backup's settings"
     assert its_own.parts["dhcp"]["enabled"] is False
+
+
+@pytest.mark.parametrize("backup_language, own_language, then_language, then_theme", [
+    ("fr", "", "fr", "dark"),  # the backup's
+    ("", "de", "de", "dark"),  # follows the browser in the backup: its own stays
+    ("", "", "", "light"),  # neither: nothing sent, the theme can't go alone
+])
+def test_the_language_and_theme(server, tmp_path, caplog, backup_language, own_language, then_language, then_theme):
+    """Found in the lab (#294): an empty language, a new install's, is refused."""
+    server.parts["profile"].update(language=own_language, theme="light")
+    profile = dict(API_V1_0_2["profile"], language=backup_language, theme="dark")
+    with caplog.at_level(logging.INFO, logger="backuparr.apps.adguardhome"):
+        app("api").restore_from_file(api_backup(tmp_path / "b.json", profile=profile))
+    assert (server.parts["profile"]["language"], server.parts["profile"]["theme"]) == (then_language, then_theme)
+    if not backup_language and not own_language:
+        assert "the web interface's theme wasn't restored" in caplog.text
 
 
 def test_protection_only_paused_comes_back_on_and_turned_off_stays_off(server, tmp_path):
