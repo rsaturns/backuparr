@@ -26,7 +26,7 @@ import tarfile
 import tempfile
 import zipfile
 
-from apps import (bitwarden, dispatcharr, gitlab, homeassistant, immich, mealie, opnsense, pfsense, portainer, postgres,
+from apps import (adguardhome, bitwarden, dispatcharr, gitlab, homeassistant, immich, mealie, opnsense, pfsense, portainer, postgres,
                   qnap, reactiveresume, stirlingpdf, synology, truenas, unifi, unraid)
 from apps.base import AppError
 from apps.sqlite_snapshot import quick_check
@@ -249,7 +249,11 @@ _SINGLE_FILE = {"opnsense": opnsense.check_config, "pfsense": pfsense.check_conf
                 # one made with Portainer's backup password, as it makes it (#283).
                 "portainer": portainer.check_backup,
                 # TrueNAS's own configuration tar, unchanged (#293).
-                "truenas": _check_truenas}
+                "truenas": _check_truenas,
+                # Backuparr's zip of AdGuard Home's files, or its JSON of the
+                # settings AdGuard Home's API returns (#294). Its .db files
+                # are bbolt's, not SQLite's.
+                "adguardhome": adguardhome.check_backup}
 
 
 def holds_postgresql(path):

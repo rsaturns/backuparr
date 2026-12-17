@@ -51,6 +51,9 @@ services:
       #- /share/Container/bitwarden/bwdata:/mnt/bitwarden:ro
       # Needed to back up Vaultwarden - its /data folder (see the Vaultwarden note).
       #- /share/Container/vaultwarden/data:/mnt/vaultwarden:ro
+      # Needed to back up AdGuard Home from its folders - both, by the paths its container uses (see the AdGuard Home note).
+      #- /share/Container/adguardhome/conf:/mnt/adguardhome/conf:ro
+      #- /share/Container/adguardhome/work:/mnt/adguardhome/work:ro
       # Optional for Dispatcharr - its /data folder, for its files (see the Dispatcharr note).
       #- /share/Container/dispatcharr/data:/mnt/dispatcharr:ro
       # Needed to back up GitLab - its backups folder (see the GitLab note).
@@ -89,6 +92,7 @@ Good to know:
   [Bazarr](../apps/bazarr.md), [Jellyfin](../apps/jellyfin.md),
   [Emby](../apps/emby.md), [Plex](../apps/plex.md), [Seerr](../apps/seerr.md),
   [LazyLibrarian](../apps/lazylibrarian.md), [Bitwarden](../apps/bitwarden.md),
-  [Vaultwarden](../apps/vaultwarden.md) and [GitLab](../apps/gitlab.md).
+  [Vaultwarden](../apps/vaultwarden.md), [GitLab](../apps/gitlab.md) and
+  [AdGuard Home](../apps/adguardhome.md).
 
 Then go through the [first run](first-run.md).

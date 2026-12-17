@@ -35,6 +35,7 @@ body:
         - Immich
         - Dispatcharr
         - LazyLibrarian
+        - AdGuard Home
         - Pi-hole
         - Bitwarden
         - Vaultwarden

@@ -7,7 +7,7 @@ nav_order: 2
 
 ## Apps
 
-Backuparr backs up 35 apps:
+Backuparr backs up 36 apps:
 
 - Radarr
 - Sonarr
@@ -28,6 +28,7 @@ Backuparr backs up 35 apps:
 - Seerr
 - Immich (its database)
 - Dispatcharr
+- AdGuard Home
 - Pi-hole (v6)
 - OPNsense
 - pfSense
@@ -50,7 +51,8 @@ See [Apps](apps/index.md) for how each one is backed up and restored.
 
 - **Through each app's own API,** for most apps. Jellyfin, Emby, Plex, Seerr,
   LazyLibrarian, Bitwarden, Vaultwarden and GitLab also need a folder mounted
-  into Backuparr, and Dispatcharr can take one for its files.
+  into Backuparr, and Dispatcharr can take one for its files. AdGuard Home is
+  backed up from its two mounted folders, or only its settings over its API.
 - **PostgreSQL databases** of Radarr, Sonarr, Lidarr, Whisparr, Prowlarr,
   Bookshelf, Bazarr, Seerr and Vaultwarden are backed up and restored with
   the app's settings. Mealie's own backups hold its database, and its
@@ -59,7 +61,7 @@ See [Apps](apps/index.md) for how each one is backed up and restored.
 - **Include metadata** on Jellyfin, Emby and Plex adds their posters, artwork
   and saved metadata, custom artwork too. History shows which backups have it.
 - **Up to 10 extra instances** each of Radarr, Sonarr, Lidarr, Whisparr,
-  Bookshelf, Pi-hole, OPNsense, pfSense, UniFi, Immich, Dispatcharr, Home Assistant,
+  Bookshelf, AdGuard Home, Pi-hole, OPNsense, pfSense, UniFi, Immich, Dispatcharr, Home Assistant,
   Mealie, Reactive Resume, Stirling-PDF, Portainer, Unraid, Synology DSM, QNAP QuTS hero and TrueNAS, such as a 4K Radarr or a second firewall. See
   [More than one instance](settings.md#more-than-one-instance).
 - **Prowlarr discovery** fills in the apps Prowlarr already knows, API keys

@@ -15,7 +15,7 @@ backups recorded when they were made, with the app's version and a
 matching checksum, are restored (require_recorded).
 
 An app in RECORDED_ONLY (Dispatcharr, #292; Mealie, #287; Stirling-PDF, #285;
-Portainer, #283; TrueNAS, #293) has every backup checked the same way,
+Portainer, #283; TrueNAS, #293; AdGuard Home, #294) has every backup checked the same way,
 whatever it holds: only one recorded when it was made, with the app's
 version and a matching checksum, is restored.
 
@@ -29,8 +29,10 @@ backup there, from its name and what was recorded when it was made
 An app with two kinds of backup can be restored stopped for only one of
 them, told by the backup's name (STOPPED_FOR_RESTORE_FILES: AdGuard Home's
 folder backups, #294)."""
+import re
+
 from backups import manifest
-from apps import cert_pin
+from apps import adguardhome, cert_pin
 from apps.base import AppError
 from backups.backup import build_app, humanize_error
 from core.config_store import app_meta, instance_type, manual_restore_for, recorded_metadata
@@ -39,13 +41,14 @@ from core.config_store import app_meta, instance_type, manual_restore_for, recor
 # so the check runs on the Restore tab first, while they're still running.
 STOPPED_FOR_RESTORE = {"emby", "plex", "seerr", "lazylibrarian", "vaultwarden"}
 # The same for only some of an app's backups: app type -> a compiled pattern
-# of those backups' names (#294).
-STOPPED_FOR_RESTORE_FILES = {}
+# of those backups' names. AdGuard Home's folder backups (zips); its API
+# backups are restored while it runs (#294).
+STOPPED_FOR_RESTORE_FILES = {"adguardhome": re.compile(adguardhome.FOLDER_FILES)}
 # Restored only from a backup recorded when it was made, with the app's
 # version (Tim's call for each): an older install isn't updated to match a
 # backup from a newer one, and without the record that can't be checked.
 # A backup made before an app joins goes back by hand, in the app.
-RECORDED_ONLY = {"dispatcharr", "mealie", "stirlingpdf", "portainer", "truenas"}
+RECORDED_ONLY = {"dispatcharr", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome"}
 
 
 def recorded_only(app):

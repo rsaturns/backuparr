@@ -197,7 +197,7 @@ def test_prowlarr_and_discovered_apps_lead_their_category(webui):
         "tdarr",
         "sabnzbd", "nzbget",
         "tautulli", "jellyfin", "emby", "plex", "seerr", "immich", "dispatcharr",
-        "pihole", "opnsense", "pfsense", "unifi",
+        "adguardhome", "pihole", "opnsense", "pfsense", "unifi",
         "bitwarden", "vaultwarden",
         "homeassistant",
         "gitlab", "mealie", "reactiveresume", "stirlingpdf",

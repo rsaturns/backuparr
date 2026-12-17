@@ -34,6 +34,12 @@ a **Manual restore** heading with the same download and the app's own steps,
 for any backup. See [Restoring Portainer](apps/portainer.md#restoring) and
 [Restoring TrueNAS](apps/truenas.md#restoring).
 
+**AdGuard Home** has both for a backup of its folders, restored while it's
+stopped, and only **Restore** for a backup of its API settings, restored
+while it runs. Each is only restored the way it was made: the Restore tab
+refuses the other kind and says which **Backup method** to choose on its
+card. See [Restoring AdGuard Home](apps/adguardhome.md#restoring).
+
 ### Restore to a different target
 
 Tick **Restore to a different target** on the Restore tab to override the
@@ -50,6 +56,9 @@ aren't sent to a different scheme, host or port either. Nor are its folders,
 as a restore writes into them: enter the other app's Data folder (Jellyfin's
 Backups folder, Bazarr's backup folder) too. Dispatcharr's is optional: without
 it, only its database is restored.
+
+AdGuard Home's other install needs its login, and for a folder backup its
+Config and Work folders.
 
 For an app on PostgreSQL, a different URL also needs that app's database host,
 port, name and login: the saved database and its login are never used. See
@@ -74,14 +83,15 @@ install. Install it, restore, then update the app as usual.
 | Dispatcharr, Mealie and Stirling-PDF | Only backups Backuparr recorded when it made them are restored. See [Dispatcharr's](apps/dispatcharr.md#by-hand), [Mealie's](apps/mealie.md#by-hand) and [Stirling-PDF's](apps/stirling-pdf.md#by-hand) By hand for others. |
 | Portainer | The same, onto a new install: the check asks it for its version without a sign-in. [Manual restore](apps/portainer.md#manual-restore) takes any backup. |
 | TrueNAS | The same: its configuration doesn't record TrueNAS's version, so the check uses the one Backuparr recorded. [Manual restore](apps/truenas.md#manual-restore) takes any backup. |
-| Emby, Plex, Seerr, LazyLibrarian and Vaultwarden | They must be stopped to restore. Pick the backup while the app is still running, then stop it and restore within 6 hours. |
+| AdGuard Home | The same; for a folder backup, [Manual restore](apps/adguardhome.md#a-folder-backup) takes any backup. A folder backup's check also refuses while AdGuard Home's DHCP server is on there. |
+| Emby, Plex, Seerr, LazyLibrarian, Vaultwarden, and AdGuard Home's folder backups | They must be stopped to restore. Pick the backup while the app is still running, then stop it and restore within 6 hours. |
 | Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf and Bazarr on PostgreSQL | The same: they're stopped while their database is restored. See [PostgreSQL databases](postgresql.md#restoring). |
 
 Every restore also checks the file itself:
 
 - **Checksum:** each download is checked against the checksum recorded when
   the backup was made. A backup with a PostgreSQL database, and any
-  Dispatcharr, Mealie, Stirling-PDF, Portainer or TrueNAS backup, is only
+  Dispatcharr, Mealie, Stirling-PDF, Portainer, TrueNAS or AdGuard Home backup, is only
   restored when it was recorded, with the app's version, and matches.
 - **Encryption:** an [encrypted backup](security.md#encrypted-backups) is
   decrypted after that check. One made with another encryption key asks for
@@ -107,6 +117,7 @@ Every restore also checks the file itself:
 | Stirling-PDF | Stirling-PDF keeps running and makes a backup of its own first, which stays with its own backups. Its whole database is replaced; restart it afterwards. See the [Stirling-PDF note](apps/stirling-pdf.md#restoring). |
 | Portainer | Only onto a new install, within 5 minutes of its start, with the setup token from its log. A new install's certificate is trusted for that restore only. Portainer restarts itself with the restored data, then Backuparr checks the token on the card. See the [Portainer note](apps/portainer.md#restoring). |
 | TrueNAS | Its whole configuration is replaced and the NAS reboots; Backuparr then checks the key on the card. The upload uses a one-time token, never the API key. A new install's certificate is trusted for that restore only. See the [TrueNAS note](apps/truenas.md#restoring). |
+| AdGuard Home | A folder backup: stop AdGuard Home, restore, then start it; its users come from the backup, so the card's login must be one of them. An API backup: while it runs, the backup's settings replace its own and the lists, rules, rewrites, clients and static leases not in the backup are removed; users, TLS and DHCP being on don't change. See the [AdGuard Home note](apps/adguardhome.md#restoring). |
 | Home Assistant | Home Assistant restarts, and a token made after the backup stops working. See the [Home Assistant note](apps/homeassistant.md). |
 | Pi-hole | Pi-hole restarts, and the backup's passwords come back too. See the [Pi-hole note](apps/pihole.md). |
 | Emby, Plex, Seerr, LazyLibrarian and Vaultwarden | Stop the app, restore, then start it again. Seerr and Vaultwarden on PostgreSQL: their database comes first, with the app's own database login from its card. See the [Emby](apps/emby.md), [Plex](apps/plex.md), [Seerr](apps/seerr.md), [LazyLibrarian](apps/lazylibrarian.md) and [Vaultwarden](apps/vaultwarden.md) notes. |
