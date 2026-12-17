@@ -66,6 +66,8 @@ Good to know:
 - **A refused or expired key** is never tried again: Backuparr says which,
   and you make a new key. TrueNAS can be set to expire keys.
 - **For a second TrueNAS,** use **Add instance** on the card.
+- **STIG mode** (Enterprise) allows no API key sign-ins, so Backuparr can't
+  back up a TrueNAS in it: Test connection says so.
 - **Not covered:** the data in pools and datasets, apps' and VMs' data,
   encryption passphrases, keys held by KMIP, and Enterprise HA pairs.
 

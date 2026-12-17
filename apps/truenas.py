@@ -434,8 +434,9 @@ class TrueNASApp:
                               timeout=timeout)
         except _RpcError as exc:
             if exc.errname == "EOPNOTSUPP":
-                raise _refusal("truenas: TrueNAS doesn't allow API key sign-ins at its security level (System > "
-                               "Advanced Settings > Security), and Backuparr needs one") from None
+                # STIG mode (Enterprise only) allows only password + 2FA sign-ins.
+                raise _refusal("truenas: TrueNAS's STIG security mode allows no API key sign-ins, so Backuparr "
+                               "can't back up this TrueNAS") from None
             raise TrueNASError("truenas: TrueNAS refused the sign-in - see " + _LOG) from None
         kind = answer.get("response_type") if isinstance(answer, dict) else None
         if kind == "SUCCESS":

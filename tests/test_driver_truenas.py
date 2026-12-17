@@ -383,7 +383,7 @@ def test_an_ha_standby_and_a_security_level_without_keys_are_refused(nas):
         make().test_connection()
     assert exc.value.refusal
     nas.login_answer = ("EOPNOTSUPP", "API_KEY_PLAIN: authentication mechanism is not supported")
-    with pytest.raises(TrueNASError, match="doesn't allow API key sign-ins at its security level") as exc:
+    with pytest.raises(TrueNASError, match="STIG security mode allows no API key sign-ins") as exc:
         make().test_connection()
     assert exc.value.refusal
 
