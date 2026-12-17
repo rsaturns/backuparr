@@ -41,7 +41,9 @@ CHANGED_TEXT = "{whose} certificate changed. Check it and trust the new one to r
 UNTRUSTED_TEXT = "{whose} certificate isn't trusted. Check it and trust it in Settings to back it up."
 # Whose certificate the messages name, by app type; the rest are firewalls.
 _WHOSE = {"homeassistant": "Home Assistant's", "unifi": "UniFi's", "unraid": "Unraid's", "bitwarden": "Bitwarden's",
-          "synology": "DSM's", "qnap": "QNAP's"}
+          "synology": "DSM's", "qnap": "QNAP's", "dispatcharr": "Dispatcharr's", "gitlab": "GitLab's",
+          "reactiveresume": "Reactive Resume's", "mealie": "Mealie's", "stirlingpdf": "Stirling-PDF's",
+          "portainer": "Portainer's", "truenas": "TrueNAS's", "adguardhome": "AdGuard Home's"}
 _FIREWALLS = "the firewall's"
 
 

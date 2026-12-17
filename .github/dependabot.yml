@@ -16,7 +16,8 @@ version: 2
 #
 # Not covered: rclone (the Dockerfile's RCLONE_VERSION is an ARG Dependabot
 # can't see) and the Trivy version the workflows pin - the weekly scan
-# flags a newer one of either.
+# flags a newer one of either - and the PostgreSQL servers
+# scripts/test_postgres.sh tests against, bumped by hand.
 updates:
   - package-ecosystem: "pip"
     directory: "/"

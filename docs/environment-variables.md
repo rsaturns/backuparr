@@ -28,10 +28,12 @@ compose file:
 | `BACKUPARR_TRUSTED_PROXY` | *(none)* | With `BACKUPARR_FORCE_HTTPS`: your proxy's IP address, so the login lockout sees each client's own address from `X-Forwarded-For`. Without it, failed logins all count against the proxy's address |
 | `BACKUPARR_ALLOW_CROSS_HOST_REDIRECTS` | `false` | `true` only if an app's URL redirects to a *different* host and you can't use the final address. By default such redirects are refused so credentials never go to another host |
 
-To listen on loopback only: with bridge networking, publish
-`ports: ["127.0.0.1:8990:8990", "127.0.0.1:8991:8991"]` and leave `WEBUI_HOST` alone (setting it to
-`127.0.0.1` there blocks the published port). With `network_mode: host`, set
-`WEBUI_HOST: "127.0.0.1"` and remove `ports:`.
+To listen on loopback only:
+
+| Networking | What to do |
+|---|---|
+| Bridge | Publish `ports: ["127.0.0.1:8990:8990", "127.0.0.1:8991:8991"]` and leave `WEBUI_HOST` alone: setting it to `127.0.0.1` there blocks the published port. |
+| `network_mode: host` | Set `WEBUI_HOST: "127.0.0.1"` and remove `ports:`. |
 
 ## Advanced: file locations
 

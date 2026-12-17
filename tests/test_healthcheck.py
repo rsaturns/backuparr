@@ -7,7 +7,7 @@ import threading
 
 import pytest
 
-import tls
+from core import tls
 from healthcheck import check_health
 
 

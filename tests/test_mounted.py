@@ -1,6 +1,7 @@
 """apps.mounted: helpers shared by the drivers that work on a mounted folder."""
 import io
 import os
+import shutil
 import sqlite3
 import stat
 import zipfile
@@ -46,6 +47,45 @@ def test_write_in_place_keeps_an_existing_files_mode_and_makes_a_new_one_readabl
     assert existing.read_text() == "new" and stat.S_IMODE(existing.stat().st_mode) == 0o600
     assert (tmp_path / "created").read_text() == "fresh"
     assert stat.S_IMODE((tmp_path / "created").stat().st_mode) == 0o644
+
+
+def test_write_in_place_sets_a_mode_before_emptying_the_file(tmp_path, monkeypatch):
+    existing = tmp_path / "script.sh"
+    existing.write_text("old")
+    existing.chmod(0o644)
+    sizes = []
+    real_fchmod = os.fchmod
+
+    def fchmod(fd, mode):
+        sizes.append(os.fstat(fd).st_size)
+        real_fchmod(fd, mode)
+    monkeypatch.setattr(mounted.os, "fchmod", fchmod)
+    assert mounted.write_in_place(io.BytesIO(b"new"), str(tmp_path), "script.sh", Boom, "app", mode=0o755) is True
+    assert sizes == [3]  # the old contents were still there
+    assert existing.read_text() == "new" and stat.S_IMODE(existing.stat().st_mode) == 0o755
+    # Already that mode: not set again.
+    assert mounted.write_in_place(io.BytesIO(b"newer"), str(tmp_path), "script.sh", Boom, "app", mode=0o755) is True
+    assert sizes == [3]
+
+
+def test_a_file_whose_mode_cant_be_changed_is_still_written_and_keeps_its_mode(tmp_path, monkeypatch, caplog):
+    """An existing file Backuparr may write but doesn't own: changing its
+    mode is refused, so it's replaced with its mode as it was, not left
+    empty."""
+    existing = tmp_path / "plugins/x/run.sh"
+    existing.parent.mkdir(parents=True)
+    existing.write_text("old")
+    existing.chmod(0o644)
+
+    def refused(fd, mode):
+        raise PermissionError(1, "Operation not permitted")
+    monkeypatch.setattr(mounted.os, "fchmod", refused)
+    caplog.set_level("WARNING", logger="backuparr.apps.mounted")
+    assert mounted.write_in_place(io.BytesIO(b"new"), str(tmp_path), "plugins/x/run.sh", Boom, "app",
+                                  mode=0o755) is False
+    assert existing.read_text() == "new" and stat.S_IMODE(existing.stat().st_mode) == 0o644
+    assert ("app: couldn't set plugins/x/run.sh to mode 755, as Backuparr's user doesn't own it - it keeps mode 644"
+            in caplog.text)
 
 
 def test_claim_database_is_refused_while_another_connection_writes(tmp_path):
@@ -283,3 +323,66 @@ def test_a_link_swapped_in_after_the_check_is_still_refused(outside, monkeypatch
     with pytest.raises(Boom, match="is a link"):
         mounted.write_in_place(io.BytesIO(b"x"), str(root), "db/auth.json", Boom, "app")
     assert secret.read_text() == "Backuparr's login"
+
+
+def test_open_in_place_reads_a_file_but_never_through_a_link(tmp_path):
+    """#301's review: a file listed for a backup and swapped for a link, or a
+    folder on its way swapped for one, can't take Backuparr's files in."""
+    root = tmp_path / "app"
+    (root / "attachments" / "c1").mkdir(parents=True)
+    (root / "attachments" / "c1" / "f1").write_bytes(b"attachment")
+    outside = tmp_path / "outside"
+    (outside / "c1").mkdir(parents=True)
+    (outside / "c1" / "f1").write_bytes(b"Backuparr's own")
+    with mounted.open_in_place(str(root), "attachments/c1/f1") as f:
+        assert f.read() == b"attachment"
+    os.remove(root / "attachments" / "c1" / "f1")
+    os.symlink(outside / "c1" / "f1", root / "attachments" / "c1" / "f1")
+    assert mounted.open_in_place(str(root), "attachments/c1/f1") is None
+    shutil.rmtree(root / "attachments")
+    os.symlink(outside, root / "attachments")
+    assert mounted.open_in_place(str(root), "attachments/c1/f1") is None
+    assert mounted.open_in_place(str(root), "gone/f1") is None and mounted.open_in_place(str(root), "gone") is None
+    os.mkfifo(root / "fifo")
+    assert mounted.open_in_place(str(root), "fifo") is None
+
+
+# ---- lock_held (#294: AdGuard Home's sessions.db, a bbolt database) ----------
+
+def test_a_flock_held_by_another_open_file_is_seen_and_never_kept(tmp_path):
+    import fcntl
+    (tmp_path / "data").mkdir()
+    db = tmp_path / "data" / "sessions.db"
+    db.write_bytes(b"bbolt")
+    assert mounted.lock_held(str(tmp_path), "data/sessions.db") is False
+    # Nothing kept: an exclusive lock, as bbolt takes, is still free to take.
+    with open(db, "rb") as app:
+        fcntl.flock(app.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert mounted.lock_held(str(tmp_path), "data/sessions.db") is True
+        fcntl.flock(app.fileno(), fcntl.LOCK_UN)
+    # A shared lock (a read-only bbolt) doesn't stop a shared one either.
+    with open(db, "rb") as app:
+        fcntl.flock(app.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+        assert mounted.lock_held(str(tmp_path), "data/sessions.db") is False
+
+
+def test_a_lock_cant_be_told_without_a_regular_file(tmp_path):
+    import os
+    (tmp_path / "data").mkdir()
+    assert mounted.lock_held(str(tmp_path), "data/sessions.db") is None  # missing
+    (tmp_path / "elsewhere.db").write_bytes(b"x")
+    os.symlink(tmp_path / "elsewhere.db", tmp_path / "data" / "sessions.db")
+    assert mounted.lock_held(str(tmp_path), "data/sessions.db") is None  # a link
+    os.remove(tmp_path / "data" / "sessions.db")
+    os.mkfifo(tmp_path / "data" / "sessions.db")
+    assert mounted.lock_held(str(tmp_path), "data/sessions.db") is None  # not a file, and no hang
+
+
+def test_a_filesystem_that_refuses_flock_cant_tell(tmp_path, monkeypatch):
+    import errno
+    (tmp_path / "sessions.db").write_bytes(b"x")
+
+    def refuse(fd, operation):
+        raise OSError(errno.ENOLCK, "No locks available")
+    monkeypatch.setattr(mounted.fcntl, "flock", refuse)
+    assert mounted.lock_held(str(tmp_path), "sessions.db") is None

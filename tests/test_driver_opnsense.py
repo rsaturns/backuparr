@@ -8,11 +8,11 @@ import json
 import pytest
 import requests
 
-import backup
+from backups import backup
 from apps import cert_pin
 from apps.cert_pin import CertificateUntrusted
 from apps.opnsense import OpnsenseApp, OpnsenseError
-from config_store import always_encrypted, restore_supported
+from core.config_store import always_encrypted, restore_supported
 
 KEY, SECRET = "opnsense-key", "opnsense-secret"
 CONFIG = b'<?xml version="1.0"?>\n<opnsense>\n  <system><hostname>fw</hostname></system>\n</opnsense>\n'
@@ -154,7 +154,8 @@ def test_test_connection_returns_the_certificate_to_trust(authed_client, monkeyp
     body = authed_client.post("/api/test/opnsense", json={"url": "https://fw.lab", "api_key": KEY, "api_secret": SECRET,
                                                            "trusted_cert": TRUSTED}).get_json()
     assert body == {"ok": False, "message": "OPNsense: the firewall's certificate changed. Check it and trust the new one to resume backups.",
-                    "certificate": PRESENTED, "trusted_certificate": TRUSTED, "certificate_changed": True}
+                    "certificate": PRESENTED, "trusted_certificate": TRUSTED, "certificate_changed": True,
+                    "certificate_field": "trusted_cert"}
 
 
 def test_trust_checks_the_certificate_is_still_the_one_shown(authed_client, monkeypatch):

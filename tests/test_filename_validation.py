@@ -1,6 +1,6 @@
 import pytest
 
-import restore_actions as ra
+from backups import restore_actions as ra
 
 
 @pytest.mark.parametrize("name", [

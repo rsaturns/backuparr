@@ -7,7 +7,7 @@ import zipfile
 import pytest
 import requests
 
-import discovery
+from core import discovery
 from apps.prowlarr import ProwlarrApp
 
 

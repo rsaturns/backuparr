@@ -13,11 +13,30 @@ docker compose pull backuparr && docker compose up -d backuparr
 ```
 
 On Unraid, click **Apply update** on the Docker tab. A pinned tag (such as
-`rsaturns/backuparr:3.0.4`) only changes when you edit it.
+`rsaturns/backuparr:3.5.0`) only changes when you edit it.
 
-Updating keeps your settings, login and backups. A backup Backuparr makes of
-itself can only be restored on the same or a newer version, so don't downgrade
-and then restore one.
+Updating keeps your settings, login and backups.
+
+{: .important }
+A backup Backuparr makes of itself can only be restored on the same or a newer
+version, so don't downgrade and then restore one.
+
+## Updating to 3.5.0
+
+{: .important }
+Radarr, Sonarr, Lidarr, Whisparr, Prowlarr or Bazarr on PostgreSQL: after the
+update, its backups fail until you add its database's login on its card, as
+Backuparr now backs up the database too. Until then, its backups held only
+its settings. See [PostgreSQL databases](../postgresql.md).
+
+Seerr on PostgreSQL: turn on **Uses PostgreSQL** on its card and add its
+database's login. A Seerr moved to PostgreSQL keeps its old SQLite database,
+which its backups held until now: they fail until the switch is on.
+
+Vaultwarden on PostgreSQL: turn on **Vaultwarden uses PostgreSQL** on its
+card and add its database's login. A Vaultwarden moved to PostgreSQL keeps
+its old SQLite database, which its backups hold: Test connection and backups
+now warn about it, and restores are refused, until the switch is on.
 
 <span id="updating-to-300-beta"></span>
 
@@ -66,11 +85,12 @@ move. Nothing else changes - your settings, login and backups stay.
   retention or History removes no longer go to the trash or recycle bin,
   where they still counted against your storage.
 - **Hand-typed schedules:** 3.0's cron update refuses a few hand-typed
-  forms, such as `1#7` or non-ASCII digits; the Overview and Run & Status
-  then say the schedule isn't valid until you fix it in Settings. A step that
-  starts at a field's maximum, such as `59/15` or `6/1`, now means just that
-  value, not "every": use `*/15` for every 15 minutes. The schedule picker
-  never writes these.
+  forms, such as `1#7` or non-ASCII digits. The Overview and Run & Status
+  then say the schedule isn't valid until you fix it in Settings. The schedule
+  picker never writes these.
+- **A step that starts at a field's maximum,** such as `59/15` or `6/1`, now
+  means just that value, not "every": use `*/15` for every 15 minutes. The
+  schedule picker never writes these either.
 
 ## Updating to 2.5.0
 

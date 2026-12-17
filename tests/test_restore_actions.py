@@ -6,7 +6,7 @@ import zipfile
 
 import pytest
 
-import restore_actions
+from backups import restore_actions
 
 
 # --- SAFE_FILENAME -----------------------------------------------------
@@ -95,14 +95,21 @@ def test_extract_zip_extracts_well_formed_zip(tmp_path):
 # --- the restore table -------------------------------------------------
 
 def test_every_app_with_automated_restore_has_a_restore_and_no_other_does():
-    from config_store import APP_META, restore_supported
+    from core.config_store import APP_META, restore_supported
     assert set(restore_actions.RESTORES) == {m["id"] for m in APP_META if restore_supported(m["id"])}
 
 
 def test_restore_warnings_have_a_lead_and_text():
-    from config_store import APP_META
+    from core.config_store import APP_META
     warnings = [m["restore_warning"] for m in APP_META if "restore_warning" in m]
-    assert warnings and all(w["lead"] and w["text"] and set(w) <= {"lead", "text", "danger"} for w in warnings)
+    # An app with two kinds of backup has one for each, by name (#294).
+    kinds = [w for kind in warnings if isinstance(kind, list) for w in kind]
+    assert all(w["files"] for w in kinds)
+    warnings = [w for w in warnings if not isinstance(w, list)] + [{k: v for k, v in w.items() if k != "files"}
+                                                                   for w in kinds]
+    # Portainer's is one sentence, all lead (#283).
+    assert warnings and all(w["lead"] and (w["text"] or w["lead"].endswith(".")) and set(w) <= {"lead", "text", "danger"}
+                            for w in warnings)
 
 
 @pytest.mark.parametrize("app, result, message", [
@@ -112,13 +119,19 @@ def test_restore_warnings_have_a_lead_and_text():
     ("tautulli", {"summary": {"config_staged": "log in"}}, "tautulli config staged, finish it in Tautulli"),
     ("tautulli", {"summary": {"config": "ok"}}, "tautulli restore uploaded"),
     ("nzbget", {"reloaded": False}, "nzbget settings restored, but NZBGet didn't confirm the reload - restart NZBGet to apply them"),
+    # Back from a container restart on another URL base (#325).
+    ("sonarr", {"database": True, "settings": "restored", "back": True, "moved": True, "key_changed": True},
+     "sonarr restore complete, its database restored, but the backup gave the app another URL base: use its new URL "
+     "from now on, and enter the API key the backup was made with in Settings, as its settings bring that one back"),
+    ("bookshelf", {"database": True, "settings": "restart_container", "key_changed": False},
+     "bookshelf database and settings restored: restart its container to finish the restore"),
 ])
 def test_restore_message(app, result, message):
     assert restore_actions.restore_message(app, result) == message
 
 
 def test_restore_step_names_the_instance():
-    assert restore_actions.restore_step("sonarr-anime") == "uploading backup to sonarr-anime, it will restart"
+    assert restore_actions.restore_step("sonarr-anime") == "uploading the backup to sonarr-anime"
     assert restore_actions.restore_step("plex") == "writing the backup into plex's data folder"
 
 

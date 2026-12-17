@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-import rclone_token
+from destinations import rclone_token
 
 TOKEN = {"access_token": "acc", "token_type": "bearer", "refresh_token": "ref", "expiry": "2026-10-06T12:00:00Z"}
 B64 = base64.b64encode(json.dumps(TOKEN).encode()).decode()

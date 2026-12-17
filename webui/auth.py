@@ -11,16 +11,10 @@ import time
 
 from flask import Blueprint, current_app, jsonify, redirect, render_template, request, session
 
-import atomic_file
-import auth_store
-import config_store
-import destination_util
-import manifest
-import runlog
-import secrets_crypto
-import self_restore
-import session_store
-from config_store import CONFIG_PATH, load_config
+from backups import app_copies, manifest, runlog, self_restore
+from core import atomic_file, auth_store, config_store, secrets_crypto, session_store
+from destinations import destination_util
+from core.config_store import CONFIG_PATH, load_config
 from webui.body import json_object
 from webui.services import DISCOVERY_JOBS, PLEX_LOGINS
 from webui.version import VERSION
@@ -424,6 +418,7 @@ def _reset():
             pass
     manifest.clear()
     runlog.clear()
+    app_copies.clear()
     session_store.forget()
     secrets_crypto.forget_key()
     config_store.forget_secrets_key_acknowledged()

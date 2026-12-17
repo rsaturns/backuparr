@@ -23,10 +23,11 @@ backups, all with an administrator API key (Dashboard > API Keys):
 
 There is no endpoint to download an archive or upload one. So Jellyfin's
 backups folder is mounted into Backuparr (backup_dir): backup() copies the
-new archive out of it and removes Jellyfin's copy, and restore_from_file()
-writes the archive into it - under any name, Jellyfin doesn't care - before
-calling the restore endpoint. A read-only mount still allows backups; the
-copy then stays in Jellyfin's folder.
+new archive out of it, and the backup run removes Jellyfin's copy once
+Backuparr's own backup is confirmed good (#304, backups.app_copies).
+restore_from_file() writes the archive into it - under any name, Jellyfin
+doesn't care - before calling the restore endpoint. A read-only mount still
+allows backups; the copy then stays in Jellyfin's folder.
 
 Auth: only `Authorization: MediaBrowser Token="<key>"` is accepted by
 current versions. The legacy X-Emby-Token header and api_key query
@@ -36,11 +37,12 @@ import logging
 import os
 import re
 import shutil
+import stat
 
 import requests
 
 from apps import mounted
-from apps.base import AppError, poll_until
+from apps.base import AppError, note_copy, note_late, poll_until, reached_app
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
@@ -49,6 +51,8 @@ BACKUP_OPTIONS = {"Database": True, "Metadata": False, "Trickplay": False, "Subt
 METADATA_RESTORE_FIXED = (10, 11, 7)
 
 _SAFE_NAME = re.compile(r"^(?!\.)[A-Za-z0-9._-]+\Z")
+# A reverse proxy's answers when it stops waiting for the app.
+_GATEWAY_GAVE_UP = (502, 503, 504)
 
 
 class JellyfinError(AppError):
@@ -164,7 +168,21 @@ class JellyfinApp:
         else:
             logger.info("jellyfin: creating a backup (database and config, no metadata images)...")
         options = {**BACKUP_OPTIONS, "Metadata": metadata}
-        res = self.session.post(f"{self.url}/Backup/Create", json=options, timeout=self.backup_timeout)
+        writable = os.access(self.backup_dir, os.W_OK)
+        before = None
+        if writable:
+            try:
+                before = [copy["name"] for copy in self.copies_now()]
+            except OSError:
+                pass  # no late copy to name, then; the backup itself goes ahead
+        try:
+            res = self.session.post(f"{self.url}/Backup/Create", json=options, timeout=self.backup_timeout)
+        except requests.RequestException as exc:
+            if before is not None and reached_app(exc):  # Jellyfin got it: it may still make the backup
+                note_late(self, "jellyfin", before=before)
+            raise
+        if res.status_code in _GATEWAY_GAVE_UP and before is not None:
+            note_late(self, "jellyfin", before=before)  # a proxy stopped waiting; Jellyfin may not have
         if res.status_code == 404:
             raise JellyfinError("jellyfin: this server has no backup API - Jellyfin 10.11 or newer is needed")
         manifest = self._check(res).json()
@@ -177,21 +195,62 @@ class JellyfinApp:
                 f"{self.backup_dir} - mount that folder of Jellyfin's container there"
             )
 
+        if writable:
+            try:
+                details = self._file_details(filename)
+            except OSError:
+                details = {}
+            note_copy(self, "jellyfin", filename, **details)
+        else:
+            logger.warning("jellyfin: %s stays in Jellyfin's backups folder, as it's mounted read-only here",
+                           filename)
         os.makedirs(dest_dir, exist_ok=True)
         dest = os.path.join(dest_dir, filename)
         shutil.copyfile(source, dest)
         if not is_jellyfin_backup(dest):
             raise JellyfinError(f"jellyfin: {filename} isn't a valid Jellyfin backup archive")
         logger.info("jellyfin: backup %s created (Jellyfin %s)", filename, manifest.get("ServerVersion", "?"))
-
-        try:
-            os.remove(source)
-        except OSError as exc:
-            logger.warning(
-                "jellyfin: couldn't remove %s from Jellyfin's backups folder (%s) - Jellyfin keeps that copy",
-                filename, exc.strerror or type(exc).__name__,
-            )
         return dest
+
+    def _copy_path(self, name):
+        if not _SAFE_NAME.fullmatch(str(name)):
+            raise JellyfinError("jellyfin: unexpected backup file name")
+        return os.path.join(self.backup_dir, name)
+
+    def _file_details(self, name):
+        """The archive's size and time in the mounted folder, or {} when it
+        isn't a regular file there (a link is never followed)."""
+        info = os.lstat(self._copy_path(name))
+        if not stat.S_ISREG(info.st_mode):
+            return {}
+        return {"size": info.st_size, "time": int(info.st_mtime)}
+
+    def copy_place(self):
+        return [self.url, os.path.normpath(self.backup_dir or "")]
+
+    def copies_now(self):
+        """Jellyfin's own archives in the folder (jellyfin-backup-<time>.zip),
+        not the ones a restore copied in."""
+        copies = []
+        for name in sorted(os.listdir(self.backup_dir)):
+            if name.startswith("jellyfin-backup-") and name.endswith(".zip") and _SAFE_NAME.fullmatch(name):
+                try:
+                    details = self._file_details(name)
+                except FileNotFoundError:
+                    continue  # deleted while it was listed
+                if details:
+                    copies.append({"name": name, **details})
+        return copies
+
+    def copy_present(self, copy):
+        try:
+            details = self._file_details(copy["name"])
+        except FileNotFoundError:
+            return False
+        return bool(details) and all(details.get(k) == v for k, v in copy.items() if k != "name")
+
+    def delete_copy(self, copy):
+        os.remove(self._copy_path(copy["name"]))
 
     def restore_from_file(self, local_zip_path):
         """Writes the archive into Jellyfin's backups folder and starts the

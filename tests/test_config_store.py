@@ -6,8 +6,7 @@ import os
 
 import pytest
 
-import config_store
-import secrets_crypto
+from core import config_store, secrets_crypto
 
 
 @pytest.fixture(autouse=True)
@@ -186,7 +185,7 @@ def test_a_replaced_header_row_doesnt_inherit_an_unreadable_value(monkeypatch):
 
 
 def test_every_app_has_a_driver_built_from_its_meta():
-    import backup
+    from backups import backup
     assert set(backup.DRIVERS) == set(config_store.APP_NAMES)
     for meta in config_store.APP_META:
         cfg = {"url": "http://app.example", "api_key": "key", **{f["name"]: "x" for f in meta["extra_fields"]}}
@@ -268,3 +267,41 @@ def test_a_full_run_backs_up_the_enabled_apps_then_backuparr():
     assert config_store.run_app_ids(cfg) == ["radarr", "radarr-4k", "sonarr", "backuparr"]
     cfg["self_backup"] = False
     assert config_store.run_app_ids(cfg) == ["radarr", "radarr-4k", "sonarr"]
+
+
+# ---- fields and restore steps for one kind of backup (#294) -------------------
+
+FIELDS = [
+    {"name": "method", "type": "select", "default": "folders",
+     "choices": [{"value": "folders", "label": "Folders"}, {"value": "api", "label": "API"}]},
+    {"name": "work_dir", "label": "Work folder", "required": True, "show_if": [{"method": ["folders"]}]},
+    {"name": "username", "label": "Username", "required": True},
+]
+
+
+def test_a_field_with_show_if_is_shown_only_while_one_condition_holds():
+    work, user = FIELDS[1], FIELDS[2]
+    assert config_store.field_shown(FIELDS, user, {"method": "api"})
+    assert config_store.field_shown(FIELDS, work, {"method": "folders"})
+    assert config_store.field_shown(FIELDS, work, {})  # unset: the method's default
+    assert config_store.field_shown(FIELDS, work, {"method": ""})
+    assert not config_store.field_shown(FIELDS, work, {"method": "api"})
+
+
+def test_an_app_with_two_kinds_of_backup_gets_each_ones_warning_and_steps(monkeypatch):
+    meta = {"restore_warning": [{"files": r"\.zip(\.enc)?$", "lead": "Stop it first", "text": "a"},
+                                {"files": r"\.json(\.enc)?$", "lead": "Replaces its settings", "text": "b"}],
+            "manual_restore": {"alongside_restore": True, "files": r"\.zip(\.enc)?$", "docs": "x", "steps": []}}
+    monkeypatch.setattr(config_store, "app_meta", lambda name: meta)
+    assert config_store.restore_warning_for("radarr", "radarr_20261216_030000.zip.enc")["lead"] == "Stop it first"
+    assert config_store.restore_warning_for("radarr", "radarr_20261216_030000.json.enc")["lead"] == "Replaces its settings"
+    assert config_store.restore_warning_for("radarr", "radarr_20261216_030000.tar") is None
+    assert config_store.manual_restore_for("radarr", "radarr_20261216_030000.zip") is meta["manual_restore"]
+    assert config_store.manual_restore_for("radarr", "radarr_20261216_030000.json.enc") is None
+
+
+def test_an_app_with_one_warning_and_steps_gets_them_for_every_backup():
+    assert config_store.restore_warning_for("truenas", "truenas_20261216_030000.tar.enc")["lead"].startswith(
+        "Replaces TrueNAS's whole configuration")
+    assert config_store.manual_restore_for("truenas", "anything")["alongside_restore"] is True
+    assert config_store.manual_restore_for("radarr", "radarr_1.zip") is None

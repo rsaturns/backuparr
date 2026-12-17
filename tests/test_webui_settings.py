@@ -6,8 +6,8 @@ import re
 import pytest
 import requests
 
-import destination_util
-from config_store import APP_CATEGORIES, APP_META, APP_NAMES, DEST_NAMES, DESTINATION_META, SELF_APP
+from destinations import destination_util
+from core.config_store import APP_CATEGORIES, APP_META, APP_NAMES, DEST_NAMES, DESTINATION_META, SELF_APP
 
 
 def save(client, body):
@@ -400,16 +400,20 @@ def test_cloud_destination_test_reports_a_rejected_remote(authed_client, isolate
 
 def test_restore_override_fields_are_the_url_key_and_the_apps_own_extras(isolated_webui):
     fields = isolated_webui.settings._restore_override_fields
-    assert fields("radarr") == {"url", "api_key"}  # its web login is never needed to restore
-    assert fields("bazarr") == {"url", "api_key", "username", "password"}
+    # Its web login is never needed to restore. The database's login (#301) is
+    # given for another database: the saved one only goes to the saved one.
+    database = {"db_host", "db_port", "db_name", "db_username", "db_password", "db_tls"}
+    assert fields("radarr") == {"url", "api_key", *database}
+    assert fields("bookshelf-2") == {"url", "api_key", *database}
+    assert fields("bazarr") == {"url", "api_key", "username", "password", *database}
     assert fields("jellyfin") == {"url", "api_key", "backup_dir"}
     assert fields("emby") == {"url", "api_key", "data_dir"}
     assert fields("plex") == {"url", "api_key", "data_dir"}
-    assert fields("seerr") == {"url", "api_key", "data_dir"}
+    assert fields("seerr") == {"url", "api_key", "data_dir", "db_postgresql", *database}
     assert fields("lazylibrarian") == {"url", "api_key", "data_dir"}
     assert fields("nzbget") == {"url", "api_key", "username", "password"}
     assert fields("pihole") == {"url", "api_key"}
-    assert fields("vaultwarden") == {"url", "api_key", "data_dir"}
+    assert fields("vaultwarden") == {"url", "api_key", "data_dir", "db_postgresql", *database}
     assert fields("immich") == {"url", "api_key"}
     assert fields("homeassistant") == {"url", "api_key"}  # its backup options aren't asked for
     assert fields("unknown") == {"url", "api_key"}
@@ -474,18 +478,20 @@ def test_create_app_loads_the_session_key_and_starts_the_scheduler(isolated_webu
     assert calls == ["logging", "scheduler"] and isolated_webui.app.secret_key == isolated_webui.auth._load_or_create_secret_key()
 
 
-def ui_meta(client):
+def ui_meta(client, **request):
     """The metadata app.js reads from the dashboard page's data-ui-meta."""
     import html
     import json
     import re
-    page = client.get("/").get_data(as_text=True)
+    page = client.get("/", **request).get_data(as_text=True)
     return json.loads(html.unescape(re.search(r"data-ui-meta='([^']*)'", page).group(1)))
 
 
 def test_the_page_carries_the_ui_metadata_as_data(authed_client):
     assert ui_meta(authed_client) == {"apps": APP_META, "categories": APP_CATEGORIES, "destinations": DESTINATION_META,
-                                      "self_app": SELF_APP}
+                                      "self_app": SELF_APP,
+                                      "gdrive_redirect_uri": "http://localhost/api/destinations/gdrive/oauth/callback",
+                                      "proxy_headers": "off"}
 
 
 def test_the_overview_has_its_status_bar_under_at_a_glance(authed_client):
@@ -541,6 +547,9 @@ def test_every_destination_card_has_a_retention_field(authed_client):
     ({"apps": {"radarr": {"api_key": {"k": 1}}}}, "radarr: api_key must be text"),
     ({"notify_url": "discord.com/api/webhooks/1/x"}, "must start with http:// or https://"),
     ({"apps": {"radarr": {"enabled": True, "url": "radarr:7878", "api_key": "k"}}}, "radarr: the URL must start with"),
+    # TrueNAS revokes an API key sent over plain HTTP (#293).
+    ({"apps": {"truenas": {"enabled": True, "url": "http://truenas.lan", "api_key": "k", "username": "u"}}},
+     "truenas: the URL must start with https:// - TrueNAS revokes an API key sent over plain HTTP"),
     # Every text and password field (#226).
     ({"apps": {"jellyfin": {"backup_dir": ["/backups"]}}}, "jellyfin: backup_dir must be text"),
     ({"apps": {"plex": {"data_dir": 1}}}, "plex: data_dir must be text"),
@@ -556,7 +565,7 @@ def test_settings_fields_must_be_the_right_kind(authed_client, body, message):
 
 
 def test_a_url_left_on_a_disabled_card_or_an_unchanged_notify_url_doesnt_stop_a_save(authed_client, isolated_webui):
-    import config_store
+    from core import config_store
     authed_client.post("/api/secrets-key/acknowledge", json={"confirm": True})
     cfg = config_store.load_config()
     cfg["notify_url"] = "ntfy.example/backups"  # saved before the check existed
@@ -564,3 +573,45 @@ def test_a_url_left_on_a_disabled_card_or_an_unchanged_notify_url_doesnt_stop_a_
     response = authed_client.post("/api/config", json={"notify_url": "ntfy.example/backups", "retention_days": 9,
                                                        "apps": {"sonarr": {"enabled": False, "url": "sonarr:8989"}}})
     assert response.status_code == 200 and config_store.load_config()["retention_days"] == 9
+
+
+# --- fields shown for one setting only (#294) -----------------------------------
+
+@pytest.fixture
+def two_methods(monkeypatch):
+    """Dispatcharr's card as if it had AdGuard Home's two methods: two folders,
+    required and shown only for Mounted folders."""
+    from core.config_store import app_meta
+    only_folders = [{"method": ["folders"]}]
+    monkeypatch.setitem(app_meta("dispatcharr"), "extra_fields", [
+        {"name": "method", "label": "Backup method", "type": "select", "default": "folders",
+         "choices": [{"value": "folders", "label": "Mounted folders"}, {"value": "api", "label": "API"}]},
+        {"name": "config_dir", "label": "Config folder", "required": True, "show_if": only_folders},
+        {"name": "work_dir", "label": "Work folder", "required": True, "show_if": only_folders},
+    ])
+    return {"enabled": True, "url": "http://dispatcharr:9191", "api_key": "k"}
+
+
+def test_a_required_field_the_card_hides_isnt_required(authed_client, two_methods):
+    refused = save(authed_client, {"apps": {"dispatcharr": two_methods}})
+    assert refused.status_code == 400 and refused.get_json()["error"] == \
+        "dispatcharr: Config folder is required to enable it"
+    assert save(authed_client, {"apps": {"dispatcharr": {**two_methods, "method": "api"}}}).status_code == 200
+
+
+def test_an_instance_cant_use_another_instances_folder_of_either_kind(authed_client, two_methods, tmp_path):
+    first = {**two_methods, "config_dir": str(tmp_path / "a"), "work_dir": str(tmp_path / "a")}
+    assert save(authed_client, {"apps": {"dispatcharr": first}}).status_code == 200
+    second = {**two_methods, "url": "http://kids:9191", "name": "Kids", "config_dir": str(tmp_path / "b"),
+              "work_dir": str(tmp_path / "a" / "work")}
+    refused = save(authed_client, {"apps": {"dispatcharr-kids": second}})
+    assert refused.status_code == 400 and refused.get_json()["error"] == \
+        f"dispatcharr-kids: {tmp_path / 'a' / 'work'} is Dispatcharr's Config folder too - give each instance its own"
+    # Over the API the folders aren't used, so a stale one left in the settings doesn't count.
+    assert save(authed_client, {"apps": {"dispatcharr-kids": {**second, "method": "api"}}}).status_code == 200
+    assert save(authed_client, {"apps": {"dispatcharr": {**first, "work_dir": str(tmp_path / "c")}}}).status_code == 200
+
+
+def test_switch_and_text_fields_can_be_shown_for_one_setting_only(authed_client, two_methods):
+    page = authed_client.get("/").get_data(as_text=True)
+    assert """<label class="field show-if hidden" data-show-if='[{"method": ["folders"]}]'>""" in page

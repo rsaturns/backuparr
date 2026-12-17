@@ -25,8 +25,8 @@ import secrets
 
 from flask import Blueprint, jsonify, request
 
-import runlog
-from config_store import app_label, editing_config, enabled_apps, load_config, self_backup_on
+from backups import runlog
+from core.config_store import app_label, editing_config, enabled_apps, load_config, self_backup_on
 from webui import auth
 from webui.runs import RUN_STATE
 from webui.version import VERSION

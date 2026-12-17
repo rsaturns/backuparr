@@ -1,7 +1,8 @@
 """Backup/restore driver for Home Assistant (#155), over its own backup API
 (homeassistant/components/backup, checked against 2026.11.1). Nothing is
-mounted: Home Assistant makes the backup, Backuparr downloads it and then
-deletes the copy it made there.
+mounted: Home Assistant makes the backup, Backuparr downloads it, and the
+backup run deletes the copy it made there once Backuparr's own backup is
+confirmed good (#304, backups.app_copies).
 
 Every backup command is admin-only, so the card takes a long-lived access
 token of an administrator (Profile > Security). The WebSocket API
@@ -66,7 +67,7 @@ import requests
 import websocket
 
 from apps import cert_pin
-from apps.base import AppError, poll_until, save_stream
+from apps.base import AppError, listed, note_copy, note_late, poll_until, save_stream
 from apps.multipart import MultipartFile
 from apps.servarr import SameHostSession
 
@@ -134,6 +135,15 @@ class _TokenRefused(HomeAssistantError):
 
 class _StartedWithoutBackup(HomeAssistantError):
     """Home Assistant is running again, but its backup integration isn't."""
+
+
+class _StillRunning(HomeAssistantError):
+    """The backup was still running when Backuparr stopped waiting."""
+
+
+class _BackupFailed(HomeAssistantError):
+    """Home Assistant said the backup failed, or didn't keep it in its local
+    location: there's no backup to find there."""
 
 
 class _Closed(Exception):
@@ -546,21 +556,21 @@ class HomeAssistantApp:
                 return
             elif started and state == "failed":
                 reason = str(event.get("reason") or "unknown_error").replace("_", " ")
-                raise HomeAssistantError(f"homeassistant: Home Assistant's backup failed ({reason}) - its log says why")
-        raise HomeAssistantError("homeassistant: Home Assistant's backup didn't finish within an hour")
+                raise _BackupFailed(f"homeassistant: Home Assistant's backup failed ({reason}) - its log says why")
+        raise _StillRunning("homeassistant: Home Assistant's backup didn't finish within an hour")
 
     def _find_backup(self, connection, name, agent):
         for backup in self._admin(connection, "backup/info").get("backups") or []:
             if isinstance(backup, dict) and backup.get("name") == name:
                 if agent not in (backup.get("agents") or {}):
-                    raise HomeAssistantError("homeassistant: Home Assistant made the backup but didn't keep it in its "
-                                             "local backup location - its log may say why")
+                    raise _BackupFailed("homeassistant: Home Assistant made the backup but didn't keep it in its "
+                                        "local backup location - its log may say why")
                 for kind, label in (("failed_addons", "apps"), ("failed_folders", "folders")):
                     failed = backup.get(kind) or []
                     if failed:
                         logger.warning("homeassistant: Home Assistant couldn't back up these %s: %s", label,
                                        ", ".join(str(f.get("slug") if isinstance(f, dict) else f) for f in failed))
-                return backup["backup_id"]
+                return backup
         raise HomeAssistantError("homeassistant: Home Assistant finished the backup but it isn't in its backup list")
 
     def _get(self, path, **kwargs):
@@ -578,51 +588,93 @@ class HomeAssistantApp:
         backups = self._admin(connection, "backup/info").get("backups") or []
         return any(isinstance(b, dict) and b.get("backup_id") == backup_id for b in backups)
 
-    def _delete(self, backup_id, after_restart=False):
-        """Deletes Backuparr's copy in Home Assistant, and checks it's gone; a
-        failure is logged, as the backup or restore itself worked. Returns
-        whether it went. After a restart Home Assistant lists its backups a
-        little later than it answers, and deleting one it hasn't listed yet
-        does nothing, so it waits for the copy to be listed first.
+    def _remove(self, backup_id, after_restart=False):
+        """Deletes Backuparr's copy in Home Assistant, and checks it's gone;
+        raises when it isn't. After a restart Home Assistant lists its
+        backups a little later than it answers, and deleting one it hasn't
+        listed yet does nothing, so it waits for the copy to be listed first.
 
         backup/delete takes no location: Home Assistant asks every backup
         location it has, and returns each one's error. Backuparr's copy is
         only ever in the local one, so only that one's error counts (#238);
         Home Assistant Cloud's or Synology DSM's "Failed to list backups",
         when that service can't be reached, is noted, not a failed delete."""
+        connection = self._connect()
         try:
-            connection = self._connect()
-            try:
-                if after_restart:
-                    listed = poll_until(lambda: True if self._listed(connection, backup_id) else None, _RESULT_S, 2)
-                    if not listed:
-                        raise HomeAssistantError("homeassistant: Home Assistant didn't list the uploaded copy")
-                _install, agent = self._agents(connection)
-                body = self._admin(connection, "backup/delete", backup_id=backup_id)
-                errors = (body or {}).get("agent_errors") or {}
-                if agent in errors:
-                    raise HomeAssistantError(f"homeassistant: {str(errors[agent])[:200]}")
-                if self._listed(connection, backup_id):
-                    raise HomeAssistantError("homeassistant: it's still listed after the delete")
-            finally:
-                connection.close()
+            if after_restart:
+                listed_again = poll_until(lambda: True if self._listed(connection, backup_id) else None, _RESULT_S, 2)
+                if not listed_again:
+                    raise HomeAssistantError("homeassistant: Home Assistant didn't list the uploaded copy")
+            _install, agent = self._agents(connection)
+            body = self._admin(connection, "backup/delete", backup_id=backup_id)
+            errors = (body or {}).get("agent_errors") or {}
+            if agent in errors:
+                raise HomeAssistantError(f"homeassistant: {str(errors[agent])[:200]}")
+            if self._listed(connection, backup_id):
+                raise HomeAssistantError("homeassistant: it's still listed after the delete")
+        finally:
+            connection.close()
+        for other, error in sorted(errors.items()):
+            if other != agent:
+                logger.info("homeassistant: Home Assistant's backup location %s answered \"%s\" - its own backups "
+                            "there may not be working; see Settings > System > Backups in Home Assistant",
+                            other, str(error)[:200])
+
+    def _delete(self, backup_id, after_restart=False):
+        """_remove() for the copy a restore uploaded; a failure is logged, as
+        the restore itself worked. Returns whether it went."""
+        try:
+            self._remove(backup_id, after_restart)
             logger.info("homeassistant: deleted Backuparr's copy (%s) from Home Assistant", backup_id)
-            for other, error in sorted(errors.items()):
-                if other != agent:
-                    logger.info("homeassistant: Home Assistant's backup location %s answered \"%s\" - its own backups "
-                                "there may not be working; see Settings > System > Backups in Home Assistant",
-                                other, str(error)[:200])
             return True
         except (HomeAssistantError, OSError) as exc:
             logger.warning("homeassistant: couldn't delete Backuparr's copy (%s) from Home Assistant (%s) - delete it "
                            "under Settings > System > Backups", backup_id, str(exc).removeprefix("homeassistant: "))
             return False
 
+    @staticmethod
+    def _copy_of(backup, agent):
+        """A backup/info entry in apps.base.note_copy()'s form. Its size is
+        the local location's."""
+        agents = backup.get("agents") if isinstance(backup.get("agents"), dict) else {}
+        local = agents.get(agent) if isinstance(agents.get(agent), dict) else {}
+        return {"name": backup.get("name"), "id": backup.get("backup_id"), "time": backup.get("date"),
+                "size": local.get("size")}
+
+    def copy_place(self):
+        return self.url
+
+    def _listed_copies(self, connection, agent, own_only=False):
+        """Home Assistant's backups in note_copy()'s form; own_only: just the
+        ones named the way Backuparr names its own."""
+        backups = self._admin(connection, "backup/info").get("backups") or []
+        return [self._copy_of(b, agent) for b in backups if isinstance(b, dict)
+                and (not own_only or str(b.get("name") or "").startswith("Backuparr "))]
+
+    def copy_present(self, copy):
+        connection = self._connect()
+        try:
+            _install, agent = self._agents(connection)
+            return listed(copy, self._listed_copies(connection, agent))
+        finally:
+            connection.close()
+
+    def copies_now(self):
+        """The backups named as Backuparr names its own ("Backuparr <hex>")."""
+        connection = self._connect()
+        try:
+            _install, agent = self._agents(connection)
+            return self._listed_copies(connection, agent, own_only=True)
+        finally:
+            connection.close()
+
+    def delete_copy(self, copy):
+        self._remove(copy["id"])
+
     def backup(self, dest_dir):
         os.makedirs(dest_dir, exist_ok=True)
         name = f"Backuparr {secrets.token_hex(4)}"
         connection = self._connect()
-        backup_id = None
         try:
             install, agent = self._agents(connection)
             options = self._generate_options(connection, install, agent)
@@ -636,17 +688,31 @@ class HomeAssistantApp:
                                              "try again when it's done") from None
                 raise HomeAssistantError(f"homeassistant: Home Assistant refused to start the backup "
                                          f"({str(exc).removeprefix('homeassistant: ')})") from None
-            self._wait_for_backup(connection, subscription)
-            backup_id = self._find_backup(connection, name, agent)
+            except Exception:
+                # Sent, but no answer (or the connection dropped): it may have
+                # started. Its name is unique, so the next run finds it by that.
+                note_late(self, "homeassistant", name=name)
+                raise
+            try:
+                self._wait_for_backup(connection, subscription)
+                made = self._find_backup(connection, name, agent)
+            except _BackupFailed:
+                raise
+            except Exception:
+                # The wait ended early (an hour, or the connection dropped), or
+                # the finished backup wasn't seen: Home Assistant may still
+                # have it. Its name is unique, so the next run finds it by that.
+                note_late(self, "homeassistant", name=name)
+                raise
         finally:
             connection.close()
-        try:
-            path = os.path.join(dest_dir, BACKUP_FILE)
-            with self._get(f"/api/backup/download/{backup_id}", params={"agent_id": agent}, stream=True) as res:
-                save_stream(res, path)
-            logger.info("homeassistant: downloaded the backup (%d bytes)", os.path.getsize(path))
-        finally:
-            self._delete(backup_id)
+        backup_id = made["backup_id"]
+        details = self._copy_of(made, agent)
+        note_copy(self, "homeassistant", name, id=backup_id, time=details["time"], size=details["size"])
+        path = os.path.join(dest_dir, BACKUP_FILE)
+        with self._get(f"/api/backup/download/{backup_id}", params={"agent_id": agent}, stream=True) as res:
+            save_stream(res, path)
+        logger.info("homeassistant: downloaded the backup (%d bytes)", os.path.getsize(path))
         return path
 
     # ------------------------------------------------------------ restore --

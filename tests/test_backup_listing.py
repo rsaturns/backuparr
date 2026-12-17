@@ -4,10 +4,8 @@ lost+found at the root of a disk) doesn't fail the listing."""
 import fnmatch
 import re
 
-import backup
-import destination_util
-import manifest_backfill
-import rclone_util
+from backups import backup, manifest_backfill
+from destinations import destination_util, rclone_util
 
 
 def _folders_matched(pattern, names):
@@ -26,7 +24,7 @@ def test_the_pattern_covers_every_backup_folder_and_nothing_else():
 
 
 def test_every_app_is_in_the_pattern():
-    from config_store import APP_NAMES
+    from core.config_store import APP_NAMES
     assert _folders_matched(destination_util.backup_folder_pattern(), APP_NAMES) == APP_NAMES
 
 

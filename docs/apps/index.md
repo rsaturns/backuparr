@@ -16,6 +16,7 @@ the details.
 |---|---|---|
 | [Radarr, Sonarr, Lidarr and Prowlarr](servarr.md) | Their own backup, over the API | From the web UI |
 | [Whisparr](whisparr.md) (v2 and v3) | Its own backup, over the API | From the web UI |
+| [Bookshelf](bookshelf.md) (0.4.19.39+) | Its own backup, over the API | From the web UI |
 | [Profilarr](profilarr.md) | Its own backup, over the API | By hand |
 | [Bazarr](bazarr.md) | Its own backup, over the API | From the web UI, with its backup folder mounted |
 | [Tdarr](tdarr.md) (2 and 3) | Its database, over the API | From the web UI |
@@ -23,7 +24,8 @@ the details.
 
 If Radarr, Sonarr, Lidarr, Whisparr or Prowlarr asks every address to log
 in, it needs its login on the card or **Disabled for Local Addresses** - see
-[the note](servarr.md).
+[the note](servarr.md). Bookshelf needs its login on the card - see
+[Bookshelf](bookshelf.md).
 
 ## Downloaders
 
@@ -42,11 +44,13 @@ in, it needs its login on the card or **Disabled for Local Addresses** - see
 | [Tautulli](tautulli.md) | Its database and config, over the API | The config from the web UI, the database by hand |
 | [Seerr](seerr.md) | Its database and settings, from its mounted folder | From the web UI, while it's stopped |
 | [Immich](immich.md) (2.5.0+) | Its database, not photos, over the API | From the web UI |
+| [Dispatcharr](dispatcharr.md) (0.20.0+) | Its own backup over the API, and its files from its mounted Data folder (optional) | From the web UI |
 
 ## Network
 
 | App | Backed up | Restored |
 |---|---|---|
+| [AdGuard Home](adguardhome.md) (v0.107.29+) | Its settings and data from its mounted folders, or only its settings over its API (v0.107.68+) | From the web UI: from the folders while it's stopped, over the API while it runs; or by hand |
 | [Pi-hole](pihole.md) (v6+) | Teleporter, over the API | From the web UI |
 | [OPNsense](opnsense.md) (24.7+) | `config.xml`, over the API | By hand |
 | [pfSense](pfsense.md) (CE and Plus) | `config.xml`, from its web UI | By hand |
@@ -65,18 +69,31 @@ in, it needs its login on the card or **Disabled for Local Addresses** - see
 |---|---|---|
 | [Home Assistant](homeassistant.md) (2025.5+) | Its own backup, over its API | From the web UI |
 
+## Productivity
+
+| App | Backed up | Restored |
+|---|---|---|
+| [GitLab](gitlab.md) (self-hosted, 15.2+) | Its own backup and configuration backup, from its mounted backups folder | By hand |
+| [Mealie](mealie.md) (3.25.0+) | Its own backup, over the API | From the web UI |
+| [Reactive Resume](reactive-resume.md) (self-hosted, 6.1.0+) | One account's Export everything zip, over its API | By hand |
+| [Stirling-PDF](stirling-pdf.md) (2.4.0+) | Its own database backup, over the API | From the web UI |
+
 ## Server
 
 | App | Backed up | Restored |
 |---|---|---|
+| [Portainer](portainer.md) (Community Edition, 2.21.0+) | Its own backup, over its API | From the web UI onto a new install, or by hand |
 | [Unraid](unraid.md) | Its boot device, from its web UI | By hand |
 | [Synology DSM](synology.md) (7 and 6.2) | Its settings, not your data, from its web UI | By hand |
 | [QNAP QuTS hero](qnap.md) (h5.2+) | Its settings, not your data, from its web UI | By hand |
+| [TrueNAS](truenas.md) (25.10+) | Its configuration, not your data, over its API | From the web UI, or by hand |
 
 ## Good to know
 
-- Backups of Pi-hole, Bitwarden, Vaultwarden, OPNsense, pfSense, UniFi, Home
-  Assistant, Unraid, Synology DSM and QNAP QuTS hero are always encrypted -
+- Backups of Bookshelf, AdGuard Home, Pi-hole, Bitwarden, Vaultwarden, OPNsense, pfSense,
+  UniFi, Home Assistant, GitLab, Mealie, Reactive Resume, Stirling-PDF,
+  Portainer, Unraid, Synology
+  DSM, QNAP QuTS hero and TrueNAS are always encrypted -
   see [Encrypted backups](../security.md#encrypted-backups).
 - [What each restore does](../restoring.md#what-each-restore-does) lists what
   happens when each app is restored.

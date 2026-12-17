@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-import rclone_util
+from destinations import rclone_util
 
 
 def test_run_redacts_secret_from_argv_and_stderr_in_error_message():
@@ -16,7 +16,7 @@ def test_run_redacts_secret_from_argv_and_stderr_in_error_message():
     # into the message) and in the simulated stderr.
     fake_result.stderr = f"failed to authenticate: token={secret} was rejected"
 
-    with patch("rclone_util.subprocess.run", return_value=fake_result):
+    with patch("destinations.rclone_util.subprocess.run", return_value=fake_result):
         with pytest.raises(rclone_util.RcloneError) as exc_info:
             rclone_util._run(["config", "update", "gdrive", "token", secret], redact=[secret])
 
@@ -33,7 +33,7 @@ def test_run_without_redact_leaves_message_unredacted():
     fake_result.returncode = 1
     fake_result.stderr = f"failed: {secret}"
 
-    with patch("rclone_util.subprocess.run", return_value=fake_result):
+    with patch("destinations.rclone_util.subprocess.run", return_value=fake_result):
         with pytest.raises(rclone_util.RcloneError) as exc_info:
             rclone_util._run(["config", "update", "gdrive", "token", secret])
 
@@ -53,7 +53,7 @@ def test_run_collapses_repeated_retry_lines_to_the_last_one():
         '2026/09/14 03:02:00 NOTICE: Failed to copyto: couldn\'t fetch token: invalid_grant: maybe token expired?'
     )
 
-    with patch("rclone_util.subprocess.run", return_value=fake_result):
+    with patch("destinations.rclone_util.subprocess.run", return_value=fake_result):
         with pytest.raises(rclone_util.RcloneError) as exc_info:
             rclone_util._run(["copyto", "a.zip", "gdrive:a.zip"])
 
@@ -72,7 +72,7 @@ def test_run_collapses_embedded_request_url():
         "couldn't fetch token: invalid_grant"
     )
 
-    with patch("rclone_util.subprocess.run", return_value=fake_result):
+    with patch("destinations.rclone_util.subprocess.run", return_value=fake_result):
         with pytest.raises(rclone_util.RcloneError) as exc_info:
             rclone_util._run(["copyto", "a.zip", "gdrive:a.zip"])
 
@@ -90,7 +90,7 @@ def test_config_set_redacts_sensitive_fields_via_run(monkeypatch):
     # Isolate from a real rclone.conf / real "config dump" subprocess call.
     monkeypatch.setattr(rclone_util, "config_dump", lambda: {})
 
-    with patch("rclone_util.subprocess.run", return_value=fake_result):
+    with patch("destinations.rclone_util.subprocess.run", return_value=fake_result):
         with pytest.raises(rclone_util.RcloneError) as exc_info:
             rclone_util.config_set("gdrive", "drive", {"client_secret": secret})
 
@@ -131,7 +131,7 @@ def test_run_adds_a_plain_hint_for_common_destination_failures(stderr, hint):
     fake_result = MagicMock()
     fake_result.returncode = 1
     fake_result.stderr = f"2026/10/07 03:00:00 NOTICE: {stderr}"
-    with patch("rclone_util.subprocess.run", return_value=fake_result):
+    with patch("destinations.rclone_util.subprocess.run", return_value=fake_result):
         with pytest.raises(rclone_util.RcloneError) as exc_info:
             rclone_util._run(["copyto", "a.zip", "local:a.zip"])
     assert str(exc_info.value).endswith(f"({hint})") or hint in str(exc_info.value)
@@ -142,7 +142,7 @@ def test_run_adds_no_hint_to_an_unrecognised_failure():
     fake_result = MagicMock()
     fake_result.returncode = 1
     fake_result.stderr = "2026/10/07 03:00:00 NOTICE: Failed to copyto: something unusual"
-    with patch("rclone_util.subprocess.run", return_value=fake_result):
+    with patch("destinations.rclone_util.subprocess.run", return_value=fake_result):
         with pytest.raises(rclone_util.RcloneError) as exc_info:
             rclone_util._run(["copyto", "a.zip", "local:a.zip"])
     assert str(exc_info.value).endswith("Failed to copyto: something unusual")
@@ -153,7 +153,7 @@ def test_error_detail_is_the_cause_without_the_command_and_is_redacted():
     fake_result = MagicMock()
     fake_result.returncode = 1
     fake_result.stderr = f"2026/10/07 03:00:00 NOTICE: Failed to copyto: no space left on device {secret}"
-    with patch("rclone_util.subprocess.run", return_value=fake_result):
+    with patch("destinations.rclone_util.subprocess.run", return_value=fake_result):
         with pytest.raises(rclone_util.RcloneError) as exc_info:
             rclone_util._run(["copyto", "a.zip", f"x:{secret}"], redact=[secret])
     assert exc_info.value.detail == "Failed to copyto: no space left on device *** (the destination is out of space)"
@@ -162,7 +162,7 @@ def test_error_detail_is_the_cause_without_the_command_and_is_redacted():
 
 def _rclone_exits(code, stdout="", stderr="ERROR : boom"):
     result = MagicMock(returncode=code, stdout=stdout, stderr=stderr)
-    return patch("rclone_util.subprocess.run", return_value=result)
+    return patch("destinations.rclone_util.subprocess.run", return_value=result)
 
 
 def test_a_missing_folder_lists_as_empty():
@@ -187,6 +187,17 @@ def test_the_bandwidth_limit_applies_to_remotes_but_not_local_storage(monkeypatc
     assert rclone_util._env(["copyto", "/tmp/a", "/tmp/b"]) is None
 
 
+def test_a_line_of_rclone_conf_is_never_shown():
+    # rclone 1.76.0's words for a config file it can't read, from any command.
+    stderr = ('2026/11/29 04:39:23 CRITICAL: Failed to load config file "/config/backuparr/rclone.conf": '
+              'could not parse line: secret_access_key = """topsecret value')
+    with patch("destinations.rclone_util.subprocess.run", return_value=MagicMock(returncode=1, stdout="", stderr=stderr)):
+        with pytest.raises(rclone_util.RcloneError) as exc_info:
+            rclone_util.config_dump()
+    assert exc_info.value.detail == 'Failed to load config file "/config/backuparr/rclone.conf": could not parse line: ***'
+    assert "topsecret" not in str(exc_info.value) and "value" not in str(exc_info.value)
+
+
 def test_a_listing_passes_its_include_patterns(monkeypatch):
     calls = []
     monkeypatch.setattr(rclone_util, "_run", lambda args, redact=(): calls.append(args) or "[]")
@@ -203,7 +214,7 @@ def test_a_listing_delete_or_config_change_has_a_time_limit_and_a_copy_none():
     def fake_run(argv, **kwargs):
         seen.append((argv[1], kwargs.get("timeout")))
         return MagicMock(returncode=0, stdout="[]" if argv[1] == "lsjson" else "{}", stderr="")
-    with patch("rclone_util.subprocess.run", side_effect=fake_run):
+    with patch("destinations.rclone_util.subprocess.run", side_effect=fake_run):
         rclone_util.lsjson("remote:")
         rclone_util.lsf("remote:radarr/")
         rclone_util.delete_file("remote:radarr/radarr_20261101_030000.zip")
@@ -215,7 +226,7 @@ def test_a_listing_delete_or_config_change_has_a_time_limit_and_a_copy_none():
 
 def test_a_command_that_runs_out_of_time_says_so_plainly():
     secret = "s3kr1t-token-value"
-    with patch("rclone_util.subprocess.run", side_effect=rclone_util.subprocess.TimeoutExpired(["rclone"], 300)):
+    with patch("destinations.rclone_util.subprocess.run", side_effect=rclone_util.subprocess.TimeoutExpired(["rclone"], 300)):
         with pytest.raises(rclone_util.RcloneError) as exc:
             rclone_util._run(["config", "update", "gdrive", "token", secret], redact=[secret])
     assert exc.value.detail == "the destination didn't answer within 5 minutes - check its connection and try again"

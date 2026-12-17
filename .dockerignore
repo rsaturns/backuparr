@@ -6,8 +6,9 @@ data/
 rclone.conf
 *.zip
 .env
-__pycache__/
-*.pyc
+# In any folder: without **, these match only in the root.
+**/__pycache__/
+**/*.pyc
 .claude/
 CLAUDE.md
 .playwright-mcp/
