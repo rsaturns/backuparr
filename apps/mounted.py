@@ -10,6 +10,7 @@ write_in_place() opens each folder on the way, and the file, without
 following a link, so one swapped in after that check is refused too. The
 mounted folder itself is the admin's setting, so it may be a link."""
 import errno
+import fcntl
 import logging
 import os
 import shutil
@@ -201,6 +202,37 @@ def open_in_place(root, name):
         return None
     os.set_blocking(fd, True)
     return os.fdopen(fd, "rb")
+
+
+def lock_held(root, name):
+    """Whether another process holds a flock() lock on the file name
+    ("/"-separated) in the app's folder at root, as bbolt does on its
+    database while the app has it open (AdGuard Home's data/sessions.db,
+    #294): True while it's held, False when it's free, None when it can't
+    be told (no regular file there, a link on the way, or a filesystem that
+    refuses flock).
+
+    The lock is asked for shared and let go at once, never held: bbolt
+    waits only a second for its own when the app starts, and AdGuard Home
+    1.0 exits after that (#294's lab test). A lock is only seen through the
+    path the app uses: one taken through Unraid's /mnt/user isn't seen
+    through /mnt/diskN or /mnt/user0, nor the other way (the same test, on
+    Unraid 7.4)."""
+    try:
+        f = open_in_place(root, name)
+    except OSError:
+        return None
+    if f is None:
+        return None
+    with f:
+        try:
+            fcntl.flock(f.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        except OSError:
+            return None
+        fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+        return False
 
 
 def copy_in_place(src_path, root, name, error, app, mode=None):
