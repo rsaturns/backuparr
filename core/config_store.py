@@ -30,7 +30,7 @@ class ConfigError(RuntimeError):
     truncated by a full disk, ...). The message says what to do about it."""
 
 
-APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf", "dispatcharr", "gitlab", "reactiveresume", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome"]
+APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf", "dispatcharr", "gitlab", "reactiveresume", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome", "technitium"]
 
 # encrypt: whether its backups are encrypted (#147) - on unless turned off,
 # and ignored for an app whose APP_META sets always_encrypted.
@@ -41,7 +41,7 @@ DEFAULT_APP = {"enabled": False, "url": "", "api_key": "", "username": "", "pass
 # archive names never change; each extra one is "<app>-<suffix>" (radarr-4k),
 # an id fixed when it's added because it names the instance's backup folder.
 # Only its display name can change later.
-MULTI_INSTANCE_APPS = ("radarr", "sonarr", "lidarr", "whisparr", "bookshelf", "pihole", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "synology", "qnap", "dispatcharr", "reactiveresume", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome")
+MULTI_INSTANCE_APPS = ("radarr", "sonarr", "lidarr", "whisparr", "bookshelf", "pihole", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "synology", "qnap", "dispatcharr", "reactiveresume", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome", "technitium")
 MAX_EXTRA_INSTANCES = 10
 _EXTRA_INSTANCE_ID = re.compile(rf"({'|'.join(MULTI_INSTANCE_APPS)})-([a-z0-9]+(?:-[a-z0-9]+)*)")
 _MAX_INSTANCE_ID_LENGTH = 40
@@ -122,6 +122,7 @@ _APP_CATEGORY = {
     "plex": "media-servers", "jellyfin": "media-servers", "emby": "media-servers", "tautulli": "media-servers",
     "seerr": "media-servers", "immich": "media-servers", "dispatcharr": "media-servers",
     "adguardhome": "network", "pihole": "network", "opnsense": "network", "pfsense": "network", "unifi": "network",
+    "technitium": "network",
     "bitwarden": "security", "vaultwarden": "security",
     "homeassistant": "home-automation",
     "gitlab": "productivity", "mealie": "productivity", "reactiveresume": "productivity",
@@ -141,11 +142,17 @@ _APP_CATEGORY = {
 # "alongside_restore" they're shown under a Manual restore heading beside
 # Backuparr's own restore (#283), and with "files" only for the backups whose
 # names match that pattern (#294). restore_fields: inputs the Restore tab asks
-# for, for that restore only and never saved (Portainer's setup token).
-# restore_trusts_certificate: its backup brings back its own certificate, so
-# a new install's is trusted on the Restore tab for that restore only.
+# for, for that restore only and never saved (Portainer's setup token); a
+# "switch" one is a tick, and an "asked" one is shown only when the restore
+# check names it (the driver's restore_asks(): Technitium's cluster tick,
+# #288). restore_trusts_certificate: its backup brings back its own
+# certificate, or the restore can go to a server with another, so a new
+# install's is trusted on the Restore tab for that restore only.
 # restore_without_key: its restore goes onto a new install, which has no key
 # yet, so Restore to a different target needs none.
+# restore_needs_own_key: the card's key never restores (Technitium makes the
+# user running a restore an administrator, #288): Restore to a different
+# target gives a one-off key, even at the card's URL.
 # always_encrypted: True for an app whose backups hold secrets that must never
 # sit readable on a destination (#147) - its card has no "Encrypt backup"
 # toggle. pins_certificate: its self-signed HTTPS certificate can be trusted
@@ -426,6 +433,43 @@ APP_META = [
                 ]},
             ],
         },
+    },
+    {
+        "id": "technitium",
+        "label": "Technitium DNS Server",
+        "icon": "technitium.svg",
+        # Technitium's own backup zip over its API (15.0 and newer, #288),
+        # with a token of a dedicated user with only Settings: Delete: see
+        # apps/technitium.py.
+        "key_required": True,
+        "key_label": "API token",
+        "key_help": "a token of a user with only Settings: Delete - see the docs",
+        "url_placeholder": "http://technitium:5380",
+        "extra_fields": [
+            {"name": "include_logs", "label": "Include log files", "type": "switch", "default": False, "option": True,
+             "help": "Technitium's own log files; can make backups larger"},
+        ],
+        "multi_instance": True,
+        "max_extra_instances": MAX_EXTRA_INSTANCES,
+        # API tokens, password hashes, TOTP secrets, TSIG keys, certificates
+        # and their passwords, DNSSEC private keys and the DNS apps' settings,
+        # which can hold database logins.
+        "always_encrypted": True,
+        "pins_certificate": True,
+        # A different target's or a new install's certificate is trusted on
+        # the Restore tab for that restore only.
+        "restore_trusts_certificate": True,
+        # Restoring auth.config makes the user running it an administrator,
+        # so the card's token never restores: Restore to a different target
+        # gives an administrator's one-off token, even at the card's URL.
+        "restore_needs_own_key": True,
+        "restore_fields": [
+            {"name": "confirm_cluster", "type": "switch", "asked": True,
+             "label": "I understand the risks of this cluster restore",
+             "help": "a restore on the primary node reaches the other nodes, a secondary's can be overwritten by "
+                     "the primary, and two servers can end up with the same cluster identity"},
+        ],
+        "restore_warning": {"lead": "Replaces Technitium's settings, zones and users", "text": "with the backup's. Restoring its web service settings can change its ports and certificate."},
     },
     {
         "id": "pihole",

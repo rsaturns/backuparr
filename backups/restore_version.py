@@ -15,7 +15,7 @@ backups recorded when they were made, with the app's version and a
 matching checksum, are restored (require_recorded).
 
 An app in RECORDED_ONLY (Dispatcharr, #292; Mealie, #287; Stirling-PDF, #285;
-Portainer, #283; TrueNAS, #293; AdGuard Home, #294) has every backup checked the same way,
+Portainer, #283; TrueNAS, #293; AdGuard Home, #294; Technitium, #288) has every backup checked the same way,
 whatever it holds: only one recorded when it was made, with the app's
 version and a matching checksum, is restored.
 
@@ -48,7 +48,7 @@ STOPPED_FOR_RESTORE_FILES = {"adguardhome": re.compile(adguardhome.FOLDER_FILES)
 # version (Tim's call for each): an older install isn't updated to match a
 # backup from a newer one, and without the record that can't be checked.
 # A backup made before an app joins goes back by hand, in the app.
-RECORDED_ONLY = {"dispatcharr", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome"}
+RECORDED_ONLY = {"dispatcharr", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome", "technitium"}
 
 
 def recorded_only(app):
@@ -91,6 +91,9 @@ def _install_hint(app_type, label, version):
     if app_type == "lazylibrarian":
         # LazyLibrarian has no release numbers; its image tags start with the commit.
         return f"Install the {label} Docker image whose tag starts with {version}, then restore."
+    if app_type == "technitium" and version.count(".") == 1:
+        # Technitium leaves off a final ".0": 15.0 is Docker tag 15.0.0.
+        return f"Install {label} {version} (Docker tag {version}.0), then restore."
     return f"Install {label} {version}, then restore."
 
 

@@ -57,6 +57,7 @@ from apps.prowlarr import ProwlarrApp
 from apps.radarr import RadarrApp
 from apps.reactiveresume import ReactiveResumeApp
 from apps.portainer import PortainerApp
+from apps.technitium import TechnitiumApp
 from apps.stirlingpdf import StirlingPdfApp
 from apps.sabnzbd import SabnzbdApp
 from apps.seerr import SeerrApp
@@ -300,6 +301,7 @@ DRIVERS = {
     "portainer": PortainerApp,
     "truenas": TrueNASApp,
     "adguardhome": AdGuardHomeApp,
+    "technitium": TechnitiumApp,
 }
 
 

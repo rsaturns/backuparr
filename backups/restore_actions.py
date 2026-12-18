@@ -20,6 +20,7 @@ from apps.bookshelf import BACK_UP_S as BOOKSHELF_BACK_UP_S
 from apps.portainer import BACK_UP_S as PORTAINER_BACK_UP_S
 from apps.sabnzbd import MASKED
 from apps.servarr import START_WAIT_S, ServarrError
+from apps.technitium import BACK_UP_S as TECHNITIUM_BACK_UP_S
 from apps.truenas import BACK_UP_S as TRUENAS_BACK_UP_S
 from backups.backup import build_app, humanize_error
 from core.config_store import instance_type
@@ -523,6 +524,35 @@ def _adguardhome_done(result):
     return "{name} restore complete" + (": " + "; ".join(notes) if notes else ", AdGuard Home has the backup's settings")
 
 
+def _technitium(app, tmp_dir, local_file, options):
+    # The driver's token is the administrator's one-off token Restore to a
+    # different target gave (restore_needs_own_key); card_key: the card's
+    # own, None when the restore goes to another URL
+    # (webui.backups._card_key); restore_fields: the cluster tick.
+    fields = options.get("restore_fields") or {}
+    result = app.restore_from_file(local_file, card_key=options.get("card_key"),
+                                   card_cert=(options.get("app_cfg") or {}).get("card_trusted_cert"),
+                                   confirm_cluster=fields.get("confirm_cluster") is True)
+    return {**result, "attention": not result["back"] or result["key_ok"] is False or not result["logged_out"]}
+
+
+def _technitium_done(result):
+    """Technitium's finished message; the log has the rest."""
+    if not result.get("back"):
+        why = ("with a certificate Backuparr doesn't trust" if result.get("certificate") == "untrusted"
+               else f"within {TECHNITIUM_BACK_UP_S // 60} minutes")
+        return (f"{{name}} restore complete, but Technitium didn't answer at the same address {why}: its address, "
+                "port or certificate may have changed - update the card, and delete the one-off token in Technitium")
+    notes = []
+    if result.get("key_ok") is False:
+        notes.append("the API token in Settings doesn't work with the restored data: make a new one and run Test "
+                     "connection")
+    if not result.get("logged_out"):
+        notes.append("delete the one-off token in Technitium (Administration > Sessions)")
+    notes.append("check Technitium's log for any files it couldn't restore")
+    return "{name} restore complete: " + "; ".join(notes)
+
+
 def _truenas(app, tmp_dir, local_file, options):
     # card_key: the card's own key, None when the restore goes to another URL
     # (webui.backups._card_key); card_username: the account it belongs to;
@@ -680,6 +710,8 @@ RESTORES = {
     "truenas": Restore("restoring {name}: TrueNAS replaces its configuration with the backup's and reboots", _truenas,
                        _truenas_done),
     "adguardhome": Restore("restoring {name}", _adguardhome, _adguardhome_done),
+    "technitium": Restore("restoring {name} with the one-off token: Technitium replaces its settings with the "
+                          "backup's", _technitium, _technitium_done),
 }
 
 

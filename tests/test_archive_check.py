@@ -18,6 +18,7 @@ from portainer_backup import make_backup as portainer_backup
 from stirlingpdf_dump import make_dump as stirlingpdf_dump
 from qnap_backup import make_bin
 from synology_backup import make_dss
+from technitium_backup import make_backup as technitium_backup
 from truenas_backup import make_backup as truenas_backup
 from unifi_backup import make_unf, make_unifi
 
@@ -122,6 +123,9 @@ def sound_archives(tmp_path):
         "adguardhome": adguardhome_folder_backup(tmp_path / "adguardhome.zip", querylog=True, members={
             "data/stats.db": b"bbolt, not SQLite", "data/querylog.json": '{"T":"2026-12-16T03:00:00Z"}\n'}),
         "adguardhome-pi": adguardhome_api_backup(tmp_path / "adguardhome.json"),
+        # Technitium's own zip, as it makes it (#288): the query-log app's
+        # database under apps/ isn't checked as SQLite.
+        "technitium-secondary": technitium_backup(tmp_path / "technitium-backup.zip", logs=True, cluster=True),
     }
 
 
