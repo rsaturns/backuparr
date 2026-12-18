@@ -41,6 +41,7 @@ import os
 import re
 import time
 import zipfile
+import zlib
 
 import requests
 
@@ -121,12 +122,12 @@ def check_backup(path):
     try:
         with zipfile.ZipFile(path) as archive:
             names = [info.filename for info in archive.infolist() if not info.is_dir()]
-            for name in names:
-                if not _safe_name(name):
-                    raise TechnitiumError(f"technitium: {name[:80]} in it points outside the backup")
-            bad = archive.testzip()
-    except (OSError, zipfile.BadZipFile, EOFError, RuntimeError) as exc:
+            outside = next((name for name in names if not _safe_name(name)), None)
+            bad = None if outside else archive.testzip()
+    except (OSError, zipfile.BadZipFile, EOFError, zlib.error, NotImplementedError) as exc:
         raise TechnitiumError(f"technitium: it's damaged or not a zip ({type(exc).__name__})") from None
+    if outside:
+        raise TechnitiumError(f"technitium: {outside[:80]} in it points outside the backup")
     if bad:
         raise TechnitiumError(f"technitium: {bad[:80]} in it is damaged")
     for name in REQUIRED:
