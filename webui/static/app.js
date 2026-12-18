@@ -3786,6 +3786,7 @@ function initRestoreAppOptions() {
   addCategoryOptions(select, APP_META.flatMap((m) =>
     [m.id, ...Array.from(INSTANCE_NAMES.keys()).filter((appId) => instanceType(appId) === m.id)]));
   if (Array.from(select.options).some((opt) => opt.value === previous)) select.value = previous;
+  if (applyRestoreKeyRule()) updateRestoreOverrideVisibility();
 }
 
 // <label class="field">: a caption, a muted "(hint)" if any, and an input
@@ -3848,6 +3849,13 @@ function renderRestoreOverride() {
 
   const block = document.createElement("div");
   block.className = "extra-field-block";
+  // Technitium's card key never restores (#288): this restore's own key does.
+  if (meta.restore_needs_own_key && meta.restore_key_note) {
+    const note = document.createElement("p");
+    note.className = "hint";
+    note.textContent = meta.restore_key_note;
+    block.appendChild(note);
+  }
 
   // Blank keeps the app's own URL (#286): a new install's key at the same
   // address. Its placeholder is that URL, as on the app's card.
@@ -3858,6 +3866,7 @@ function renderRestoreOverride() {
     // Portainer's restore goes onto a new install, which has no key yet
     // (#283): one given here is checked once the restored app is back.
     const hint = meta.restore_without_key ? "optional - one from the backup, checked after the restore"
+      : meta.restore_key_help ? meta.restore_key_help
       : meta.key_required ? meta.key_help : `optional${meta.key_help ? ` \u2014 ${meta.key_help}` : ""}`;
     block.appendChild(overrideField(meta.key_label || "API key", hint, { type: "password", id: "r-ovr-api_key" }));
   }
@@ -3874,6 +3883,19 @@ function renderRestoreOverride() {
   });
 
   root.appendChild(block);
+}
+
+// An app whose card key never restores (#288) always has Restore to a
+// different target on, for this restore's own key; any other app starts
+// with it off once that app is left.
+function applyRestoreKeyRule() {
+  const toggle = document.getElementById("r-override-toggle");
+  const forced = !!appMeta(document.getElementById("r-app").value)?.restore_needs_own_key;
+  const was = toggle.checked;
+  if (forced) toggle.checked = true;
+  else if (toggle.disabled) toggle.checked = false;
+  toggle.disabled = forced;
+  return toggle.checked !== was;
 }
 
 function updateRestoreOverrideVisibility() {
@@ -4130,7 +4152,7 @@ async function renderRestoreExtra() {
   });
   if (typeof result.metadata === "boolean") extraRoot.appendChild(restoreMetadataNote(appId, result.metadata));
   if (result.postgresql) extraRoot.appendChild(restoreDatabaseBlock(appId));
-  renderRestoreDetails(appId, extraRoot);
+  renderRestoreDetails(appId, extraRoot, result.asks || []);
   setRestoreReady(true);
 }
 
@@ -4224,7 +4246,7 @@ function restoreWarningFor(appId, file) {
   return Array.isArray(warning) ? warning.find((w) => new RegExp(w.files).test(file || "")) : warning;
 }
 
-function renderRestoreDetails(appId, extraRoot) {
+function renderRestoreDetails(appId, extraRoot, asks) {
   const warning = restoreWarningFor(appId, document.getElementById("r-file").value);
   if (warning) {
     const block = document.createElement("div");
@@ -4236,13 +4258,26 @@ function renderRestoreDetails(appId, extraRoot) {
     extraRoot.appendChild(block);
   }
   // Asked for this restore only, never saved (#283: Portainer's setup token).
-  const fields = appMeta(appId)?.restore_fields || [];
+  // An "asked" one only when the check names it (#288: Technitium's cluster
+  // tick), its warning above it.
+  const fields = (appMeta(appId)?.restore_fields || []).filter((f) => !f.asked || asks.includes(f.name));
   if (fields.length) {
     const block = document.createElement("div");
     block.className = "extra-field-block";
     fields.forEach((f) => {
-      const field = overrideField(f.label, f.help, { type: f.type || "text", className: "r-restore-field" });
-      field.querySelector("input").dataset.field = f.name;
+      if (f.lead) {
+        const warning = document.createElement("p");
+        const lead = document.createElement("strong");
+        lead.className = "danger-text";
+        lead.textContent = f.lead;
+        warning.append(lead, f.text ? ` ${f.text}` : "");
+        block.appendChild(warning);
+      }
+      const field = f.type === "switch" ? overrideSwitch(f.label, f.help, false)
+        : overrideField(f.label, f.help, { type: f.type || "text", className: "r-restore-field" });
+      const input = field.querySelector("input");
+      input.className = "r-restore-field";
+      input.dataset.field = f.name;
       block.appendChild(field);
     });
     extraRoot.appendChild(block);
@@ -4351,7 +4386,9 @@ async function doRestore() {
   if (cert) payload.restore_cert = cert;
   const fields = {};
   document.querySelectorAll("#r-extra .r-restore-field").forEach((input) => {
-    if (input.value.trim()) fields[input.dataset.field] = input.value.trim();
+    if (input.type === "checkbox") {
+      if (input.checked) fields[input.dataset.field] = true;
+    } else if (input.value.trim()) fields[input.dataset.field] = input.value.trim();
   });
   if (Object.keys(fields).length) payload.restore_fields = fields;
   if (appId === "bazarr") {
@@ -4459,6 +4496,7 @@ async function initRestoreTab() {
 function initRestoreEvents() {
   document.getElementById("r-destination").addEventListener("change", loadRestoreFiles);
   document.getElementById("r-app").addEventListener("change", loadRestoreFiles);
+  document.getElementById("r-app").addEventListener("change", applyRestoreKeyRule);
   document.getElementById("r-app").addEventListener("change", updateRestoreOverrideVisibility);
   document.getElementById("r-file").addEventListener("change", renderRestoreExtra);
   document.getElementById("r-override-toggle").addEventListener("change", updateRestoreOverrideVisibility);

@@ -463,11 +463,13 @@ APP_META = [
         # so the card's token never restores: Restore to a different target
         # gives an administrator's one-off token, even at the card's URL.
         "restore_needs_own_key": True,
+        "restore_key_note": "Technitium restores only with an administrator's token made for this restore, never the one in Settings.",
+        "restore_key_help": "an administrator's one-off token, never saved",
+        # Asked when the backup holds cluster.config or the target is in a cluster.
         "restore_fields": [
-            {"name": "confirm_cluster", "type": "switch", "asked": True,
-             "label": "I understand the risks of this cluster restore",
-             "help": "a restore on the primary node reaches the other nodes, a secondary's can be overwritten by "
-                     "the primary, and two servers can end up with the same cluster identity"},
+            {"name": "confirm_cluster", "type": "switch", "asked": True, "label": "Restore the cluster too",
+             "lead": "This is a cluster restore.",
+             "text": "On the primary node it reaches the other nodes, a secondary node's can be overwritten by the primary, and two servers can end up with the same cluster identity."},
         ],
         "restore_warning": {"lead": "Replaces Technitium's settings, zones and users", "text": "with the backup's. Restoring its web service settings can change its ports and certificate."},
     },

@@ -809,17 +809,22 @@ def _restore_certificate(app_name, data, saved, app_cfg):
 
 def _restore_fields(app_name, data):
     """What the Restore tab asked for, for this restore only (restore_fields,
-    #283: Portainer's setup token): {name: text}, or an error response."""
+    #283: Portainer's setup token; #288: Technitium's cluster tick): {name:
+    text, or True for a ticked switch}, or an error response."""
     given = data.get("restore_fields") or {}
-    names = {field["name"] for field in (app_meta(app_name) or {}).get("restore_fields", [])}
-    if not isinstance(given, dict) or not set(given) <= names:
+    fields = {field["name"]: field for field in (app_meta(app_name) or {}).get("restore_fields", [])}
+    if not isinstance(given, dict) or not set(given) <= set(fields):
         return None, (jsonify({"error": f"{app_name}: restore_fields holds something this restore doesn't ask for"}),
                       400)
     for name, value in given.items():
-        problem = text_error(value, name)
+        if fields[name].get("type") == "switch":
+            problem = None if isinstance(value, bool) else f"{name} must be true or false"
+        else:
+            problem = text_error(value, name)
         if problem:
             return None, (jsonify({"error": f"{app_name}: {problem}"}), 400)
-    return {name: value.strip() for name, value in given.items() if value.strip()}, None
+    return {name: value if isinstance(value, bool) else value.strip() for name, value in given.items()
+            if value is True or (isinstance(value, str) and value.strip())}, None
 
 
 def _saved_secrets(app_name):
@@ -924,6 +929,15 @@ def _restore_target(dest_id, app_name, data):
                     value = override.get(field)
                     app_cfg[field] = value if isinstance(value, str) else ""
 
+    # Technitium's (#288): the card's key never restores, as the restore makes
+    # its user an administrator. One given for this restore does, even at the
+    # card's URL, where the card's key is still checked afterwards (_card_key).
+    if (app_meta(app_name) or {}).get("restore_needs_own_key"):
+        given = override.get("api_key") if override else None
+        if not given or given == cfg["apps"][app_name].get("api_key"):
+            label = (app_meta(app_name) or {}).get("key_label") or "API key"
+            return None, None, None, (jsonify({"error": f"{app_name}: enter a one-off {label} under Restore to a "
+                                                        "different target - the one in Settings never restores"}), 400)
     # Portainer's restore goes onto a new install, which has no key yet (#283).
     needs_key = key_required(app_name) and not (app_meta(app_name) or {}).get("restore_without_key")
     if elsewhere and needs_key and not app_cfg.get("api_key"):
