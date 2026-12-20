@@ -666,7 +666,7 @@ for _meta in APP_META:
     _meta["category"] = _APP_CATEGORY[_meta["id"]]
     _meta["help_url"] = f"{DOCS_URL}apps/{docs_page(_meta['id'])}/#{SETUP_SECTION}"
 
-DEST_NAMES = ["local", "gdrive", "onedrive", "dropbox"]
+DEST_NAMES = ["local", "gdrive", "onedrive", "dropbox", "futo"]
 
 # Default local-destination backup path - same volume as config.json.
 DEFAULT_LOCAL_DIR = "/config/backuparr/backups"
@@ -693,6 +693,17 @@ DEFAULT_DEST = {
         "item_id": "",
         "retention_days": None,
     },
+    "futo": {
+        "enabled": False,
+        "api_url": "",
+        "api_key": "",
+        "restic_url": "",
+        "repo_password": "",
+        "append_only": False,
+        "retention_days": None,
+        "apps": {},
+        "endpoints": {},
+    },
 }
 
 # Fields POST /api/config can write per destination - excludes OAuth
@@ -702,6 +713,8 @@ DEST_EDITABLE_FIELDS = {
     "gdrive": {"enabled", "client_id", "client_secret", "developer_key", "retention_days"},
     "dropbox": {"enabled", "retention_days"},
     "onedrive": {"enabled", "retention_days"},
+    "futo": {"enabled", "api_url", "api_key", "restic_url", "repo_password",
+             "append_only", "retention_days", "apps"},
 }
 
 # Drives the Settings > Destinations card generically.
@@ -861,13 +874,37 @@ DESTINATION_META = [
                 },
             ],
             "links": [
-                {"label": "rclone downloads", "url": "https://rclone.org/downloads/"},
-                {"label": "rclone's Dropbox docs", "url": "https://rclone.org/dropbox/"},
-                {"label": "rclone's remote setup docs", "url": "https://rclone.org/remote_setup/"},
-            ],
-        },
-    },
-]
+                            {"label": "rclone downloads", "url": "https://rclone.org/downloads/"},
+                            {"label": "rclone's Dropbox docs", "url": "https://rclone.org/dropbox/"},
+                            {"label": "rclone's remote setup docs", "url": "https://rclone.org/remote_setup/"},
+                        ],
+                    },
+                },
+                {
+                    "id": "futo",
+                    "label": "FUTO Backups",
+                    "icon": "futo.svg",
+                    "description": "One restic endpoint per app in your FUTO Backups account, managed through the standalone container's API. Each app gets its own repository and retention.",
+                    "setup_help": {
+                        "title": "Connect FUTO Backups",
+                        "intro": "Backuparr talks to the standalone container's API with an API key, creates a restic endpoint for each app, and backs up to each endpoint on port 22677. The API key is stored encrypted like the other destination credentials.",
+                        "steps": [
+                            "Connect the standalone container to a FUTO Backups account, then open Configure, expand API keys and create a key. Copy it now: FUTO shows it only once. The key starts with fbk_.",
+                            "The restic endpoints listen on 22677 (the app API is on 22676). If Backuparr runs on the host, publish that port alongside the app port (for example `-p 127.0.0.1:22676:22676 -p 22677:22677`); if Backuparr shares the FUTO container's Docker network, it can reach 22677 directly.",
+                            "Put the container's API URL in the card (for example http://localhost:22676, or http://futo-backups:22676 in Compose), paste the API key, and set a restic repository password. Backuparr uses that password for every app's repository.",
+                            "Leave the append-only and retention defaults if you want them for every app; the per-app list can override either one. Append-only means clients can add snapshots but never delete or prune them. It cannot be turned off after creation; changing it needs a new repository.",
+                            "Save and run a backup. The first backup creates one endpoint per app and initialises its repository; later backups reuse them. A secret is shown only once by FUTO, so Backuparr stores it encrypted in config.json.",
+                            "If an endpoint is deleted in FUTO, the next backup creates a fresh endpoint and repository; old snapshots stay in your FUTO account but are no longer served by that endpoint.",
+                        ],
+                        "links": [
+                            {"label": "FUTO API keys", "url": "https://docs.futo.cloud/guides/api-keys"},
+                            {"label": "FUTO restic endpoints", "url": "https://docs.futo.cloud/guides/restic-endpoints"},
+                            {"label": "FUTO standalone ports and access", "url": "https://docs.futo.cloud/getting-started/standalone#ports-and-access"},
+                        ],
+                    },
+                },
+            ]
+
 
 def valid_schedule(schedule):
     """Whether cron_schedule is the 5-field cron schedule Settings accepts. One
@@ -1005,6 +1042,19 @@ def _secret_fields(cfg):
     for dest, key in (("gdrive", "client_secret"), ("gdrive", "developer_key"), ("gdrive", "refresh_token"),
                       ("onedrive", "token"), ("dropbox", "token")):
         fields.append((("destinations", dest, key), cfg["destinations"][dest], key))
+    futo = cfg["destinations"].get("futo") or {}
+    # The API key and the restic repository password are the only secrets
+    # shared by every app's FUTO endpoint; both are shown once and encrypted.
+    if futo.get("api_key"):
+        fields.append((("destinations", "futo", "api_key"), futo, "api_key"))
+    if futo.get("repo_password"):
+        fields.append((("destinations", "futo", "repo_password"), futo, "repo_password"))
+    # Each FUTO endpoint's secret is shown once by FUTO and stored encrypted.
+    # Endpoints are keyed by app, so new apps get a new ref and old ones
+    # never line up with another app's secret.
+    for app, endpoint in (futo.get("endpoints") or {}).items():
+        if isinstance(endpoint, dict) and endpoint.get("secret"):
+            fields.append((("destinations", "futo", "endpoints", app, "secret"), endpoint, "secret"))
     fields.append((("notify_url",), cfg, "notify_url"))
     rows = cfg.get("request_headers", [])
     if not isinstance(rows, list) or any(not isinstance(row, dict) or not isinstance(row.get("value"), str) for row in rows):

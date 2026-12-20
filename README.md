@@ -51,7 +51,7 @@ their folder mounted into Backuparr. See the
 backups and credentials are kept safe:
 [Security principles](https://docs.backuparr.com/security-principles/).
 
-**Where backups go:** <kbd><img src="webui/static/icons/local.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Local&nbsp;Storage</kbd> <kbd><img src="webui/static/icons/google-drive.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Google&nbsp;Drive</kbd> <kbd><img src="webui/static/icons/microsoft-onedrive.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;OneDrive</kbd> <kbd><img src="webui/static/icons/dropbox.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Dropbox</kbd>
+**Where backups go:** <kbd><img src="webui/static/icons/local.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Local&nbsp;Storage</kbd> <kbd><img src="webui/static/icons/google-drive.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Google&nbsp;Drive</kbd> <kbd><img src="webui/static/icons/microsoft-onedrive.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;OneDrive</kbd> <kbd><img src="webui/static/icons/dropbox.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Dropbox</kbd> <kbd><img src="webui/static/icons/futo.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;FUTO&nbsp;Backups</kbd>
 
 ## Screenshots
 
@@ -80,7 +80,7 @@ in the web UI, not env vars.
     </td>
     <td width="50%" valign="top">
       <b>Every destination at once</b><br>
-      Local Storage, Google Drive, OneDrive and Dropbox, connected in the web UI, with retention set once or per destination.
+      Local Storage, Google Drive, OneDrive, Dropbox and FUTO Backups, connected in the web UI, with retention set once or per destination. FUTO gets one restic endpoint per app, so each app's backups and retention stay separate.
     </td>
   </tr>
   <tr>
@@ -221,7 +221,7 @@ After that:
 | **[Features](https://docs.backuparr.com/features/)** | Everything Backuparr does, in one list |
 | **[Getting started](https://docs.backuparr.com/getting-started/)** | Docker, Unraid, building from source, the first run and updating |
 | **[Apps](https://docs.backuparr.com/apps/)** | How each app is backed up and restored |
-| **[Destinations](https://docs.backuparr.com/destinations/)** | Local Storage, Google Drive, OneDrive, Dropbox |
+| **[Destinations](https://docs.backuparr.com/destinations/)** | Local Storage, Google Drive, OneDrive, Dropbox, FUTO Backups |
 | **[Settings](https://docs.backuparr.com/settings/)** | Prowlarr discovery, multiple instances of an app, reverse-proxy headers |
 | **[Backups and history](https://docs.backuparr.com/backups/)** | Schedule, retention, run logs, History |
 | **[Restoring](https://docs.backuparr.com/restoring/)** | Apps, the version check, and Backuparr itself |

@@ -155,15 +155,20 @@ def _run(dest_roots, timestamp, record):
         path = os.path.join(tmp, name)
         with open(path, "wb") as f:
             f.write(data)
-        for dest_id, root in dest_roots.items():
+        for dest_id, target in dest_roots.items():
             try:
-                destination_util.wait_for_storage(dest_id, root)
-                rclone_util.copyto(path, f"{root}/{FOLDER}/{name}")
+                if hasattr(target, "upload"):
+                    # A FUTO destination: one endpoint per app, so Backuparr's
+                    # own backup uses its own endpoint.
+                    target.upload(FOLDER, path, name)
+                else:
+                    destination_util.wait_for_storage(dest_id, target)
+                    rclone_util.copyto(path, f"{target}/{FOLDER}/{name}")
                 log.info("backuparr: uploaded its own backup to %s (%d bytes)", dest_id, len(data))
                 uploaded.append(dest_id)
                 record["destinations"][dest_id] = {"ok": True, "error": None}
-            except (rclone_util.RcloneError, destination_util.DestinationError) as exc:
-                detail = exc.detail
+            except (rclone_util.RcloneError, destination_util.DestinationError, OSError) as exc:
+                detail = getattr(exc, "detail", None) or str(exc)
                 log.error("backuparr: upload of its own backup to %s failed: %s", dest_id, detail)
                 failures.append(f"{dest_id}: {detail}")
                 record["destinations"][dest_id] = {"ok": False, "error": detail}

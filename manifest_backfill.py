@@ -31,6 +31,7 @@ import zipfile
 
 import archive_crypto
 import destination_util
+import futo_util
 import manifest
 import rclone_util
 from apps import bitwarden, homeassistant, synology, unifi, unraid
@@ -229,13 +230,40 @@ def _details_in(app, name, local, tmp_dir, encrypted):
         os.remove(plain)
 
 
-def backfill_destination(dest_id, root, expected_generation, should_stop=None, should_pause=None):
+def _backups_on_futo(dest):
+    """[(app, file, size)] for every app's FUTO endpoint."""
+    found = []
+    for entry in dest.list_entries():
+        app, sep, name = entry.get("Path", "").partition("/")
+        if entry.get("IsDir") or not sep or not instance_type(app) or not destination_util.is_backup_name(app, name):
+            continue
+        found.append((app, name, entry.get("Size")))
+    return found
+
+
+def _examine_futo(dest, app, name, tmp_dir):
+    """Read one archive from its app's FUTO endpoint."""
+    local = os.path.join(tmp_dir, name)
+    dest.fetch(app, name, local)
+    try:
+        sha256 = manifest.file_sha256(local)
+        encrypted = archive_crypto.is_encrypted(local)
+        return (*_details_in(app, name, local, tmp_dir, encrypted), sha256, encrypted)
+    finally:
+        if os.path.exists(local):
+            os.remove(local)
+
+
+def backfill_destination(dest_id, root, expected_generation, should_stop=None, should_pause=None,
+                         list_fn=None, examine_fn=None):
     """Records every unrecorded backup on one destination. Returns how many
     it added, or None if the manifest was cleared meanwhile."""
     added = 0
     tmp_dir = tempfile.mkdtemp(prefix="backuparr-backfill-")
     try:
-        for app, name, size in _backups_on(root):
+        backups = list_fn(root) if list_fn else _backups_on(root)
+        examine = examine_fn or (lambda _root, app, name, tmp: _examine(dest_id, _root, app, name, tmp))
+        for app, name, size in backups:
             _wait_while(should_pause)
             if should_stop and should_stop():
                 return added
@@ -248,8 +276,8 @@ def backfill_destination(dest_id, root, expected_generation, should_stop=None, s
                 sha256, encrypted = entry["sha256"], entry.get("encrypted", False)
             else:
                 try:
-                    version, metadata, sha256, encrypted = _examine(dest_id, root, app, name, tmp_dir)
-                except (OSError, rclone_util.RcloneError) as exc:
+                    version, metadata, sha256, encrypted = examine(root, app, name, tmp_dir)
+                except (OSError, rclone_util.RcloneError, futo_util.FutoError) as exc:
                     # Gone since the listing, or unreachable: tried again next start.
                     log.warning("manifest: skipped %s/%s on %s: %s", app, name, dest_id,
                                 getattr(exc, "detail", None) or getattr(exc, "strerror", None) or type(exc).__name__)
@@ -281,10 +309,18 @@ def backfill(cfg=None, should_stop=None, should_pause=None):
         for dest_id in destinations:
             _wait_while(should_pause)
             try:
-                root = destination_util.remote_root(dest_id, cfg["destinations"][dest_id]).rstrip("/")
-                added = backfill_destination(dest_id, root, expected_generation, should_stop, should_pause)
-            except (destination_util.DestinationError, rclone_util.RcloneError) as exc:
-                log.warning("manifest: couldn't check the backups on %s: %s", dest_id, exc.detail)
+                if dest_id == "futo":
+                    dest = futo_util.FutoDestination(cfg["destinations"]["futo"])
+                    added = backfill_destination(
+                        "futo", "", expected_generation, should_stop, should_pause,
+                        list_fn=lambda _root: _backups_on_futo(dest),
+                        examine_fn=lambda _root, app, name, tmp: _examine_futo(dest, app, name, tmp),
+                    )
+                else:
+                    root = destination_util.remote_root(dest_id, cfg["destinations"][dest_id]).rstrip("/")
+                    added = backfill_destination(dest_id, root, expected_generation, should_stop, should_pause)
+            except (destination_util.DestinationError, rclone_util.RcloneError, futo_util.FutoError, OSError) as exc:
+                log.warning("manifest: couldn't check the backups on %s: %s", dest_id, getattr(exc, "detail", None) or exc)
                 continue
             if added is None:
                 return

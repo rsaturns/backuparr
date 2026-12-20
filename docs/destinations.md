@@ -86,3 +86,48 @@ Uses rclone's built-in Dropbox app - no developer account.
    machine --->" into the Dropbox card and click **Connect Dropbox**.
 
 Backups go to a `Backuparr` folder.
+
+## FUTO Backups
+
+[FUTO Backups](https://futo.cloud/backups) is a restic endpoint service. This
+destination creates **one endpoint per app** through the standalone
+container's API, so each app gets its own repository and can have its own
+append-only setting and retention.
+
+1. Connect the standalone container to a FUTO Backups account, open
+   **Configure > API keys**, create a key and copy it (shown once). Keys
+   start with `fbk_` and can't manage API keys or connect accounts; see
+   [FUTO's API key docs](https://docs.futo.cloud/guides/api-keys).
+2. Publish the restic endpoint port alongside the app port if Backuparr runs
+   on the host. The app API is on 22676; endpoints listen on 22677:
+   `-p 127.0.0.1:22676:22676 -p 22677:22677`. With a shared Docker network,
+   Backuparr can reach 22677 directly and only 22676 needs to be reachable
+   from it (or both through a proxy).
+3. On Backuparr's **Settings > Destinations > FUTO Backups**, enter the API
+   URL (e.g. `http://localhost:22676` or `http://futo-backups:22676` in
+   Compose), the API key, and a restic repository password used for every
+   app's repository. Optionally set a restic server URL for a reverse proxy
+   or a different published port; blank uses the API host on port 22677 (or
+   the port FUTO reports).
+4. Set the append-only and retention defaults, then override either per app
+   in the **Per-app settings** list. Save and run a backup; the first run
+   creates one endpoint per app and initialises its repository, later runs
+   reuse them. Endpoint secrets are returned once by FUTO and stored
+   encrypted in `config.json`.
+
+Notes:
+
+- Append-only means a client can add snapshots but never delete or prune
+  them. FUTO can't turn it off after creation; changing it needs a new
+  repository. Backuparr's retention is skipped for an append-only app (it
+  logs a warning) rather than failing the backup, so FUTO-side retention
+  has to cover those apps.
+- If you delete an endpoint in FUTO, the next backup creates a fresh endpoint
+  and repository; old snapshots stay in your account but are no longer served
+  through that endpoint.
+- The repository password is shared by every app's repository. If you change
+  it, existing repositories can't be reopened with the new password: make new
+  endpoints/repositories and start a new backup history for those apps.
+- The API key is stored encrypted like other destination credentials. The
+  FUTO API speaks plain HTTP on 22676; use localhost/the container network,
+  or a TLS reverse proxy, as FUTO recommends.

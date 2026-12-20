@@ -23,7 +23,9 @@ The **Settings** tab holds, from top to bottom:
   - **Server** starts with Backuparr's own card: its switch turns
     [Backuparr's own backup](security.md#backuparrs-own-backup) on or off.
 - **Destinations** - see [Destinations](destinations.md). Each card can set
-  its own [retention](backups.md#retention). Click its heading to fold it.
+  its own [retention](backups.md#retention). FUTO Backups also has a
+  per-app append-only/retention list, because each app has its own repository.
+  Click a destination's heading to fold it.
 - **Schedule & Notifications** - the default retention, the schedule and the
   [Notify URL](notifications.md). Under each retention field, a line says
   [how much room](backups.md#how-much-room-backups-need) its backups need.

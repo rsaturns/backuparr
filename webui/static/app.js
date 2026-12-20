@@ -1777,7 +1777,61 @@ function destCard(destId) {
   return document.querySelector(`.dest-card[data-dest="${destId}"]`);
 }
 
-function fillDestCard(destId, cfg) {
+function fillFutoAppSettings(card, destCfg, allApps) {
+  const container = card.querySelector("#futo-app-settings-list");
+  if (!container) return;
+  const saved = destCfg.apps || {};
+  const ids = Object.keys(allApps || {}).sort();
+  container.replaceChildren();
+  ids.forEach((app) => {
+    const setting = saved[app] || {};
+    const row = document.createElement("div");
+    row.className = "futo-app-row";
+    row.dataset.futoApp = app;
+
+    const name = document.createElement("span");
+    name.className = "futo-app-name";
+    name.textContent = app;
+
+    const toggle = document.createElement("label");
+    toggle.className = "futo-app-toggle";
+    const append = document.createElement("input");
+    append.type = "checkbox";
+    append.dataset.futoAppend = "";
+    append.checked = setting.append_only !== undefined ? !!setting.append_only : !!destCfg.append_only;
+    toggle.append(append, document.createTextNode(" Append-only"));
+
+    const retention = document.createElement("label");
+    retention.className = "futo-app-retention";
+    const days = document.createElement("input");
+    days.type = "number";
+    days.min = "1";
+    days.step = "1";
+    days.dataset.futoRetention = "";
+    const own = setting.retention_days !== undefined ? setting.retention_days : destCfg.retention_days;
+    days.value = own === null || own === undefined ? "" : own;
+    retention.append(days, document.createTextNode(" days"));
+
+    row.append(name, toggle, retention);
+    container.appendChild(row);
+  });
+}
+
+function readFutoAppSettings(card) {
+  const apps = {};
+  card.querySelectorAll("[data-futo-app]").forEach((row) => {
+    const append = row.querySelector("[data-futo-append]");
+    const retention = row.querySelector("[data-futo-retention]");
+    const value = retention ? retention.value.trim() : "";
+    apps[row.dataset.futoApp] = {
+      append_only: append ? append.checked : false,
+      retention_days: value === "" || Number.isNaN(Number(value)) ? null : Number(value),
+    };
+  });
+  return apps;
+}
+
+function fillDestCard(destId, cfg, allApps) {
   const card = destCard(destId);
   if (!card) return;
   card.querySelector(".d-enabled").checked = !!cfg.enabled;
@@ -1788,6 +1842,11 @@ function fillDestCard(destId, cfg) {
   if (retention) retention.value = cfg.retention_days ?? "";
   const body = card.querySelector(".app-card-body");
   if (body) body.classList.toggle("hidden", !cfg.enabled);
+  if (destId === "futo") {
+    const append = card.querySelector('[data-field="append_only"]');
+    if (append) append.checked = !!cfg.append_only;
+    fillFutoAppSettings(card, cfg, allApps || {});
+  }
   if (destId === "gdrive") updateGdriveUI(cfg);
   if (TOKEN_DESTS[destId]) updateTokenDestUI(destId, cfg);
 }
@@ -1801,6 +1860,11 @@ function readDestCard(destId) {
   // Blank (or not a number) leaves it to the default retention.
   const retention = card.querySelector(".d-retention");
   if (retention) out.retention_days = retention.value.trim() === "" || Number.isNaN(Number(retention.value)) ? null : Number(retention.value);
+  if (destId === "futo") {
+    const append = card.querySelector('[data-field="append_only"]');
+    out.append_only = append ? append.checked : false;
+    out.apps = readFutoAppSettings(card);
+  }
   return out;
 }
 
@@ -2087,7 +2151,7 @@ async function loadConfig() {
   INSTANCE_NAMES.forEach((name, appId) => addInstanceCard(appId, cfg.apps[appId]));
   (cfg.request_headers || []).forEach(addRequestHeader);
   Object.keys(cfg.apps || {}).forEach((appId) => fillAppCard(appId, cfg.apps[appId]));
-  Object.keys(cfg.destinations || {}).forEach((destId) => fillDestCard(destId, cfg.destinations[destId]));
+  Object.keys(cfg.destinations || {}).forEach((destId) => fillDestCard(destId, cfg.destinations[destId], cfg.apps));
   sortAppCards();
   snapshotSettingsState();
   updateStorageHints();

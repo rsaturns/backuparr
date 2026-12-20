@@ -14,6 +14,7 @@ from flask import after_this_request, Blueprint, jsonify, send_file
 
 import archive_crypto
 import destination_util
+import futo_util
 import manifest
 import rclone_util
 import runlog
@@ -47,6 +48,21 @@ def _destination_root_or_error(cfg, dest_id):
         return destination_util.remote_root(dest_id, dest_cfg), None
     except destination_util.DestinationError as exc:
         return None, (jsonify({"error": str(exc)}), 400)
+
+
+def _futo_dest_or_error(cfg, dest_id):
+    """The FUTO destination object, or an error response. History reads the
+    endpoints saved in config; uploads/restores need the API key only when an
+    endpoint is missing."""
+    if dest_id != "futo":
+        return None, None
+    dest_cfg = cfg["destinations"].get("futo") or {}
+    if not dest_cfg.get("enabled"):
+        return None, (jsonify({"error": "futo is not enabled"}), 400)
+    try:
+        return futo_util.FutoDestination(dest_cfg), None
+    except Exception as exc:
+        return None, (jsonify({"error": humanize_error(exc)}), 400)
 
 
 def _when(timestamp):
@@ -91,20 +107,35 @@ def _add_runs(history, dest_id):
 @bp.get("/api/history/<dest_id>")
 def api_history(dest_id):
     cfg = load_config()
-    root, error = _destination_root_or_error(cfg, dest_id)
-    if error:
-        return error
-    # One recursive listing of Backuparr's folders instead of one rclone call
-    # per app - much faster against remote destinations (Drive/OneDrive).
-    # Keyed by instance id; a removed instance's backups are listed while any remain.
-    # The app version, and whether a Jellyfin, Emby or Plex backup holds the
-    # app's metadata (#196), come from the manifest; "recorded" is False for
-    # a backup the startup backfill hasn't reached yet.
     history = {name: [] for name in instance_ids(cfg)}
-    try:
-        entries = destination_util.list_backups(root)
-    except rclone_util.RcloneError as exc:
-        return jsonify({"error": humanize_error(exc)}), 502
+    if dest_id == "futo":
+        dest, error = _futo_dest_or_error(cfg, dest_id)
+        if error:
+            return error
+        try:
+            entries = dest.list_entries()
+        except (futo_util.FutoError, OSError) as exc:
+            # An endpoint deleted in FUTO leaves a stale credential in config.
+            # Re-read the API's list once; if it's still unreachable, say so.
+            try:
+                dest._sync_endpoints()
+                entries = dest.list_entries()
+            except (futo_util.FutoError, OSError):
+                return jsonify({"error": humanize_error(exc)}), 502
+    else:
+        root, error = _destination_root_or_error(cfg, dest_id)
+        if error:
+            return error
+        # One recursive listing of Backuparr's folders instead of one rclone
+        # call per app - much faster against remote destinations (Drive/OneDrive).
+        # Keyed by instance id; a removed instance's backups are listed while any remain.
+        # The app version, and whether a Jellyfin, Emby or Plex backup holds the
+        # app's metadata (#196), come from the manifest; "recorded" is False for
+        # a backup the startup backfill hasn't reached yet.
+        try:
+            entries = destination_util.list_backups(root)
+        except rclone_util.RcloneError as exc:
+            return jsonify({"error": humanize_error(exc)}), 502
     recorded = manifest.backups()
     for entry in entries:
         # Only Backuparr's archives directly in an app's folder: never another
@@ -200,6 +231,11 @@ def api_storage_space(dest_id):
     """A destination's total and free space, for the Overview's Storage
     tile: {"total", "free"}, each None when it doesn't say."""
     cfg = load_config()
+    if dest_id == "futo":
+        dest, error = _futo_dest_or_error(cfg, dest_id)
+        if error:
+            return error
+        return jsonify(dest.space())
     root, error = _destination_root_or_error(cfg, dest_id)
     if error:
         return error
@@ -225,13 +261,21 @@ def api_history_delete(dest_id, app_name, filename):
         return error
 
     cfg = load_config()
-    root, error = _destination_root_or_error(cfg, dest_id)
-    if error:
-        return error
+    if dest_id == "futo":
+        dest, error = _futo_dest_or_error(cfg, dest_id)
+        if error:
+            return error
+    else:
+        root, error = _destination_root_or_error(cfg, dest_id)
+        if error:
+            return error
 
     try:
-        rclone_util.delete_file(f"{root}/{app_name}/{filename}")
-    except rclone_util.RcloneError as exc:
+        if dest_id == "futo":
+            dest.delete(app_name, filename)
+        else:
+            rclone_util.delete_file(f"{root}/{app_name}/{filename}")
+    except (rclone_util.RcloneError, futo_util.FutoError, OSError) as exc:
         return jsonify({"error": humanize_error(exc)}), 500
     manifest.remove(app_name, filename, dest_id)
     if manifest.get(app_name, filename) is None:
@@ -246,6 +290,11 @@ def api_history_download(dest_id, app_name, filename):
         return error
 
     cfg = load_config()
+    if dest_id == "futo":
+        dest, error = _futo_dest_or_error(cfg, dest_id)
+        if error:
+            return error
+        return send_backup(dest_id, None, app_name, filename, dest=dest)
     root, error = _destination_root_or_error(cfg, dest_id)
     if error:
         return error
@@ -264,12 +313,21 @@ class _NotThere(Exception):
     (response body, status)."""
 
 
-def _plain_copy(dest_id, root, app_name, filename, tmp_dir):
+def _plain_copy(dest_id, root, app_name, filename, tmp_dir, dest=None):
     """(path, name) of one backup ready to hand to the browser: the file
     where it is on Local storage, else a copy in tmp_dir; for an app's
     encrypted backup its decrypted copy in tmp_dir under the plain name.
-    Raises _NotThere."""
-    if dest_id == "local":
+    Raises _NotThere. dest, when given, is a FUTO destination whose app
+    endpoint holds the backup."""
+    if dest is not None:
+        if tmp_dir is None:
+            raise _NotThere({"error": "no temporary directory for the download"}, 500)
+        path = os.path.join(tmp_dir, filename)
+        try:
+            dest.fetch(app_name, filename, path)
+        except (futo_util.FutoError, OSError) as exc:
+            raise _NotThere({"error": humanize_error(exc)}, 500) from None
+    elif dest_id == "local":
         # Never a link out of the folder.
         folder = os.path.realpath(os.path.join(root, app_name))
         path = os.path.realpath(os.path.join(folder, filename))
@@ -298,17 +356,17 @@ def _plain_copy(dest_id, root, app_name, filename, tmp_dir):
     return plain_path, plain
 
 
-def send_backup(dest_id, root, app_name, filename):
+def send_backup(dest_id, root, app_name, filename, dest=None):
     """The download response for one backup: the file itself, or for an
     app's encrypted backup its decrypted copy under the plain name. History
     and the Overview download through it, and so should anything else that
     hands a backup to the browser. app_name and filename must already be
-    checked."""
-    if dest_id == "local" and not _decrypts_on_download(app_name, filename):
+    checked; dest is a FUTO destination instead of a remote root."""
+    if dest is None and dest_id == "local" and not _decrypts_on_download(app_name, filename):
         # Sent from where it is: a copy first would double a large backup's
         # disk use and hold up the download.
         try:
-            path, name = _plain_copy(dest_id, root, app_name, filename, None)
+            path, name = _plain_copy(dest_id, root, app_name, filename, None, dest=dest)
         except _NotThere as exc:
             return jsonify(exc.args[0]), exc.args[1]
         return send_file(path, as_attachment=True, download_name=name)
@@ -321,7 +379,7 @@ def send_backup(dest_id, root, app_name, filename):
         return response
 
     try:
-        path, name = _plain_copy(dest_id, root, app_name, filename, tmp_dir)
+        path, name = _plain_copy(dest_id, root, app_name, filename, tmp_dir, dest=dest)
     except _NotThere as exc:
         return jsonify(exc.args[0]), exc.args[1]
     return send_file(path, as_attachment=True, download_name=name)
@@ -367,16 +425,25 @@ def api_history_bulk_delete(dest_id):
     if not backups and not runs:
         return jsonify({"error": "nothing picked"}), 400
     cfg = load_config()
-    root, error = _destination_root_or_error(cfg, dest_id)
-    if error:
-        return error
+    if dest_id == "futo":
+        dest, error = _futo_dest_or_error(cfg, dest_id)
+        if error:
+            return error
+    else:
+        root, error = _destination_root_or_error(cfg, dest_id)
+        if error:
+            return error
     deleted, failed = [], []
     for app_name, filename in backups:
         try:
-            rclone_util.delete_file(f"{root}/{app_name}/{filename}")
-        except rclone_util.RcloneError as exc:
+            if dest_id == "futo":
+                dest.delete(app_name, filename)
+            else:
+                rclone_util.delete_file(f"{root}/{app_name}/{filename}")
+        except (rclone_util.RcloneError, futo_util.FutoError, OSError) as exc:
             # Already gone (retention, or another browser) is what was wanted.
-            if "object not found" not in (exc.detail or ""):
+            detail = getattr(exc, "detail", None) or ""
+            if "object not found" not in detail:
                 failed.append({"app": app_name, "file": filename, "error": humanize_error(exc)})
                 continue
         manifest.remove(app_name, filename, dest_id)
@@ -414,7 +481,7 @@ def _expire_downloads():
         DOWNLOAD_JOBS.purge_locked()
 
 
-def _build_download(job_id, dest_id, root, backups):
+def _build_download(job_id, dest_id, root, backups, dest=None):
     with DOWNLOAD_JOBS.lock:
         job = DOWNLOAD_JOBS.current_locked(job_id)
         tmp_dir = job["tmp_dir"]
@@ -431,7 +498,7 @@ def _build_download(job_id, dest_id, root, backups):
         # Stored, not deflated: the archives are compressed already.
         with zipfile.ZipFile(bundle, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as z:
             for done, (app_name, filename) in enumerate(backups, 1):
-                path, name = _plain_copy(dest_id, root, app_name, filename, tmp_dir)
+                path, name = _plain_copy(dest_id, root, app_name, filename, tmp_dir, dest=dest)
                 z.write(path, f"{app_name}/{name}")
                 if path.startswith(tmp_dir):
                     os.remove(path)
@@ -459,9 +526,16 @@ def api_history_bulk_download(dest_id):
     if not backups:
         return jsonify({"error": "pick the backups to download"}), 400
     cfg = load_config()
-    root, error = _destination_root_or_error(cfg, dest_id)
-    if error:
-        return error
+    if dest_id == "futo":
+        dest, error = _futo_dest_or_error(cfg, dest_id)
+        if error:
+            return error
+        root = None
+    else:
+        dest = None
+        root, error = _destination_root_or_error(cfg, dest_id)
+        if error:
+            return error
     owner, new_owner = DOWNLOAD_JOBS.owner()
     with DOWNLOAD_JOBS.lock:
         DOWNLOAD_JOBS.purge_locked()
@@ -471,7 +545,7 @@ def api_history_bulk_download(dest_id):
     job_id = DOWNLOAD_JOBS.add(owner, {"state": "preparing", "done": 0, "total": len(backups), "dest": dest_id,
                                        "tmp_dir": tempfile.mkdtemp(prefix="backuparr-dl-"),
                                        "name": f"backuparr-{dest_id}-{stamp}.zip"})
-    threading.Thread(target=_build_download, args=(job_id, dest_id, root, backups), daemon=True).start()
+    threading.Thread(target=_build_download, args=(job_id, dest_id, root, backups, dest), daemon=True).start()
     response = jsonify({"job_id": job_id, "total": len(backups)})
     DOWNLOAD_JOBS.set_cookie(response, new_owner, cookies.secure())
     return response, 202
@@ -566,12 +640,17 @@ def _version_gate(app_name, file, app_cfg):
 
 def _restore_work(app_name, root, app_cfg, data, bazarr_backup_dir):
     tmp_dir = None
+    futo = isinstance(root, futo_util.FutoDestination)
     try:
-        filename = data.get("file") or ra.latest_backup(root, app_name)
+        filename = data.get("file") or (
+            ra.latest_backup_futo(root, app_name) if futo else ra.latest_backup(root, app_name))
         RESTORE_RUN_STATE["file"] = filename
         _version_gate(app_name, filename, app_cfg)
         log.info("restore: fetching %s backup...", app_name)
-        tmp_dir, local_zip, filename = ra.fetch_backup(root, app_name, filename)
+        if futo:
+            tmp_dir, local_zip, filename = ra.fetch_backup_futo(root, app_name, filename)
+        else:
+            tmp_dir, local_zip, filename = ra.fetch_backup(root, app_name, filename)
         if rv.verify_checksum(app_name, filename, local_zip):
             log.info("restore: the download matches the backup's checksum")
         else:
@@ -648,26 +727,44 @@ def api_restore_backups(dest_id, app_name):
     if not instance_type(app_name):
         return jsonify({"error": "unknown app"}), 404
     cfg = load_config()
-    root, error = _destination_root_or_error(cfg, dest_id)
-    if error:
-        return error
-    try:
-        files = ra.list_backups(root, app_name)
-    except Exception as exc:
-        return jsonify({"error": humanize_error(exc)}), 500
-    return jsonify({"files": list(reversed(files))})
+    if dest_id == "futo":
+        dest, error = _futo_dest_or_error(cfg, dest_id)
+        if error:
+            return error
+        try:
+            files = [e["Name"] for e in dest.list_entries(app_name)
+                     if not e.get("IsDir") and ra.is_backup_name(app_name, e["Name"])]
+        except Exception as exc:
+            return jsonify({"error": humanize_error(exc)}), 500
+    else:
+        root, error = _destination_root_or_error(cfg, dest_id)
+        if error:
+            return error
+        try:
+            files = ra.list_backups(root, app_name)
+        except Exception as exc:
+            return jsonify({"error": humanize_error(exc)}), 500
+    return jsonify({"files": sorted(files, reverse=True)})
 
 
 @bp.post("/api/restore/<dest_id>/sabnzbd/preview")
 def api_restore_sabnzbd_preview(dest_id):
     data = json_object()
     cfg = load_config()
-    root, error = _destination_root_or_error(cfg, dest_id)
-    if error:
-        return error
+    if dest_id == "futo":
+        dest, error = _futo_dest_or_error(cfg, dest_id)
+        if error:
+            return error
+    else:
+        root, error = _destination_root_or_error(cfg, dest_id)
+        if error:
+            return error
     tmp_dir = None
     try:
-        tmp_dir, local_zip, filename = ra.fetch_backup(root, "sabnzbd", data.get("file"))
+        if dest_id == "futo":
+            tmp_dir, local_zip, filename = ra.fetch_backup_futo(dest, "sabnzbd", data.get("file"))
+        else:
+            tmp_dir, local_zip, filename = ra.fetch_backup(root, "sabnzbd", data.get("file"))
         config = ra.load_sabnzbd_config(tmp_dir, ra.decrypted(tmp_dir, local_zip, _key(data)))
         servers = ra.sabnzbd_server_summary(config)
         return jsonify({"file": filename, "servers": servers})
@@ -746,9 +843,15 @@ def _restore_target(dest_id, app_name, data):
     cfg = load_config()
     if app_name not in cfg["apps"]:
         return None, None, None, (jsonify({"error": f"{app_name} is not configured"}), 400)
-    root, error = _destination_root_or_error(cfg, dest_id)
-    if error:
-        return None, None, None, error
+    if dest_id == "futo":
+        dest_cfg = cfg["destinations"].get("futo") or {}
+        if not dest_cfg.get("enabled"):
+            return None, None, None, (jsonify({"error": "futo is not enabled"}), 400)
+        source = futo_util.FutoDestination(dest_cfg)
+    else:
+        source, error = _destination_root_or_error(cfg, dest_id)
+        if error:
+            return None, None, None, error
     app_cfg = app_connection_config(cfg, app_name)
 
     # One-off target override for this restore only - never written back to
@@ -785,4 +888,4 @@ def _restore_target(dest_id, app_name, data):
     missing = _missing_required_field(app_name, app_cfg)
     if missing:
         return None, None, None, (jsonify({"error": f"{app_name}: {missing} is not configured"}), 400)
-    return cfg, root, app_cfg, None
+    return cfg, source, app_cfg, None

@@ -3,6 +3,20 @@
 All notable changes to this project are documented in this file. The
 format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+- New **FUTO Backups** destination. It uses the standalone container's API
+  (an API key created in Configure > API keys) to create one restic endpoint
+  per app, then backs each app up to that endpoint on port 22677. Append-only
+  and retention can be set per app, with the destination values as defaults.
+  The API key, repository password and per-endpoint secrets are encrypted at
+  rest; endpoint secrets are redacted from the web UI's config. If an
+  endpoint is deleted in FUTO, the next backup recreates it. Append-only
+  apps can't be pruned by the client, so retention is skipped for them and
+  must be handled by FUTO.
+- The image includes restic 0.20.0 (SHA256-verified), used only for the
+  FUTO REST backend; the other destinations still use rclone.
+
 ## [3.0.4] - 2026-12-09
 
 - The image has Alpine's SQLite 3.54.1 (3.0.3 has 3.53.4), with fixes for CVE-2026-119371, CVE-2026-119372, CVE-2026-119373, CVE-2026-119374, CVE-2026-119375, CVE-2026-119376, CVE-2026-119377, CVE-2026-119378, CVE-2026-119379 and CVE-2026-119591. Image scanners rate CVE-2026-119373, CVE-2026-119374 and CVE-2026-119379 high.

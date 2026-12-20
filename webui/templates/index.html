@@ -343,6 +343,47 @@
                 <div class="app-card-actions">
                   <button type="button" class="btn btn-ghost btn-sm setup-guide-btn" data-dest="{{ m.id }}">Setup guide</button>
                 </div>
+                {% elif m.id == 'futo' %}
+                <label class="field">
+                  <span class="field-label">API URL</span>
+                  <input type="text" class="d-field" data-field="api_url" placeholder="http://localhost:22676" autocomplete="off">
+                  <span class="hint">The standalone container's app API (port 22676), not the restic endpoint port. Port 22676 is plain HTTP: use localhost/the container network, or a TLS reverse proxy, as FUTO recommends.</span>
+                </label>
+                <label class="field">
+                  <span class="field-label">API key <span class="muted">(fbk_..., shown once)</span></span>
+                  <input type="password" class="d-field" data-field="api_key" autocomplete="off">
+                </label>
+                <label class="field">
+                  <span class="field-label">Restic server URL <span class="muted">(optional)</span></span>
+                  <input type="text" class="d-field" data-field="restic_url" placeholder="https://restic.example.com" autocomplete="off">
+                  <span class="hint">Blank uses the API host on port 22677 (or the port FUTO reports). Set this for a reverse proxy or a different published port.</span>
+                </label>
+                <label class="field">
+                  <span class="field-label">Restic repository password</span>
+                  <input type="password" class="d-field" data-field="repo_password" autocomplete="new-password">
+                  <span class="hint">Encrypts every app's repository client-side. Keep it safe; Backuparr can't recover it.</span>
+                </label>
+                <label class="field">
+                  <span class="field-label">Default retention (days)</span>
+                  <input type="number" class="d-retention" min="1" step="1">
+                  <span class="hint">Used by apps without a per-app retention value. Blank uses the global default.</span>
+                </label>
+                <label class="field check">
+                  <input type="checkbox" data-field="append_only">
+                  <span>Append-only by default <span class="muted">(a client can add snapshots but never delete or prune them)</span></span>
+                </label>
+                <div class="futo-app-settings">
+                  <div class="futo-app-settings-head">
+                    <span>Per-app settings</span>
+                    <span class="muted">Append-only and retention for each app's own repository. Blank retention uses the destination default. Append-only is fixed when the endpoint is created; changing it needs a new endpoint/repository.</span>
+                  </div>
+                  <div id="futo-app-settings-list"></div>
+                </div>
+                <div class="app-card-actions">
+                  <button type="button" class="btn btn-ghost btn-sm test-dest-btn">Test</button>
+                  <button type="button" class="btn btn-ghost btn-sm setup-guide-btn" data-dest="{{ m.id }}">Setup guide</button>
+                  <span class="test-result"></span>
+                </div>
                 {% else %}
                 <div class="app-card-actions">
                   <button type="button" class="btn btn-ghost btn-sm setup-guide-btn" data-dest="{{ m.id }}">Setup guide</button>

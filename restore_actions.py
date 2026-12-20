@@ -6,6 +6,7 @@ backup builds it, so headers and credentials can't drift between the two.
 import json
 import os
 import re
+import shutil
 import tempfile
 import zipfile
 from dataclasses import dataclass
@@ -53,6 +54,37 @@ def fetch_backup(rclone_remote, app_name, filename=None):
     tmp_dir = tempfile.mkdtemp(prefix=f"arrrestore-{app_name}-")
     local_zip = os.path.join(tmp_dir, filename)
     rclone_util.copyto(f"{remote_dir}{filename}", local_zip)
+    return tmp_dir, local_zip, filename
+
+
+def _futo_files(dest, app_name):
+    """Backuparr's archive names in one app's FUTO endpoint, oldest first."""
+    return sorted(
+        entry["Name"] for entry in dest.list_entries(app_name)
+        if not entry.get("IsDir") and is_backup_name(app_name, entry["Name"])
+    )
+
+
+def latest_backup_futo(dest, app_name):
+    files = _futo_files(dest, app_name)
+    if not files:
+        raise FileNotFoundError(f"no backups of {app_name} on FUTO Backups")
+    return files[-1]
+
+
+def fetch_backup_futo(dest, app_name, filename=None):
+    """Download one archive from the app's FUTO endpoint to a temp dir."""
+    if not filename:
+        filename = latest_backup_futo(dest, app_name)
+    elif not SAFE_FILENAME.match(filename):
+        raise ValueError(f"invalid backup filename: {filename!r}")
+    tmp_dir = tempfile.mkdtemp(prefix=f"arrrestore-{app_name}-")
+    local_zip = os.path.join(tmp_dir, filename)
+    try:
+        dest.fetch(app_name, filename, local_zip)
+    except Exception:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
     return tmp_dir, local_zip, filename
 
 

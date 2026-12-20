@@ -47,7 +47,7 @@ These are under `apps.<id>` too, for one app:
 ## Destinations
 
 Each destination's settings are under `destinations.<id>`: `local`,
-`gdrive`, `onedrive` or `dropbox`.
+`gdrive`, `onedrive`, `dropbox` or `futo`.
 
 | Field | Purpose |
 |---|---|
@@ -58,6 +58,10 @@ Each destination's settings are under `destinations.<id>`: `local`,
 | `gdrive.refresh_token`, `gdrive.folder_id`, `gdrive.folder_name` | Set by **Connect Google Drive** and **Choose folder** - don't edit |
 | `onedrive.token`, `onedrive.drive_id`, `onedrive.drive_type`, `onedrive.item_id` | Set by **Connect OneDrive** - don't edit |
 | `dropbox.token` | Set by **Connect Dropbox** - don't edit |
+| `futo.api_url`, `futo.api_key`, `futo.restic_url`, `futo.repo_password` | FUTO's app API URL/key, an optional restic server override, and the shared restic repository password. `api_key`/`repo_password` are encrypted at rest |
+| `futo.append_only`, `futo.retention_days` | Defaults for every app's endpoint/repository |
+| `futo.apps.<app>.append_only`, `futo.apps.<app>.retention_days` | Per-app overrides; `retention_days: null` uses the destination default |
+| `futo.endpoints.<app>` | Created by Backuparr: the endpoint id/name/secret. Don't edit; a secret is returned only once by FUTO |
 
 ## Schedule and other settings
 

@@ -27,8 +27,22 @@ RUN apk upgrade --no-cache \
     && sha256sum -c rclone.sha256 \
     && python3 -m zipfile -e "rclone-v${RCLONE_VERSION}-linux-${TARGETARCH}.zip" . \
     && mv "rclone-v${RCLONE_VERSION}-linux-${TARGETARCH}/rclone" /usr/local/bin/rclone \
-    && chmod +x /usr/local/bin/rclone \
-    && cd / && rm -rf /tmp/*
+        && chmod +x /usr/local/bin/rclone \
+        && cd / && rm -rf /tmp/*
+
+    # restic for FUTO Backups' restic endpoints (port 22677), pinned and
+    # checksum-verified like rclone. Upstream 0.20.0 speaks the REST protocol the
+    # endpoints serve; FUTO's patched build isn't needed as a client.
+    ARG RESTIC_VERSION=0.20.0
+    RUN cd /tmp \
+        && wget -q "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_linux_${TARGETARCH}.bz2" \
+        && wget -q "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/SHA256SUMS" \
+        && grep " restic_${RESTIC_VERSION}_linux_${TARGETARCH}.bz2$" SHA256SUMS > restic.sha256 \
+        && sha256sum -c restic.sha256 \
+        && bzip2 -dc "restic_${RESTIC_VERSION}_linux_${TARGETARCH}.bz2" > /usr/local/bin/restic \
+        && chmod +x /usr/local/bin/restic \
+        && restic version \
+        && cd / && rm -rf /tmp/*
 
 WORKDIR /app
 COPY requirements.txt /app/

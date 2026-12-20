@@ -578,6 +578,50 @@ optgroup { font-weight: 700; font-style: normal; }
 
 .app-card-body.hidden { display: none; }
 
+.futo-app-settings {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.futo-app-settings-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 14px;
+}
+
+.futo-app-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 10px;
+  align-items: center;
+}
+
+.futo-app-name {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+}
+
+.futo-app-toggle,
+.futo-app-retention {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.futo-app-retention input {
+  width: 6rem;
+}
+
+@media (max-width: 480px) {
+  .futo-app-settings-head { flex-direction: column; }
+  .futo-app-row { grid-template-columns: 1fr; }
+}
+
 .field {
   display: block;
   margin-bottom: 12px;

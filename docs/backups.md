@@ -48,6 +48,13 @@ on its card under Settings > Destinations - for example 28 days on Local
 Storage and 7 on Google Drive. Left blank, a destination uses the default. Once
 a destination has its own, the Overview shows each destination's retention.
 
+FUTO Backups gives each app its own repository, so its card also has a
+**Per-app settings** list: set append-only and retention per app, or leave a
+blank retention to use the destination's. An append-only app cannot be pruned
+by Backuparr (FUTO would have to allow it), so its retention is skipped with a
+log warning and must be handled on the FUTO side; the backup itself still
+succeeds.
+
 ## How much room backups need
 
 On the Overview, **Each run** is what one run uploads: each app's largest
@@ -62,7 +69,9 @@ days, and one more while a run uploads, before it deletes the oldest: a daily
 schedule with 7 days' retention keeps up to 8 backups of each app. Beside it
 are what Backuparr's backups use there now and the destination's
 free space, shown as "only ... free" when it isn't enough. On Google Drive,
-OneDrive and Dropbox, the free space is the whole account's.
+OneDrive and Dropbox, the free space is the whole account's. FUTO's restic
+endpoints don't report free space, so the Overview shows none for that
+destination.
 
 Under each retention field in Settings, a line says how many backups of each
 app it keeps and the room they need. It changes as you change the retention,

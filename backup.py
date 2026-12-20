@@ -35,6 +35,7 @@ import archive_check
 import archive_crypto
 import destination_util
 import manifest
+import futo_util
 import manifest_backfill
 import rclone_util
 import runlog
@@ -69,8 +70,8 @@ from apps.unifi import UnifiApp
 from apps.synology import SynologyApp
 from apps.qnap import QnapApp
 from apps.unraid import UnraidApp
-from config_store import (ConfigError, app_label, app_meta, enabled_apps, enabled_destinations, encrypts, instance_type, retention_days,
-                          self_backup_on)
+from config_store import (ConfigError, app_label, app_meta, enabled_apps, enabled_destinations, encrypts, editing_config,
+                          instance_ids, instance_type, retention_days, self_backup_on)
 from webui.version import VERSION
 
 LOG_DIR = os.environ.get("BACKUPARR_LOG_DIR", "/var/log/backuparr")
@@ -519,16 +520,30 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
     destination_util.sync(cfg)
 
     dest_roots = {}
+    futo_dest = None
     failed = []
     for dest_id in destinations:
-        try:
-            dest_roots[dest_id] = destination_util.remote_root(dest_id, cfg["destinations"][dest_id]).rstrip("/")
-        except (destination_util.DestinationError, OSError) as exc:
-            message = humanize_error(exc)
-            log.error("destination %s: %s", dest_id, message)
-            failed.append(f"destination {dest_id}: {message}")
+        if dest_id == "futo":
+            def persist_futo_endpoints(endpoints_cfg, _cfg=cfg):
+                with editing_config() as live:
+                    live.setdefault("destinations", {}).setdefault("futo", {})["endpoints"] = \
+                        (endpoints_cfg.get("endpoints") or {})
 
-    if not dest_roots:
+            try:
+                futo_dest = futo_util.FutoDestination(cfg["destinations"]["futo"], persist=persist_futo_endpoints)
+            except Exception as exc:
+                message = humanize_error(exc)
+                log.error("destination futo: %s", message)
+                failed.append(f"destination futo: {message}")
+        else:
+            try:
+                dest_roots[dest_id] = destination_util.remote_root(dest_id, cfg["destinations"][dest_id]).rstrip("/")
+            except (destination_util.DestinationError, OSError) as exc:
+                message = humanize_error(exc)
+                log.error("destination %s: %s", dest_id, message)
+                failed.append(f"destination {dest_id}: {message}")
+
+    if not dest_roots and futo_dest is None:
         return [], failed
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -549,7 +564,7 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
             archive_path = None
             # This app's run log: None for a destination its upload never reached.
             run = {"id": f"{name}_{timestamp}", "app": name, "started": _utc_now(), "finished": None, "file": None,
-                   "ok": False, "error": None, "app_version": None, "destinations": {d: None for d in dest_roots}}
+                   "ok": False, "error": None, "app_version": None, "destinations": {d: None for d in destinations}}
             capture = runlog.Capture().start()
 
             app = None
@@ -602,6 +617,24 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
                         dest_failures.append(f"{dest_id}: {detail}")
                         run["destinations"][dest_id] = {"ok": False, "error": detail}
 
+                if futo_dest is not None:
+                    check_cancel()
+                    log.info("%s: uploading to futo...", name)
+                    try:
+                        futo_dest.upload(name, archive_path, archive_name)
+                        log.info("%s: uploaded -> futo (%d bytes)", name, size)
+                        uploaded.append("futo")
+                        run["destinations"]["futo"] = {"ok": True, "error": None}
+                    except (futo_util.FutoError, OSError) as exc:
+                        detail = getattr(exc, "detail", None) or str(exc)
+                        log.error("%s: upload to futo failed: %s", name, detail)
+                        dest_failures.append(f"futo: {detail}")
+                        run["destinations"]["futo"] = {"ok": False, "error": detail}
+                elif "futo" in destinations:
+                    detail = "couldn't connect to FUTO Backups"
+                    run["destinations"]["futo"] = {"ok": False, "error": detail}
+                    dest_failures.append(f"futo: {detail}")
+
                 if uploaded:
                     try:
                         manifest.record(name, archive_name, uploaded, app_version=app_version, sha256=sha256,
@@ -643,8 +676,20 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
         return ok, failed
 
     keep = {dest_id: retention_days(cfg, dest_id) for dest_id in dest_roots}
-    log.info("Applying retention: %s", ", ".join(f"{dest_id} {days}d" for dest_id, days in keep.items()))
     since = retention_now(timestamp)
+    if futo_dest is not None:
+        retention_apps = [only] if only else [*instance_ids(cfg), self_backup.FOLDER]
+        present = futo_dest.retain(
+            retention_apps, since,
+            lambda app: futo_dest.retention_days(app, cfg["retention_days"]),
+        )
+        if present is not None:
+            manifest.reconcile("futo", present)
+        keep["futo"] = max(
+            [futo_dest.retention_days(app, cfg["retention_days"]) or cfg["retention_days"] for app in retention_apps]
+            or [cfg["retention_days"]],
+        )
+    log.info("Applying retention: %s", ", ".join(f"{dest_id} {days}d" for dest_id, days in keep.items()))
     for dest_id, root in dest_roots.items():
         apply_retention(root, keep[dest_id], now=since, only=only, dest_id=dest_id)
     # A run's log stays while any destination still keeps its backup.
@@ -653,7 +698,10 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
     # Last, so its manifest and run logs include this run. A single app's run
     # leaves Backuparr's backup as it was.
     if backs_up_self:
-        _self_backup_step(dest_roots, timestamp, ok, failed, on_progress, total)
+        self_roots = dict(dest_roots)
+        if futo_dest is not None:
+            self_roots["futo"] = futo_dest
+        _self_backup_step(self_roots, timestamp, ok, failed, on_progress, total)
 
     return ok, failed
 

@@ -12,6 +12,7 @@ import urllib.parse
 from flask import Blueprint, jsonify, redirect, request, session
 
 import destination_util
+import futo_util
 import dropbox_oauth
 import gdrive_oauth
 import onedrive_oauth
@@ -63,8 +64,21 @@ def api_test_destination(dest_id):
     if error:
         return jsonify({"ok": False, "message": error}), 400
     dest_cfg.update(edits)
+    if dest_id == "futo":
+        from webui.settings import _futo_dest_error
+        error = _futo_dest_error(dest_cfg, require_configured=True)
+        if error:
+            return jsonify({"ok": False, "message": error}), 400
 
     try:
+        if dest_id == "futo":
+            dest = futo_util.FutoDestination(dest_cfg)
+            try:
+                dest.test()
+                return jsonify({"ok": True, "message": "connected to FUTO Backups; endpoints are created on the first backup"})
+            except (futo_util.FutoError, OSError) as exc:
+                return jsonify({"ok": False, "message": humanize_error(exc)})
+
         if dest_id == "local":
             path = destination_util.local_root(dest_cfg)
             probe = os.path.join(path, ".backuparr-write-test")

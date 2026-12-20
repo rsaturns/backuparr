@@ -6,11 +6,13 @@ nav_order: 14
 # Architecture
 
 Backuparr is one container. It reaches each app the way the app itself
-offers a backup, and sends the result through [rclone](https://rclone.org/)
-to the destinations you enable.
+offers a backup, and sends the result to the destinations you enable:
+[rclone](https://rclone.org/) for Local Storage, Google Drive, OneDrive and
+Dropbox, and restic's REST backend for [FUTO Backups](destinations.md#futo-backups)
+(one endpoint per app).
 
-![The apps you host, in a box per category - Media Management, Downloaders, Media Servers, Network, Security, Home Automation and Server, where Backuparr's own backup sits too - each feed Backuparr; Backuparr uploads each backup via rclone to Local Storage, Google Drive, Microsoft OneDrive and Dropbox]({{ '/architecture-diagram.png' | relative_url }}){: .light-only loading="lazy" width="1200" height="948" }
-![The apps you host, in a box per category - Media Management, Downloaders, Media Servers, Network, Security, Home Automation and Server, where Backuparr's own backup sits too - each feed Backuparr; Backuparr uploads each backup via rclone to Local Storage, Google Drive, Microsoft OneDrive and Dropbox]({{ '/architecture-diagram-dark.png' | relative_url }}){: .dark-only loading="lazy" width="1200" height="948" }
+![The apps you host, in a box per category - Media Management, Downloaders, Media Servers, Network, Security, Home Automation and Server, where Backuparr's own backup sits too - each feed Backuparr; Backuparr uploads each backup via rclone or restic to the destinations you enable]({{ '/architecture-diagram.png' | relative_url }}){: .light-only loading="lazy" width="1200" height="948" }
+![The apps you host, in a box per category - Media Management, Downloaders, Media Servers, Network, Security, Home Automation and Server, where Backuparr's own backup sits too - each feed Backuparr; Backuparr uploads each backup via rclone or restic to the destinations you enable]({{ '/architecture-diagram-dark.png' | relative_url }}){: .dark-only loading="lazy" width="1200" height="948" }
 
 ## How a backup runs
 
@@ -25,7 +27,8 @@ enabled app in turn:
    [The check before upload](backups.md#the-check-before-upload).
 3. **Encrypts it** with your [encryption key](security.md#encrypted-backups),
    unless you turned that off for the app.
-4. **Uploads it** with rclone to every destination you enabled, as
+4. **Uploads it** to every destination you enabled - through rclone for the
+   cloud and local destinations, or restic to each FUTO endpoint - as
    `<app>/<app>_<date>_<time>.<ext>`, and adds it to the
    [backup record](backups.md#the-backup-record): its version, size and
    checksum.

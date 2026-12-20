@@ -10,6 +10,8 @@ import requests
 
 import restore_actions
 from apps.servarr import ServarrError
+import config_store
+import futo_util
 from config_store import APP_NAMES
 
 
@@ -712,10 +714,10 @@ def test_a_bulk_download_counts_up_as_it_prepares(authed_client, isolated_webui,
     gate = threading.Event()
     real = isolated_webui.backups._plain_copy
 
-    def held(dest_id, root, app_name, filename, tmp_dir):
+    def held(dest_id, root, app_name, filename, tmp_dir, dest=None):
         if filename == "radarr_20260102_030000.zip":
             gate.wait(5)
-        return real(dest_id, root, app_name, filename, tmp_dir)
+        return real(dest_id, root, app_name, filename, tmp_dir, dest=dest)
     monkeypatch.setattr(isolated_webui.backups, "_plain_copy", held)
     response = authed_client.post("/api/history/local/download", json={"backups": [
         {"app": "radarr", "file": "radarr_20260101_030000.zip"}, {"app": "radarr", "file": "radarr_20260102_030000.zip"}]})
@@ -768,3 +770,220 @@ def test_the_restore_tab_has_the_manual_panel_and_the_steps_reach_the_page(authe
     assert 'id="r-manual"' in page and 'id="r-auto"' in page
     profilarr = next(m for m in ui_meta(authed_client)["apps"] if m["id"] == "profilarr")
     assert profilarr["manual_restore"]["steps"][0]["title"] == "Restore in Profilarr"
+
+
+# --- FUTO Backups: one endpoint per app -----------------------------------
+
+class FakeFutoDestination(futo_util.FutoDestination):
+    def __init__(self, dest_cfg):
+        self.dest_cfg = dest_cfg
+        self.dest_cfg = dest_cfg
+        self.entries = {
+            "radarr": [entry("radarr/radarr_20260102_030000.zip", 7, "2026-01-02T00:00:00Z"),
+                       entry("radarr/radarr_20260101_030000.zip", 5, "2026-01-01T00:00:00Z")],
+            "sonarr": [entry("sonarr/sonarr_20260103_030000.zip", 9, "2026-01-03T00:00:00Z")],
+        }
+        self.deleted = []
+        self.fetched = []
+
+    def list_entries(self, app=None):
+        if app is not None:
+            return self.entries.get(app, [])
+        return [e for values in self.entries.values() for e in values]
+
+    def fetch(self, app, filename, path):
+        self.fetched.append((app, filename))
+        with open(path, "wb") as f:
+            f.write(f"{app}:{filename}".encode())
+
+    def delete(self, app, filename):
+        self.deleted.append((app, filename))
+        self.entries[app] = [e for e in self.entries.get(app, []) if e["Name"] != filename]
+
+    def retain(self, apps, now, retention_for):
+        return {f"{app}/kept.zip" for app in apps}
+
+    def retention_days(self, app, fallback):
+        return fallback
+
+    def test(self):
+        return None
+
+    def space(self):
+        return {"total": None, "free": None}
+
+
+def _enable_futo(isolated_webui):
+    cfg = config_store.load_config()
+    cfg["destinations"]["futo"].update({
+        "enabled": True,
+        "api_url": "http://futo:22676",
+        "api_key": "fbk_test",
+        "restic_url": "http://futo:22677/",
+        "repo_password": "repo-pass",
+        "retention_days": 7,
+        "append_only": False,
+        "apps": {"radarr": {"retention_days": 3}},
+        "endpoints": {
+            "radarr": {"id": "ep1", "name": "radarr", "secret": "secret-radarr"},
+            "sonarr": {"id": "ep2", "name": "sonarr", "secret": "secret-sonarr"},
+        },
+    })
+    config_store.save_config(cfg)
+
+
+def test_futo_history_lists_every_app_endpoint(authed_client, isolated_webui, monkeypatch):
+    _enable_futo(isolated_webui)
+    monkeypatch.setattr(isolated_webui.backups.futo_util, "FutoDestination", FakeFutoDestination)
+    history = authed_client.get("/api/history/futo").get_json()
+    assert [f["name"] for f in history["radarr"]] == [
+        "radarr_20260102_030000.zip", "radarr_20260101_030000.zip"]
+    assert [f["name"] for f in history["sonarr"]] == ["sonarr_20260103_030000.zip"]
+
+
+def test_futo_download_and_delete_use_the_app_endpoint(authed_client, isolated_webui, monkeypatch):
+    _enable_futo(isolated_webui)
+    fake = FakeFutoDestination({})
+    monkeypatch.setattr(isolated_webui.backups.futo_util, "FutoDestination", lambda dest_cfg: fake)
+
+    response = authed_client.get("/api/history/futo/radarr/radarr_20260101_030000.zip/download")
+    assert response.data == b"radarr:radarr_20260101_030000.zip"
+    assert ("radarr", "radarr_20260101_030000.zip") in fake.fetched
+
+    response = authed_client.delete("/api/history/futo/radarr/radarr_20260101_030000.zip")
+    assert response.get_json() == {"ok": True}
+    assert ("radarr", "radarr_20260101_030000.zip") in fake.deleted
+
+
+def test_futo_restore_lists_each_app_endpoint(authed_client, isolated_webui, monkeypatch):
+    _enable_futo(isolated_webui)
+    monkeypatch.setattr(isolated_webui.backups.futo_util, "FutoDestination", FakeFutoDestination)
+    files = authed_client.get("/api/restore/futo/radarr/backups").get_json()["files"]
+    assert files == ["radarr_20260102_030000.zip", "radarr_20260101_030000.zip"]
+
+
+def test_futo_space_does_not_ask_rclone(authed_client, isolated_webui, monkeypatch):
+    _enable_futo(isolated_webui)
+    monkeypatch.setattr(isolated_webui.backups.futo_util, "FutoDestination", FakeFutoDestination)
+    response = authed_client.get("/api/storage/futo/space")
+    assert response.status_code == 200
+    assert response.get_json() == {"total": None, "free": None}
+
+
+def test_futo_bulk_download_bundles_each_app_endpoint(authed_client, isolated_webui, monkeypatch):
+    _enable_futo(isolated_webui)
+    fake = FakeFutoDestination({})
+    monkeypatch.setattr(isolated_webui.backups.futo_util, "FutoDestination", lambda dest_cfg: fake)
+    response = authed_client.post("/api/history/futo/download", json={"backups": [
+        {"app": "radarr", "file": "radarr_20260101_030000.zip"},
+        {"app": "sonarr", "file": "sonarr_20260103_030000.zip"},
+    ]})
+    assert response.status_code == 202
+    job = f"/api/history/futo/download/{response.get_json()['job_id']}"
+    status = None
+    for _ in range(200):
+        status = authed_client.get(job).get_json()
+        if status.get("state") in ("ready", "failed"):
+            break
+    assert status["state"] == "ready", status
+    bundle = authed_client.get(f"/api/history/futo/download/{response.get_json()['job_id']}/file")
+    assert bundle.status_code == 200
+    import io
+    import zipfile
+    with zipfile.ZipFile(io.BytesIO(bundle.data)) as zf:
+        assert set(zf.namelist()) == {"radarr/radarr_20260101_030000.zip", "sonarr/sonarr_20260103_030000.zip"}
+        assert zf.read("radarr/radarr_20260101_030000.zip") == b"radarr:radarr_20260101_030000.zip"
+
+
+def test_api_config_redacts_futo_endpoint_secret(authed_client, isolated_webui):
+    _enable_futo(isolated_webui)
+    payload = authed_client.get("/api/config").get_json()
+    assert payload["destinations"]["futo"]["endpoints"]["radarr"]["secret"] == "********"
+
+
+def test_futo_test_checks_the_api_and_existing_endpoints(authed_client, isolated_webui, monkeypatch):
+    _enable_futo(isolated_webui)
+    tested = []
+
+    class CheckingFake(FakeFutoDestination):
+        def test(self):
+            tested.append(True)
+            return None
+
+    monkeypatch.setattr(isolated_webui.backups.futo_util, "FutoDestination", CheckingFake)
+    response = authed_client.post("/api/test-destination/futo", json={})
+    assert response.status_code == 200
+    assert response.get_json()["ok"] is True
+    assert tested == [True]
+
+
+def test_saving_the_settings_round_trip_keeps_futo_endpoints(authed_client, isolated_webui):
+    _enable_futo(isolated_webui)
+    dests = authed_client.get("/api/config").get_json()["destinations"]
+    assert dests["futo"]["endpoints"]["radarr"]["secret"] == "********"
+    assert authed_client.post("/api/config", json={"destinations": dests}).status_code == 200
+    stored = config_store.load_config()["destinations"]["futo"]
+    assert stored["endpoints"]["radarr"]["secret"] == "secret-radarr"
+    assert stored["api_key"] == "fbk_test"
+    assert stored["repo_password"] == "repo-pass"
+
+
+def test_futo_bulk_delete_uses_each_app_endpoint(authed_client, isolated_webui, monkeypatch):
+    _enable_futo(isolated_webui)
+    fake = FakeFutoDestination({})
+    monkeypatch.setattr(isolated_webui.backups.futo_util, "FutoDestination", lambda dest_cfg: fake)
+    response = authed_client.post("/api/history/futo/delete", json={"backups": [
+        {"app": "radarr", "file": "radarr_20260101_030000.zip"},
+        {"app": "sonarr", "file": "sonarr_20260103_030000.zip"},
+    ]})
+    assert response.status_code == 200
+    body = response.get_json()
+    assert len(body["deleted"]) == 2
+    assert set(fake.deleted) == {
+        ("radarr", "radarr_20260101_030000.zip"),
+        ("sonarr", "sonarr_20260103_030000.zip"),
+    }
+
+
+def test_restore_work_futo_fetches_from_the_app_endpoint(authed_client, isolated_webui, monkeypatch, tmp_path):
+    import webui.backups as bw
+    import restore_actions as ra
+
+    _enable_futo(isolated_webui)
+    fake = FakeFutoDestination({})
+
+    local = tmp_path / "radarr_20260101_030000.zip"
+    local.write_bytes(b"plain archive")
+    fetched = []
+    def fake_fetch(dest, app, filename):
+        fetched.append((app, filename))
+        return str(tmp_path), str(local), filename
+    monkeypatch.setattr(ra, "fetch_backup_futo", fake_fetch)
+    monkeypatch.setattr(bw.rv, "verify_checksum", lambda app, filename, path: True)
+    monkeypatch.setattr(ra, "restore_app", lambda app, app_cfg, tmp_dir, zip_path, **kwargs: {"summary": "restored"})
+    monkeypatch.setattr(ra, "decrypted", lambda tmp_dir, path, key=None: path)
+    monkeypatch.setattr(bw.archive_crypto, "is_encrypted", lambda path: False)
+    monkeypatch.setattr(bw, "_version_gate", lambda app, filename, app_cfg: None)
+    monkeypatch.setattr(ra, "restore_message", lambda app, result: "restored")
+
+    state = bw.RESTORE_RUN_STATE
+    state.update(ok=False, error=None, key_needed=False, file=None, summary=None, message=None, warning=False, log=[])
+    try:
+        bw._restore_work("radarr", fake, {"url": "http://radarr"}, {"file": "radarr_20260101_030000.zip"}, None)
+        assert state["ok"] is True
+        assert state["summary"] == "restored"
+        assert fetched == [("radarr", "radarr_20260101_030000.zip")]
+    finally:
+        state.update(ok=False, error=None, key_needed=False, file=None, summary=None, message=None, warning=False, log=[])
+
+
+def test_futo_per_app_settings_save_through_the_api(authed_client, isolated_webui):
+    _enable_futo(isolated_webui)
+    cfg = authed_client.get("/api/config").get_json()
+    cfg["destinations"]["futo"]["apps"]["radarr"] = {"append_only": True, "retention_days": 3}
+    cfg["destinations"]["futo"]["apps"]["sonarr"] = {"retention_days": None}
+    response = authed_client.post("/api/config", json={"destinations": cfg["destinations"]})
+    assert response.status_code == 200
+    stored = config_store.load_config()["destinations"]["futo"]
+    assert stored["apps"]["radarr"] == {"append_only": True, "retention_days": 3}
+    assert stored["apps"]["sonarr"] == {"retention_days": None}

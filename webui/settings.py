@@ -1,6 +1,7 @@
 """Settings: the config API, its validation, and the app and notification tests."""
 import logging
 import re
+from urllib.parse import urlsplit
 
 from flask import Blueprint, jsonify, request
 
@@ -87,6 +88,11 @@ def api_get_config():
     # connect and disconnect routes write it, so it never has to come back.
     for dest, remote in destination_util.REMOTES.items():
         cfg["destinations"][dest][remote.TOKEN_FIELD] = bool(cfg["destinations"][dest][remote.TOKEN_FIELD])
+    # Endpoint secrets are server-side only: the UI never displays them and
+    # Save doesn't send them, so don't hand them to the browser.
+    for app, endpoint in (cfg["destinations"]["futo"].get("endpoints") or {}).items():
+        if isinstance(endpoint, dict):
+            endpoint["secret"] = "********"
     # For the Overview's warning; Save never sends it back.
     cfg["schedule_valid"] = valid_schedule(cfg.get("cron_schedule"))
     # Home Assistant's token is shown once, when it's made; not even its hash comes back.
@@ -160,9 +166,50 @@ def _retention_error(value, label):
 def destination_field_error(name, dest_data):
     """Why a destination's editable text field (its folder, Google Drive's
     OAuth client) can't be saved, or None (#226)."""
-    for field in sorted(DEST_EDITABLE_FIELDS[name] - {"enabled", "retention_days"}):
+    # append_only is a checkbox and apps is a per-app map; _futo_dest_error
+    # checks their types. Both are FUTO-only fields.
+    for field in sorted(DEST_EDITABLE_FIELDS[name] - {"enabled", "retention_days", "append_only", "apps"}):
         if field in dest_data and text_error(dest_data[field], field):
             return f"{name}: {text_error(dest_data[field], field)}"
+    return None
+
+
+def _futo_http_url(value):
+    """A http(s) URL with a host, for FUTO's API/restic URL fields."""
+    return _web_url(value) and bool(urlsplit(value).hostname)
+
+
+def _futo_dest_error(dest_data, require_configured=False):
+    """Why FUTO Backups settings can't be used, or None. Used on save and on
+    Test; the endpoint credentials themselves live in config.json encrypted.
+    A disabled destination with no settings saved yet is fine; Test and an
+    enabled destination need the API URL, key and repository password."""
+    if not isinstance(dest_data, dict):
+        return "FUTO Backups: destination settings must be an object"
+    api_url = dest_data.get("api_url") or ""
+    if not _futo_http_url(api_url) and (dest_data.get("enabled") or require_configured):
+        return "FUTO Backups: the API URL must start with http:// or https:// and include a host"
+    if not dest_data.get("api_key") and (dest_data.get("enabled") or require_configured):
+        return "FUTO Backups: an API key is required (Create a key in Configure > API keys)"
+    if not dest_data.get("repo_password") and (dest_data.get("enabled") or require_configured):
+        return "FUTO Backups: the restic repository password is required"
+    restic_url = dest_data.get("restic_url") or ""
+    if restic_url and not _futo_http_url(restic_url):
+        return "FUTO Backups: the restic URL must start with http:// or https:// and include a host"
+    apps = dest_data.get("apps") or {}
+    if not isinstance(apps, dict):
+        return "FUTO Backups: per-app settings must be an object"
+    for app, setting in apps.items():
+        if not isinstance(app, str) or not destination_util.is_backup_folder(app):
+            return f"FUTO Backups: {app!r} isn't an app, instance or Backuparr's own backup"
+        if not isinstance(setting, dict):
+            return f"FUTO Backups: {app}'s settings must be an object"
+        if "append_only" in setting and not isinstance(setting["append_only"], bool):
+            return f"FUTO Backups: {app}'s append-only setting must be true or false"
+        if "retention_days" in setting:
+            value = setting["retention_days"]
+            if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < 1):
+                return f"FUTO Backups: {app}'s retention must be a whole number of days or blank"
     return None
 
 
@@ -250,6 +297,10 @@ def _validate_config(data, cfg):
             return "OneDrive: connect it first (paste a token from `rclone authorize onedrive`) before enabling"
         if name == "dropbox" and dest_data.get("enabled") and not cfg["destinations"]["dropbox"].get("token"):
             return "Dropbox: connect it first (paste a token from `rclone authorize dropbox`) before enabling"
+        if name == "futo":
+            error = _futo_dest_error(dest_data)
+            if error:
+                return error
     return None
 
 

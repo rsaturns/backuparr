@@ -62,7 +62,7 @@ See [Apps](apps/index.md) for how each one is backed up and restored.
 
 ## Destinations
 
-- Local Storage, Google Drive, OneDrive and Dropbox. Every run uploads to each
+- Local Storage, Google Drive, OneDrive, Dropbox and FUTO Backups. Every run uploads to each
   one you enable. See [Destinations](destinations.md).
 - Cloud connections are made in the web UI, with no rclone config.
 - An optional bandwidth cap for uploads and downloads (`RCLONE_BWLIMIT`).
@@ -73,8 +73,8 @@ See [Apps](apps/index.md) for how each one is backed up and restored.
   **Run backup now** for every app or just one.
 - Each backup is checked before it's uploaded. A damaged one isn't uploaded,
   and the app shows as failed with the reason.
-- Retention by age, set once or per destination, always keeping each app's
-  newest backup.
+- Retention by age, set once or per destination, and per app for FUTO Backups,
+  always keeping each app's newest backup.
 - How much room backups need: what each run uploads and, on each destination,
   the room its retention needs beside what's used and free. Settings shows it
   under each retention field as you change it.
