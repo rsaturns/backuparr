@@ -24,6 +24,10 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Alpine update steps: a date-only argument can reuse a layer built earlier
   the same day, before Alpine shipped fixes, which can leave the arm64 image
   with old packages.
+  On arm64 the stable aarch64 index still has BusyBox r9/SQLite r0, so
+  the image pins the edge builds of those four packages (busybox,
+  busybox-binsh, ssl_client r13, sqlite-libs 3.55.0-r0); amd64 uses
+  stable's r13/r1.
 
 ## [3.0.4] - 2026-12-09
 

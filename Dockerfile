@@ -51,8 +51,16 @@ FROM python:3.15-alpine@sha256:bbd1ee7fbacaa4773bb3043ab007801c98685f4b0098083e7
 # empty elsewhere.
 ARG ALPINE_UPDATES=
 ARG CACHEBUST=
+ARG TARGETARCH
 RUN apk upgrade --no-cache \
     && apk add --no-cache bash tzdata su-exec \
+    && if [ "${TARGETARCH:-}" = "arm64" ]; then \
+        # The aarch64 stable index still has BusyBox r9/SQLite r0 here,
+        # while x86_64 has r13/r1. Pin the edge builds for the affected
+        # packages on arm64; amd64 stays on stable.
+        apk add --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/edge/main \
+            busybox=1.38.0-r13 busybox-binsh=1.38.0-r13 ssl_client=1.38.0-r13 sqlite-libs=3.55.0-r0; \
+       fi \
     && echo "Alpine updates: ${ALPINE_UPDATES:-unset} (cache ${CACHEBUST:-none})"
 
 # Built from upstream source with the current Go toolchain and x/net 0.64.0;
