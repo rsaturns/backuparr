@@ -89,7 +89,7 @@ jobs:
         run: scripts/smoke_test.sh backuparr:ci
 
       # Known vulnerabilities in the same image: Alpine's packages, the
-      # Python packages and rclone. A CRITICAL or HIGH one with a fix out
+      # Python packages, rclone and restic. A CRITICAL or HIGH one with a fix out
       # fails the build, and the log's table names it. One accepted for a
       # reason (say, a fix rclone hasn't shipped yet) goes in .trivyignore
       # with that reason. Trivy's own version is pinned below; Dependabot

@@ -14,8 +14,13 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   endpoint is deleted in FUTO, the next backup recreates it. Append-only
   apps can't be pruned by the client, so retention is skipped for them and
   must be handled by FUTO.
-- The image includes restic 0.20.0 (SHA256-verified), used only for the
-  FUTO REST backend; the other destinations still use rclone.
+- The image builds rclone 1.76.1 and restic 0.20.0 from upstream source with
+  Go 1.27.5 and golang.org/x/net 0.64.0. The official release binaries still
+  carried HIGH x/net CVEs; the source build fixes them without moving the
+  pinned upstream versions. The Alpine update step now includes
+  ALPINE_UPDATES in its RUN command, so the daily CI rebuild cannot reuse a
+  cached layer with old BusyBox/SQLite packages (CVE-2026-124747 and
+  CVE-2026-119586).
 
 ## [3.0.4] - 2026-12-09
 

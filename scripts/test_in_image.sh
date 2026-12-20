@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# Runs the test suite in the image the Dockerfile builds on (its FROM line,
-# digest included), as an ordinary user, so the tests see the Python and
-# musl the app ships with and no second Python version has to be kept in
-# step with the Dockerfile. CI and the release workflow both use it.
+# Runs the test suite in the app's base image (the python:3.15-alpine
+# FROM line, digest included), as an ordinary user, so the tests see the
+# Python and musl the app ships with and no second Python version has to be
+# kept in step with the Dockerfile. The rclone/restic builder stage is not
+# the test base. CI and the release workflow both use it.
 # Arguments go to pytest:
 #   scripts/test_in_image.sh -n auto        # the whole suite, a worker per CPU
 #   scripts/test_in_image.sh tests/test_schedule.py -x
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BASE="$(sed -n 's/^FROM[[:space:]]\{1,\}\([^[:space:]]\{1,\}\).*/\1/p' "$ROOT/Dockerfile" | head -n 1)"
-[ -n "$BASE" ] || { echo "test_in_image.sh: no FROM line in the Dockerfile" >&2; exit 1; }
+BASE="$(grep -m1 '^FROM python:3.15-alpine@' "$ROOT/Dockerfile" | sed 's/^FROM[[:space:]]*//')"
+[ -n "$BASE" ] || { echo "test_in_image.sh: no python:3.15-alpine FROM line in the Dockerfile" >&2; exit 1; }
 TAG="backuparr-tests:$$"
 RESTIC_VERSION="$(sed -n 's/^[[:space:]]*ARG RESTIC_VERSION=\([^[:space:]]*\).*/\1/p' "$ROOT/Dockerfile" | head -n 1)"
 [ -n "$RESTIC_VERSION" ] || RESTIC_VERSION="0.20.0"

@@ -166,10 +166,10 @@ lists each one and why.
   dismissed with the reason it can't be exploited.
 - **The image is scanned** with [Trivy](https://trivy.dev/) on every change,
   again before each release, and every week after, for known
-  vulnerabilities in its system packages, its Python packages and rclone.
-  A critical or high one with a fix out fails the build, so it's fixed
-  before anything is merged or released, and the weekly scan catches one
-  found after a release.
+  vulnerabilities in its system packages, its Python packages, rclone and
+  restic. A critical or high one with a fix out fails the build, so it's
+  fixed before anything is merged or released, and the weekly scan catches
+  one found after a release.
 - **Findings that don't affect Backuparr** - such as code in rclone that
   Backuparr never runs - are listed with the reason in a
   [VEX document](https://github.com/rsaturns/backuparr/blob/{{ site.gh_edit_branch }}/vex/README.md),
@@ -178,6 +178,10 @@ lists each one and why.
   base image to its digest, so each build installs what was tested. Alpine's
   security updates are installed as each image is built, so they don't wait
   for a new base image.
+  rclone and restic are built from pinned upstream source with Go 1.27.5 and
+  golang.org/x/net 0.64.0: the release binaries still carried HIGH x/net
+  CVEs, and building here fixes them without moving the pinned upstream
+  versions.
   Dependabot proposes updates weekly; a new version of a package waits a
   week first, so a hijacked release is usually caught before it gets in.
 - **Releases are built from scratch**, with no build cache, and the job
