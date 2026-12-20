@@ -12,16 +12,42 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BASE="$(sed -n 's/^FROM[[:space:]]\{1,\}\([^[:space:]]\{1,\}\).*/\1/p' "$ROOT/Dockerfile" | head -n 1)"
 [ -n "$BASE" ] || { echo "test_in_image.sh: no FROM line in the Dockerfile" >&2; exit 1; }
 TAG="backuparr-tests:$$"
+RESTIC_VERSION="$(sed -n 's/^[[:space:]]*ARG RESTIC_VERSION=\([^[:space:]]*\).*/\1/p' "$ROOT/Dockerfile" | head -n 1)"
+[ -n "$RESTIC_VERSION" ] || RESTIC_VERSION="0.20.0"
+case "$(uname -m)" in
+    x86_64|amd64) RESTIC_ARCH="amd64" ;;
+    aarch64|arm64) RESTIC_ARCH="arm64" ;;
+    *) echo "test_in_image.sh: unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+esac
 trap 'docker rmi -f "$TAG" >/dev/null 2>&1 || true' EXIT
 
 # Alpine's security updates, as the Dockerfile installs them; bash for the
 # entrypoint tests; a user with the caller's uid, so tests that expect a
-# permission error get one (root would bypass it).
-docker build -q -t "$TAG" --build-arg BASE="$BASE" --build-arg TEST_UID="$(id -u)" - >/dev/null <<'EOF'
+# permission error get one (root would bypass it). restic is installed here
+# too: the FUTO adapter shells out to it, and this test image is the base
+# image, not the full app image, so the Dockerfile's install step doesn't
+# apply. Its version is read from Dockerfile, and the archive is
+# checksum-verified against restic's own SHA256SUMS.
+docker build -q -t "$TAG" \
+    --build-arg BASE="$BASE" \
+    --build-arg TEST_UID="$(id -u)" \
+    --build-arg RESTIC_VERSION="$RESTIC_VERSION" \
+    --build-arg TARGETARCH="$RESTIC_ARCH" \
+    - >/dev/null <<'EOF'
 ARG BASE
 FROM ${BASE}
 ARG TEST_UID
-RUN apk upgrade --no-cache && apk add --no-cache bash \
+ARG RESTIC_VERSION
+ARG TARGETARCH
+RUN apk upgrade --no-cache && apk add --no-cache bash bzip2 \
+    && cd /tmp \
+    && wget -q "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_linux_${TARGETARCH}.bz2" \
+    && wget -q "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/SHA256SUMS" \
+    && grep " restic_${RESTIC_VERSION}_linux_${TARGETARCH}.bz2$" SHA256SUMS > restic.sha256 \
+    && sha256sum -c restic.sha256 \
+    && bzip2 -dc "restic_${RESTIC_VERSION}_linux_${TARGETARCH}.bz2" > /usr/local/bin/restic \
+    && chmod +x /usr/local/bin/restic \
+    && restic version \
     && { grep -q "^[^:]*:[^:]*:${TEST_UID}:" /etc/passwd || adduser -D -u "${TEST_UID}" tester; }
 USER ${TEST_UID}
 EOF
