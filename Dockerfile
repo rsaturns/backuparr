@@ -6,6 +6,7 @@
 FROM golang:1.27.5 AS tools-build
 
 ARG TARGETARCH
+ARG CACHEBUST
 ARG RCLONE_VERSION=1.76.1
 ARG RESTIC_VERSION=0.20.0
 ARG X_NET_VERSION=0.64.0
@@ -29,7 +30,8 @@ RUN set -eu; \
     tar xzf rclone.tar.gz; \
     cd "rclone-${RCLONE_VERSION}"; \
     go get "golang.org/x/net@v${X_NET_VERSION}"; \
-    go build -trimpath -ldflags "-s -w -X github.com/rclone/rclone/fs.Version=${RCLONE_VERSION}" -o /out/rclone .
+    go build -trimpath -ldflags "-s -w -X github.com/rclone/rclone/fs.Version=${RCLONE_VERSION}" -o /out/rclone . \
+        && echo "tools build: ${CACHEBUST:-none}"
 
 # Pinned by digest so every build uses the base image CI tested (and
 # scripts/test_in_image.sh runs the tests in). Dependabot opens a PR when
@@ -42,12 +44,16 @@ FROM python:3.15-alpine@sha256:bbd1ee7fbacaa4773bb3043ab007801c98685f4b0098083e7
 # installs the same updates, so the tests still run on what ships.
 # su-exec (from the community repo, enabled in python:alpine) drops from root
 # to the PUID/PGID entrypoint.sh resolves at startup.
-# CI sets ALPINE_UPDATES to the date (checks.yml), so this layer is rebuilt
-# daily and gets new updates. It's empty elsewhere.
+# CI sets ALPINE_UPDATES to the date and CACHEBUST to the run/attempt
+# (checks.yml). The date alone can reuse a layer built earlier the same day,
+# before Alpine shipped fixes; CACHEBUST changes every CI run and attempt so
+# the tool and update layers are rebuilt and see the current repos. It's
+# empty elsewhere.
 ARG ALPINE_UPDATES=
+ARG CACHEBUST=
 RUN apk upgrade --no-cache \
     && apk add --no-cache bash tzdata su-exec \
-    && echo "Alpine updates: ${ALPINE_UPDATES:-unset}"
+    && echo "Alpine updates: ${ALPINE_UPDATES:-unset} (cache ${CACHEBUST:-none})"
 
 # Built from upstream source with the current Go toolchain and x/net 0.64.0;
 # see the tools-build stage above.

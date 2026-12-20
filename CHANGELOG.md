@@ -20,7 +20,10 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   pinned upstream versions. The Alpine update step now includes
   ALPINE_UPDATES in its RUN command, so the daily CI rebuild cannot reuse a
   cached layer with old BusyBox/SQLite packages (CVE-2026-124747 and
-  CVE-2026-119586).
+  CVE-2026-119586). CI also passes a per-run CACHEBUST to the tool and
+  Alpine update steps: a date-only argument can reuse a layer built earlier
+  the same day, before Alpine shipped fixes, which can leave the arm64 image
+  with old packages.
 
 ## [3.0.4] - 2026-12-09
 

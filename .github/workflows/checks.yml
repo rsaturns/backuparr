@@ -64,10 +64,10 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      # The build cache would keep Alpine's packages as they were when it
-      # was made. With the date as a build argument, the Dockerfile's
-      # update step runs again each day, so the scan below sees the
-      # packages a release would get.
+      # The build cache can keep Alpine packages from an earlier build the same
+      # day, before fixes landed. ALPINE_UPDATES is the date; CACHEBUST changes
+      # every run/attempt, so the update layer rebuilds and the scan below
+      # sees the packages a release would get.
       - name: Get today's date (UTC)
         id: today
         run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
@@ -78,7 +78,7 @@ jobs:
           context: .
           load: true
           tags: backuparr:ci
-          build-args: ${{ !inputs.fresh && format('ALPINE_UPDATES={0}', steps.today.outputs.date) || '' }}
+          build-args: ${{ !inputs.fresh && format('ALPINE_UPDATES={0} CACHEBUST={1}-{2}', steps.today.outputs.date, github.run_id, github.run_attempt) || '' }}
           no-cache: ${{ inputs.fresh }}
           cache-from: ${{ !inputs.fresh && format('type=gha,scope=image-{0}', matrix.arch) || '' }}
           cache-to: ${{ !inputs.fresh && format('type=gha,mode=max,scope=image-{0}', matrix.arch) || '' }}
