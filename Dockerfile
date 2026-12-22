@@ -1,11 +1,11 @@
 # Pinned by digest so every build uses the base image CI tested (and
 # scripts/test_in_image.sh runs the tests in). Dependabot opens a PR when
 # python:3.15-alpine moves, so Alpine and Python fixes arrive as tested PRs.
-FROM python:3.15-alpine@sha256:bbd1ee7fbacaa4773bb3043ab007801c98685f4b0098083e75e85b5a155e49cb
+FROM python:3.15-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
 
 # rclone from its own GitHub release, not apk - apk's build lags
 # upstream and carries known CVEs in its bundled Go dependencies.
-ARG RCLONE_VERSION=1.76.0
+ARG RCLONE_VERSION=1.76.1
 ARG TARGETARCH
 
 # Alpine's security updates first: they ship between rebuilds of the python

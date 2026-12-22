@@ -3,6 +3,13 @@
 All notable changes to this project are documented in this file. The
 format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [3.0.5] - 2026-12-22
+
+- The urllib3 package, which Backuparr uses to talk to your apps, is 2.8.1 (3.0.4 has 2.8.0), with fixes for CVE-2026-141412, CVE-2026-141413, CVE-2026-141414 and CVE-2026-141415. Its authors rate the first three high. The idna package is 3.22 (3.0.4 has 3.21).
+- rclone is 1.76.1 (3.0.4 has 1.76.0), with its security fixes and Go 1.27.5. Go's fixes include CVE-2026-97048, CVE-2026-97049, CVE-2026-97050 and CVE-2026-97053, which image scanners rate high.
+- The image is based on Alpine 3.25.1 (3.0.4 is on 3.25.0). Its SQLite has the fix for CVE-2026-119586, and its BusyBox the fixes for CVE-2025-60876, CVE-2026-38753, CVE-2026-38755 and CVE-2026-124747. Image scanners rate CVE-2026-119586 and CVE-2026-124747 high.
+- With croniter 8.0.0 (3.0.4 has 7.0.0), some hand-typed schedules run at other times: `0 23-3/2 * * *` runs at 23:00, 01:00 and 03:00 instead of 23:00 and 02:00, `0 3 */2 * 0-6` every day instead of every other day, and `0 3 13 * 5#2` only when the 13th is the second Friday. A few forms, such as `5,5#3` for the weekday, are now refused, and no scheduled backups run until the schedule is fixed in Settings. Schedules made with the picker are unchanged.
+
 ## [3.0.4] - 2026-12-09
 
 - The image has Alpine's SQLite 3.54.1 (3.0.3 has 3.53.4), with fixes for CVE-2026-119371, CVE-2026-119372, CVE-2026-119373, CVE-2026-119374, CVE-2026-119375, CVE-2026-119376, CVE-2026-119377, CVE-2026-119378, CVE-2026-119379 and CVE-2026-119591. Image scanners rate CVE-2026-119373, CVE-2026-119374 and CVE-2026-119379 high.
