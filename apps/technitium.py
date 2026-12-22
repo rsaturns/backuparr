@@ -67,6 +67,12 @@ _POLL_S = 3
 RESTART_PAUSE_S = 15
 _MIB = 1024 * 1024
 _ADMINISTRATORS = "Administrators"
+# Technitium refuses a larger upload, in its own web console too
+# (DnsWebService: MaxRequestBodySize = int.MaxValue); 4 KiB for the form
+# around the zip.
+MAX_RESTORE = 2 ** 31 - 1 - 4096
+_TOO_BIG = ("over 2 GiB, more than Technitium takes back in a restore: unzip it into a new Technitium's config folder by "
+            "hand (see its page in the docs)")
 _PARTLY = ("Technitium may be only partly restored - check its log, and delete the one-off token there "
            "(Administration > Sessions)")
 
@@ -277,6 +283,11 @@ class TechnitiumApp:
         info = check_backup(path)
         self._made_version = version
         self.made_details = {"cluster": info["cluster"], "logs": info["logs"]}
+        if os.path.getsize(path) > MAX_RESTORE:
+            self.made_details["too_big"] = True
+            logger.warning("technitium: this backup is %s. To make it smaller, lower maxLogDays or maxLogRecords in "
+                           "the Query Logs (Sqlite) app's config%s", _TOO_BIG,
+                           ", or turn off Include log files" if self.include_logs else "")
         return path
 
     # ---------------------------------------------------------- restore --
@@ -298,6 +309,13 @@ class TechnitiumApp:
             raise _refusal("technitium: the token given for this restore isn't an administrator's - make one for a "
                            "user in Administrators on this Technitium, and enter it under Restore to a different target")
         return self._session_info()
+
+    @staticmethod
+    def check_restore_backup(_file, details):
+        """The Restore tab's check of the backup picked, from what was
+        recorded when it was made."""
+        if details.get("too_big"):
+            raise _refusal(f"technitium: this backup is {_TOO_BIG}")
 
     def check_restore_target(self):
         """The Restore tab's check, after the version check: the token given
@@ -338,23 +356,32 @@ class TechnitiumApp:
     def _log_out(self, session, info):
         """Deletes the one-off token. In a cluster the primary node holds the
         API tokens: logging out on another node leaves it there (seen in the
-        lab), so it's deleted on the primary first, through this node.
-        Returns whether it's gone."""
+        lab), so it's deleted on the primary too, through this node, which
+        needs the token for that. This node is always logged out, as only
+        the primary can delete it otherwise. Returns None once it's gone,
+        else where it's left: "primary" or "here"."""
         nodes = info.get("clusterNodes") if info.get("clusterInitialized") else None
         nodes = [n for n in nodes if isinstance(n, dict)] if isinstance(nodes, list) else []
         primary = next((n for n in nodes if n.get("type") == "Primary"), {})
-        try:
-            if primary.get("name") and primary.get("state") != "Self":
+        left = None
+        if primary.get("name") and primary.get("state") != "Self":
+            try:
                 self._answer(self._request("GET", "/api/admin/sessions/delete", session=session, params={
                     "node": primary["name"], "partialToken": self.api_key[:16]}))
+            except (AppError, requests.RequestException):
+                left = "primary"
+                logger.warning("technitium: couldn't delete the one-off token on the cluster's primary node - delete it "
+                               "there (Administration > Sessions)")
+        try:
             self._answer(self._request("GET", "/api/user/logout", session=session))
-        except (TechnitiumError, requests.RequestException):
-            logger.warning("technitium: couldn't delete the one-off token - delete it in Technitium "
-                           "(Administration > Sessions%s)", ", on the primary node" if nodes else "")
-            return False
-        logger.info("technitium: logged out the one-off token, which deletes it%s", ": the cluster's other nodes "
-                    "stop taking it at their next sync, within 15 minutes by default" if len(nodes) > 1 else "")
-        return True
+        except (AppError, requests.RequestException):
+            logger.warning("technitium: couldn't log out the one-off token - delete it in Technitium "
+                           "(Administration > Sessions)")
+            return left or "here"
+        if left is None:
+            logger.info("technitium: logged out the one-off token, which deletes it%s", ": the cluster's other nodes "
+                        "stop taking it at their next sync, within 15 minutes by default" if len(nodes) > 1 else "")
+        return left
 
     def _answers(self, session, token):
         """Technitium's session info once token works on session, else None."""
@@ -372,10 +399,13 @@ class TechnitiumApp:
         certificate the card trusts. Returns {"back": Technitium answered
         again at this address, "version", "key_ok": the card's token works
         (None when not checked), "logged_out": the one-off token was
-        deleted, "certificate": "untrusted" when it came back with one
+        deleted, "token_left": None, or where it still is ("primary" or
+        "here"), "certificate": "untrusted" when it came back with one
         Backuparr doesn't trust, "restore" when, at the card's URL, it has the
         one trusted for this restore only and the card's token wasn't sent}."""
         logger.info("technitium: checking the backup...")
+        if os.path.getsize(local_path) > MAX_RESTORE:
+            raise _refusal(f"technitium: nothing was changed, as this backup is {_TOO_BIG}")
         info = check_backup(local_path)
         if card_key and card_key == self.api_key:
             raise _refusal("technitium: Backuparr doesn't restore with the card's API token - enter an "
@@ -409,7 +439,7 @@ class TechnitiumApp:
             "technitium: still waiting for Technitium to come back at the same address (%ds)...", seconds))
         now, session = answered or (None, None)
         result = {"back": isinstance(now, dict), "version": None, "key_ok": None, "logged_out": False,
-                  "certificate": "untrusted" if now == "untrusted" else None, "items": info["items"]}
+                  "token_left": "here", "certificate": "untrusted" if now == "untrusted" else None, "items": info["items"]}
         if not result["back"]:
             if now == "untrusted":
                 logger.warning("technitium: Technitium came back with a certificate Backuparr doesn't trust - trust it "
@@ -429,10 +459,18 @@ class TechnitiumApp:
             logger.warning("technitium: Technitium has the certificate trusted for this restore, which isn't the one "
                            "Settings trusts - trust it in Settings, then run Test connection")
         elif card_key:
-            result["key_ok"] = self._answers(session, card_key) is not None
-            if not result["key_ok"]:
+            try:
+                result["key_ok"] = self._answers(session, card_key) is not None
+            except cert_pin.CertificateUntrusted:
+                # Its web service restarted only now, with another certificate:
+                # the restore is done all the same.
+                result["certificate"] = "untrusted"
+                logger.warning("technitium: Technitium came back with a certificate Backuparr doesn't trust - trust it "
+                               "in Settings, then run Test connection")
+            if result["key_ok"] is False:
                 logger.warning("technitium: the API token in Settings doesn't work with the restored data: make a new "
                                "one and run Test connection")
-        result["logged_out"] = self._log_out(session, now)
+        result["token_left"] = self._log_out(session, now)
+        result["logged_out"] = result["token_left"] is None
         logger.info("technitium: check Technitium's log for any files it couldn't restore")
         return result

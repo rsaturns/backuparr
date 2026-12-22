@@ -534,7 +534,7 @@ def _technitium(app, tmp_dir, local_file, options):
                                    card_cert=(options.get("app_cfg") or {}).get("card_trusted_cert"),
                                    confirm_cluster=fields.get("confirm_cluster") is True)
     return {**result, "attention": not result["back"] or result["key_ok"] is False or not result["logged_out"]
-            or result["certificate"] == "restore"}
+            or result["certificate"] is not None}
 
 
 def _technitium_done(result):
@@ -550,10 +550,11 @@ def _technitium_done(result):
     if result.get("key_ok") is False:
         notes.append("the API token in Settings doesn't work with the restored data: make a new one and run Test "
                      "connection")
-    if result.get("certificate") == "restore":
+    if result.get("certificate"):
         notes.append("trust Technitium's certificate in Settings, then run Test connection")
     if not result.get("logged_out"):
-        notes.append("delete the one-off token in Technitium (Administration > Sessions)")
+        where = "on the cluster's primary node" if result.get("token_left") == "primary" else "in Technitium"
+        notes.append(f"delete the one-off token {where} (Administration > Sessions)")
     notes.append("check Technitium's log for any files it couldn't restore")
     return "{name} restore complete: " + "; ".join(notes)
 

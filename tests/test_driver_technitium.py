@@ -12,7 +12,7 @@ import pytest
 import requests
 from technitium_backup import make_backup
 
-from apps import technitium
+from apps import cert_pin, technitium
 from apps.technitium import TechnitiumApp, TechnitiumError, check_backup
 from backups import archive_check, backup, restore_actions, restore_version
 from core.config_store import always_encrypted, app_meta, restore_supported
@@ -322,8 +322,8 @@ def test_a_restore_sends_the_items_it_holds(server, tmp_path):
                       "deleteExistingFiles": "true"}
     assert "logs" not in params and "clusterConfig" not in params
     assert data == open(tmp_path / "b.zip", "rb").read()
-    assert result == {"back": True, "version": "15.6.2", "key_ok": True, "logged_out": True, "certificate": None,
-                      "items": result["items"]}
+    assert result == {"back": True, "version": "15.6.2", "key_ok": True, "logged_out": True, "token_left": None,
+                      "certificate": None, "items": result["items"]}
     # The one-off token is logged out, which deletes it.
     assert ONE_OFF not in server.tokens
     assert calls(server, "/api/user/logout")[0].headers["Authorization"] == f"Bearer {ONE_OFF}"
@@ -479,11 +479,60 @@ def test_on_the_primary_node_it_only_logs_out(server, tmp_path):
     assert result["logged_out"] is True and not calls(server, "/api/admin/sessions/delete")
 
 
-def test_a_primary_that_keeps_the_token_is_named(server, tmp_path, caplog):
+def test_a_primary_thats_down_keeps_the_token_but_this_node_doesnt(server, tmp_path, caplog):
+    # The lab: Technitium deletes API tokens only on the primary, so a token
+    # left on this node couldn't be deleted at all.
     server.cluster, server.primary, server.primary_tokens = True, False, set()
     result = app(ONE_OFF).restore_from_file(make_backup(tmp_path / "b.zip"), confirm_cluster=True)
-    assert result["logged_out"] is False
-    assert "delete it in Technitium (Administration > Sessions, on the primary node)" in caplog.text
+    assert result["logged_out"] is False and result["token_left"] == "primary" and ONE_OFF not in server.tokens
+    assert "couldn't delete the one-off token on the cluster's primary node" in caplog.text
+    assert "delete the one-off token on the cluster's primary node" in restore_actions.restore_message("technitium", result)
+
+
+@pytest.mark.parametrize("path", ["/api/user/session/get", "/api/user/logout"])
+def test_a_certificate_that_changes_after_it_answered_doesnt_fail_the_restore(server, tmp_path, monkeypatch, path):
+    # Slow hardware: the old web service answered, then it restarted.
+    handle = FakeTechnitium.handle
+
+    def changed(self, request):
+        card = request.headers["Authorization"] == f"Bearer {CARD}"
+        if self.restored and urlsplit(request.url).path == path and (card or path.endswith("logout")):
+            raise cert_pin.CertificateUntrusted("technitium", None, CARD_CERT)
+        return handle(self, request)
+    monkeypatch.setattr(FakeTechnitium, "handle", changed)
+    result = restore_actions.restore_app("technitium", {"url": URL, "api_key": ONE_OFF}, str(tmp_path),
+                                         make_backup(tmp_path / "b.zip"), card_key=CARD)
+    assert result["back"] is True and result["attention"] is True
+    message = restore_actions.restore_message("technitium", result)
+    if path.endswith("logout"):
+        assert result["token_left"] == "here" and "delete the one-off token in Technitium" in message
+    else:
+        assert result["certificate"] == "untrusted" and result["key_ok"] is None
+        assert "trust Technitium's certificate in Settings" in message and "make a new one" not in message
+
+
+def test_a_backup_too_big_to_restore_is_said_and_sends_nothing(server, tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(technitium, "MAX_RESTORE", 100)
+    driver = app()
+    path = driver.backup(str(tmp_path / "out"))
+    assert driver.made_details["too_big"] is True
+    assert "over 2 GiB" in caplog.text and "lower maxLogDays or maxLogRecords" in caplog.text
+    sent = len(server.sent)
+    with pytest.raises(TechnitiumError, match="nothing was changed, as this backup is over 2 GiB"):
+        app(ONE_OFF).restore_from_file(path)
+    assert len(server.sent) == sent and not server.restored
+    with pytest.raises(TechnitiumError, match="this backup is over 2 GiB"):
+        TechnitiumApp.check_restore_backup("b.zip", driver.made_details)
+    TechnitiumApp.check_restore_backup("b.zip", {"cluster": True, "logs": False})
+
+
+def test_the_limit_leaves_room_for_the_form(tmp_path):
+    from apps.multipart import MultipartFile
+    path = tmp_path / "b.zip"
+    path.write_bytes(b"x")
+    body = MultipartFile(str(path), "file", "backup.zip", "application/zip")
+    assert technitium.MAX_RESTORE + len(body) - 1 <= 2 ** 31 - 1  # Technitium's MaxRequestBodySize
+    body.close()
 
 
 def test_the_finished_messages():
@@ -627,6 +676,17 @@ def test_the_check_refuses_a_token_that_isnt_an_administrators(authed_client, se
     answer = authed_client.post("/api/restore/local/technitium/check", json={
         "file": "technitium_20261218_030000.zip.enc", "override": {"url": "", "api_key": VIEWER}}).get_json()
     assert answer["status"] == "refused" and "isn't an administrator's" in answer["message"]
+
+
+@pytest.mark.version_check
+def test_the_check_refuses_a_backup_too_big_to_restore(authed_client, server):
+    _save(authed_client)
+    from backups import manifest
+    manifest.record("technitium", "technitium_20261218_030000.zip.enc", ["local"], app_version="15.6.2",
+                    sha256="x", size=1, backuparr_version="3.5.0", details={"too_big": True})
+    answer = authed_client.post("/api/restore/local/technitium/check", json={
+        "file": "technitium_20261218_030000.zip.enc", "override": {"url": "", "api_key": ONE_OFF}}).get_json()
+    assert answer["status"] == "refused" and "over 2 GiB" in answer["message"]
 
 
 @pytest.mark.version_check

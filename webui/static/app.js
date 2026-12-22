@@ -4513,8 +4513,12 @@ function initRestoreEvents() {
   // replaces the card's, which it refused. A passed check isn't redone, as
   // that would clear what's typed below it (SABnzbd's passwords); the restore
   // checks the version again against the target it's sent.
+  // An app restored only with its own key (#288) is always checked again: its
+  // key and URL are given together, and what's asked (the cluster tick) is
+  // that target's.
   document.getElementById("r-override").addEventListener("change", () => {
-    if (!document.querySelector("#r-extra .restore-version.ok, #r-extra .restore-version.warn")) renderRestoreExtra();
+    if (appMeta(document.getElementById("r-app").value)?.restore_needs_own_key
+      || !document.querySelector("#r-extra .restore-version.ok, #r-extra .restore-version.warn")) renderRestoreExtra();
   });
   document.getElementById("restore-btn").addEventListener("click", doRestore);
 }

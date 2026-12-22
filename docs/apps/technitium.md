@@ -83,6 +83,11 @@ settings (**Apps**, then **Config** beside it) limit its size
 ([the app's settings](https://github.com/TechnitiumSoftware/DnsServer/blob/0dd592aad21e/Apps/QueryLogsSqliteApp/dnsApp.config)). Technitium copies it while it's in use, so
 on a busy server the copy can be damaged: a restored query log may not open.
 
+A backup over 2 GiB can't be restored over the API: Technitium refuses an
+upload that size, in its own web console too. The run's log says so when it
+happens. Its files can still go back by hand: with Technitium stopped, unzip
+it into the config folder (`/etc/dns`) of a new install of the same version.
+
 Before upload, Backuparr reads every file in the zip back and checks it holds
 `auth.config`, `dns.config` and `webservice.config`. The version recorded is
 the one Technitium reports during the backup, as the zip holds none.
@@ -160,4 +165,5 @@ ticked. Without it, nothing is restored:
 
 Make the one-off token on the primary node. Backuparr deletes it there after
 the restore; the other nodes stop taking it at their next sync, within 15
-minutes by default.
+minutes by default. If the primary is down, Backuparr says to delete it there
+once it's back.
