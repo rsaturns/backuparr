@@ -13,6 +13,8 @@ The server passes headers through untouched; this applies them:
 Each header's last value is the one the nearest proxy added."""
 import os
 
+from webui.hosts import ORIGINAL_HOST
+
 
 def _last(value):
     return value.split(",")[-1].strip() if value else ""
@@ -28,6 +30,7 @@ class ForwardedHeaders:
 
     def __call__(self, environ, start_response):
         use_proto_host, use_for = self._trust(environ.get("REMOTE_ADDR", ""))
+        environ[ORIGINAL_HOST] = environ.get("HTTP_HOST", "")  # webui/hosts.py checks both
         if use_proto_host:
             proto = _last(environ.get("HTTP_X_FORWARDED_PROTO")).lower()
             if proto in ("http", "https"):

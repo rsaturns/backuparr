@@ -30,7 +30,7 @@ of Backuparr.
 | Field | Required | What it does |
 |---|---|---|
 | **Name** | Yes | The container's name.<br>**Default:** `backuparr` |
-| **Repository** | Yes | The image. `latest` follows full releases; a version tag such as `rsaturns/backuparr:3.0.5` stays put (see [Updating](updating.md)).<br>**Default:** `rsaturns/backuparr:latest` |
+| **Repository** | Yes | The image. `latest` follows full releases; a version tag such as `rsaturns/backuparr:3.0.6` stays put (see [Updating](updating.md)).<br>**Default:** `rsaturns/backuparr:latest` |
 | **Network Type** | Yes | With Bridge, the web UI is reached at your server's IP on the two ports below.<br>**Default:** Bridge |
 | **Use Tailscale** | No | Unraid's own option to put the container on your Tailscale network. Backuparr doesn't need it.<br>**Default:** Off |
 | **Console shell command** | No | The shell the container's **Console** opens.<br>**Default:** Bash |
@@ -76,6 +76,7 @@ These are under **Show more settings**. See
 | **BACKUPARR_<wbr>TLS_<wbr>KEY** | Optional | The certificate's unencrypted PEM key, e.g. `/config/backuparr/key.pem`. |
 | **BACKUPARR_<wbr>TRUSTED_<wbr>PROXY** | Optional | With `BACKUPARR_FORCE_HTTPS`: your reverse proxy's IP address, so the login lockout sees each visitor's own address. |
 | **BACKUPARR_<wbr>DISABLE_<wbr>AUTH** | Optional | `true` turns off Backuparr's [login](../security.md#login): only when an authenticating reverse proxy protects the whole web UI and its ports can't be reached any other way. |
+| **BACKUPARR_<wbr>ALLOWED_<wbr>HOSTS** | Optional | Your own domain names for Backuparr, separated by commas. Needed with `BACKUPARR_DISABLE_AUTH`. See [Addresses Backuparr knows](../security.md#addresses-backuparr-knows). |
 | **BACKUPARR_<wbr>SECRETS_<wbr>KEY** | Optional | Your [encryption key](../security.md#your-encryption-key) in place of the generated `secrets.key`. It encrypts your backups and the credentials in Backuparr's settings. Leave it empty to use the generated one. |
 | **RCLONE_<wbr>CONFIG_<wbr>PASS** | Optional | Replaces the generated password that encrypts `rclone.conf`, rclone's settings for the cloud destinations. Leave it empty to use the generated one. |
 

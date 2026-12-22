@@ -3,6 +3,11 @@
 All notable changes to this project are documented in this file. The
 format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [3.0.6] - 2026-12-22
+
+- Security: the forgot-password reset and first-run setup, which work without a login, now only answer at an address Backuparr knows: an IP address, a local name (`backuparr`, `tower.lan`) or a name listed in the new `BACKUPARR_ALLOWED_HOSTS`. Signing in and everything after it work at any address, as before. See https://docs.backuparr.com/security/#addresses-backuparr-knows
+- Action needed with `BACKUPARR_DISABLE_AUTH`: the whole web UI and API now follow the same rule, so set `BACKUPARR_ALLOWED_HOSTS` to the domain name your proxy serves Backuparr at, or it answers 403. Home Assistant's status isn't affected.
+
 ## [3.0.5] - 2026-12-22
 
 - The urllib3 package, which Backuparr uses to talk to your apps, is 2.8.1 (3.0.4 has 2.8.0), with fixes for CVE-2026-141412, CVE-2026-141413, CVE-2026-141414 and CVE-2026-141415. Its authors rate the first three high. The idna package is 3.22 (3.0.4 has 3.21).

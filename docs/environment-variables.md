@@ -26,6 +26,7 @@ compose file:
 | `BACKUPARR_DISABLE_AUTH` | `false` | `true` turns off local login behind an authenticating reverse proxy - see [Login](security.md#login) |
 | `BACKUPARR_FORCE_HTTPS` | `false` | Set `true` behind your own TLS reverse proxy: secure session cookie, and trusts `X-Forwarded-Proto` (needed for Google Drive's `https://` redirect URI). Leave unset on plain HTTP, or login fails |
 | `BACKUPARR_TRUSTED_PROXY` | *(none)* | With `BACKUPARR_FORCE_HTTPS`: your proxy's IP address, so the login lockout sees each client's own address from `X-Forwarded-For`. Without it, failed logins all count against the proxy's address |
+| `BACKUPARR_ALLOWED_HOSTS` | *(none)* | Your own domain names for Backuparr, separated by commas, e.g. `backuparr.example.com`. Needed with `BACKUPARR_DISABLE_AUTH`, and to set up or reset Backuparr at such a name - see [Addresses Backuparr knows](security.md#addresses-backuparr-knows) |
 | `BACKUPARR_ALLOW_CROSS_HOST_REDIRECTS` | `false` | `true` only if an app's URL redirects to a *different* host and you can't use the final address. By default such redirects are refused so credentials never go to another host |
 
 To listen on loopback only: with bridge networking, publish

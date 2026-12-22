@@ -21,6 +21,7 @@ import secrets_crypto
 import self_restore
 import session_store
 from config_store import CONFIG_PATH, load_config
+from webui import hosts
 from webui.body import json_object
 from webui.services import DISCOVERY_JOBS, PLEX_LOGINS
 from webui.version import VERSION
@@ -97,6 +98,38 @@ _PUBLIC_PATHS = {"/api/logout", "/api/reset"}
 _AUTH_API_PATHS = {"/api/setup", "/api/setup/restore", "/api/login", "/api/logout", "/api/reset", "/api/password"}
 
 
+# What changes Backuparr without a login: the reset, and first-run setup.
+_CHANGES_WITHOUT_LOGIN = {"/api/reset", "/api/setup", "/api/setup/restore"}
+
+# Home Assistant's read-only status routes (#170) take a bearer token of
+# their own, checked in webui/ha.py, never this login - so they skip it, and
+# BACKUPARR_DISABLE_AUTH doesn't open them.
+_HA_STATUS_PATH = "/api/ha/status"
+
+
+def _is_ha_status():
+    return request.method == "GET" and (
+        request.path == _HA_STATUS_PATH or request.path.startswith(f"{_HA_STATUS_PATH}/"))
+
+
+@bp.before_app_request
+def _require_known_address():
+    """A request that no login protects must come in on an address Backuparr
+    knows (webui/hosts.py). With a login that's the reset and first-run setup:
+    the rest needs a session, whose cookie a browser only sends to the address
+    it signed in on. With BACKUPARR_DISABLE_AUTH it's everything but static
+    files and Home Assistant's status, which has its own token."""
+    if _AUTH_DISABLED:
+        checked = not request.path.startswith("/static/") and not _is_ha_status()
+    else:
+        checked = request.path in _CHANGES_WITHOUT_LOGIN
+    if not checked or hosts.known(request.environ):
+        return None
+    if request.path.startswith("/api/"):
+        return jsonify({"error": hosts.REFUSED}), 403
+    return hosts.REFUSED, 403, {"Content-Type": "text/plain; charset=utf-8"}
+
+
 @bp.before_app_request
 def _require_json_for_changes():
     """State-changing API calls must send JSON. A form, or a simple request
@@ -109,17 +142,11 @@ def _require_json_for_changes():
     return None
 
 
-# Home Assistant's read-only status routes (#170) take a bearer token of
-# their own, checked in webui/ha.py, never this login - so they skip it, and
-# BACKUPARR_DISABLE_AUTH doesn't open them.
-_HA_STATUS_PATH = "/api/ha/status"
-
-
 @bp.before_app_request
 def _check_auth():
     if request.path.startswith("/static/"):
         return None
-    if request.method == "GET" and (request.path == _HA_STATUS_PATH or request.path.startswith(f"{_HA_STATUS_PATH}/")):
+    if _is_ha_status():
         return None
 
     if _AUTH_DISABLED:
