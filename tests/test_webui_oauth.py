@@ -32,8 +32,16 @@ def test_connecting_needs_a_client_id_and_secret_first(authed_client):
     assert "gdrive_error" in response.headers["Location"]
 
 
+@pytest.fixture
+def own_name(monkeypatch):
+    """The proxy's name, listed in BACKUPARR_ALLOWED_HOSTS: first-run setup
+    only answers at an address Backuparr knows (webui/hosts.py)."""
+    from webui import hosts
+    monkeypatch.setattr(hosts, "_allowed", frozenset({"backup.example.com"}))
+
+
 @pytest.mark.parametrize("base_url", ["http://localhost", "http://backup.example.com", "https://backup.example.com:8991"])
-def test_the_setup_guide_shows_the_redirect_uri_connect_sends(isolated_webui, base_url):
+def test_the_setup_guide_shows_the_redirect_uri_connect_sends(isolated_webui, own_name, base_url):
     """#330: the guide showed the browser's address, while Connect sends the
     one Backuparr sees: http:// behind an HTTPS proxy without
     BACKUPARR_FORCE_HTTPS. The page now carries the one Connect sends, and
@@ -55,7 +63,7 @@ def test_the_setup_guide_shows_the_redirect_uri_connect_sends(isolated_webui, ba
     (True, "172.18.0.5", "172.18.0.5", "https://backup.example.com", "used"),
     (True, "10.9.9.9", "172.18.0.5", "http://backuparr:8990", "ignored"),
 ])
-def test_behind_a_proxy_the_guide_and_connect_use_one_address(isolated_webui, monkeypatch,
+def test_behind_a_proxy_the_guide_and_connect_use_one_address(isolated_webui, own_name, monkeypatch,
                                                                enabled, trusted_proxy, remote, expected, state):
     """#330, through the proxy-header middleware serve.py puts in front of
     the app: whatever it makes of an HTTPS proxy's headers, the page's

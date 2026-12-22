@@ -17,6 +17,8 @@ Drive's Setup guide says what to change when Backuparr sees the page at
 another address than the browser (#330)."""
 import os
 
+from webui.hosts import ORIGINAL_HOST
+
 # "off" without BACKUPARR_FORCE_HTTPS, "ignored" for a request that isn't
 # from BACKUPARR_TRUSTED_PROXY, "used" when Proto and Host were applied.
 STATE = "backuparr.proxy_headers"
@@ -37,6 +39,7 @@ class ForwardedHeaders:
     def __call__(self, environ, start_response):
         use_proto_host, use_for = self._trust(environ.get("REMOTE_ADDR", ""))
         environ[STATE] = "used" if use_proto_host else "ignored" if self.enabled else "off"
+        environ[ORIGINAL_HOST] = environ.get("HTTP_HOST", "")  # webui/hosts.py checks both
         if use_proto_host:
             proto = _last(environ.get("HTTP_X_FORWARDED_PROTO")).lower()
             if proto in ("http", "https"):

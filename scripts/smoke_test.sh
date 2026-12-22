@@ -72,6 +72,9 @@ CRED='{"username":"smoke","password":"smoke-test-password","confirm":"smoke-test
 curl -fsS -X POST -H 'Content-Type: application/json' -d "$CRED" -c "$JAR" "$BASE/api/setup" >/dev/null || fail "setup failed"
 curl -fsS -X POST -H 'Content-Type: application/json' -d "$CRED" -c "$JAR" "$BASE/api/login" >/dev/null || fail "login failed"
 
+[ "$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H 'Host: elsewhere.example.com' -d '{}' "$BASE/api/reset")" = 403 ] || fail "the reset answered at an address Backuparr doesn't know"
+[ "$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/api/reset")" = 400 ] || fail "the reset didn't answer at an IP address"
+
 echo "5/7 the API waits for the encryption key to be saved, then works, is not cacheable, and the UI shows the release version"
 [ "$(curl -sS -o /dev/null -w '%{http_code}' -b "$JAR" "$BASE/api/config")" = 403 ] || fail "/api/config answered before the encryption key was saved"
 KEY_HEADERS="$(curl -fsS -D - -b "$JAR" "$BASE/api/secrets-key")" || fail "/api/secrets-key failed"

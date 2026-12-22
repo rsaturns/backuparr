@@ -38,6 +38,13 @@ card and add its database's login. A Vaultwarden moved to PostgreSQL keeps
 its old SQLite database, which its backups hold: Test connection and backups
 now warn about it, and restores are refused, until the switch is on.
 
+## Updating to 3.0.6
+
+**With `BACKUPARR_DISABLE_AUTH` behind a proxy**, set `BACKUPARR_ALLOWED_HOSTS`
+to the domain name you open Backuparr at, or it answers `403`. See
+[Addresses Backuparr knows](../security.md#addresses-backuparr-knows). Nobody
+else needs to change anything.
+
 <span id="updating-to-300-beta"></span>
 
 ## Updating to 3.0.0
@@ -47,7 +54,7 @@ now warn about it, and restores are refused, until the switch is on.
 [changelog](https://github.com/rsaturns/backuparr/blob/{{ site.gh_edit_branch }}/CHANGELOG.md)
 lists everything that's new.
 
-**On a 3.0 beta?** Set the tag to `latest` or `3.0.5`: a beta's tag doesn't
+**On a 3.0 beta?** Set the tag to `latest` or `3.0.6`: a beta's tag doesn't
 move. Nothing else changes - your settings, login and backups stay.
 
 ### Before you update
