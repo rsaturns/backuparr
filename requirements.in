@@ -10,4 +10,4 @@ hypercorn>=0.18.0
 argon2-cffi>=25.1.0
 cryptography>=51.0.1
 websocket-client>=1.9.2
-croniter>=7.0.0
+croniter>=8.0.0
