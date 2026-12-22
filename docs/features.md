@@ -7,7 +7,7 @@ nav_order: 2
 
 ## Apps
 
-Backuparr backs up 36 apps:
+Backuparr backs up 37 apps:
 
 - Radarr
 - Sonarr
@@ -30,6 +30,7 @@ Backuparr backs up 36 apps:
 - Dispatcharr
 - AdGuard Home
 - Pi-hole (v6)
+- Technitium DNS Server
 - OPNsense
 - pfSense
 - UniFi
@@ -61,7 +62,7 @@ See [Apps](apps/index.md) for how each one is backed up and restored.
 - **Include metadata** on Jellyfin, Emby and Plex adds their posters, artwork
   and saved metadata, custom artwork too. History shows which backups have it.
 - **Up to 10 extra instances** each of Radarr, Sonarr, Lidarr, Whisparr,
-  Bookshelf, AdGuard Home, Pi-hole, OPNsense, pfSense, UniFi, Immich, Dispatcharr, Home Assistant,
+  Bookshelf, AdGuard Home, Pi-hole, Technitium DNS Server, OPNsense, pfSense, UniFi, Immich, Dispatcharr, Home Assistant,
   Mealie, Reactive Resume, Stirling-PDF, Portainer, Unraid, Synology DSM, QNAP QuTS hero and TrueNAS, such as a 4K Radarr or a second firewall. See
   [More than one instance](settings.md#more-than-one-instance).
 - **Prowlarr discovery** fills in the apps Prowlarr already knows, API keys

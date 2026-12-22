@@ -137,7 +137,7 @@ def test_matching_versions_pass(installed):
     result = rv.check("radarr", "radarr_1.zip", {"url": "http://radarr:7878"})
     assert result == {"status": "match", "backup_version": "6.4.4.10685", "installed_version": "6.4.4.10685",
                       "message": "This backup is from Radarr 6.4.4.10685, the installed version.", "metadata": None,
-                      "postgresql": False, "database": None, "notices": []}
+                      "postgresql": False, "database": None, "notices": [], "asks": []}
 
 
 def test_the_check_says_whether_a_media_servers_backup_holds_metadata(installed):

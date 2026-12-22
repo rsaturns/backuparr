@@ -27,7 +27,7 @@ import tempfile
 import zipfile
 
 from apps import (adguardhome, bitwarden, dispatcharr, gitlab, homeassistant, immich, mealie, opnsense, pfsense, portainer, postgres,
-                  qnap, reactiveresume, stirlingpdf, synology, truenas, unifi, unraid)
+                  qnap, reactiveresume, stirlingpdf, synology, technitium, truenas, unifi, unraid)
 from apps.base import AppError
 from apps.sqlite_snapshot import quick_check
 from apps.tdarr import COLLECTIONS as TDARR_COLLECTIONS
@@ -253,7 +253,11 @@ _SINGLE_FILE = {"opnsense": opnsense.check_config, "pfsense": pfsense.check_conf
                 # Backuparr's zip of AdGuard Home's files, or its JSON of the
                 # settings AdGuard Home's API returns (#294). Its .db files
                 # are bbolt's, not SQLite's.
-                "adguardhome": adguardhome.check_backup}
+                "adguardhome": adguardhome.check_backup,
+                # Technitium's own backup zip, unchanged (#288). Databases under
+                # apps/ (the Query Logs (Sqlite) app's) are copied while in use,
+                # so they aren't checked as SQLite.
+                "technitium": technitium.check_backup}
 
 
 def holds_postgresql(path):

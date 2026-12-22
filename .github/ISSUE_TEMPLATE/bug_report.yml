@@ -37,6 +37,7 @@ body:
         - LazyLibrarian
         - AdGuard Home
         - Pi-hole
+        - Technitium DNS Server
         - Bitwarden
         - Vaultwarden
         - OPNsense

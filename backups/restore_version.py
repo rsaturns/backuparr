@@ -15,7 +15,7 @@ backups recorded when they were made, with the app's version and a
 matching checksum, are restored (require_recorded).
 
 An app in RECORDED_ONLY (Dispatcharr, #292; Mealie, #287; Stirling-PDF, #285;
-Portainer, #283; TrueNAS, #293; AdGuard Home, #294) has every backup checked the same way,
+Portainer, #283; TrueNAS, #293; AdGuard Home, #294; Technitium, #288) has every backup checked the same way,
 whatever it holds: only one recorded when it was made, with the app's
 version and a matching checksum, is restored.
 
@@ -48,7 +48,7 @@ STOPPED_FOR_RESTORE_FILES = {"adguardhome": re.compile(adguardhome.FOLDER_FILES)
 # version (Tim's call for each): an older install isn't updated to match a
 # backup from a newer one, and without the record that can't be checked.
 # A backup made before an app joins goes back by hand, in the app.
-RECORDED_ONLY = {"dispatcharr", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome"}
+RECORDED_ONLY = {"dispatcharr", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome", "technitium"}
 
 
 def recorded_only(app):
@@ -91,6 +91,9 @@ def _install_hint(app_type, label, version):
     if app_type == "lazylibrarian":
         # LazyLibrarian has no release numbers; its image tags start with the commit.
         return f"Install the {label} Docker image whose tag starts with {version}, then restore."
+    if app_type == "technitium" and version.count(".") == 1:
+        # Technitium leaves off a final ".0": 15.0 is Docker tag 15.0.0.
+        return f"Install {label} {version} (Docker tag {version}.0), then restore."
     return f"Install {label} {version}, then restore."
 
 
@@ -160,6 +163,21 @@ def _check_target(app, app_cfg, file=None, entry=None):
         raise RestoreVersionError(f"{app}: {humanize_error(exc, app_cfg.get('url'), app=app)}") from None
 
 
+def _asks(app, app_cfg, entry):
+    """The restore_fields the driver's restore_asks() names for this backup
+    and target (Technitium's cluster tick, #288): the Restore tab shows only
+    those of its "asked" fields."""
+    asks = getattr(build_app(app, app_cfg), "restore_asks", None)
+    if asks is None:
+        return []
+    try:
+        return list(asks((entry or {}).get("details") or {}))
+    except cert_pin.CertificateUntrusted as exc:
+        raise _untrusted(app, exc, f"{app}: {humanize_error(exc, app_cfg.get('url'), app=app)}") from None
+    except Exception as exc:
+        raise RestoreVersionError(f"{app}: {humanize_error(exc, app_cfg.get('url'), app=app)}") from None
+
+
 def _notices(app, app_cfg, entry):
     """The driver's restore_notices() for this backup's recorded details."""
     notices = getattr(build_app(app, app_cfg), "restore_notices", None)
@@ -189,7 +207,9 @@ def check(app, file, app_cfg):
     holds a PostgreSQL dump (#301); "database": what the app uses now (None
     for an app that can't use PostgreSQL). "notices": what the driver says
     about this backup before its restore, from what was recorded when it was
-    made (Portainer's encrypted database, #283)."""
+    made (Portainer's encrypted database, #283). "asks": the "asked"
+    restore_fields the Restore tab shows for it (Technitium's cluster tick,
+    #288)."""
     label, app_type = app_label(app), instance_type(app)
     entry = manifest.get(app, file)
     backup_version = entry.get("app_version") if entry else None
@@ -211,7 +231,8 @@ def check(app, file, app_cfg):
         if postgresql and kind == "sqlite":
             raise RestoreVersionError(f"{app}: this backup holds a PostgreSQL database and {label} now uses SQLite.")
         _check_target(app, app_cfg, file, entry)
-        return {"postgresql": postgresql, "database": kind, "notices": _notices(app, app_cfg, entry)}
+        return {"postgresql": postgresql, "database": kind, "notices": _notices(app, app_cfg, entry),
+                "asks": _asks(app, app_cfg, entry)}
     if not backup_version:
         reason = ("This backup doesn't record " + label + "'s version" if entry
                   else "This backup's version hasn't been read yet")
