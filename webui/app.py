@@ -13,7 +13,7 @@ import backup
 import manifest_backfill
 from backup import describe_failure
 from config_store import APP_CATEGORIES, APP_META, ConfigError, DESTINATION_META, DISCOVERABLE_APPS, SELF_APP
-from webui import auth, backups, cookies, destinations, ha, https, runs, serve, services, settings
+from webui import auth, backups, cookies, destinations, ha, hosts, https, runs, serve, services, settings
 from webui.version import VERSION
 
 app = Flask(__name__)
@@ -116,6 +116,7 @@ def create_app():
     (paused while a backup or restore runs). Importing this module does none of that; the
     server (webui/serve.py) calls this, once."""
     backup.configure_logging()
+    hosts.load()
     if auth._AUTH_DISABLED:
         log.warning("BACKUPARR_DISABLE_AUTH is set: local authentication is DISABLED. "
                     "Anyone who can reach port %s or %s has full access - make sure an "
