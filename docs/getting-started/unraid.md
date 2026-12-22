@@ -83,6 +83,7 @@ These are under **Show more settings**. See
 | **BACKUPARR_<wbr>TLS_<wbr>KEY** | Optional | The certificate's unencrypted PEM key, e.g. `/config/backuparr/key.pem`. |
 | **BACKUPARR_<wbr>TRUSTED_<wbr>PROXY** | Optional | With `BACKUPARR_FORCE_HTTPS`: your reverse proxy's IP address, so the login lockout sees each visitor's own address. |
 | **BACKUPARR_<wbr>DISABLE_<wbr>AUTH** | Optional | `true` turns off Backuparr's [login](../security.md#login): only when an authenticating reverse proxy protects the whole web UI and its ports can't be reached any other way. |
+| **BACKUPARR_<wbr>ALLOWED_<wbr>HOSTS** | Optional | Your own domain names for Backuparr, separated by commas. Needed with `BACKUPARR_DISABLE_AUTH`. See [Addresses Backuparr knows](../security.md#addresses-backuparr-knows). |
 | **BACKUPARR_<wbr>SECRETS_<wbr>KEY** | Optional | Your [encryption key](../security.md#your-encryption-key) in place of the generated `secrets.key`. It encrypts your backups and the credentials in Backuparr's settings. Leave it empty to use the generated one. |
 | **RCLONE_<wbr>CONFIG_<wbr>PASS** | Optional | Replaces the generated password that encrypts `rclone.conf`, rclone's settings for the cloud destinations. Leave it empty to use the generated one. |
 

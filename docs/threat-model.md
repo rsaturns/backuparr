@@ -8,7 +8,7 @@ nav_order: 2.6
 [Security principles](security-principles.md) says how Backuparr protects
 your backups and credentials. This page looks at it from the other side:
 what an attacker would want, where they could come from, what stops them,
-and what's left. It covers Backuparr 3.0.5 and is reviewed when a change
+and what's left. It covers Backuparr 3.0.6 and is reviewed when a change
 adds a way in, such as a new app, destination or API route.
 
 ## What's worth attacking
@@ -43,7 +43,7 @@ everything; that's outside what Backuparr can defend.
 
 | Way in | What it is |
 |---|---|
-| The web UI | Port 8990 (HTTP) and 8991 (HTTPS). Without signing in, only these answer: sign-in, first-run setup (only until an account exists), the forgot-password reset, static files, and the Home Assistant status (with its own token). Everything else needs a session. |
+| The web UI | Port 8990 (HTTP) and 8991 (HTTPS). Without signing in, only these answer: sign-in, first-run setup (only until an account exists), the forgot-password reset, static files, and the Home Assistant status (with its own token). Everything else needs a session. Setup and the reset only answer at [an address Backuparr knows](security.md#addresses-backuparr-knows). |
 | Uploads | Backuparr's own backup, restored from the setup screen or Settings. |
 | Connections out | To your apps (with their keys or logins), to your cloud destinations (through rclone), and to the Notify URL. |
 | Files | Backups read from and restored into apps' mounted folders. |
@@ -58,8 +58,8 @@ Each table's last column is the risk that's left, if any.
 | Threat | What stops it | What's left |
 |---|---|---|
 | Guessing or stealing the admin login | The password is an Argon2id hash, repeated wrong passwords lock the address out, and only two password checks run at once. Sessions live on the server, so signing out ends a copied cookie, and cookies can't be read by scripts. | On plain HTTP (port 8990) the password crosses your network unencrypted. Use HTTPS, or turn on **HTTPS only**. |
-| Another website acting through your browser | State-changing requests must be JSON, which a cross-site page can't send. The pages have a strict Content Security Policy with no inline scripts, and can't be framed. | - |
-| The forgot-password reset, which works without signing in | It wipes Backuparr's own state (settings, login, backups in Local storage) but not your cloud backups, and only from a JSON request, so not from another site. | Someone on your network can use it to wipe Backuparr. This is an accepted trade-off for a single admin (see SECURITY.md). |
+| Another website acting through your browser | State-changing requests must be JSON, which a cross-site page can't send. The pages have a strict Content Security Policy with no inline scripts, and can't be framed. What works without a login only answers at an address Backuparr knows: an IP address, a local name or one you listed. With `BACKUPARR_DISABLE_AUTH` that's the whole UI and API. | A proxy that passes on any name it's asked for, without saying which, hides the name from this check. |
+| The forgot-password reset, which works without signing in | It wipes Backuparr's own state (settings, login, backups in Local storage) but not your cloud backups, and only from a JSON request at an address Backuparr knows, so not from another site. | Someone on your network can use it to wipe Backuparr. This is an accepted trade-off for a single admin (see SECURITY.md). |
 | The Home Assistant token | It opens only two read-only status addresses, and Backuparr keeps only its hash. | - |
 
 ### Your apps

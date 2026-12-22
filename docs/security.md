@@ -27,6 +27,37 @@ logout, password change and reset endpoints return `403`.
 With `BACKUPARR_DISABLE_AUTH=true`, **block direct access to ports 8990 and
 8991**: anyone who reaches them has full access, stored credentials included.
 
+If you open Backuparr at your own domain name, list it in
+`BACKUPARR_ALLOWED_HOSTS`.
+
+## Addresses Backuparr knows
+
+Whatever works without a login only answers at an address Backuparr knows:
+
+- an IP address, such as `192.168.1.10`
+- a name without a dot, such as `backuparr` or `tower`
+- a name ending in `.local`, `.lan`, `.home`, `.home.arpa`, `.internal`,
+  `.localdomain` or `.localhost`
+- the names in `BACKUPARR_ALLOWED_HOSTS`, separated by commas
+
+**With the login on,** this covers the first-run setup and the forgot-password
+reset. Signing in and everything after it work at any address, so most
+installs need no change. To set up or reset Backuparr at another name, open it
+by its IP address instead, or list the name.
+
+**With `BACKUPARR_DISABLE_AUTH=true`,** it covers the whole UI and API, except
+Home Assistant's status, which has its own token. List the domain name your
+proxy serves Backuparr at and recreate the container:
+
+```yaml
+environment:
+  - BACKUPARR_DISABLE_AUTH=true
+  - BACKUPARR_ALLOWED_HOSTS=backuparr.example.com
+```
+
+List each name in full, as wildcards don't work. A refused name is in
+Backuparr's log.
+
 ## HTTPS
 
 Backuparr answers on two ports:
@@ -104,7 +135,8 @@ Good to know:
   finishes.
 - **The reset works without logging in,** gated only by a confirmation phrase
   that's public in this repo. Other websites can't trigger it (or any other
-  change): Backuparr only accepts changes sent as JSON from its own page.
+  change): Backuparr only accepts changes sent as JSON from its own page, and
+  the reset only at [an address it knows](#addresses-backuparr-knows).
 
 {: .warning }
 **Don't expose Backuparr's ports to an untrusted network:** put it behind a
