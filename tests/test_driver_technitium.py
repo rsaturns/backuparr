@@ -48,6 +48,7 @@ class FakeTechnitium:
         self.version = "15.6.2"
         self.cluster = False
         self.primary = True  # this node is the cluster's primary
+        self.after_restore = {}  # what the restored cluster.config changes: cluster, primary
         self.primary_tokens = {ONE_OFF, CARD}  # what the primary holds, when it's another node
         # token: (username, Settings: Delete, in Administrators)
         self.tokens = {CARD: ("backuparr", True, False), ONE_OFF: ("admin", True, True),
@@ -111,6 +112,8 @@ class FakeTechnitium:
             if self.restore_answer:
                 return self.restore_answer
             self.restored.append((params, _form(request)["file"]))
+            for name, value in self.after_restore.items():
+                setattr(self, name, value)
             if self.tokens_after_restore is not None:
                 self.tokens = self.tokens_after_restore
             return self._ok({"version": self.version})
@@ -471,6 +474,21 @@ def test_on_a_secondary_node_the_one_off_token_goes_from_the_primary_too(server,
     result = app(ONE_OFF).restore_from_file(make_backup(tmp_path / "b.zip", cluster=True), confirm_cluster=True)
     assert result["logged_out"] is True and server.primary_tokens == {CARD} and ONE_OFF not in server.tokens
     assert "at their next sync, within 15 minutes by default" in caplog.text
+
+
+def test_a_backup_from_when_this_node_was_the_primary_still_clears_the_real_one(server, tmp_path):
+    # The lab: B was promoted since. The restored cluster.config says this
+    # node is the primary, and the administrator's token stayed on B.
+    server.cluster, server.primary, server.after_restore = True, False, {"primary": True}
+    result = app(ONE_OFF).restore_from_file(make_backup(tmp_path / "b.zip", cluster=True), confirm_cluster=True)
+    assert server.primary_tokens == {CARD} and result["logged_out"] is True and ONE_OFF not in server.tokens
+
+
+def test_a_secondarys_backup_outside_its_cluster_asks_no_other_node(server, tmp_path):
+    # The token was made on this server: that cluster's primary never had it.
+    server.after_restore = {"cluster": True, "primary": False}
+    result = app(ONE_OFF).restore_from_file(make_backup(tmp_path / "b.zip", cluster=True), confirm_cluster=True)
+    assert result["logged_out"] is True and not calls(server, "/api/admin/sessions/delete")
 
 
 def test_on_the_primary_node_it_only_logs_out(server, tmp_path):

@@ -353,14 +353,17 @@ class TechnitiumApp:
         except TechnitiumError as exc:
             raise TechnitiumError(f"{exc}: {_PARTLY}") from None
 
-    def _log_out(self, session, info):
+    def _log_out(self, session, before):
         """Deletes the one-off token. In a cluster the primary node holds the
         API tokens: logging out on another node leaves it there (seen in the
         lab), so it's deleted on the primary too, through this node, which
-        needs the token for that. This node is always logged out, as only
-        the primary can delete it otherwise. Returns None once it's gone,
-        else where it's left: "primary" or "here"."""
-        nodes = info.get("clusterNodes") if info.get("clusterInitialized") else None
+        needs the token for that. before: the session info from before the
+        restore, as the token was made in that cluster; the restored one can
+        name another primary (a backup from before a node was promoted), or
+        be a cluster this server was never in. This node is always logged
+        out, as only the primary can delete it otherwise. Returns None once
+        it's gone, else where it's left: "primary" or "here"."""
+        nodes = before.get("clusterNodes") if before.get("clusterInitialized") else None
         nodes = [n for n in nodes if isinstance(n, dict)] if isinstance(nodes, list) else []
         primary = next((n for n in nodes if n.get("type") == "Primary"), {})
         left = None
@@ -370,8 +373,8 @@ class TechnitiumApp:
                     "node": primary["name"], "partialToken": self.api_key[:16]}))
             except (AppError, requests.RequestException):
                 left = "primary"
-                logger.warning("technitium: couldn't delete the one-off token on the cluster's primary node - delete it "
-                               "there (Administration > Sessions)")
+                logger.warning("technitium: couldn't delete the one-off token on the cluster's primary node (%s) - "
+                               "delete it there (Administration > Sessions)", primary["name"])
         try:
             self._answer(self._request("GET", "/api/user/logout", session=session))
         except (AppError, requests.RequestException):
@@ -470,7 +473,7 @@ class TechnitiumApp:
             if result["key_ok"] is False:
                 logger.warning("technitium: the API token in Settings doesn't work with the restored data: make a new "
                                "one and run Test connection")
-        result["token_left"] = self._log_out(session, now)
+        result["token_left"] = self._log_out(session, target)
         result["logged_out"] = result["token_left"] is None
         logger.info("technitium: check Technitium's log for any files it couldn't restore")
         return result
