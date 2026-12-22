@@ -54,7 +54,7 @@ from apps.servarr import SameHostSession
 logger = logging.getLogger(f"backuparr.{__name__}")
 
 MIN_VERSION = (15, 0)
-_VERSION = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?")
+_VERSION = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?(?:\.\d+)?")
 # Each wait (#288): Technitium makes its backup and applies a restore while
 # the request waits, then restarts its web service.
 _BACKUP_TIMEOUT_S = 60 * 60
@@ -67,7 +67,6 @@ _POLL_S = 3
 RESTART_PAUSE_S = 15
 _MIB = 1024 * 1024
 _ADMINISTRATORS = "Administrators"
-_TOKEN_WHERE = "a token of a user with only Settings: Delete, from Administration > Sessions > Create Token"
 _PARTLY = ("Technitium may be only partly restored - check its log, and delete the one-off token there "
            "(Administration > Sessions)")
 
@@ -201,7 +200,8 @@ class TechnitiumApp:
             raise TechnitiumError("technitium: no Technitium DNS Server at this URL - check it "
                                   "(e.g. http://technitium:5380)")
         if body["status"] == "invalid-token":
-            raise TechnitiumError(f"technitium: the API token was refused - check it ({_TOKEN_WHERE})")
+            raise TechnitiumError("technitium: the API token was refused - check it, or make a new one in "
+                                  "Administration > Sessions in Technitium")
         if body["status"] != "ok":
             message = self._message(body, token or self.api_key)
             if message.startswith(_NO_HEADER):
@@ -373,7 +373,8 @@ class TechnitiumApp:
         again at this address, "version", "key_ok": the card's token works
         (None when not checked), "logged_out": the one-off token was
         deleted, "certificate": "untrusted" when it came back with one
-        Backuparr doesn't trust}."""
+        Backuparr doesn't trust, "restore" when, at the card's URL, it has the
+        one trusted for this restore only and the card's token wasn't sent}."""
         logger.info("technitium: checking the backup...")
         info = check_backup(local_path)
         if card_key and card_key == self.api_key:
@@ -421,7 +422,13 @@ class TechnitiumApp:
             return result
         result["version"] = now["version"]
         logger.info("technitium: Technitium %s is back", now["version"])
-        if card_key:
+        if card_key and session is sessions[0] and self.trusted_cert and self.trusted_cert != card_cert:
+            # The card trusts another certificate: never its token over this
+            # one (as Portainer's, #283's review).
+            result["certificate"] = "restore"
+            logger.warning("technitium: Technitium has the certificate trusted for this restore, which isn't the one "
+                           "Settings trusts - trust it in Settings, then run Test connection")
+        elif card_key:
             result["key_ok"] = self._answers(session, card_key) is not None
             if not result["key_ok"]:
                 logger.warning("technitium: the API token in Settings doesn't work with the restored data: make a new "

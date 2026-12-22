@@ -934,6 +934,7 @@ def _restore_target(dest_id, app_name, data):
     # card's URL, where the card's key is still checked afterwards (_card_key).
     if (app_meta(app_name) or {}).get("restore_needs_own_key"):
         given = override.get("api_key") if override else None
+        given = given.strip() if isinstance(given, str) else ""
         if not given or given == cfg["apps"][app_name].get("api_key"):
             label = (app_meta(app_name) or {}).get("key_label") or "API key"
             return None, None, None, (jsonify({"error": f"{app_name}: enter a one-off {label} under Restore to a "

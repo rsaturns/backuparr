@@ -203,6 +203,7 @@ def test_another_app_at_the_url(server, monkeypatch):
 def test_the_version_tuple():
     assert technitium.version_tuple("15.0") == (15, 0, 0)
     assert technitium.version_tuple("15.6.2") == (15, 6, 2)
+    assert technitium.version_tuple("15.6.2.1") == (15, 6, 2)  # its build number, when it has one
     assert technitium.version_tuple("15.6.2-beta") is None
 
 
@@ -426,6 +427,28 @@ def test_a_card_token_the_restored_data_lacks(server, tmp_path, caplog):
     assert "make a new one and run Test connection" in caplog.text
 
 
+CARD_CERT = {"sha256": "a" * 64, "subject": "card", "not_after": "2031-01-01T00:00:00+00:00"}
+NEW_CERT = {"sha256": "b" * 64, "subject": "new", "not_after": "2031-01-01T00:00:00+00:00"}
+
+
+@pytest.mark.parametrize("card_cert", [CARD_CERT, None])
+def test_the_cards_token_never_goes_over_a_certificate_trusted_for_one_restore(server, tmp_path, caplog, card_cert):
+    # A new install at the card's URL: the card doesn't trust its certificate.
+    result = app(ONE_OFF, trusted_cert=NEW_CERT).restore_from_file(make_backup(tmp_path / "b.zip"), card_key=CARD,
+                                                                   card_cert=card_cert)
+    assert result["certificate"] == "restore" and result["key_ok"] is None and result["logged_out"] is True
+    assert all(CARD not in req.headers["Authorization"] for req in server.sent)
+    assert "trust it in Settings, then run Test connection" in caplog.text
+    message = restore_actions.restore_message("technitium", result)
+    assert "trust Technitium's certificate in Settings" in message
+
+
+def test_the_cards_token_is_checked_over_the_cards_certificate(server, tmp_path):
+    result = app(ONE_OFF, trusted_cert=CARD_CERT).restore_from_file(make_backup(tmp_path / "b.zip"), card_key=CARD,
+                                                                    card_cert=CARD_CERT)
+    assert result["key_ok"] is True and result["certificate"] is None
+
+
 def test_at_another_url_the_cards_token_isnt_checked(server, tmp_path):
     result = app(ONE_OFF).restore_from_file(make_backup(tmp_path / "b.zip"), card_key=None)
     assert result["key_ok"] is None
@@ -532,7 +555,8 @@ def _restore(authed_client, **body):
 def test_a_restore_needs_a_one_off_token(authed_client, monkeypatch):
     _save(authed_client)
     seen = _start(monkeypatch)
-    for body in ({}, {"override": {"url": ""}}, {"override": {"url": "", "api_key": CARD}}):
+    for body in ({}, {"override": {"url": ""}}, {"override": {"url": "", "api_key": CARD}},
+                 {"override": {"url": "", "api_key": f" {CARD} "}}, {"override": {"url": "", "api_key": ["x"]}}):
         answer = _restore(authed_client, **body)
         assert answer.status_code == 400, body
         assert answer.get_json()["error"] == ("technitium: enter a one-off API token under Restore to a different "
