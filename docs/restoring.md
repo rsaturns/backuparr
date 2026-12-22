@@ -60,6 +60,12 @@ it, only its database is restored.
 AdGuard Home's other install needs its login, and for a folder backup its
 Config and Work folders.
 
+Technitium DNS Server always restores this way, as a restore makes its user an
+administrator: enter an administrator's one-off token, made for the restore,
+even for its own URL (leave the URL blank). The card's token never restores.
+A cluster restore also needs **Restore the cluster too** ticked. See
+[Restoring Technitium](apps/technitium.md#restoring).
+
 For an app on PostgreSQL, a different URL also needs that app's database host,
 port, name and login: the saved database and its login are never used. See
 [PostgreSQL databases](postgresql.md#restoring), and for Mealie,
@@ -84,6 +90,7 @@ install. Install it, restore, then update the app as usual.
 | Portainer | The same, onto a new install: the check asks it for its version without a sign-in. [Manual restore](apps/portainer.md#manual-restore) takes any backup. |
 | TrueNAS | The same: its configuration doesn't record TrueNAS's version, so the check uses the one Backuparr recorded. [Manual restore](apps/truenas.md#manual-restore) takes any backup. |
 | AdGuard Home | The same; for a folder backup, [Manual restore](apps/adguardhome.md#a-folder-backup) takes any backup. A folder backup's check also refuses while AdGuard Home's DHCP server is on there. |
+| Technitium DNS Server | The same: its backup doesn't record Technitium's version, so the check uses the one Backuparr recorded. Technitium leaves off a final `.0`: the message names the Docker tag. Restore any other backup in Technitium's own **Restore Settings**. |
 | Emby, Plex, Seerr, LazyLibrarian, Vaultwarden, and AdGuard Home's folder backups | They must be stopped to restore. Pick the backup while the app is still running, then stop it and restore within 6 hours. |
 | Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf and Bazarr on PostgreSQL | The same: they're stopped while their database is restored. See [PostgreSQL databases](postgresql.md#restoring). |
 
@@ -91,7 +98,7 @@ Every restore also checks the file itself:
 
 - **Checksum:** each download is checked against the checksum recorded when
   the backup was made. A backup with a PostgreSQL database, and any
-  Dispatcharr, Mealie, Stirling-PDF, Portainer, TrueNAS or AdGuard Home backup, is only
+  Dispatcharr, Mealie, Stirling-PDF, Portainer, TrueNAS, AdGuard Home or Technitium backup, is only
   restored when it was recorded, with the app's version, and matches.
 - **Encryption:** an [encrypted backup](security.md#encrypted-backups) is
   decrypted after that check. One made with another encryption key asks for
@@ -118,6 +125,7 @@ Every restore also checks the file itself:
 | Portainer | Only onto a new install, within 5 minutes of its start, with the setup token from its log. A new install's certificate is trusted for that restore only. Portainer restarts itself with the restored data, then Backuparr checks the token on the card. See the [Portainer note](apps/portainer.md#restoring). |
 | TrueNAS | Its whole configuration is replaced and the NAS reboots; Backuparr then checks the key on the card. The upload uses a one-time token, never the API key. A new install's certificate is trusted for that restore only. See the [TrueNAS note](apps/truenas.md#restoring). |
 | AdGuard Home | A folder backup: stop AdGuard Home, restore, then start it; its users come from the backup, so the card's login must be one of them. An API backup: while it runs, the backup's settings replace its own and the lists, rules, rewrites, clients and static leases not in the backup are removed; users, TLS and DHCP being on don't change. See the [AdGuard Home note](apps/adguardhome.md#restoring). |
+| Technitium DNS Server | With an administrator's one-off token, never the card's: Technitium replaces what the backup holds and restarts its web service; Backuparr waits up to 5 minutes, checks the card's token and logs the one-off token out, which deletes it. A cluster restore needs a tick. See the [Technitium note](apps/technitium.md#restoring). |
 | Home Assistant | Home Assistant restarts, and a token made after the backup stops working. See the [Home Assistant note](apps/homeassistant.md). |
 | Pi-hole | Pi-hole restarts, and the backup's passwords come back too. See the [Pi-hole note](apps/pihole.md). |
 | Emby, Plex, Seerr, LazyLibrarian and Vaultwarden | Stop the app, restore, then start it again. Seerr and Vaultwarden on PostgreSQL: their database comes first, with the app's own database login from its card. See the [Emby](apps/emby.md), [Plex](apps/plex.md), [Seerr](apps/seerr.md), [LazyLibrarian](apps/lazylibrarian.md) and [Vaultwarden](apps/vaultwarden.md) notes. |

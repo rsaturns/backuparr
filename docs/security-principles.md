@@ -76,7 +76,7 @@ this:
   extended file fails to decrypt rather than restoring something else.
 - **On by default for every app**, and always on - with no switch - for apps
   whose backups hold secrets that must never sit readable anywhere: Bookshelf,
-  Seerr, Dispatcharr, AdGuard Home, Pi-hole, Bitwarden, Vaultwarden, OPNsense, pfSense,
+  Seerr, Dispatcharr, AdGuard Home, Pi-hole, Technitium DNS Server, Bitwarden, Vaultwarden, OPNsense, pfSense,
   UniFi, Home Assistant, GitLab, Mealie, Reactive Resume, Stirling-PDF,
   Portainer, Unraid, Synology DSM, QNAP QuTS hero, TrueNAS and Backuparr's own
   backup.
@@ -116,6 +116,11 @@ this:
   Backuparr made itself, recorded when they were made with the app's
   version and still matching their checksum, are restored, and only with
   the app's own login.
+- **Keys for one restore are never saved.** A key entered under Restore to a
+  different target is used for that restore only. Technitium DNS Server
+  always restores with an administrator's token made for it, never the
+  card's, as a restore makes the user running it an administrator; Backuparr
+  logs that token out afterwards, which deletes it.
 - **Restores are checked first**: against the backup's recorded checksum and
   the app's version. A backup is unpacked with guards against paths that
   point outside its folder.

@@ -52,6 +52,7 @@ in, it needs its login on the card or **Disabled for Local Addresses** - see
 |---|---|---|
 | [AdGuard Home](adguardhome.md) (v0.107.29+) | Its settings and data from its mounted folders, or only its settings over its API (v0.107.68+) | From the web UI: from the folders while it's stopped, over the API while it runs; or by hand |
 | [Pi-hole](pihole.md) (v6+) | Teleporter, over the API | From the web UI |
+| [Technitium DNS Server](technitium.md) (15.0+) | Its own backup, over its API | From the web UI, with an administrator's token |
 | [OPNsense](opnsense.md) (24.7+) | `config.xml`, over the API | By hand |
 | [pfSense](pfsense.md) (CE and Plus) | `config.xml`, from its web UI | By hand |
 | [UniFi](unifi.md) | Its own backup, from its web UI | By hand |
@@ -90,7 +91,7 @@ in, it needs its login on the card or **Disabled for Local Addresses** - see
 
 ## Good to know
 
-- Backups of Bookshelf, AdGuard Home, Pi-hole, Bitwarden, Vaultwarden, OPNsense, pfSense,
+- Backups of Bookshelf, AdGuard Home, Pi-hole, Technitium DNS Server, Bitwarden, Vaultwarden, OPNsense, pfSense,
   UniFi, Home Assistant, GitLab, Mealie, Reactive Resume, Stirling-PDF,
   Portainer, Unraid, Synology
   DSM, QNAP QuTS hero and TrueNAS are always encrypted -

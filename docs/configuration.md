@@ -17,9 +17,9 @@ or an extra instance's (`radarr-4k`).
 |---|---|
 | `enabled`, `url`, `api_key` | As on the Settings tab |
 | `encrypt` | Encrypt its backups (default `true`); ignored for an app that's always encrypted - see [Encrypted backups](security.md#encrypted-backups) |
-| `name` | An extra instance's name. Radarr, Sonarr, Lidarr, Whisparr, Bookshelf, Pi-hole, OPNsense, pfSense, UniFi, Immich, Dispatcharr, Home Assistant, Unraid, Synology DSM, QNAP QuTS hero, Reactive Resume, Mealie, Stirling-PDF, Portainer, TrueNAS and AdGuard Home can have [extra instances](settings.md#more-than-one-instance), with the same fields as the first |
+| `name` | An extra instance's name. Radarr, Sonarr, Lidarr, Whisparr, Bookshelf, Pi-hole, OPNsense, pfSense, UniFi, Immich, Dispatcharr, Home Assistant, Unraid, Synology DSM, QNAP QuTS hero, Reactive Resume, Mealie, Stirling-PDF, Portainer, TrueNAS, AdGuard Home and Technitium DNS Server can have [extra instances](settings.md#more-than-one-instance), with the same fields as the first |
 | `username`, `password` | A login: Radarr's, Sonarr's, Lidarr's, Whisparr's and Prowlarr's own, only if it asks every address to log in ([note](apps/servarr.md)); Bookshelf's own ([note](apps/bookshelf.md)); Bazarr's, only if its web auth is `Basic`; NZBGet's Control user; the pfSense, UniFi, Synology DSM and QNAP QuTS hero account; the TrueNAS account its `api_key` belongs to (a `username` only); Unraid's root `password`; an AdGuard Home user, which can change every setting. Passwords are encrypted at rest |
-| `trusted_cert` | The self-signed certificate trusted on the card, for OPNsense, pfSense, UniFi, Unraid, Synology DSM, QNAP QuTS hero, Home Assistant, Bitwarden, Dispatcharr, GitLab, Reactive Resume, Mealie, Stirling-PDF, Portainer, TrueNAS and AdGuard Home: `{"sha256", "subject", "not_after"}`; set by **Trust** |
+| `trusted_cert` | The self-signed certificate trusted on the card, for OPNsense, pfSense, UniFi, Unraid, Synology DSM, QNAP QuTS hero, Home Assistant, Bitwarden, Dispatcharr, GitLab, Reactive Resume, Mealie, Stirling-PDF, Portainer, TrueNAS, AdGuard Home and Technitium DNS Server: `{"sha256", "subject", "not_after"}`; set by **Trust** |
 | `db_host`, `db_port`, `db_name`, `db_username`, `db_password`, `db_tls` | The PostgreSQL database of Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf, Bazarr, Seerr or Vaultwarden, when the app keeps its data there: see [PostgreSQL databases](postgresql.md). Mealie's, for its restores only: see [Restoring on PostgreSQL](apps/mealie.md#restoring-on-postgresql). `db_password` is encrypted at rest; `db_tls` requires TLS (default `false`) |
 | `db_trusted_cert` | That database's self-signed certificate, trusted on the card: as `trusted_cert`, set by **Trust** |
 
@@ -42,6 +42,7 @@ These are under `apps.<id>` too, for one app:
 | `adguardhome.method` | `folders` (the default: its mounted folders) or `api` (only the settings its API returns); a backup is only restored the way it was made |
 | `adguardhome.config_dir`, `adguardhome.work_dir` | AdGuard Home's mounted `/opt/adguardhome/conf` and `/opt/adguardhome/work` - required for `folders`; each instance has its own |
 | `adguardhome.querylog` | Include query log and statistics, for `folders`: `true` adds the query log and `stats.db`; default `false` |
+| `technitium.include_logs` | Include log files: `true` adds Technitium's own log files; default `false`. Its `api_key` is a token of a user with only Settings: Delete |
 | `opnsense.api_secret` | The secret of OPNsense's API key (encrypted at rest) - required |
 | `portainer.backup_password` | Portainer's own backup password (encrypted at rest): Portainer encrypts its backups with it too - optional. Its `api_key` is an admin's access token |
 | `unifi.backup` | On UniFi OS: `everything` (UniFi OS's own backup, the default; needs a Super Admin) or `network` (UniFi Network's) |
