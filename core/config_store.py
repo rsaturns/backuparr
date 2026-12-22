@@ -467,7 +467,7 @@ APP_META = [
         "restore_key_help": "an administrator's one-off token, never saved",
         # Asked when the backup holds cluster.config or the target is in a cluster.
         "restore_fields": [
-            {"name": "confirm_cluster", "type": "switch", "asked": True, "label": "Restore the cluster too",
+            {"name": "confirm_cluster", "type": "switch", "asked": True, "label": "Confirm the cluster restore",
              "lead": "This is a cluster restore.",
              "text": "On the primary node it reaches the other nodes, a secondary node's can be overwritten by the primary, and two servers can end up with the same cluster identity."},
         ],

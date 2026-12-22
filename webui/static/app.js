@@ -4112,6 +4112,13 @@ async function renderRestoreExtra() {
 
   const block = document.createElement("div");
   block.className = "extra-field-block restore-version";
+  // Nothing to check with until this restore's own key is given (#288).
+  if (appMeta(appId)?.restore_needs_own_key && !readRestoreOverride()?.api_key) {
+    restoreCheckSeq += 1; // an earlier check's answer is for another app or backup
+    block.textContent = `Enter this restore's ${appMeta(appId).key_label || "API key"} above to check the backup.`;
+    extraRoot.appendChild(block);
+    return;
+  }
   block.textContent = "Checking the backup's version against the installed one...";
   extraRoot.appendChild(block);
   const seq = ++restoreCheckSeq;
@@ -4266,7 +4273,7 @@ function renderRestoreDetails(appId, extraRoot, asks) {
     block.className = "extra-field-block";
     fields.forEach((f) => {
       if (f.lead) {
-        const warning = document.createElement("p");
+        const warning = document.createElement("div");
         const lead = document.createElement("strong");
         lead.className = "danger-text";
         lead.textContent = f.lead;

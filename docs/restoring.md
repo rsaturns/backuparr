@@ -63,7 +63,7 @@ Config and Work folders.
 Technitium DNS Server always restores this way, as a restore makes its user an
 administrator: enter an administrator's one-off token, made for the restore,
 even for its own URL (leave the URL blank). The card's token never restores.
-A cluster restore also needs **Restore the cluster too** ticked. See
+A cluster restore also needs **Confirm the cluster restore** ticked. See
 [Restoring Technitium](apps/technitium.md#restoring).
 
 For an app on PostgreSQL, a different URL also needs that app's database host,

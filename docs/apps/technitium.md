@@ -147,7 +147,7 @@ only goes to its own URL, so it isn't checked after the restore.
 ### Clusters
 
 When the backup holds the cluster settings, or the server is in a cluster,
-the Restore tab explains the risks and needs **Restore the cluster too**
+the Restore tab explains the risks and needs **Confirm the cluster restore**
 ticked. Without it, nothing is restored:
 
 - A restore on the primary node reaches the other nodes, which sync from it
