@@ -17,9 +17,9 @@ zones, DHCP scopes, block lists, DNS apps and users
 1. In Technitium's web console, open **Administration** > **Users** and click
    **Add User**. Add a user such as `backuparr` with a long password, and leave
    it out of every group.
-2. Open **Administration** > **Permissions**, edit **Settings**, add the user
-   under **User Permissions** and tick **View**, **Modify** and **Delete**.
-   The backup needs Settings: Delete, and nothing else.
+2. Open **Administration** > **Permissions**, click **Settings**, pick the
+   user under **Add User** and tick only **Delete**, then click **Save**. The
+   backup needs nothing else.
 3. Open **Administration** > **Sessions**, click **Create Token**, pick the
    user, name the token and copy it
    ([Technitium's API docs](https://github.com/TechnitiumSoftware/DnsServer/blob/0dd592aad21e/APIDOCS.md#create-api-token-1)).
@@ -38,14 +38,22 @@ one else.
 
 Good to know:
 
+- **Use 15.6 or newer:** older versions let any signed-in user recover other
+  users' session tokens
+  ([Technitium's changelog](https://github.com/TechnitiumSoftware/DnsServer/blob/0dd592aad21e/CHANGELOG.md#L27)).
 - **HTTPS:** Technitium serves HTTP on port 5380 by default, which sends the
   token unencrypted. Turn on its HTTPS web service (port 53443) under
   **Settings** > **Web Service**, use its `https://` address on the card, and
   on a self-signed certificate click **Trust** after **Test connection**
-  ([Trusting a certificate](../settings.md#trusting-a-certificate)).
-- **Clusters:** each card backs up the node its URL points at. Add a card per
-  node with **Add instance** to back up each one.
-- **For a second server,** use **Add instance** on the card.
+  ([Trusting a certificate](../settings.md#trusting-a-certificate)). Compare its
+  fingerprint with the output of
+  `openssl pkcs12 -in /etc/dns/self-signed-cert.pfx -nokeys -passin pass: | openssl x509 -noout -fingerprint -sha256`,
+  run in Technitium's container.
+- **Clusters:** each card backs up the node its URL points at. A token made on
+  the primary node works on every node. Version 15.0's own clusters don't
+  sync; 15.0.1 fixed it.
+- **For a second server or node,** use **Add another Technitium DNS
+  Server** on the card.
 - **Version numbers:** Technitium leaves off a final `.0`, so version 15.0 is
   Docker tag `15.0.0`.
 - **Not covered:** the server's log files unless **Include log files** is on,
@@ -67,13 +75,13 @@ the log files:
 | DNS apps, with their settings and the files they keep in their folders | Yes |
 | DHCP scopes and leases, dashboard stats and the cluster settings | Yes |
 | The server's own log files | Only with **Include log files** on the card |
-| The automatic self-signed certificate | No: Technitium makes a new one |
+| The automatic self-signed certificate | No: each server makes its own |
 
 The Query Logs (Sqlite) app keeps its database in its folder, so it's in the
 backup and can make it much larger: `maxLogDays` and `maxLogRecords` in its
 settings (**Apps**, then **Config** beside it) limit its size
 ([the app's settings](https://github.com/TechnitiumSoftware/DnsServer/blob/0dd592aad21e/Apps/QueryLogsSqliteApp/dnsApp.config)). Technitium copies it while it's in use, so
-a restored query log may not open.
+on a busy server the copy can be damaged: a restored query log may not open.
 
 Before upload, Backuparr reads every file in the zip back and checks it holds
 `auth.config`, `dns.config` and `webservice.config`. The version recorded is
@@ -109,7 +117,7 @@ so the card's token never restores:
 Backuparr sends the items the backup holds, and Technitium replaces each one,
 deleting what it had. It then waits up to 5 minutes for Technitium at the
 same address, checks the card's token, and logs out the one-off token, which
-deletes it. Check Technitium's log afterwards: it logs some files it couldn't
+deletes it (in a cluster, on the primary node too). Check Technitium's log afterwards: it logs some files it couldn't
 restore without failing the restore.
 
 Good to know:
@@ -122,8 +130,9 @@ Good to know:
   its own otherwise.
 - **Ports and certificates:** restoring the web service settings can change
   Technitium's ports and certificate. If it doesn't answer at the same address
-  within 5 minutes, the restore still counts as done: Backuparr says to update
-  the card and delete the one-off token in Technitium.
+  within 5 minutes, or comes back with another certificate, the restore still
+  counts as done: Backuparr says to update the card and delete the one-off
+  token in Technitium.
 - **If a restore fails,** Technitium may be only partly restored, as it
   applies each item in turn with no undo. Check its log, and delete the one-off
   token under **Administration** > **Sessions**.
@@ -145,4 +154,8 @@ ticked. Without it, nothing is restored:
   ([Technitium's clustering guide](https://blog.technitium.com/2025/11/understanding-clustering-and-how-to.html)).
 - A secondary node's restored data can be overwritten by the primary.
 - Restoring a node's backup onto another server gives two servers the same
-  cluster identity.
+  cluster identity, and both contact the other nodes.
+
+Make the one-off token on the primary node. Backuparr deletes it there after
+the restore; the other nodes stop taking it at their next sync, within 15
+minutes by default.

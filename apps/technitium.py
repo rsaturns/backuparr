@@ -71,6 +71,10 @@ _TOKEN_WHERE = "a token of a user with only Settings: Delete, from Administratio
 _PARTLY = ("Technitium may be only partly restored - check its log, and delete the one-off token there "
            "(Administration > Sessions)")
 
+# What a version before 15.0 answers: it takes the token only in the URL or a
+# form (14.3.0 in the lab; 15.x says "invalid-token" when there's none).
+_NO_HEADER = "Parameter 'token' missing"
+
 # The backup's items, in the API's names, and the zip members that belong
 # to each (DnsWebService.BackupConfigAsync). A certificate file kept in the
 # config folder goes with dnsSettings or webServiceSettings.
@@ -200,6 +204,9 @@ class TechnitiumApp:
             raise TechnitiumError(f"technitium: the API token was refused - check it ({_TOKEN_WHERE})")
         if body["status"] != "ok":
             message = self._message(body, token or self.api_key)
+            if message.startswith(_NO_HEADER):
+                raise _refusal("technitium: this Technitium is too old to take the API token safely - update it to "
+                               "15.0 or newer")
             raise _refusal(f"technitium: Technitium refused it{': ' + message if message else ''}")
         return body
 
@@ -328,10 +335,31 @@ class TechnitiumApp:
         except TechnitiumError as exc:
             raise TechnitiumError(f"{exc}: {_PARTLY}") from None
 
-    def _answers(self, session, token):
-        """Technitium's version once token works on session, else None."""
+    def _log_out(self, session, info):
+        """Deletes the one-off token. In a cluster the primary node holds the
+        API tokens: logging out on another node leaves it there (seen in the
+        lab), so it's deleted on the primary first, through this node.
+        Returns whether it's gone."""
+        nodes = info.get("clusterNodes") if info.get("clusterInitialized") else None
+        nodes = [n for n in nodes if isinstance(n, dict)] if isinstance(nodes, list) else []
+        primary = next((n for n in nodes if n.get("type") == "Primary"), {})
         try:
-            return self._session_info(token, session)["version"]
+            if primary.get("name") and primary.get("state") != "Self":
+                self._answer(self._request("GET", "/api/admin/sessions/delete", session=session, params={
+                    "node": primary["name"], "partialToken": self.api_key[:16]}))
+            self._answer(self._request("GET", "/api/user/logout", session=session))
+        except (TechnitiumError, requests.RequestException):
+            logger.warning("technitium: couldn't delete the one-off token - delete it in Technitium "
+                           "(Administration > Sessions%s)", ", on the primary node" if nodes else "")
+            return False
+        logger.info("technitium: logged out the one-off token, which deletes it%s", ": the cluster's other nodes "
+                    "stop taking it at their next sync, within 15 minutes by default" if len(nodes) > 1 else "")
+        return True
+
+    def _answers(self, session, token):
+        """Technitium's session info once token works on session, else None."""
+        try:
+            return self._session_info(token, session)
         except cert_pin.CertificateUntrusted:
             raise
         except (TechnitiumError, requests.RequestException):
@@ -362,46 +390,42 @@ class TechnitiumApp:
         time.sleep(RESTART_PAUSE_S)
         # New sessions: the web service restarts with the restored settings,
         # which can bring back the card's certificate.
-        sessions = [(self._session(self.trusted_cert), "restore")]
+        sessions = [self._session(self.trusted_cert)]
         if card_cert and card_cert != self.trusted_cert:
-            sessions.append((self._session(card_cert), "card"))
+            sessions.append(self._session(card_cert))
 
         def back():
-            """(its version, the session that reached it), or None."""
-            for session, _which in sessions:
+            """(its session info, the session that reached it), or None."""
+            for session in sessions:
                 try:
-                    version = self._answers(session, self.api_key)
-                    return (version, session) if version else None
+                    info = self._answers(session, self.api_key)
+                    return (info, session) if info else None
                 except cert_pin.CertificateUntrusted:
                     continue
             return "untrusted", None
 
         answered = poll_until(back, BACK_UP_S, _POLL_S, on_wait=lambda seconds: logger.info(
             "technitium: still waiting for Technitium to come back at the same address (%ds)...", seconds))
-        version, session = answered or (None, None)
-        result = {"back": version not in (None, "untrusted"), "version": None, "key_ok": None, "logged_out": False,
-                  "certificate": "untrusted" if version == "untrusted" else None, "items": info["items"]}
+        now, session = answered or (None, None)
+        result = {"back": isinstance(now, dict), "version": None, "key_ok": None, "logged_out": False,
+                  "certificate": "untrusted" if now == "untrusted" else None, "items": info["items"]}
         if not result["back"]:
-            why = (" with a certificate Backuparr doesn't trust" if version == "untrusted"
-                   else f" within {BACK_UP_S // 60} minutes")
-            logger.warning("technitium: Technitium didn't answer at the same address%s: its address, port or "
-                           "certificate may have changed - update the card, then delete the one-off token in "
-                           "Technitium (Administration > Sessions)", why)
+            if now == "untrusted":
+                logger.warning("technitium: Technitium came back with a certificate Backuparr doesn't trust - trust it "
+                               "in Settings, then delete the one-off token in Technitium (Administration > Sessions)")
+            else:
+                logger.warning("technitium: Technitium didn't answer at the same address within %d minutes: its "
+                               "address, port or certificate may have changed - update Settings, then delete the "
+                               "one-off token in Technitium (Administration > Sessions)", BACK_UP_S // 60)
             logger.info("technitium: check Technitium's log for any files it couldn't restore")
             return result
-        result["version"] = version
-        logger.info("technitium: Technitium %s is back", version)
+        result["version"] = now["version"]
+        logger.info("technitium: Technitium %s is back", now["version"])
         if card_key:
             result["key_ok"] = self._answers(session, card_key) is not None
             if not result["key_ok"]:
                 logger.warning("technitium: the API token in Settings doesn't work with the restored data: make a new "
                                "one and run Test connection")
-        try:
-            self._answer(self._request("GET", "/api/user/logout", session=session))
-            result["logged_out"] = True
-            logger.info("technitium: logged out the one-off token, which deletes it")
-        except (TechnitiumError, requests.RequestException):
-            logger.warning("technitium: couldn't log out the one-off token - delete it in Technitium "
-                           "(Administration > Sessions)")
+        result["logged_out"] = self._log_out(session, now)
         logger.info("technitium: check Technitium's log for any files it couldn't restore")
         return result

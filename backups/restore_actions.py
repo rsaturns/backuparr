@@ -539,10 +539,12 @@ def _technitium(app, tmp_dir, local_file, options):
 def _technitium_done(result):
     """Technitium's finished message; the log has the rest."""
     if not result.get("back"):
-        why = ("with a certificate Backuparr doesn't trust" if result.get("certificate") == "untrusted"
-               else f"within {TECHNITIUM_BACK_UP_S // 60} minutes")
-        return (f"{{name}} restore complete, but Technitium didn't answer at the same address {why}: its address, "
-                "port or certificate may have changed - update the card, and delete the one-off token in Technitium")
+        if result.get("certificate") == "untrusted":
+            return ("{name} restore complete, but Technitium came back with a certificate Backuparr doesn't trust - "
+                    "trust it in Settings, and delete the one-off token in Technitium")
+        return (f"{{name}} restore complete, but Technitium didn't answer at the same address within "
+                f"{TECHNITIUM_BACK_UP_S // 60} minutes: its address, port or certificate may have changed - update "
+                "Settings, and delete the one-off token in Technitium")
     notes = []
     if result.get("key_ok") is False:
         notes.append("the API token in Settings doesn't work with the restored data: make a new one and run Test "

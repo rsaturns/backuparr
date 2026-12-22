@@ -47,6 +47,8 @@ class FakeTechnitium:
         self.sent = []
         self.version = "15.6.2"
         self.cluster = False
+        self.primary = True  # this node is the cluster's primary
+        self.primary_tokens = {ONE_OFF, CARD}  # what the primary holds, when it's another node
         # token: (username, Settings: Delete, in Administrators)
         self.tokens = {CARD: ("backuparr", True, False), ONE_OFF: ("admin", True, True),
                        VIEWER: ("viewer", False, False)}
@@ -80,9 +82,18 @@ class FakeTechnitium:
                     "clusterInitialized": self.cluster, "permissions": _permissions(settings_delete, admin)}
             if self.cluster:
                 info["clusterDomain"] = "example.lan"
+                info["clusterNodes"] = [
+                    {"name": "dns1.example.lan", "type": "Primary", "state": "Self" if self.primary else "Connected"},
+                    {"name": "dns2.example.lan", "type": "Secondary", "state": "Connected" if self.primary else "Self"}]
             return self._ok(username=user, token=token, info=info)
         if path == "/api/user/profile/get":
             return self._ok({"username": user, "memberOfGroups": ["Administrators"] if admin else ["Everyone"]})
+        if path == "/api/admin/sessions/delete" and params.get("node") == "dns1.example.lan" and admin:
+            held = [t for t in self.primary_tokens if t.startswith(params["partialToken"])]
+            if len(params["partialToken"]) != 16 or not held:
+                return 200, {"status": "error", "errorMessage": "No such active session was found"}
+            self.primary_tokens.remove(held[0])
+            return self._ok()
         if path == "/api/user/logout":
             del self.tokens[token]
             return self._ok()
@@ -163,6 +174,14 @@ def test_the_minimum_is_15_0(server, version, ok):
     else:
         with pytest.raises(TechnitiumError, match=f"Technitium {version} is too old - update it to 15.0 or newer"):
             app().test_connection()
+
+
+def test_a_version_before_the_bearer_header_is_told_to_update(server, monkeypatch):
+    # 14.3.0's own answer in the lab: it never sees the token in the header.
+    monkeypatch.setattr(FakeTechnitium, "handle", lambda self, request: (
+        200, {"server": "dns1", "status": "error", "errorMessage": "Parameter 'token' missing."}))
+    with pytest.raises(TechnitiumError, match="too old to take the API token safely - update it to 15.0 or newer"):
+        app().test_connection()
 
 
 def test_a_token_without_settings_delete_is_named(server):
@@ -422,6 +441,28 @@ def test_a_failed_logout_is_logged(server, tmp_path, monkeypatch, caplog):
     assert "delete it in Technitium (Administration > Sessions)" in caplog.text
 
 
+def test_on_a_secondary_node_the_one_off_token_goes_from_the_primary_too(server, tmp_path, caplog):
+    # The lab: logging out on a secondary left the administrator's token on the primary.
+    caplog.set_level("INFO")
+    server.cluster, server.primary = True, False
+    result = app(ONE_OFF).restore_from_file(make_backup(tmp_path / "b.zip", cluster=True), confirm_cluster=True)
+    assert result["logged_out"] is True and server.primary_tokens == {CARD} and ONE_OFF not in server.tokens
+    assert "at their next sync, within 15 minutes by default" in caplog.text
+
+
+def test_on_the_primary_node_it_only_logs_out(server, tmp_path):
+    server.cluster = True
+    result = app(ONE_OFF).restore_from_file(make_backup(tmp_path / "b.zip"), confirm_cluster=True)
+    assert result["logged_out"] is True and not calls(server, "/api/admin/sessions/delete")
+
+
+def test_a_primary_that_keeps_the_token_is_named(server, tmp_path, caplog):
+    server.cluster, server.primary, server.primary_tokens = True, False, set()
+    result = app(ONE_OFF).restore_from_file(make_backup(tmp_path / "b.zip"), confirm_cluster=True)
+    assert result["logged_out"] is False
+    assert "delete it in Technitium (Administration > Sessions, on the primary node)" in caplog.text
+
+
 def test_the_finished_messages():
     done = lambda result: restore_actions.restore_message("technitium", result)  # noqa: E731
     assert done({"back": True, "key_ok": True, "logged_out": True}) == \
@@ -429,8 +470,8 @@ def test_the_finished_messages():
     assert "make a new one and run Test connection" in done({"back": True, "key_ok": False, "logged_out": True})
     assert "delete the one-off token in Technitium" in done({"back": True, "key_ok": True, "logged_out": False})
     message = done({"back": False})
-    assert "didn't answer at the same address within 5 minutes" in message and "update the card" in message
-    assert "certificate Backuparr doesn't trust" in done({"back": False, "certificate": "untrusted"})
+    assert "didn't answer at the same address within 5 minutes" in message and "update Settings" in message
+    assert "came back with a certificate Backuparr doesn't trust" in done({"back": False, "certificate": "untrusted"})
 
 
 def test_the_restore_action_passes_the_tick_and_the_cards_token(server, tmp_path):
