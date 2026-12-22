@@ -3,8 +3,8 @@
   "@id": "https://github.com/rsaturns/backuparr/blob/main/vex/backuparr.vex.json",
   "author": "Backuparr maintainers <https://github.com/rsaturns/backuparr>",
   "role": "Project maintainer",
-  "timestamp": "2026-12-16T00:00:00Z",
-  "version": 7,
+  "timestamp": "2026-12-22T00:00:00Z",
+  "version": 8,
   "statements": [
     {
       "vulnerability": {
@@ -85,6 +85,22 @@
         },
         {
           "@id": "pkg:docker/rsaturns/backuparr@sha256:23403efd819644b94273a6a77af57b8ff81571c5ae65d0209d7fe3d16ed2a570",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/crypto@0.58.0"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:docker/rsaturns/backuparr@sha256:3975d8b24c3c51225df88a39b0ab0dad982ebe3b5abab95e75f50e933e32164f",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/crypto@0.58.0"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:docker/rsaturns/backuparr@sha256:dc8f9e824aa9ece914dde0113982752cb9df7a3a4349dd7489043dcb37af9017",
           "subcomponents": [
             {
               "@id": "pkg:golang/golang.org/x/crypto@0.58.0"
@@ -201,6 +217,22 @@
           ]
         },
         {
+          "@id": "pkg:docker/rsaturns/backuparr@sha256:3975d8b24c3c51225df88a39b0ab0dad982ebe3b5abab95e75f50e933e32164f",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/net@0.62.0"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:docker/rsaturns/backuparr@sha256:dc8f9e824aa9ece914dde0113982752cb9df7a3a4349dd7489043dcb37af9017",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/net@0.62.0"
+            }
+          ]
+        },
+        {
           "@id": "pkg:oci/backuparr?repository_url=index.docker.io%2Frsaturns%2Fbackuparr",
           "subcomponents": [
             {
@@ -303,6 +335,22 @@
         },
         {
           "@id": "pkg:docker/rsaturns/backuparr@sha256:23403efd819644b94273a6a77af57b8ff81571c5ae65d0209d7fe3d16ed2a570",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/net@0.62.0"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:docker/rsaturns/backuparr@sha256:3975d8b24c3c51225df88a39b0ab0dad982ebe3b5abab95e75f50e933e32164f",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/net@0.62.0"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:docker/rsaturns/backuparr@sha256:dc8f9e824aa9ece914dde0113982752cb9df7a3a4349dd7489043dcb37af9017",
           "subcomponents": [
             {
               "@id": "pkg:golang/golang.org/x/net@0.62.0"
