@@ -3,6 +3,8 @@
 All notable changes to this project are documented in this file. The
 format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
 ## [3.0.5] - 2026-12-22
 
 - The urllib3 package, which Backuparr uses to talk to your apps, is 2.8.1 (3.0.4 has 2.8.0), with fixes for CVE-2026-141412, CVE-2026-141413, CVE-2026-141414 and CVE-2026-141415. Its authors rate the first three high. The idna package is 3.22 (3.0.4 has 3.21).
