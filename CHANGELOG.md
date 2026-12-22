@@ -26,7 +26,6 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Vaultwarden: a restore is refused while Vaultwarden gives no clear answer, such as a timeout, instead of taking it as stopped (#301).
 - Restore to a different target: with another URL, enter that app's Data folder too (Jellyfin's Backups folder, Bazarr's backup folder), as the saved one only goes to the app's own URL (#301).
 - Google Drive: the Setup guide gives the redirect URI Backuparr sends Google. When Backuparr sees the page at another address, as behind an HTTPS reverse proxy without BACKUPARR_FORCE_HTTPS=true, it gives none and says what to change. Before, it showed the browser's address, and Google refused the sign-in with redirect_uri_mismatch (#330).
-- rclone 1.76.1 (from 1.76.0), with its security fixes and Go 1.27.5: the image scan's findings in rclone go from 11 to 3.
 - Sonarr 4, Whisparr and Bookshelf in a container: a restore asks you to restart the app's container and waits up to 15 minutes for it, instead of asking the app to restart itself, which started a second copy that kept failing to bind its port until the container was restarted. Until then, the app's backups fail. Radarr, Lidarr, Prowlarr and Sonarr 5 still restart themselves, now on PostgreSQL in Docker too (#325).
 - Radarr, Sonarr, Lidarr, Whisparr and Prowlarr: a restore says when the backup brings back another API key than the one in Settings, which then needs that one (#325).
 - Back up Dispatcharr 0.20.0 or newer over its API, with the key of an Admin-level user (#292). With its /data folder mounted as the Data folder, backups also hold its logos, uploaded and watched M3U and EPG files, plugins and scripts. Its backups are always encrypted, and only backups Backuparr recorded when it made them are restored, after Dispatcharr makes a backup of its own. See https://docs.backuparr.com/apps/dispatcharr/
@@ -40,6 +39,13 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Back up and restore AdGuard Home, with an AdGuard Home login, one of two ways chosen on its card (#294): from its two mounted folders (0.107.29 or newer, run as Backuparr's user, without its DHCP server for now), restored with AdGuard Home stopped or by hand; or only the settings its API returns, for AdGuard Home on another machine (0.107.68 or newer), restored while it runs. Its backups are always encrypted, and only backups Backuparr recorded when it made them are restored, the same way they were made. See https://docs.backuparr.com/apps/adguardhome/
 - Back up and restore Technitium DNS Server 15.0 or newer over its API, with the API token of a dedicated user with only Settings: Delete (#288). Each backup is Technitium's own zip of its settings, zones, DHCP scopes, block lists, DNS apps and users, with its log files if you turn that on. Its backups are always encrypted, and only backups Backuparr recorded when it made them are restored, with an administrator's token made for the restore and never saved. See https://docs.backuparr.com/apps/technitium/
 - New contributors: @sschadwick made their first contribution in #295.
+
+## [3.0.5] - 2026-12-22
+
+- The urllib3 package, which Backuparr uses to talk to your apps, is 2.8.1 (3.0.4 has 2.8.0), with fixes for CVE-2026-141412, CVE-2026-141413, CVE-2026-141414 and CVE-2026-141415. Its authors rate the first three high. The idna package is 3.22 (3.0.4 has 3.21).
+- rclone is 1.76.1 (3.0.4 has 1.76.0), with its security fixes and Go 1.27.5. Go's fixes include CVE-2026-97048, CVE-2026-97049, CVE-2026-97050 and CVE-2026-97053, which image scanners rate high.
+- The image is based on Alpine 3.25.1 (3.0.4 is on 3.25.0). Its SQLite has the fix for CVE-2026-119586, and its BusyBox the fixes for CVE-2025-60876, CVE-2026-38753, CVE-2026-38755 and CVE-2026-124747. Image scanners rate CVE-2026-119586 and CVE-2026-124747 high.
+- With croniter 8.0.0 (3.0.4 has 7.0.0), some hand-typed schedules run at other times: `0 23-3/2 * * *` runs at 23:00, 01:00 and 03:00 instead of 23:00 and 02:00, `0 3 */2 * 0-6` every day instead of every other day, and `0 3 13 * 5#2` only when the 13th is the second Friday. A few forms, such as `5,5#3` for the weekday, are now refused, and no scheduled backups run until the schedule is fixed in Settings. Schedules made with the picker are unchanged.
 
 ## [3.0.4] - 2026-12-09
 
