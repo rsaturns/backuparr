@@ -19,6 +19,13 @@ Updating keeps your settings, login and backups. A backup Backuparr makes of
 itself can only be restored on the same or a newer version, so don't downgrade
 and then restore one.
 
+## Updating to 3.0.6
+
+**With `BACKUPARR_DISABLE_AUTH` behind a proxy**, set `BACKUPARR_ALLOWED_HOSTS`
+to the domain name you open Backuparr at, or it answers `403`. See
+[Addresses Backuparr knows](../security.md#addresses-backuparr-knows). Nobody
+else needs to change anything.
+
 <span id="updating-to-300-beta"></span>
 
 ## Updating to 3.0.0

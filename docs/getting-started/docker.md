@@ -23,6 +23,7 @@ services:
       #- LOG_LEVEL=INFO
       #- BACKUPARR_FORCE_HTTPS=true
       #- BACKUPARR_DISABLE_AUTH=true
+      #- BACKUPARR_ALLOWED_HOSTS=backuparr.example.com
       #- BACKUPARR_SECRETS_KEY=
       #- RCLONE_CONFIG_PASS=
       #- BACKUPARR_HTTPS_ONLY=true
