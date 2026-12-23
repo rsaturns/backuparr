@@ -124,6 +124,7 @@ Good to know:
 | Nothing was restored, or its data wasn't changed | Jellystat has the data it had before. It undoes a restore that fails. |
 | Jellystat has its own account with that name | See [Onto a new install](#onto-a-new-install). |
 | The backup is over the 500 MB Jellystat takes | Jellystat accepts no larger upload. Copy the file into its `backups` folder and restore it [by hand](#by-hand). |
+| Jellystat may still start the restore later | It was busy, and Backuparr couldn't take the upload back. Delete the file the error names on Jellystat's **Backups** page, or it restores the backup once it's free. |
 | Backuparr can't tell whether the backup was restored | Jellystat stopped or restarted partway. Check its task logs, then restore again if it wasn't: a second restore of the same backup does no harm. |
 
 ### Onto a new install

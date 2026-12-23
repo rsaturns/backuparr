@@ -20,7 +20,7 @@ followed through its log (GET /Api/Logs), made as the task starts:
 - Jellystat marks every open log as failed when it starts, and when a media
   server is added or its schedule saved - a restore that adds one marks its
   own, then goes on and ends as a success. So a failure counts once the log
-  says why, or once it stays that way for _GRACE_S.
+  says why, or once nothing has changed in it for _MARKED_S.
 
 BACKUP: StartTask needs a ServerId, though it isn't used for a backup. The
 log names the file, a SQLite export of Jellystat's PostgreSQL data
@@ -80,7 +80,8 @@ _RUN_WAIT_S = 60 * 60  # then for it to end
 _UNSURE_WAIT_S = 5 * 60  # to start, when the request's answer was lost
 _TRANSFER_S = 60 * 60
 _POLL_S = 2
-_GRACE_S = 60  # a failure without a reason, or no answer, for this long
+_GRACE_S = 60  # no answer for this long
+_MARKED_S = 15 * 60  # marked failed without a reason, its log unchanged for this long
 # How a task that was followed ended.
 _OK, _FAILED, _CUT_OFF, _SILENT, _STILL_RUNNING, _NOT_STARTED = range(6)
 
@@ -300,35 +301,41 @@ class JellystatApp:
     def _follow(self, task, pick, start_wait_s):
         """Waits for a task that was asked for to start, then to end.
         pick(logs) is its log, or None before it starts. Returns (how it
-        ended, its log or None): see _OK to _NOT_STARTED. No answer, or a
-        failure without a reason, only counts once it has lasted _GRACE_S."""
-        since = {}  # what may still pass -> when it was first seen
+        ended, its log as last seen, or None when it was never seen to
+        start): see _OK to _NOT_STARTED."""
+        odd, last = None, None  # (what may still pass, when it was first seen); its log
 
-        def lasting(state, seen):
-            if not seen:
-                since.pop(state, None)
-                return False
-            return time.monotonic() - since.setdefault(state, time.monotonic()) >= _GRACE_S
+        def lasting(what, limit_s):
+            nonlocal odd
+            if odd is None or odd[0] != what:
+                odd = (what, time.monotonic())
+            return time.monotonic() - odd[1] >= limit_s
 
         def look():
             """(state, log), its state None while the task runs, or None
             while it hasn't started."""
+            nonlocal odd, last
             try:
                 log = pick(self._logs(task))
             except (requests.RequestException, JellystatError) as exc:
-                if lasting(_SILENT, True):
+                if lasting("silent", _GRACE_S):
                     logger.warning("jellystat: Jellystat stopped answering (%s)", type(exc).__name__)
-                    return _SILENT, None
+                    return _SILENT, last
                 return None
-            lasting(_SILENT, False)
             if log is None:
+                odd = None
                 return None
+            last = log
             if log["success"]:
                 return _OK, log
-            marked = log["success"] is False
-            if marked and self._reason(log):
-                return _FAILED, log
-            return (_CUT_OFF if lasting(_CUT_OFF, marked) else None), log
+            if log["success"] is False:
+                if self._reason(log):
+                    return _FAILED, log
+                if lasting((log["id"], len(log["messages"])), _MARKED_S):
+                    return _CUT_OFF, log
+            else:
+                odd = None
+            return None, log
 
         started = poll_until(look, start_wait_s, _POLL_S, on_wait=lambda seconds: logger.info(
             "jellystat: still waiting for Jellystat to start the %s (%d s)...", task.lower(), seconds))
@@ -340,12 +347,17 @@ class JellystatApp:
             return found if found and found[0] is not None else None
         return (started if started[0] is not None else None) or poll_until(
             ended, _RUN_WAIT_S, _POLL_S, on_wait=lambda seconds: logger.info(
-                "jellystat: Jellystat's %s is still running (%d s)...", task.lower(), seconds)) or (_STILL_RUNNING, None)
+                "jellystat: Jellystat's %s is still running (%d s)...", task.lower(), seconds)) or (_STILL_RUNNING, last)
 
     @staticmethod
     def _reason(log):
         """Why a task failed, in Jellystat's own words, or None."""
         return next((_short(match.group(1)) for match in map(_WHY.match, log["messages"]) if match), None)
+
+    @staticmethod
+    def _made(log):
+        """The file a Backup log says it made, or None."""
+        return next((match.group(1) for match in map(_MADE.fullmatch, log["messages"]) if match), None)
 
     # --------------------------------------------------------- app copies --
     def copy_place(self):
@@ -370,11 +382,13 @@ class JellystatApp:
         def may_come(reason):
             note_late(self, "jellystat", before=before)
             return JellystatError(f"jellystat: {reason}")
-        logs = self._logs("Backup")
-        known, newest = {log["id"] for log in logs}, logs[-1]["started"] if logs else None
+        known = {log["id"] for log in self._logs("Backup")}
 
         def pick(now):
-            return next((log for log in now if log["id"] not in known and (newest is None or log["started"] > newest)), None)
+            """The newest log that wasn't there before. Not by its time: a log
+            can be dated in the future, from when a clock was wrong. One that
+            names a file already listed came with a restore made meanwhile."""
+            return next((log for log in reversed(now) if log["id"] not in known and self._made(log) not in before), None)
         logger.info("jellystat: asking Jellystat to make a backup...")
         queued = self._queue("/Tasks/StartTask", ServerId="backuparr", Task="Backup")
         state, log = self._follow("Backup", pick, _QUEUE_WAIT_S if queued else _UNSURE_WAIT_S)
@@ -393,11 +407,14 @@ class JellystatApp:
         if state == _FAILED:
             raise JellystatError(f"jellystat: Jellystat couldn't make a backup ({self._reason(log)}): see its task log "
                                  f"({_TASKS_PAGE})")
-        name = next((match.group(1) for match in map(_MADE.fullmatch, log["messages"]) if match), None)
+        name = self._made(log)
         if name is None:
-            raise JellystatError("jellystat: Jellystat's task log doesn't name the backup it made, so Backuparr can't "
-                                 "tell which one it is")
-        after = self._backups()
+            raise may_come("Jellystat's task log doesn't name the backup it made, so Backuparr can't tell which one it is")
+        try:
+            after = self._backups()
+        except Exception:
+            note_copy(self, "jellystat", name)  # it's there, so a later run deletes it
+            raise
         gone = sorted(set(before) - {entry["name"] for entry in after})
         if gone:
             logger.info("jellystat: Jellystat keeps its newest 5 backups, so it deleted %s to make room", ", ".join(gone))
@@ -474,17 +491,15 @@ class JellystatApp:
         if not listed({"name": name, "size": os.path.getsize(path)}, self._backups()):
             raise unchanged("Jellystat didn't list the backup it was sent")
 
-    def _remove_upload(self, name):
-        """Deletes Backuparr's upload. False, logged, when it couldn't."""
+    def _delete_upload(self, name):
+        """Deletes Backuparr's upload. Returns None, or why it couldn't."""
         try:
             res = self._request("DELETE", "/Api/Backups", params={"FileName": name})
             if res.status_code != 404:
                 res.raise_for_status()
-            return True
         except Exception as exc:  # noqa: BLE001 - the restore's own result matters more
-            logger.warning("jellystat: couldn't delete %s from Jellystat (%s) - delete it there (%s)", name,
-                           type(exc).__name__, _BACKUPS_PAGE)
-            return False
+            return type(exc).__name__
+        return None
 
     def _run_restore(self, name):
         """Has Jellystat restore the uploaded backup. Returns its log. Raises
@@ -510,10 +525,10 @@ class JellystatApp:
         except JellystatError as exc:
             raise JellystatError(f"{exc}, so nothing was restored") from None
         state, log = self._follow("Restore", pick, _QUEUE_WAIT_S if queued else _UNSURE_WAIT_S)
-        if state == _NOT_STARTED:
+        if log is None:
             # Without its file, a restore still in the queue does nothing. One
             # that started meanwhile is followed to its end.
-            if not self._remove_upload(name):
+            if not poll_until(lambda: self._delete_upload(name) is None or None, _UNSURE_WAIT_S, _POLL_S):
                 raise JellystatError(f"jellystat: Jellystat hasn't started the restore, and may still do so later: delete "
                                      f"{name} there to stop it ({_BACKUPS_PAGE})")
             state, log = self._follow("Restore", pick, _GRACE_S + 2 * _POLL_S)
@@ -546,7 +561,10 @@ class JellystatApp:
             logger.info("jellystat: restoring it - Jellystat adds the backup's data to its own...")
             log = self._run_restore(name)
         finally:
-            self._remove_upload(name)
+            problem = self._delete_upload(name)
+            if problem:
+                logger.warning("jellystat: couldn't delete %s from Jellystat (%s) - delete it there (%s)", name, problem,
+                               _BACKUPS_PAGE)
         logger.info("jellystat: Jellystat restored the backup")
         keys_needed = next((_short(match.group(1)) for match in map(_KEYS_NEEDED.fullmatch, log["messages"]) if match), None)
         key_ok = None

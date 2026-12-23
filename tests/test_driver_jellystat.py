@@ -33,7 +33,7 @@ EXPORTED = ["Activity Table Exported Successfully", "Backup Task Complete"]
 
 @pytest.fixture(autouse=True)
 def quick(monkeypatch):
-    for name, seconds in (("_POLL_S", 0.002), ("_GRACE_S", 0.06), ("_QUEUE_WAIT_S", 5), ("_RUN_WAIT_S", 5), ("_UNSURE_WAIT_S", 0.05)):
+    for name, seconds in (("_POLL_S", 0.002), ("_GRACE_S", 0.06), ("_MARKED_S", 0.12), ("_QUEUE_WAIT_S", 5), ("_RUN_WAIT_S", 5), ("_UNSURE_WAIT_S", 0.05)):
         monkeypatch.setattr(jellystat, name, seconds)
 
 
@@ -310,11 +310,16 @@ def test_a_restored_backups_unfinished_log_never_blocks_the_next_backup(server, 
     assert driver.made_copy["name"] != OWN
 
 
-def test_a_backup_waits_behind_the_tasks_already_queued(server, tmp_path, caplog):
-    def sync():
-        for _ in range(20):
+def _idle(server, steps):
+    """Another task holds the queue for that many polls."""
+    def task():
+        for _ in range(steps):
             yield
-    server.queue.append(sync())
+    server.queue.append(task())
+
+
+def test_a_backup_waits_behind_the_tasks_already_queued(server, tmp_path):
+    _idle(server, 20)
     driver = app(server)
     driver.backup(str(tmp_path))
     assert driver.made_copy["name"] in server.files
@@ -337,11 +342,31 @@ def test_old_logs_a_restore_brought_in_meanwhile_arent_this_runs_backup(server, 
     def after_a_restore():
         old = server.log("Backup", [f"Creating Backup: /app/backups/{OWN}", *EXPORTED], True)
         old["dateCreated"] = "2026-12-01T03:00:00.5Z"
+        # And that backup's own log, which never gets a result.
+        server.log("Backup")["dateCreated"] = "2026-12-01T04:00:00Z"
+        yield
+        yield
         yield from real()
     server.backup_task = after_a_restore
     driver = app(server)
     driver.backup(str(tmp_path))
     assert driver.made_copy["name"] != OWN
+
+
+def test_an_earlier_failed_backup_isnt_taken_for_this_one(server, tmp_path):
+    server.log("Backup", ["Starting backup task", "Error during backup: disk full."], False)
+    _idle(server, 5)
+    driver = app(server)
+    driver.backup(str(tmp_path))
+    assert driver.made_copy["name"] in server.files
+
+
+def test_a_log_dated_in_the_future_never_hides_the_new_one(server, tmp_path):
+    """From when a clock was wrong, or with a restore from another machine."""
+    server.logs[0]["dateCreated"] = "2027-01-22T03:00:00Z"
+    driver = app(server)
+    driver.backup(str(tmp_path))
+    assert driver.made_copy["name"] in server.files
 
 
 def test_a_windows_path_in_the_log_names_the_backup_too(server, tmp_path):
@@ -399,6 +424,40 @@ def test_a_backup_marked_failed_while_it_runs_still_counts_once_it_ends_well(ser
     assert driver.made_copy["name"] in server.files
 
 
+def test_a_backup_marked_failed_isnt_cut_off_while_its_log_goes_on(server, tmp_path):
+    def marked():
+        entry = server.log("Backup")
+        entry["success"] = False
+        for table in range(8):
+            until = time.monotonic() + jellystat._MARKED_S / 3
+            while time.monotonic() < until:
+                yield
+            entry["messages"].append(f"Table {table} Exported Successfully")
+        yield from server.make_backup()
+        entry.update(server.logs.pop(), id=entry["id"])
+    server.backup_task = marked
+    driver = app(server)
+    driver.backup(str(tmp_path))
+    assert driver.made_copy["name"] in server.files
+
+
+def test_being_marked_failed_now_and_then_never_adds_up(server, tmp_path):
+    """Its next message puts the log right again."""
+    def marked():
+        entry = server.log("Backup")
+        for success in (False, None) * 4:
+            entry["success"] = success
+            until = time.monotonic() + jellystat._MARKED_S / 2
+            while time.monotonic() < until:
+                yield
+        yield from server.make_backup()
+        entry.update(server.logs.pop(), id=entry["id"])
+    server.backup_task = marked
+    driver = app(server)
+    driver.backup(str(tmp_path))
+    assert driver.made_copy["name"] in server.files
+
+
 def test_a_backup_cut_off_by_a_restart_fails_and_is_looked_for_by_the_next_run(server, tmp_path):
     server.backup_task = _failing(server, [])
     driver = app(server)
@@ -434,6 +493,7 @@ def test_a_backup_that_never_ends(server, tmp_path, monkeypatch):
 
 def test_the_waits_are_an_hour_to_start_and_an_hour_to_end(monkeypatch):
     monkeypatch.undo()
+    assert jellystat._MARKED_S == 900
     assert (jellystat._QUEUE_WAIT_S, jellystat._RUN_WAIT_S, jellystat._TRANSFER_S) == (3600, 3600, 3600)
 
 
@@ -500,7 +560,25 @@ def test_jellystat_that_never_got_the_request_leaves_nothing_to_look_for(server,
     (["Creating Backup: /app/backups/jellystat-backup-20261222030100999.bac"], "doesn't list jellystat-backup-20261222030100999.bac")])
 def test_a_backup_that_cant_be_found_fails_the_run(server, tmp_path, messages, problem):
     server.backup_task = _failing(server, messages, success=True)
-    assert problem in refused(app(server).backup, str(tmp_path))
+    driver = app(server)
+    assert problem in refused(driver.backup, str(tmp_path))
+    # Without its name, the next run lists what's new since.
+    assert getattr(driver, "late_copy", None) == ({"before": [OWN]} if "name" in problem else None)
+
+
+def test_a_finished_backup_is_tracked_even_when_it_cant_be_listed(server, tmp_path):
+    real = server.handle
+
+    def handle(method, path, query, key, body):
+        if path == "/Api/Backups" and len(server.files) > 1:
+            return 502, ""
+        return real(method, path, query, key, body)
+    server.handle = handle
+    driver = app(server)
+    with pytest.raises(requests.HTTPError):
+        driver.backup(str(tmp_path))
+    server.handle = real
+    assert driver.made_copy["name"] == max(server.files) != OWN and driver.copy_present(driver.made_copy)
 
 
 def test_a_download_of_another_size_or_none_is_refused_with_the_copy_known(server, tmp_path):
@@ -715,6 +793,46 @@ def test_a_restore_that_cant_be_called_off_says_it_may_come_later(server, tmp_pa
     assert "may still do so later: delete backuparr-restore-" in text
 
 
+def _silent_after_asking(server, back_after=None):
+    """No answers once the restore was asked for, until back_after of them."""
+    real, silent = server.handle, []
+
+    def handle(method, path, query, key, body):
+        if silent and (back_after is None or len(silent) <= back_after):
+            silent.append(path)
+            return 503, ""
+        answer = real(method, path, query, key, body)
+        if path == "/Tasks/RestoreTask":
+            silent.append(path)
+        return answer
+    server.handle = handle
+    return silent
+
+
+def test_a_queued_restore_isnt_forgotten_when_jellystat_goes_silent(server, tmp_path):
+    """It would still run once the queue moves on, and can't be undone."""
+    _stuck(server)
+    _silent_after_asking(server)
+    text = refused(app(server).restore_from_file, make_backup(tmp_path / "b.bac"))
+    assert "hasn't started the restore, and may still do so later: delete backuparr-restore-" in text
+
+
+def test_a_queued_restore_is_called_off_once_jellystat_answers_again(server, tmp_path, monkeypatch):
+    monkeypatch.setattr(jellystat, "_UNSURE_WAIT_S", 5)
+    _stuck(server)
+    silent = _silent_after_asking(server, back_after=10 ** 6)
+    real = JellystatApp._delete_upload
+
+    def delete(self, name):
+        if len([path for path in silent if path == "/Api/Backups"]) >= 3:
+            silent.clear()  # it answers again
+        return real(self, name)
+    monkeypatch.setattr(JellystatApp, "_delete_upload", delete)
+    assert "didn't start the restore, so nothing was restored" in refused(
+        app(server).restore_from_file, make_backup(tmp_path / "b.bac"))
+    assert not uploads_left(server)
+
+
 def test_a_restore_that_starts_as_its_called_off_is_followed_to_its_end(server, tmp_path, monkeypatch):
     monkeypatch.setattr(jellystat, "_QUEUE_WAIT_S", 0.05)
     _stuck(server)
@@ -766,9 +884,16 @@ def test_a_restore_cut_off_or_never_ending_says_it_cant_tell(server, tmp_path, m
 
 
 def test_jellystat_that_stops_answering_during_a_restore(server, tmp_path):
-    _blips(server, -1)
+    real = server.handle
+
+    def handle(method, path, query, key, body):
+        started = any(log["task"] == "Restore" for log in server.logs)
+        return (503, "") if started and path == "/Api/Logs" else real(method, path, query, key, body)
+
+    server.handle = handle
     text = refused(app(server).restore_from_file, make_backup(tmp_path / "b.bac"))
     assert "Jellystat stopped answering during the restore, so Backuparr can't tell" in text
+    assert len(calls(server, "/Api/Backups", "DELETE")) == 1  # it had started: nothing to call off
 
 
 def test_an_upload_that_cant_be_deleted_is_named_and_the_restore_still_worked(server, tmp_path, caplog):
