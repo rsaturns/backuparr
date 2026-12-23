@@ -356,6 +356,19 @@ def _vaultwarden_done(result):
     return "{name} restore complete, start Vaultwarden again to load it"
 
 
+def _navidrome(app, tmp_dir, local_zip, options):
+    result = app.restore_from_file(local_zip)
+    return {**result, "attention": bool(result["files_elsewhere"])}
+
+
+def _navidrome_done(result):
+    if result.get("files_elsewhere"):
+        return ("{name} restore complete. Before starting Navidrome, check its music is there, and put back the plugin "
+                f"files of {', '.join(result['files_elsewhere'])}, which aren't in the backup: Navidrome deletes the "
+                "settings of a plugin whose file is missing.")
+    return "{name} restore complete, check its music is there, then start Navidrome again to load it"
+
+
 def _nzbget(app, tmp_dir, local_zip, options):
     return {"reloaded": app.restore_from_file(local_zip)}
 
@@ -738,6 +751,7 @@ RESTORES = {
                           "backup's", _technitium, _technitium_done),
     "audiobookshelf": Restore("restoring {name}: Audiobookshelf replaces its database and images with the backup's",
                               _audiobookshelf, _audiobookshelf_done),
+    "navidrome": Restore("writing the backup into {name}'s data folder", _navidrome, _navidrome_done),
 }
 
 

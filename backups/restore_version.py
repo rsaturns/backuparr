@@ -16,11 +16,11 @@ matching checksum, are restored (require_recorded).
 
 An app in RECORDED_ONLY (Dispatcharr, #292; Mealie, #287; Stirling-PDF, #285;
 Portainer, #283; TrueNAS, #293; AdGuard Home, #294; Technitium, #288;
-Audiobookshelf, #284) has every backup checked the same way, whatever it
+Audiobookshelf, #284; Navidrome, #290) has every backup checked the same way, whatever it
 holds: only one recorded when it was made, with the app's version and a
 matching checksum, is restored.
 
-An app whose driver has check_restore_target() (Seerr, Vaultwarden) also
+An app whose driver has check_restore_target() (Seerr, Vaultwarden, Navidrome) also
 has the folder and database a restore will replace checked here, while it
 still runs: a restore then refuses while that app answers. A driver with
 check_restore_backup(file, details) is asked whether it can restore this
@@ -40,7 +40,7 @@ from core.config_store import app_meta, instance_type, manual_restore_for, recor
 
 # Restored while stopped: they can't be asked their version at restore time,
 # so the check runs on the Restore tab first, while they're still running.
-STOPPED_FOR_RESTORE = {"emby", "plex", "seerr", "lazylibrarian", "vaultwarden"}
+STOPPED_FOR_RESTORE = {"emby", "plex", "seerr", "lazylibrarian", "vaultwarden", "navidrome"}
 # The same for only some of an app's backups: app type -> a compiled pattern
 # of those backups' names. AdGuard Home's folder backups (zips); its API
 # backups are restored while it runs (#294).
@@ -50,7 +50,7 @@ STOPPED_FOR_RESTORE_FILES = {"adguardhome": re.compile(adguardhome.FOLDER_FILES)
 # backup from a newer one, and without the record that can't be checked.
 # A backup made before an app joins goes back by hand, in the app.
 RECORDED_ONLY = {"dispatcharr", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome", "technitium",
-                 "audiobookshelf"}
+                 "audiobookshelf", "navidrome"}
 
 
 def recorded_only(app):

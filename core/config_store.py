@@ -30,7 +30,7 @@ class ConfigError(RuntimeError):
     truncated by a full disk, ...). The message says what to do about it."""
 
 
-APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf", "dispatcharr", "gitlab", "reactiveresume", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome", "technitium", "audiobookshelf"]
+APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf", "dispatcharr", "gitlab", "reactiveresume", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome", "technitium", "audiobookshelf", "navidrome"]
 
 # encrypt: whether its backups are encrypted (#147) - on unless turned off,
 # and ignored for an app whose APP_META sets always_encrypted.
@@ -121,7 +121,7 @@ _APP_CATEGORY = {
     "sabnzbd": "downloaders", "nzbget": "downloaders",
     "plex": "media-servers", "jellyfin": "media-servers", "emby": "media-servers", "tautulli": "media-servers",
     "seerr": "media-servers", "immich": "media-servers", "dispatcharr": "media-servers",
-    "audiobookshelf": "media-servers",
+    "audiobookshelf": "media-servers", "navidrome": "media-servers",
     "adguardhome": "network", "pihole": "network", "opnsense": "network", "pfsense": "network", "unifi": "network",
     "technitium": "network",
     "bitwarden": "security", "vaultwarden": "security",
@@ -732,6 +732,26 @@ APP_META = [
         "always_encrypted": True,
         "pins_certificate": True,
         "restore_warning": {"lead": "Restore onto the same installation method and operating system:", "text": "Audiobookshelf can't move a backup between them."},
+    },
+    {
+        "id": "navidrome",
+        "label": "Navidrome",
+        "icon": "navidrome.svg",
+        # Navidrome's own backups hold only its database, so its data folder
+        # is mounted into this container; the URL only gives its version and
+        # whether it's running (0.44.0 and newer, #290) - see apps/navidrome.py.
+        "key_required": False,
+        "no_api_key": True,
+        "url_placeholder": "http://navidrome:4533",
+        "extra_fields": [
+            {"name": "data_dir", "label": "Data folder", "type": "text", "required": True,
+             "placeholder": "/mnt/navidrome",
+             "help": "Navidrome's /data folder as mounted here; read-write to restore"},
+        ],
+        # Users' passwords and the key that opens them, the secret that signs
+        # logins, and the keys of the services it and its plugins use.
+        "always_encrypted": True,
+        "restore_warning": {"lead": "Stop Navidrome first", "text": "- the restore is refused while it's running. It replaces Navidrome's database with the backup's - users, playlists, play counts and ratings - and writes back its uploaded images, plugins, navidrome.toml and resources/. Anything added since is lost. Put its music back before starting it again."},
     },
     {
         "id": "homeassistant",

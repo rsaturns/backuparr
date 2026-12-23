@@ -10,8 +10,8 @@ backups, and a full run ends with Backuparr's own backup (self_backup).
 Most apps are backed up over their HTTP API (Home Assistant over its
 WebSocket API). A few need their folder mounted into this container:
 Jellyfin's and LazyLibrarian's APIs can't download the backup they create,
-so it's picked up from the mounted folder; Emby, Seerr, Vaultwarden and
-Bitwarden have no backup API, so their files are read from their mounted
+so it's picked up from the mounted folder; Emby, Seerr, Vaultwarden,
+Navidrome and Bitwarden have no backup API, so their files are read from their mounted
 folders, as are the backups GitLab makes itself; and Plex's settings and server identity come from its mounted data
 folder. Settings come from config_store, not environment variables.
 """
@@ -44,6 +44,7 @@ from apps.homeassistant import HomeAssistantApp
 from apps.http_headers import RequestHeadersError, app_connection_config, configure_app_headers, note_refusals, refusal_hint
 from apps.dispatcharr import DispatcharrApp
 from apps.mealie import MealieApp
+from apps.navidrome import NavidromeApp
 from apps.immich import ImmichApp
 from apps.jellyfin import JellyfinApp
 from apps.lazylibrarian import LazyLibrarianApp
@@ -305,6 +306,7 @@ DRIVERS = {
     "adguardhome": AdGuardHomeApp,
     "technitium": TechnitiumApp,
     "audiobookshelf": AudiobookshelfApp,
+    "navidrome": NavidromeApp,
 }
 
 
