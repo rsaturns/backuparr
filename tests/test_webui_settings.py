@@ -473,10 +473,11 @@ def test_importing_the_web_app_has_no_side_effects(tmp_path, monkeypatch):
 def test_create_app_loads_the_session_key_and_starts_the_scheduler(isolated_webui, monkeypatch):
     calls = []
     monkeypatch.setattr(isolated_webui.backup, "configure_logging", lambda: calls.append("logging"))
+    monkeypatch.setattr(isolated_webui.temp_folder, "start", lambda: calls.append("temporary folder"))
     monkeypatch.setattr(isolated_webui.runs, "start_scheduler", lambda: calls.append("scheduler"))
     isolated_webui.app.secret_key = None
     assert isolated_webui.create_app() is isolated_webui.app
-    assert calls == ["logging", "scheduler"] and isolated_webui.app.secret_key == isolated_webui.auth._load_or_create_secret_key()
+    assert calls == ["logging", "temporary folder", "scheduler"] and isolated_webui.app.secret_key == isolated_webui.auth._load_or_create_secret_key()
 
 
 def ui_meta(client, **request):

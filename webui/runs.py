@@ -10,7 +10,7 @@ from croniter import croniter
 from flask import Blueprint, jsonify
 
 from backups import backup, runlog, self_backup
-from core import config_store
+from core import config_store, temp_folder
 from backups.backup import describe_failure, format_run_message, log_failure, notify, run_backup, run_problem
 from core.config_store import load_config, next_run, valid_schedule
 from webui.body import json_object
@@ -268,6 +268,7 @@ def _report_invalid_schedule(schedule, valid):
 
 def _scheduler_loop():
     while True:
+        temp_folder.keep()
         try:
             schedule = _scheduled_cron()
             valid = valid_schedule(schedule)

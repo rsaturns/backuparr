@@ -21,6 +21,8 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as SendTimeout
 from tempfile import SpooledTemporaryFile
 
+from core import temp_folder
+
 SPOOL_IN_MEMORY = 1024 * 1024
 # A download's read size. Each chunk crosses from the worker thread to the
 # event loop and back, so Werkzeug's own 8 KB made a large download CPU-bound
@@ -165,6 +167,7 @@ class WsgiToAsgi:
             await _plain(send, 503, BUSY, b"application/json")  # nor this one
             return
         release = slot.release if slot is not None else (lambda: None)
+        temp_folder.keep()  # for this body, and whatever the app makes
         body = SpooledTemporaryFile(max_size=SPOOL_IN_MEMORY)
         handed_over = False
         try:

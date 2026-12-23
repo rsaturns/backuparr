@@ -11,6 +11,7 @@ from flask.sessions import SecureCookieSessionInterface
 
 from backups import backup, manifest_backfill
 from backups.backup import describe_failure
+from core import temp_folder
 from core.config_store import APP_CATEGORIES, APP_META, ConfigError, DESTINATION_META, DISCOVERABLE_APPS, SELF_APP
 from webui import auth, backups, cookies, destinations, forwarded, ha, hosts, https, runs, serve, services, settings
 from webui.version import VERSION
@@ -114,11 +115,13 @@ def index():
 
 # ------------------------------------------------------------- startup ----
 def create_app():
-    """The app, ready to serve: logging set up, the session key loaded, the
-    scheduler running and existing backups being added to the manifest
-    (paused while a backup or restore runs). Importing this module does none of that; the
-    server (webui/serve.py) calls this, once."""
+    """The app, ready to serve: logging set up, a folder for temporary files
+    made, the session key loaded, the scheduler running and existing backups
+    being added to the manifest (paused while a backup or restore runs).
+    Importing this module does none of that; the server (webui/serve.py)
+    calls this, once."""
     backup.configure_logging()
+    temp_folder.start()
     hosts.load()
     if auth._AUTH_DISABLED:
         log.warning("BACKUPARR_DISABLE_AUTH is set: local authentication is DISABLED. "

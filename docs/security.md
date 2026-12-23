@@ -188,7 +188,8 @@ that isn't as **Not encrypted**.
   [The check before upload](backups.md#the-check-before-upload)), and the
   encrypted file is checked to decrypt back to it before it's uploaded.
 - **Room:** encrypting needs room for a second copy of the backup in the
-  container's temporary folder while it runs.
+  container's temporary folder while it runs. The files a restart leaves there
+  during a run are deleted at the next start.
 - **Downloading:** a backup downloaded from History or the Overview is
   decrypted first, and Backuparr then warns that the file on your computer can
   be read by anyone with access to it. Backuparr's own backup downloads as it
