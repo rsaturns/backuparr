@@ -72,6 +72,7 @@ def test_google_drive_credentials_use_appropriate_input_types(authed_client, fie
     ({"retention_days": -3}, "positive"),
     ({"retention_days": "abc"}, "number"),
     ({"retention_days": None}, "number"),
+    ({"retention_days": float("inf")}, "number"),  # as JSON reads 1e400
     ({"cron_schedule": "* * *"}, "5 space-separated"),
     ({"cron_schedule": "61 * * * *"}, "not a valid"),
     ({"cron_schedule": "a b c d e"}, "not a valid"),

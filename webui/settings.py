@@ -172,7 +172,7 @@ def _retention_error(value, label):
     try:
         if isinstance(value, bool) or int(value) < 1:
             return f"{label} must be a positive number"
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return f"{label} must be a number"
     return None
 

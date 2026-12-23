@@ -117,13 +117,28 @@ def _cfg(**dest_days):
     return {"retention_days": 7, "destinations": {d: {"retention_days": days} for d, days in dest_days.items()}}
 
 
-@pytest.mark.parametrize("own, expected", [(28, 28), (1, 1), (None, 7), (0, 7), (-2, 7), ("28", 7), (True, 7), (2.5, 7)])
+@pytest.mark.parametrize("own, expected", [(28, 28), (1, 1), (None, 7), (0, 7), (-2, 7), ("28", 7), (True, 7), (2.5, 7),
+                                           (999_999, 36_500)])
 def test_a_destination_keeps_its_own_days_or_the_global_ones(own, expected):
     assert backup.retention_days(_cfg(local=own), "local") == expected
 
 
+@pytest.mark.parametrize("value, expected", [("14", 14), ("abc", 7), (None, 7), (0, 7), (-3, 7), (True, 7), (float("inf"), 7)])
+def test_hand_edited_global_days_that_arent_a_number_are_the_default(value, expected):
+    assert backup.retention_days({"retention_days": value, "destinations": {}}, "local") == expected
+
+
 def test_a_destination_missing_from_the_config_uses_the_global_days():
     assert backup.retention_days({"retention_days": 14, "destinations": {}}, "dropbox") == 14
+
+
+def test_keep_forever_typed_as_a_huge_number_deletes_nothing_and_breaks_nothing(remote):
+    # Counted back from now, 999999 days is before the first date there is.
+    days = backup.retention_days({"retention_days": 999_999, "destinations": {}}, "local")
+    remote.files = ["radarr/radarr_19270101_030000.zip", "radarr/radarr_20261029_030000.zip"]
+    backup.apply_retention("dest:", days, now=NOW)
+    backup.runlog.prune(days, now=NOW)
+    assert remote.deleted == []
 
 
 class _FakeApp:

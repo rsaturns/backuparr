@@ -1859,12 +1859,24 @@ def enabled_destinations(cfg):
     return [name for name in DEST_NAMES if cfg["destinations"][name].get("enabled")]
 
 
+# Settings takes any positive number of days, such as 999999 for "keep
+# forever": counted back from now, a century still gives a date.
+MAX_RETENTION_DAYS = 36_500
+
+
 def retention_days(cfg, dest_id):
     """How many days a destination keeps backups: its own retention_days,
     or the global one when it has none (#133) - or a hand-edited one that
-    isn't a positive whole number."""
+    isn't a positive whole number, as the default is used for a global one
+    that isn't. MAX_RETENTION_DAYS at most."""
     own = cfg["destinations"].get(dest_id, {}).get("retention_days")
-    if isinstance(own, int) and not isinstance(own, bool) and own >= 1:
-        return own
-    return int(cfg.get("retention_days", DEFAULTS["retention_days"]))
+    if not (isinstance(own, int) and not isinstance(own, bool) and own >= 1):
+        value = cfg.get("retention_days")
+        try:
+            own = 0 if isinstance(value, bool) else int(value)
+        except (TypeError, ValueError, OverflowError):
+            own = 0
+        if own < 1:
+            own = DEFAULTS["retention_days"]
+    return min(own, MAX_RETENTION_DAYS)
 
