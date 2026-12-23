@@ -63,6 +63,19 @@ query = struct.pack("hh4xqqi4x", fcntl.F_WRLCK, os.SEEK_SET, 128, 1, 0)
 held = struct.unpack("hh4xqqi4x", fcntl.fcntl(fd, fcntl.F_GETLK, query))[0] != fcntl.F_UNLCK
 print("held" if held else "free")
 """
+# The first 20 bytes of a file in an open folder, read in a child process for
+# the same reason: Test connection can run while a backup has the database
+# open (#290's review).
+_HEADER_OF = """
+import os, stat, sys
+try:
+    fd = os.open(sys.argv[2], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=int(sys.argv[1]))
+except PermissionError:
+    sys.exit(print("denied"))
+except OSError:
+    sys.exit(print("none"))
+print(os.read(fd, 20).hex() if stat.S_ISREG(os.fstat(fd).st_mode) else "none")
+"""
 # Local disk filesystems, where every process on this host sees a lock taken
 # on the same file (#301's reviews). On any other type it can't be told: a
 # lock taken through another path isn't seen through a FUSE share (Unraid's
@@ -151,12 +164,25 @@ def nothing_holds(path):
 def in_wal_mode(root, relative):
     """Whether the database at relative in the app's folder at root is in WAL
     mode, from its header; None when it isn't a SQLite database, or is a
-    link or gone."""
-    src = mounted.open_in_place(root, relative)
-    if src is None:
+    link or gone. Asked in a child process (_HEADER_OF). Raises OSError when
+    it can't be read."""
+    parts = relative.split("/")
+    folder = _open_folder(root, parts[:-1])
+    if folder is None:
         return None
-    with src:
-        header = src.read(20)
+    try:
+        result = subprocess.run([sys.executable, "-I", "-c", _HEADER_OF, str(folder), parts[-1]], capture_output=True,
+                                text=True, timeout=_HELD_OPEN_TIMEOUT_S, stdin=subprocess.DEVNULL, pass_fds=(folder,))
+    except subprocess.TimeoutExpired:
+        raise TimeoutError(errno.ETIMEDOUT, f"{relative} took too long to read") from None
+    finally:
+        os.close(folder)
+    answer = result.stdout.strip()
+    if answer == "denied":
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), relative)
+    if result.returncode or not answer:
+        raise OSError(errno.EIO, f"{relative} couldn't be read")
+    header = b"" if answer == "none" else bytes.fromhex(answer)
     return header[18:20] == b"\x02\x02" if header.startswith(HEADER) else None
 
 

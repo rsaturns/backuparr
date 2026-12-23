@@ -242,6 +242,9 @@ class NavidromeApp:
         self.url = url.rstrip("/")
         self.data_dir = data_dir or None
         self.timeout = timeout
+        # The version of the backup just made: what its record needs, even if
+        # Navidrome is updated or stopped meanwhile (#290's review).
+        self._made_version = None
         self.session = SameHostSession(self.url)
 
     # Navidrome itself -------------------------------------------------------
@@ -251,6 +254,10 @@ class NavidromeApp:
         return f"{self.url}/app/"
 
     def app_version(self):
+        """Navidrome's version; right after a backup, that backup's."""
+        return self._made_version or self._version()
+
+    def _version(self):
         """Navidrome's release number, e.g. "0.66.0", from the web UI's page.
         Refuses one older than MIN_VERSION, or a build that isn't a
         release."""
@@ -355,7 +362,9 @@ class NavidromeApp:
                              and not os.path.islink(os.path.join(here, name)))
             for name in sorted(files):
                 path = os.path.join(here, name)
-                if not os.path.islink(path) and _is_member(f"{relative}/{name}") and not os.access(path, os.R_OK):
+                # One deleted since it was listed isn't unreadable (#290's review).
+                if not os.path.islink(path) and _is_member(f"{relative}/{name}") and not os.access(path, os.R_OK) \
+                        and os.path.lexists(path):
                     return f"{relative}/{name}"
         unlisted = next((exc for exc in failed if not isinstance(exc, FileNotFoundError)), None)
         return os.path.relpath(unlisted.filename, self.data_dir).replace(os.sep, "/") if unlisted else None
@@ -396,7 +405,7 @@ class NavidromeApp:
     def _checked(self):
         """What Test connection and the Restore tab check, which changes
         nothing. Returns (Navidrome's version, a warning or None)."""
-        version = self.app_version()
+        version = self._version()
         self._require_folder()
         warning = self._require_live_database()
         self._folders(self._installed_plugins())
@@ -421,7 +430,8 @@ class NavidromeApp:
     # Backup -----------------------------------------------------------------
 
     def backup(self, dest_dir):
-        version = self.app_version()
+        self._made_version = None
+        version = self._version()
         self._require_folder()
         warning = self._require_live_database()
         if warning:
@@ -439,7 +449,9 @@ class NavidromeApp:
                 installed = _plugins(db)
             finally:
                 db.close()
-            return self._archive(dest_dir, work, database, mode, self._folders(installed), installed, version)
+            path = self._archive(dest_dir, work, database, mode, self._folders(installed), installed, version)
+            self._made_version = version
+            return path
         finally:
             shutil.rmtree(work, ignore_errors=True)
 
@@ -522,12 +534,14 @@ class NavidromeApp:
             databases = {name for name in names if _is_database_member(archive, name)}
             journals = [f"{name}{suffix}" for name in databases for suffix in sqlite_snapshot.JOURNALS]
             # Checked before anything is written, so a restore never stops halfway for these.
-            mounted.refuse_links(self.data_dir, [*sorted(names), *sorted(journals)], NavidromeError, "navidrome")
             blocked = mounted.unwritable(self.data_dir, [
                 *sorted(names), *(name.rpartition("/")[0] or "." for name in sorted(databases))])
             if blocked:
                 raise NavidromeError(f"navidrome: Backuparr can't write {os.path.normpath(blocked)} - mount the data folder read-write to "
                                      "restore, and run Navidrome as Backuparr's user (it runs as root by default)")
+            replaced = [*sorted(names), *sorted(journals)]
+            mounted.refuse_links(self.data_dir, replaced, NavidromeError, "navidrome")
+            mounted.refuse_not_files(self.data_dir, replaced, NavidromeError, "navidrome")
             self._require_stopped()
             for name in sorted(databases, key=lambda name: (name != DATABASE, name)):
                 if not _in_storage(name) and sqlite_snapshot.in_wal_mode(self.data_dir, name) is not None:
@@ -537,9 +551,11 @@ class NavidromeApp:
                     self._write(archive, info)
                     if info.filename in databases:
                         self._remove_journals(info.filename)
-            except OSError as exc:
-                raise NavidromeError(f"navidrome: the restore stopped partway ({exc.strerror or type(exc).__name__}) - "
-                                     "restore again before starting Navidrome") from exc
+            except (OSError, NavidromeError) as exc:
+                reason = str(exc).partition(": ")[2] if isinstance(exc, NavidromeError) else \
+                    exc.strerror or type(exc).__name__
+                raise NavidromeError(f"navidrome: the restore stopped partway ({reason}) - restore again before starting "
+                                     "Navidrome") from exc
         elsewhere = [plugin for plugin in files_elsewhere(manifest)
                      if not os.path.isfile(self._path(PLUGINS, f"{os.path.basename(plugin)}{_PLUGIN_FILE}"))]
         logger.info("navidrome: restored the database and %d other files into %s", len(members) - 1, self.data_dir)

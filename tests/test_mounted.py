@@ -151,6 +151,16 @@ def test_what_a_restore_couldnt_write_is_named(tmp_path):
         (tmp_path / "closed").chmod(0o755)
 
 
+def test_a_folder_where_a_file_goes_is_refused_before_anything_is_written(tmp_path):
+    (tmp_path / "a/folder").mkdir(parents=True)
+    (tmp_path / "file").write_text("x")
+    os.mkfifo(tmp_path / "pipe")
+    mounted.refuse_not_files(str(tmp_path), ["file", "new", "new/deeper", "file/below"], Boom, "app")
+    for name in ("a/folder", "pipe"):
+        with pytest.raises(Boom, match=f"^app: {name} in .* isn't a file - Backuparr won't write over it$"):
+            mounted.refuse_not_files(str(tmp_path), ["file", name], Boom, "app")
+
+
 def test_claim_database_is_refused_while_another_connection_writes(tmp_path):
     path = str(tmp_path / "app.db")
     db = sqlite3.connect(path, isolation_level=None)

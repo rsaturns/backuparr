@@ -1,5 +1,6 @@
 """apps/navidrome.py (#290): a Navidrome data folder laid out as v0.66.0
 writes it, and its web UI's page as 0.44.0 and 0.66.0 answer it."""
+import contextlib
 import io
 import json
 import os
@@ -320,6 +321,33 @@ def test_a_backup_holds_what_navidrome_needs_and_nothing_else(app, running, tmp_
     assert manifest_backfill.read_version("navidrome", path) == "0.66.0"
 
 
+@pytest.mark.parametrize("later", [page("0.67.0 (abcdef)"), (502, "Bad Gateway"), page("0.67.0-SNAPSHOT (x)")])
+def test_the_record_gets_the_version_the_backup_was_made_from(app, running, server, tmp_path, later):
+    """#290's review: a run asks for the version again once the backup is
+    checked, and an update meanwhile would record the wrong one, or none."""
+    app.backup(str(tmp_path / "work"))
+    server.routes["/app/"] = later
+    assert backup._app_version(app, "navidrome", URL) == "0.66.0"
+    with pytest.raises((NavidromeError, requests.HTTPError)) if later[0] == 502 or "SNAPSHOT" in later[1] \
+            else contextlib.nullcontext():
+        app.backup(str(tmp_path / "again"))
+        assert app.app_version() == "0.67.0"
+
+
+def test_a_file_deleted_while_the_folder_is_checked_isnt_called_unreadable(app, running, monkeypatch):
+    """#290's review: a plugin's own temporary file, gone since it was listed."""
+    passing = running / "plugins/lyrics/storage/passing.tmp"
+    passing.write_text("x")
+    real = os.access
+
+    def access(path, mode):
+        if str(path) == str(passing):
+            passing.unlink(missing_ok=True)
+        return real(path, mode)
+    monkeypatch.setattr(navidrome.os, "access", access)
+    assert app.test_connection().endswith("data folder OK") and not passing.exists()
+
+
 def test_a_plugin_databases_newest_rows_are_in_its_copy(app, running, tmp_path):
     live = sqlite3.connect(running / "plugins/lyrics/sqlite.db")
     live.execute("PRAGMA wal_autocheckpoint=0")
@@ -564,6 +592,30 @@ def test_a_read_only_folder_refuses_a_restore_before_anything_is_written(server,
     assert rows(data / "navidrome.db") == ["alice"]
 
 
+@pytest.mark.parametrize("name", ["plugins/lyrics/storage/note.txt", "navidrome.toml", "plugins/lyrics/kvstore.db-wal"])
+def test_a_folder_where_the_backup_has_a_file_refuses_before_anything_is_written(server, data, tmp_path, name):
+    stop(server)
+    (data / name).unlink(missing_ok=True)
+    (data / name).mkdir()
+    with pytest.raises(NavidromeError, match=f"^navidrome: {name} in .* isn't a file - Backuparr won't write over it$"):
+        restore(data, make_backup(tmp_path / "b.zip"), tmp_path)
+    assert rows(data / "navidrome.db") == ["alice"]
+
+
+def test_a_plugins_folder_of_another_user_refuses_a_restore_in_plain_words(server, data, tmp_path):
+    if os.geteuid() == 0:
+        pytest.skip("root reads every folder")
+    stop(server)
+    (data / "plugins").chmod(0)
+    try:
+        with pytest.raises(NavidromeError, match="can't write .*/plugins - mount the data folder read-write to restore, "
+                                                 "and run Navidrome as Backuparr's user"):
+            restore(data, make_backup(tmp_path / "b.zip"), tmp_path)
+    finally:
+        (data / "plugins").chmod(0o700)
+    assert rows(data / "navidrome.db") == ["alice"]
+
+
 def test_a_storage_database_loses_a_stale_log_but_keeps_the_backups(server, data, tmp_path):
     """Copied as it is, its own log comes with it; one left here would be replayed over it."""
     stop(server)
@@ -577,17 +629,20 @@ def test_a_storage_database_loses_a_stale_log_but_keeps_the_backups(server, data
     assert not (data / "plugins/lyrics/storage/own.db-journal").exists()
 
 
-def test_a_restore_that_stops_partway_says_to_restore_again(server, data, tmp_path, monkeypatch):
+@pytest.mark.parametrize("error, reason", [
+    (OSError(28, "No space left on device"), "No space left on device"),
+    (NavidromeError("navidrome: plugins/lyrics.ndp in /x is a link"), "plugins/lyrics.ndp in /x is a link")])
+def test_a_restore_that_stops_partway_says_to_restore_again(server, data, tmp_path, monkeypatch, error, reason):
     stop(server)
     real = mounted.write_in_place
 
     def full(src, root, name, *args, **kwargs):
         if name == "plugins/lyrics.ndp":
-            raise OSError(28, "No space left on device")
+            raise error
         return real(src, root, name, *args, **kwargs)
     monkeypatch.setattr(navidrome.mounted, "write_in_place", full)
-    with pytest.raises(NavidromeError, match=r"stopped partway \(No space left on device\) - restore again before "
-                                             "starting Navidrome"):
+    with pytest.raises(NavidromeError, match=rf"^navidrome: the restore stopped partway \({re.escape(reason)}\) - restore "
+                                             "again before starting Navidrome$"):
         restore(data, make_backup(tmp_path / "b.zip"), tmp_path)
 
 

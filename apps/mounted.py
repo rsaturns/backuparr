@@ -79,6 +79,22 @@ def refuse_links(root, names, error, app):
                 raise refusal(error, app, root, parts[:depth], "folder")
 
 
+def refuse_not_files(root, names, error, app):
+    """Raises error, before anything is written, when something that isn't a
+    file (a folder, say) is where a restore would write one of names, so it
+    doesn't stop there with only some of its files written (#290's
+    review)."""
+    real_root = os.path.realpath(root)
+    for name in names:
+        parts = name.split("/")
+        try:
+            mode = os.lstat(os.path.join(real_root, *parts)).st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        if not stat.S_ISREG(mode):
+            raise refusal(error, app, root, parts, "file")
+
+
 _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 

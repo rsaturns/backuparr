@@ -348,6 +348,39 @@ def test_nothing_holds_a_database_only_when_every_look_says_so(monkeypatch, answ
     assert list(looks) == []
 
 
+def test_reading_the_mode_leaves_a_running_backups_lock_alone(tmp_path):
+    """#290's review: closing any descriptor of a file drops every lock this
+    process holds on it, SQLite's too, and Test connection can run during a
+    backup."""
+    _database(tmp_path / "app.db", wal=True).close()
+    reader = sqlite3.connect(tmp_path / "app.db", isolation_level=None)
+    reader.execute("BEGIN")
+    reader.execute("SELECT * FROM t").fetchall()
+    inode = os.stat(tmp_path / "app.db").st_ino
+
+    def locks():
+        with open("/proc/locks", encoding="utf-8") as f:
+            return [line for line in f if f":{inode} " in line and f" {os.getpid()} " in line]
+    try:
+        if not locks():
+            pytest.skip("this system doesn't show the lock")
+        assert sqlite_snapshot.in_wal_mode(str(tmp_path), "app.db") is True
+        assert locks()
+    finally:
+        reader.close()
+
+
+def test_a_mode_that_cant_be_read_is_an_error_not_an_answer(tmp_path, monkeypatch):
+    _database(tmp_path / "app.db", wal=True).close()
+    if os.geteuid() != 0:
+        (tmp_path / "app.db").chmod(0)
+        with pytest.raises(PermissionError):
+            sqlite_snapshot.in_wal_mode(str(tmp_path), "app.db")
+    monkeypatch.setattr(sqlite_snapshot, "_HEADER_OF", "raise SystemExit(3)")
+    with pytest.raises(OSError, match="app.db couldn't be read"):
+        sqlite_snapshot.in_wal_mode(str(tmp_path), "app.db")
+
+
 def test_wal_mode_is_read_from_the_header(tmp_path):
     _database(tmp_path / "wal.db", wal=True).close()
     _database(tmp_path / "plain.db", wal=False).close()
