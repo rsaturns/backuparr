@@ -1,7 +1,7 @@
 ---
 title: Vaultwarden
 parent: Apps
-nav_order: 34
+nav_order: 35
 ---
 
 # Vaultwarden

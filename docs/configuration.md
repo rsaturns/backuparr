@@ -34,6 +34,7 @@ These are under `apps.<id>` too, for one app:
 | `seerr.data_dir` | Seerr's mounted config folder (its `/app/config`) - required |
 | `seerr.db_postgresql` | Uses PostgreSQL: `true` when Seerr keeps its data in PostgreSQL (its `DB_TYPE` is `postgres`), as Seerr doesn't say; default `false` |
 | `lazylibrarian.data_dir` | LazyLibrarian's mounted data folder (its `/config`) - required |
+| `navidrome.data_dir` | Navidrome's mounted data folder (its `/data`) - required |
 | `bitwarden.data_dir` | Bitwarden's mounted `bwdata` folder (standard install) or lite's mounted backups folder - required |
 | `vaultwarden.data_dir` | Vaultwarden's mounted data folder (its `/data`) - required |
 | `vaultwarden.db_postgresql` | Vaultwarden uses PostgreSQL: `true` when Vaultwarden keeps its data in PostgreSQL (its `DATABASE_URL` starts with `postgresql://` or `postgres://`), as Vaultwarden doesn't say; default `false` |
