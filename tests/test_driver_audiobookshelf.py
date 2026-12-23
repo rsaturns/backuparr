@@ -586,6 +586,16 @@ def test_the_restore_tab_checks_the_key_given_for_this_restore(server):
         refused(app(server, "made-elsewhere").check_restore_target))
 
 
+@pytest.mark.version_check
+def test_the_restore_tab_says_to_close_audiobookshelf_first(server, monkeypatch):
+    from backups import manifest
+    monkeypatch.setattr(manifest, "get", lambda app, file: {"app_version": "3.0.1", "backuparr_version": "3.5.0"})
+    result = restore_version.check("audiobookshelf", "audiobookshelf_20261222_030000.zip.enc",
+                                   {"url": server.url, "api_key": KEY})
+    assert result["status"] == "match" and result["notices"] == [
+        "Close Audiobookshelf's web pages and apps first: using it during the restore can stop it partway."]
+
+
 # Registration -----------------------------------------------------------
 
 def test_it_is_registered_as_an_always_encrypted_media_server():

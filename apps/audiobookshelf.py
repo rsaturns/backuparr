@@ -293,6 +293,12 @@ class AudiobookshelfApp:
         return path
 
     # ------------------------------------------------------------ restore --
+    @staticmethod
+    def restore_notices(_details):
+        """What the Restore tab says before a restore: a request from anyone
+        else while the database is closed stops Audiobookshelf (#3156)."""
+        return ["Close Audiobookshelf's web pages and apps first: using it during the restore can stop it partway."]
+
     def _upload(self, path, details):
         """Puts the backup in Audiobookshelf's own list. Nothing is restored
         yet, so every failure says so."""
