@@ -79,6 +79,7 @@ _QUEUE_WAIT_S = 60 * 60  # for the task to start
 _RUN_WAIT_S = 60 * 60  # then for it to end
 _UNSURE_WAIT_S = 5 * 60  # to start, when the request's answer was lost
 _TRANSFER_S = 60 * 60
+_DELETE_S = 2 * 60  # to delete an upload: Windows won't while Jellystat has it open
 _POLL_S = 2
 _GRACE_S = 60  # no answer for this long
 _MARKED_S = 15 * 60  # marked failed without a reason, its log unchanged for this long
@@ -294,7 +295,7 @@ class JellystatApp:
         refused = self._refused(res)
         if refused:
             raise refused
-        if not res.ok:
+        if res.status_code != 200:
             raise JellystatError(f"jellystat: Jellystat refused to start it (HTTP {res.status_code}{_said(res)})")
         return True
 
@@ -374,6 +375,8 @@ class JellystatApp:
             raise JellystatError(f"jellystat: Jellystat no longer lists {copy['name']} as Backuparr's backup, so it's left "
                                  "as it is")
         self._call("DELETE", "/Api/Backups", params={"FileName": copy["name"]})
+        if listed(copy, self._backups()):
+            raise JellystatError("jellystat: Jellystat still lists it after the delete: see its log")
 
     # ------------------------------------------------------------- backup --
     def _make_backup(self, before):
@@ -385,10 +388,12 @@ class JellystatApp:
         known = {log["id"] for log in self._logs("Backup")}
 
         def pick(now):
-            """The newest log that wasn't there before. Not by its time: a log
-            can be dated in the future, from when a clock was wrong. One that
-            names a file already listed came with a restore made meanwhile."""
-            return next((log for log in reversed(now) if log["id"] not in known and self._made(log) not in before), None)
+            """The first new backup that worked, else the newest new log. Not
+            by its time: a log can be dated in the future, from when a clock
+            was wrong. One that names a file already listed came with a
+            restore made meanwhile."""
+            new = [log for log in now if log["id"] not in known and self._made(log) not in before]
+            return next((log for log in new if log["success"]), new[-1] if new else None)
         logger.info("jellystat: asking Jellystat to make a backup...")
         queued = self._queue("/Tasks/StartTask", ServerId="backuparr", Task="Backup")
         state, log = self._follow("Backup", pick, _QUEUE_WAIT_S if queued else _UNSURE_WAIT_S)
@@ -420,8 +425,7 @@ class JellystatApp:
             logger.info("jellystat: Jellystat keeps its newest 5 backups, so it deleted %s to make room", ", ".join(gone))
         made = next((entry for entry in after if entry["name"] == name), None)
         if made is None:
-            raise JellystatError(f"jellystat: Jellystat doesn't list {name}, the backup it just made: see its task log "
-                                 f"({_TASKS_PAGE})")
+            raise may_come(f"Jellystat doesn't list {name}, the backup its task log names: see that log ({_TASKS_PAGE})")
         return made
 
     def _download(self, entry, path):
@@ -491,15 +495,24 @@ class JellystatApp:
         if not listed({"name": name, "size": os.path.getsize(path)}, self._backups()):
             raise unchanged("Jellystat didn't list the backup it was sent")
 
-    def _delete_upload(self, name):
-        """Deletes Backuparr's upload. Returns None, or why it couldn't."""
-        try:
-            res = self._request("DELETE", "/Api/Backups", params={"FileName": name})
-            if res.status_code != 404:
-                res.raise_for_status()
-        except Exception as exc:  # noqa: BLE001 - the restore's own result matters more
-            return type(exc).__name__
-        return None
+    def _delete_upload(self, name, wait_s):
+        """Deletes Backuparr's upload, trying for wait_s. Returns whether
+        it's gone from Jellystat's list: a proxy can answer the delete in
+        Jellystat's place. False is logged."""
+        problem = "still listed"
+
+        def gone():
+            nonlocal problem
+            try:
+                self._request("DELETE", "/Api/Backups", params={"FileName": name})
+                return True if all(entry["name"] != name for entry in self._backups()) else None
+            except Exception as exc:  # noqa: BLE001 - the restore's own result matters more
+                problem = type(exc).__name__
+                return None
+        if poll_until(gone, wait_s, _POLL_S):
+            return True
+        logger.warning("jellystat: couldn't delete %s from Jellystat (%s) - delete it there (%s)", name, problem, _BACKUPS_PAGE)
+        return False
 
     def _run_restore(self, name):
         """Has Jellystat restore the uploaded backup. Returns its log. Raises
@@ -528,7 +541,7 @@ class JellystatApp:
         if log is None:
             # Without its file, a restore still in the queue does nothing. One
             # that started meanwhile is followed to its end.
-            if not poll_until(lambda: self._delete_upload(name) is None or None, _UNSURE_WAIT_S, _POLL_S):
+            if not self._delete_upload(name, _UNSURE_WAIT_S):
                 raise JellystatError(f"jellystat: Jellystat hasn't started the restore, and may still do so later: delete "
                                      f"{name} there to stop it ({_BACKUPS_PAGE})")
             state, log = self._follow("Restore", pick, _GRACE_S + 2 * _POLL_S)
@@ -561,10 +574,7 @@ class JellystatApp:
             logger.info("jellystat: restoring it - Jellystat adds the backup's data to its own...")
             log = self._run_restore(name)
         finally:
-            problem = self._delete_upload(name)
-            if problem:
-                logger.warning("jellystat: couldn't delete %s from Jellystat (%s) - delete it there (%s)", name, problem,
-                               _BACKUPS_PAGE)
+            self._delete_upload(name, _DELETE_S)
         logger.info("jellystat: Jellystat restored the backup")
         keys_needed = next((_short(match.group(1)) for match in map(_KEYS_NEEDED.fullmatch, log["messages"]) if match), None)
         key_ok = None
