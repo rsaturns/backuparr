@@ -75,7 +75,7 @@ import time
 import zipfile
 
 from apps import mounted, postgres, sqlite_snapshot
-from apps.base import AppError
+from apps.base import AppError, where
 from apps.servarr import SameHostSession, stopped
 
 logger = logging.getLogger(f"backuparr.{__name__}")
@@ -243,14 +243,14 @@ class VaultwardenApp(postgres.AppDatabase):
         login, and answers with a JSON string."""
         res = self.session.get(f"{self.url}/api/version", timeout=10)
         if res.status_code == 404:
-            raise VaultwardenError(f"vaultwarden: {self.url} doesn't look like Vaultwarden (no /api/version) - check the URL")
+            raise VaultwardenError(f"vaultwarden: {where(self.url)} doesn't look like Vaultwarden (no /api/version) - check the URL")
         res.raise_for_status()
         try:
             version = res.json()
         except ValueError:
             version = None
         if not isinstance(version, str):
-            raise VaultwardenError(f"vaultwarden: {self.url} doesn't look like Vaultwarden - check the URL")
+            raise VaultwardenError(f"vaultwarden: {where(self.url)} doesn't look like Vaultwarden - check the URL")
         return version or None
 
     def _path(self, *parts):
@@ -585,7 +585,7 @@ class VaultwardenApp(postgres.AppDatabase):
             raise VaultwardenError(f"vaultwarden: Vaultwarden gave no clear answer in {_STATUS_TRIES} tries, so "
                                    "Backuparr can't tell it's stopped: stop it, then restore again.")
         if not state:
-            raise VaultwardenError("vaultwarden: stop Vaultwarden before restoring - it's still answering at " + self.url)
+            raise VaultwardenError("vaultwarden: stop Vaultwarden before restoring - it's still answering at " + where(self.url))
 
     def _check_stopped(self):
         self._require_stopped()

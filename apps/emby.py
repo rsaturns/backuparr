@@ -45,7 +45,7 @@ import zipfile
 import requests
 
 from apps import mounted, sqlite_snapshot
-from apps.base import AppError
+from apps.base import AppError, where
 from apps.servarr import SameHostSession
 
 logger = logging.getLogger(f"backuparr.{__name__}")
@@ -202,7 +202,7 @@ class EmbyApp:
         except requests.RequestException:
             running = False
         if running:
-            raise EmbyError("emby: stop Emby before restoring - it's still answering at " + self.url)
+            raise EmbyError("emby: stop Emby before restoring - it's still answering at " + where(self.url))
 
     def _check_version(self, manifest):
         backup_version = _version(manifest.get("emby_version"))

@@ -259,7 +259,7 @@ def test_restore_is_refused_while_emby_has_its_databases_open(app, server, folde
 def test_restore_is_refused_while_emby_answers(app, server, tmp_path):
     archive = make_backup(app, tmp_path)
     server.routes["GET /emby/System/Info/Public"] = (200, {"Version": "4.10.2.0"})
-    with pytest.raises(EmbyError, match="it's still answering at http://emby:8096"):
+    with pytest.raises(EmbyError, match="it's still answering at emby:8096"):
         app.restore_from_file(archive)
 
 
