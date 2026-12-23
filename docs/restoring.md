@@ -133,6 +133,12 @@ Every restore also checks the file itself:
 | Emby, Plex, Seerr, LazyLibrarian and Vaultwarden | Stop the app, restore, then start it again. Seerr and Vaultwarden on PostgreSQL: their database comes first, with the app's own database login from its card. See the [Emby](apps/emby.md), [Plex](apps/plex.md), [Seerr](apps/seerr.md), [LazyLibrarian](apps/lazylibrarian.md) and [Vaultwarden](apps/vaultwarden.md) notes. |
 | Navidrome | Stop Navidrome, restore, put back its music and any plugin files kept outside its data folder, then start it. See the [Navidrome note](apps/navidrome.md#restoring). |
 
+**A full disk:** a restore into the folder of Emby, Plex, Seerr on SQLite,
+LazyLibrarian, Vaultwarden, Navidrome or AdGuard Home is refused, with nothing
+written, when an ext4 or XFS disk hasn't room for the files. ZFS and Btrfs can
+compress them, and a network share doesn't say, so it's tried there. One that
+stops partway says so: restore again before you start the app.
+
 **Restored by hand:** [Profilarr](apps/profilarr.md),
 [OPNsense](apps/opnsense.md), [pfSense](apps/pfsense.md),
 [UniFi](apps/unifi.md), [Bitwarden](apps/bitwarden.md),
