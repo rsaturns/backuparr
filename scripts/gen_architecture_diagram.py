@@ -109,6 +109,7 @@ DESTS = [
     ("Google Drive", os.path.join(ICONS, "google-drive.svg"), "svg", "OAuth connect"),
     ("Microsoft OneDrive", os.path.join(ICONS, "microsoft-onedrive.svg"), "svg", "rclone authorize"),
     ("Dropbox", os.path.join(ICONS, "dropbox.svg"), "svg", "rclone authorize"),
+    ("Proton Drive", os.path.join(ICONS, "proton-drive.svg"), "svg", "sign in with Proton"),
     ("Cloud Storage", os.path.join(ICONS, "cloud-storage.svg"), "svg", "S3-compatible buckets"),
 ]
 
@@ -245,7 +246,7 @@ def build(theme, color, filters):
 </defs>''',
         f'<rect x="0" y="0" width="{W}" height="{H}" fill="{color["bg"]}"/>',
         f'<text x="40" y="42" font-size="13" letter-spacing="1.5" font-weight="600" fill="{color["muted"]}">BACKUPARR &#8212; ARCHITECTURE</text>',
-        f'<text x="40" y="64" font-size="13" fill="{color["muted"]}">Each app\'s own backup in - over its API or web UI, or from its mounted folder - and rclone out.</text>',
+        f'<text x="40" y="64" font-size="13" fill="{color["muted"]}">Each app\'s own backup in - over its API or web UI, or from its mounted folder - and out to the destinations you enable.</text>',
     ]
 
     y = centered_start(src_block_h)
@@ -272,7 +273,7 @@ def build(theme, color, filters):
     parts.append(image_tag(os.path.join(STATIC, "logo.png"), logo_x, logo_y, logo_size, 256))
     parts.append(f'<text x="{HUB_X + HUB_W / 2}" y="{logo_y + logo_size + 34}" font-size="22" font-weight="700" text-anchor="middle" fill="{color["text"]}">Backuparr</text>')
     ty = logo_y + logo_size + 56
-    for line in ("Backs up each app, checks", "and encrypts it, uploads it", "with rclone, prunes old ones"):
+    for line in ("Backs up each app, checks", "and encrypts it, uploads it", "everywhere, prunes old ones"):
         parts.append(f'<text x="{HUB_X + HUB_W / 2}" y="{ty}" font-size="13" text-anchor="middle" fill="{color["muted"]}">{line}</text>')
         ty += 17
     hub_in = (HUB_X, hub_y + HUB_H / 2)

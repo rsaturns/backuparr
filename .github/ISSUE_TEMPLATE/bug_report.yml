@@ -71,6 +71,7 @@ body:
         - Google Drive
         - OneDrive
         - Dropbox
+        - Proton Drive
         - Cloud Storage
         - Not destination-specific
     validations:

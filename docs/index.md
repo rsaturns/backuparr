@@ -12,8 +12,8 @@ preload_screenshot: overview
 
 Scheduled backups of the apps you host - media management, downloaders,
 media servers, network, security, home automation, productivity and server
-apps - sent to every destination you enable: Local Storage, Google Drive, OneDrive, Dropbox
-and S3-compatible Cloud Storage.
+apps - sent to every destination you enable: Local Storage, Google Drive, OneDrive, Dropbox,
+Proton Drive and S3-compatible Cloud Storage.
 
 - **Encrypted** with your own key by default.
 - **Most apps restore from the web UI.**
@@ -40,7 +40,7 @@ explains what Backuparr protects, how, and what it leaves to you.
 | [Features](features.md) | Everything Backuparr does, in one list. |
 | [Getting started](getting-started.md) | Install with [Docker](getting-started/docker.md), on [Unraid](getting-started/unraid.md) or [from source](getting-started/build-from-source.md), the [first run](getting-started/first-run.md) and [updating](getting-started/updating.md). |
 | [Apps](apps/index.md) | How each app is backed up and restored, with notes for the apps that need extra setup. |
-| [Destinations](destinations.md) | Local Storage, Google Drive, OneDrive, Dropbox and S3-compatible Cloud Storage. |
+| [Destinations](destinations.md) | Local Storage, Google Drive, OneDrive, Dropbox, Proton Drive and S3-compatible Cloud Storage. |
 | [Backups and history](backups.md) | The schedule, retention, the check before upload, run logs and the History tab. |
 | [Restoring](restoring.md) | Restoring an app, the version check, and restoring Backuparr itself. |
 | [Settings](settings.md) | Prowlarr discovery, more than one instance of an app, and authentication headers for apps behind a reverse proxy. |

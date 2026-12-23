@@ -158,6 +158,8 @@ Encryption is always on:
 
 - **The key** is `secrets.key`, generated on first run. Set
   `BACKUPARR_SECRETS_KEY` to keep it off the volume.
+- **Proton Drive's session** is encrypted with the same key, in the
+  `proton-drive` folder beside `config.json`.
 - **`rclone.conf`** is encrypted with rclone's own config encryption, using a
   generated password in `rclone.pass` (or `RCLONE_CONFIG_PASS`).
 

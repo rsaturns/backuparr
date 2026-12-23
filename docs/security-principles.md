@@ -24,8 +24,8 @@ attacker's side.
 ## The principles
 
 - **Your data stays yours.** Backups go only to the destinations you enable:
-  a folder you mount, or your own Google Drive, OneDrive, Dropbox or
-  S3-compatible bucket. There's no Backuparr account, cloud service or telemetry.
+  a folder you mount, or your own Google Drive, OneDrive, Dropbox, Proton
+  Drive or S3-compatible bucket. There's no Backuparr account, cloud service or telemetry.
 - **Encrypted before it leaves.** Backups are encrypted with a key only your
   install holds, so a destination stores files it can't read.
 - **Secure by default.** The safe setting is the one you get without asking:
@@ -54,6 +54,10 @@ this:
   [Encryption at rest](security.md#encryption-at-rest).
 - **rclone's settings** (`rclone.conf`, the cloud tokens and Cloud Storage's
   keys) are encrypted with rclone's own config encryption.
+- **Proton Drive's session** can open the whole Proton account, as Proton has
+  no narrower sign-in. It's encrypted with your install's key, in a private
+  folder of its own, and left out of Backuparr's own backup. See
+  [What Backuparr can reach](destinations.md#what-backuparr-can-reach).
 - **Files are private.** Backuparr drops from root to your `PUID` before it
   starts, and its files are readable by that user only.
 - **The key is shown once.** After setup Backuparr shows your encryption key
