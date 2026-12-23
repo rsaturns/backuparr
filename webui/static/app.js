@@ -645,7 +645,10 @@ function showScheduleWarning(elementId, valid) {
   el.classList.toggle("hidden", valid !== false);
 }
 
+let overviewSeq = 0; // only the newest load draws: an older one can answer after it
+
 async function loadOverview() {
+  const seq = ++overviewSeq;
   const summaryEl = document.getElementById("overview-summary");
   const appsEl = document.getElementById("overview-apps");
   summaryEl.textContent = "Loading...";
@@ -658,7 +661,7 @@ async function loadOverview() {
     let unlisted = false; // whether a destination's backups couldn't be listed
     const [histories, latestRuns, runState] = await Promise.all([
       Promise.all(destIds.map((id) => whileStorageWakes(id, apiFetch(`/api/history/${id}`), () => {
-        summaryEl.textContent = STORAGE_WAIT_TEXT;
+        if (seq === overviewSeq) summaryEl.textContent = STORAGE_WAIT_TEXT;
       }).catch((e) => {
         toast(`${destLabel(id)}: ${clause(e.message)}`, "fail");
         unlisted = true;
@@ -667,6 +670,7 @@ async function loadOverview() {
       apiFetch("/api/runlogs"),
       apiFetch("/api/backup/status").catch(() => null), // the status bar's "Backing up..."
     ]);
+    if (seq !== overviewSeq) return;
     // Per app, the single most recent backup across every enabled destination.
     const latestByApp = {};
     histories.forEach((history, i) => {
@@ -748,6 +752,7 @@ async function loadOverview() {
       }));
     });
   } catch (e) {
+    if (seq !== overviewSeq) return;
     summaryEl.innerHTML = "";
     const error = document.createElement("p");
     error.className = "overview-empty";
@@ -3739,7 +3744,10 @@ function filterHistory() {
   updateHistoryBulkBar();
 }
 
+let historySeq = 0; // a slower destination picked before this one can answer after it
+
 async function loadHistory() {
+  const seq = ++historySeq;
   const root = document.getElementById("history-root");
   const destId = document.getElementById("h-destination").value;
   clearHistorySelection();
@@ -3751,10 +3759,11 @@ async function loadHistory() {
   }
   try {
     const history = await whileStorageWakes(destId, apiFetch(`/api/history/${destId}`), () => {
-      root.textContent = STORAGE_WAIT_TEXT;
+      if (seq === historySeq) root.textContent = STORAGE_WAIT_TEXT;
     });
-    renderHistory(root, destId, history);
+    if (seq === historySeq) renderHistory(root, destId, history);
   } catch (e) {
+    if (seq !== historySeq) return;
     root.innerHTML = "";
     const p = document.createElement("p");
     p.className = "empty-note";
@@ -4293,7 +4302,12 @@ function placeManualRestore(alongside) {
   manual.classList.toggle("restore-manual-alongside", alongside);
 }
 
+let restoreFilesSeq = 0; // as History's: another app or destination can be picked meanwhile
+
 async function loadRestoreFiles() {
+  const seq = ++restoreFilesSeq;
+  restoreCheckSeq += 1; // an earlier check's answer is for another app or backup
+  setRestoreReady(false);
   const destId = document.getElementById("r-destination").value;
   const appId = document.getElementById("r-app").value;
   const fileSelect = document.getElementById("r-file");
@@ -4315,8 +4329,9 @@ async function loadRestoreFiles() {
   }
   try {
     const res = await whileStorageWakes(destId, apiFetch(`/api/restore/${destId}/${appId}/backups`), () => {
-      fileSelect.options[0].textContent = STORAGE_WAIT_TEXT;
+      if (seq === restoreFilesSeq) fileSelect.options[0].textContent = STORAGE_WAIT_TEXT;
     });
+    if (seq !== restoreFilesSeq) return;
     fileSelect.innerHTML = "";
     restoreVersions = res.versions || {};
     if (!res.files.length) {
@@ -4333,6 +4348,7 @@ async function loadRestoreFiles() {
     });
     renderRestoreExtra();
   } catch (e) {
+    if (seq !== restoreFilesSeq) return;
     fileSelect.innerHTML = "";
     const opt = document.createElement("option");
     opt.textContent = "Error loading backups";
