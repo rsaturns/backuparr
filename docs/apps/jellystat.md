@@ -111,8 +111,11 @@ Good to know:
 - **The card's key** keeps working, as keys aren't part of a backup.
 - **Only backups Backuparr recorded** when it made them are restored. For any
   other, see [By hand](#by-hand).
-- **An old entry in the task logs:** after a restore, Jellystat can show that
-  backup's own log entry as unfinished until it restarts. Nothing is running.
+- **An old entry in the task logs:** after a restore, Jellystat shows that
+  backup's own entry as **In Progress** until it restarts, then as **Failed**.
+  Its backup worked, and nothing is running.
+- **An empty `backuparr-restore-` file** on Jellystat's **Backups** page is from
+  a restore Jellystat didn't start in time. It restored nothing: delete it.
 
 ### If the restore fails
 
