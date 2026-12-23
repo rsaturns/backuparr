@@ -103,13 +103,17 @@ document.getElementById("reset-modal").addEventListener("click", (e) => {
   if (e.target.id === "reset-modal") closeResetModal();
 });
 
+// Enter on a button presses that button, Cancel's too. It signs in from a text
+// box, or with nothing focused, as once a password manager has filled them in;
+// it resets only from the box the phrase is typed in.
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
+  const inBox = e.target.tagName === "INPUT";
   if (resetModalOpen()) {
-    if (!document.getElementById("reset-confirm-btn").disabled) submitReset();
+    if (inBox && !document.getElementById("reset-confirm-btn").disabled) submitReset();
     return;
   }
-  submitLogin();
+  if (inBox || e.target === document.body) submitLogin();
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && resetModalOpen()) closeResetModal();
