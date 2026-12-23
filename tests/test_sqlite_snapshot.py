@@ -298,6 +298,65 @@ def test_a_folder_copy_leaves_out_what_its_told_and_journals_only_beside_a_datab
     assert sorted(given) == ["plugins/kv.db", "plugins/notes-wal"]
 
 
+def test_a_folder_copy_gives_a_database_as_it_is_when_told_its_journals_too(tmp_path):
+    """#290: a Navidrome plugin's storage folder, where a damaged database mustn't stop the backup."""
+    root = tmp_path / "data"
+    (root / "plugins/x/storage").mkdir(parents=True)
+    (root / "plugins/x/storage/own.db").write_bytes(sqlite_snapshot.HEADER + b"damaged")
+    (root / "plugins/x/storage/own.db-wal").write_bytes(b"its log")
+    _database(root / "plugins/x/kv.db", wal=False).close()
+    (root / "plugins/x/kv.db-journal").write_bytes(b"")
+    given = _given(root, "plugins", tmp_path / "work", as_is=lambda relative: "/storage/" in relative)
+    assert sorted(given) == ["plugins/x/kv.db", "plugins/x/storage/own.db", "plugins/x/storage/own.db-wal"]
+    assert given["plugins/x/storage/own.db"][0] == sqlite_snapshot.HEADER + b"damaged"
+
+
+def test_a_folder_left_out_is_never_opened(tmp_path):
+    root = tmp_path / "data"
+    (root / "artwork/hashed/aa").mkdir(parents=True)
+    (root / "artwork/artist").mkdir()
+    (root / "artwork/artist/a.png").write_bytes(b"png")
+    (root / "artwork/hashed/aa/b").write_bytes(b"cache")
+    (root / "artwork/hashed").chmod(0)  # listing it would stop the copy
+    try:
+        assert list(_given(root, "artwork", tmp_path / "work",
+                           leave_out_folder=lambda relative: relative == "artwork/hashed")) == ["artwork/artist/a.png"]
+    finally:
+        (root / "artwork/hashed").chmod(0o755)
+
+
+def test_a_single_databases_copy_says_its_mode_and_never_follows_a_link(tmp_path):
+    root = tmp_path / "data"
+    root.mkdir()
+    _database(root / "app.db", wal=True).close()
+    (root / "app.db").chmod(0o640)
+    (root / "link.db").symlink_to(root / "app.db")
+    dest = str(tmp_path / "copy.db")
+    assert sqlite_snapshot.copy_database(str(root), "app.db", dest, "app", CopyFailed) == 0o640
+    assert _rows(dest) == [("marker",)]
+    assert sqlite_snapshot.copy_database(str(root), "link.db", dest, "app", CopyFailed) is None
+    assert sqlite_snapshot.copy_database(str(root), "gone.db", dest, "app", CopyFailed) is None
+
+
+@pytest.mark.parametrize("answers, nothing", [([False, False, False], True), ([False, True], False),
+                                              ([False, None], False), ([None], False)])
+def test_nothing_holds_a_database_only_when_every_look_says_so(monkeypatch, answers, nothing):
+    looks = iter(answers)
+    monkeypatch.setattr(sqlite_snapshot, "HELD_WAIT_S", 0)
+    monkeypatch.setattr(sqlite_snapshot, "held_open", lambda path: next(looks))
+    assert sqlite_snapshot.nothing_holds("app.db") is nothing
+    assert list(looks) == []
+
+
+def test_wal_mode_is_read_from_the_header(tmp_path):
+    _database(tmp_path / "wal.db", wal=True).close()
+    _database(tmp_path / "plain.db", wal=False).close()
+    (tmp_path / "text").write_text("not a database")
+    (tmp_path / "link.db").symlink_to(tmp_path / "wal.db")
+    assert [sqlite_snapshot.in_wal_mode(str(tmp_path), name)
+            for name in ("wal.db", "plain.db", "text", "link.db", "gone.db")] == [True, False, None, None, None]
+
+
 def test_a_database_that_fails_the_check_stops_the_copy_naming_it(tmp_path):
     root = tmp_path / "data"
     (root / "plugins/_data/x").mkdir(parents=True)

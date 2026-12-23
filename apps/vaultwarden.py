@@ -95,10 +95,6 @@ _TABLES = {"users", "ciphers", "devices", "organizations", "__diesel_schema_migr
 _TURN_ON = ("if it uses PostgreSQL, turn on Vaultwarden uses PostgreSQL and add its database login (MySQL isn't "
             "supported).")
 _OTHER_SCHEMA = "Vaultwarden's tables aren't in the public schema, the only one Backuparr supports."
-# A Vaultwarden moved to PostgreSQL keeps its old db.sqlite3 (#301): how
-# often Backuparr looks for its lock before saying nothing holds it open.
-_HELD_TRIES = 3
-_HELD_WAIT_S = 1
 # How many of the database's attachments the folder check looks for in the
 # data folder (#301's reviews): any one there shows they belong together.
 _FOLDER_SAMPLE = 200
@@ -415,15 +411,10 @@ class VaultwardenApp(postgres.AppDatabase):
         probe: held through 2,400 checks over 40 minutes), and one moved to
         PostgreSQL keeps its old file, which nothing holds. Told only in WAL
         mode, Vaultwarden's default, and only on a local disk
-        (sqlite_snapshot.held_open). A warning, not a refusal (#301's
-        review): Vaultwarden reaching the folder through a share (Unraid's
-        /mnt/user) while Backuparr reads the disk under it looks the same,
-        and backs up fine."""
-        for attempt in range(_HELD_TRIES):
-            if attempt:
-                time.sleep(_HELD_WAIT_S)
-            if sqlite_snapshot.held_open(self._path(DATABASE)) is not False:
-                return None
+        (sqlite_snapshot.nothing_holds()). A warning, not a refusal (#301's
+        review), as that isn't proof."""
+        if not sqlite_snapshot.nothing_holds(self._path(DATABASE)):
+            return None
         return (f"Vaultwarden may not be using {DATABASE} in {self.data_dir} - turn on Vaultwarden uses PostgreSQL "
                 "and add its database login, or mount the folder Vaultwarden has, by the same path")
 
@@ -563,15 +554,8 @@ class VaultwardenApp(postgres.AppDatabase):
 
     def _unwritable(self, names, database=True):
         """The first path a restore of these members would need to write and
-        can't: the file if it's there, else the nearest folder that is.
-        database: the SQLite database too."""
-        for name in [DATABASE, *names] if database else names:
-            path = self._path(*name.split("/"))
-            while not os.path.lexists(path):
-                path = os.path.dirname(path)
-            if not os.access(path, os.W_OK):
-                return path
-        return None
+        can't. database: the SQLite database too."""
+        return mounted.unwritable(self.data_dir, [DATABASE, *names] if database else names)
 
     def _stopped(self):
         """For a restore: whether Vaultwarden is stopped, True, False or None

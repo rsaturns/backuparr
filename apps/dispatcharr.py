@@ -60,7 +60,6 @@ import os
 import re
 import shutil
 import sqlite3
-import stat
 import tempfile
 import time
 import zipfile
@@ -132,9 +131,7 @@ def _data_name(name):
     never writes: only under data/<one of FOLDERS>/, without empty, "."
     or ".." parts."""
     parts = name.split("/")
-    if len(parts) < 3 or parts[0] != DATA or parts[1] not in FOLDERS:
-        return None
-    if any(part in ("", ".", "..") or "\x00" in part or "\\" in part for part in parts[1:]):
+    if len(parts) < 3 or parts[0] != DATA or parts[1] not in FOLDERS or not mounted.safe_parts(parts[1:]):
         return None
     relative = "/".join(parts[1:])
     return None if _reload_file(relative) else relative
@@ -142,30 +139,8 @@ def _data_name(name):
 
 def _left_out(relative):
     """Whether a Data folder file isn't backed up: Dispatcharr's reload
-    signals, and a name a restore would refuse (_data_name(): a backslash,
-    say) or a zip can't hold (not UTF-8), which would otherwise fail every
-    backup (#292's review). Those two are named in the log."""
-    if _reload_file(relative):
-        return True
-    try:
-        relative.encode("utf-8")
-    except UnicodeEncodeError:
-        logger.warning("dispatcharr: left out %s - its name isn't UTF-8, which a backup can't hold: rename it to back "
-                       "it up", relative.encode("utf-8", "backslashreplace").decode("ascii", "backslashreplace"))
-        return True
-    if _data_name(f"{DATA}/{relative}") is None:
-        logger.warning("dispatcharr: left out %s - a restore couldn't write that name back: rename it to back it up",
-                       relative)
-        return True
-    return False
-
-
-def _restored_mode(info):
-    """The mode a file had when it was backed up, so a script stays
-    executable and a private file private, but never group- or
-    world-writable (Tim, #292's review). 0644 when the backup holds none."""
-    mode = (info.external_attr >> 16) & 0o777
-    return mode & ~0o022 if mode else 0o644
+    signals, and a name a backup can't keep (mounted.cant_keep())."""
+    return _reload_file(relative) or mounted.cant_keep(relative, "dispatcharr")
 
 
 # The archive check, for a backup and again before a restore ---------------
@@ -633,15 +608,8 @@ class DispatcharrApp:
                     for relative, src, mode in sqlite_snapshot.folder_files(
                             self.data_dir, folder, os.path.join(work, "sqlite"), "dispatcharr", "Dispatcharr",
                             DispatcharrError, leave_out=_left_out):
-                        entry = zipfile.ZipInfo(f"{DATA}/{relative}", mounted.zip_time(os.fstat(src.fileno()).st_mtime))
-                        entry.external_attr = (stat.S_IFREG | mode) << 16
-                        entry.compress_type = zipfile.ZIP_DEFLATED
-                        # Its size up front: zip64 for a file over 2 GiB.
-                        entry.file_size = os.fstat(src.fileno()).st_size
-                        with zf.open(entry, "w") as dst:
-                            shutil.copyfileobj(src, dst, _MIB)
+                        size += mounted.zip_open_file(zf, f"{DATA}/{relative}", src, mode)
                         files += 1
-                        size += entry.file_size
             zf.writestr(MANIFEST, json.dumps({"dispatcharr_version": version, "backup": name,
                                               "data_folder": bool(self.data_dir), "files": files}, indent=2))
         if self.data_dir:
@@ -793,7 +761,7 @@ class DispatcharrApp:
                         os.remove(copy)
                 with archive.open(info) as src:
                     if not mounted.write_in_place(src, self.data_dir, relative, DispatcharrError, "dispatcharr",
-                                                  mode=_restored_mode(info)):
+                                                  mode=mounted.restored_mode(info)):
                         unmoded.append(relative)
                 written += 1
             except (OSError, sqlite3.Error, DispatcharrError) as exc:
