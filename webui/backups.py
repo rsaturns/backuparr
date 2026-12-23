@@ -578,11 +578,11 @@ def _version_gate(app_name, file, app_cfg):
 def _restore_work(app_name, root, app_cfg, data, bazarr_backup_dir, card_key=None, elsewhere=False):
     tmp_dir = None
     try:
-        filename = data.get("file") or ra.latest_backup(root, app_name)
+        filename = data.get("file") or ra.latest_backup(root, app_name, wait=storage.PAGE_WAIT)
         RESTORE_RUN_STATE["file"] = filename
         check = _version_gate(app_name, filename, app_cfg)
         log.info("restore: fetching %s backup...", app_name)
-        tmp_dir, local_zip, filename = ra.fetch_backup(root, app_name, filename)
+        tmp_dir, local_zip, filename = ra.fetch_backup(root, app_name, filename, wait=storage.PAGE_WAIT)
         checksum_matched = rv.verify_checksum(app_name, filename, local_zip)
         if checksum_matched:
             log.info("restore: the download matches the backup's checksum")
@@ -671,7 +671,7 @@ def api_restore_backups(dest_id, app_name):
     if error:
         return error
     try:
-        files = ra.list_backups(root, app_name)
+        files = ra.list_backups(root, app_name, wait=storage.PAGE_WAIT)
     except Exception as exc:
         return jsonify({"error": humanize_error(exc)}), 500
     # Each backup's recorded app version: a manual restore's panel names it,
@@ -691,7 +691,7 @@ def api_restore_sabnzbd_preview(dest_id):
         return error
     tmp_dir = None
     try:
-        tmp_dir, local_zip, filename = ra.fetch_backup(root, "sabnzbd", data.get("file"))
+        tmp_dir, local_zip, filename = ra.fetch_backup(root, "sabnzbd", data.get("file"), wait=storage.PAGE_WAIT)
         config = ra.load_sabnzbd_config(tmp_dir, ra.decrypted(tmp_dir, local_zip, _key(data)))
         servers = ra.sabnzbd_server_summary(config)
         return jsonify({"file": filename, "servers": servers})

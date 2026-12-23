@@ -265,7 +265,10 @@ def _validate_config(data, cfg):
             return "OneDrive: connect it first (paste a token from `rclone authorize onedrive`) before enabling"
         if name == "dropbox" and dest_data.get("enabled") and not cfg["destinations"]["dropbox"].get("token"):
             return "Dropbox: connect it first (paste a token from `rclone authorize dropbox`) before enabling"
-        if name == "proton" and dest_data.get("enabled") and not proton_cli.connected():
+        # Only when it's switched on: Proton can end the session at any time,
+        # and that mustn't stop other settings from being saved.
+        if (name == "proton" and dest_data.get("enabled") and not cfg["destinations"]["proton"]["enabled"]
+                and not proton_cli.connected()):
             return "Proton Drive: connect it first (click Connect Proton Drive) before enabling"
         if name == "s3":
             if "enabled" in dest_data and not isinstance(dest_data["enabled"], bool):

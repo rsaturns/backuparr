@@ -19,6 +19,7 @@ import os
 import re
 import select
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
@@ -38,6 +39,10 @@ TIMEOUT = 300
 # from History, but a page can't wait for a long upload.
 RUN_WAIT = 3600
 PAGE_WAIT = 30
+# How long a download may bring nothing. The CLI ends a request that isn't
+# answered, but not one whose data stops coming. (An upload is all requests.)
+STALLED = 1800
+_LOOK_AGAIN = 30
 _PROMPT = b"proton-drive> "
 _LOCK = threading.Lock()
 _running = None  # the CLI's process, by whoever holds the lock
@@ -88,12 +93,38 @@ def forget():
     shutil.rmtree(folder(), ignore_errors=True)
 
 
+def kill(process):
+    """Ends the CLI and any `pass` it started, which could still save the
+    session after it."""
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def end(process):
+    """kill(), and waits until both are gone."""
+    kill(process)
+    process.wait()
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:  # In the container Backuparr is the first process, so it gets the orphans.
+            os.waitpid(-process.pid, os.WNOHANG)
+        except ChildProcessError:
+            pass
+        try:
+            os.killpg(process.pid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.01)
+
+
 def forget_now():
     """For Backuparr's reset: ends a command that's still running, which
     could save a refreshed session after it, then forget()."""
     process = _running
     if process is not None and process.poll() is None:
-        process.kill()
+        kill(process)
     try:
         with locked(PAGE_WAIT):
             forget()
@@ -121,7 +152,8 @@ def start(args, cwd=None, **streams):
     os.makedirs(folder(), mode=0o700, exist_ok=True)
     os.chmod(folder(), 0o700)
     try:
-        _running = subprocess.Popen([CLI, *args], cwd=cwd or folder(), env=_env(), umask=0o077, **streams)
+        _running = subprocess.Popen([CLI, *args], cwd=cwd or folder(), env=_env(), umask=0o077,
+                                    start_new_session=True, **streams)  # a group of its own, for kill()
     except FileNotFoundError:
         raise ProtonDriveError("Proton's CLI isn't in this image", permanent=True) from None
     return _running
@@ -204,16 +236,31 @@ class Shell:
         self._said_until += len(text)
         return text.decode("utf-8", "replace")
 
-    def _read(self, timeout):
-        """Its answer to the last command: all up to the next prompt, which
-        is always at the start of a line. In JSON a name's own line breaks are
-        escaped, so none can look like one."""
+    def _read(self, timeout, progress=None):
+        """Its answer to the last command: all up to the next prompt. That's
+        at the start of a line, or right after a listing that broke off
+        partway, and then nothing follows it. (A file's name could hold the
+        same text, but not after a line break, and more would follow.)
+
+        timeout: how long it may take, or with progress() how long that may
+        stay the same."""
         deadline = None if timeout is None else time.monotonic() + timeout
+        last = progress() if progress else None
         out = self._process.stdout.fileno()
         answer = b""
         while answer != _PROMPT and not answer.endswith(b"\n" + _PROMPT):
+            if answer.endswith(_PROMPT) and not select.select([out], [], [], 1)[0]:
+                break
             left = None if deadline is None else max(0, deadline - time.monotonic())
+            if progress:
+                left = min(left, _LOOK_AGAIN)
             if not select.select([out], [], [], left)[0]:
+                now = progress() if progress else None
+                if now != last:
+                    last, deadline = now, time.monotonic() + timeout
+                    continue
+                if time.monotonic() < deadline:
+                    continue
                 self.stop()
                 raise ProtonDriveError(f"Proton didn't answer within {timeout // 60} minutes - try again later")
             part = os.read(out, 1024 * 1024)
@@ -223,8 +270,9 @@ class Shell:
             answer += part
         return answer[:-len(_PROMPT)]
 
-    def run(self, *args, timeout=TIMEOUT):
-        """The JSON one command answers. A transfer's has its failures in it."""
+    def run(self, *args, timeout=TIMEOUT, progress=None):
+        """The JSON one command answers. A transfer's has its failures in it.
+        timeout and progress as in _read()."""
         bad = next((a for a in args if not _ARGUMENT.fullmatch(a)), None)
         if bad is not None:
             raise ValueError(f"not something to send Proton's CLI: {bad!r}")
@@ -236,7 +284,7 @@ class Shell:
             self._process.stdin.flush()
         except OSError:  # it has stopped: _read() says why
             pass
-        answer = self._read(timeout)
+        answer = self._read(timeout, progress)
         said = self._said()
         _log_notices(said)
         try:
@@ -255,8 +303,7 @@ class Shell:
 
     def stop(self):
         if self._process.poll() is None:
-            self._process.kill()
-        self._process.wait()
+            end(self._process)
         self._process.stdout.close()
 
 

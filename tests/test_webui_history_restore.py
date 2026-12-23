@@ -227,7 +227,7 @@ def sab_config(*servers):
 def test_sabnzbd_preview_lists_the_servers_that_need_a_password(authed_client, isolated_webui, monkeypatch, tmp_path):
     work = tmp_path / "preview"
     work.mkdir()
-    monkeypatch.setattr(restore_actions, "fetch_backup", lambda root, app, filename=None: (str(work), str(work / "x.zip"), "sabnzbd_20260101_030000.zip"))
+    monkeypatch.setattr(restore_actions, "fetch_backup", lambda root, app, filename=None, wait=None: (str(work), str(work / "x.zip"), "sabnzbd_20260101_030000.zip"))
     monkeypatch.setattr(restore_actions, "load_sabnzbd_config", lambda tmp, zip_: sab_config(
         {"name": "news", "host": "news.example", "password": "*" * 10}, {"name": "free", "host": "free.example", "password": ""}))
     response = authed_client.post("/api/restore/local/sabnzbd/preview", json={"file": "sabnzbd_20260101_030000.zip"})
@@ -240,7 +240,7 @@ def test_sabnzbd_preview_lists_the_servers_that_need_a_password(authed_client, i
 def test_sabnzbd_preview_failure_is_explained_and_cleaned_up(authed_client, monkeypatch, tmp_path):
     work = tmp_path / "preview"
     work.mkdir()
-    monkeypatch.setattr(restore_actions, "fetch_backup", lambda root, app, filename=None: (str(work), str(work / "x.zip"), "x.zip"))
+    monkeypatch.setattr(restore_actions, "fetch_backup", lambda root, app, filename=None, wait=None: (str(work), str(work / "x.zip"), "x.zip"))
 
     def broken(tmp, zip_):
         raise FileNotFoundError("no sabnzbd_config.json")
@@ -271,7 +271,7 @@ def restore(inline, authed_client, monkeypatch, tmp_path):
     """Stub fetch/restore; returns a recorder with the calls and the temp dir used."""
     recorder = {"calls": [], "tmp": tmp_path / "work", "results": {}, "fail": None, "fetch_fail": None}
 
-    def fetch(root, app, filename=None):
+    def fetch(root, app, filename=None, wait=None):
         if recorder["fetch_fail"]:
             raise recorder["fetch_fail"]
         recorder["tmp"].mkdir(exist_ok=True)
@@ -286,7 +286,7 @@ def restore(inline, authed_client, monkeypatch, tmp_path):
             recorder["prompts"] = {n: kwargs["sabnzbd_password_prompt"](n, {}) for n in ("news", "free", "unlisted")}
         return recorder["results"].get(app_name, {})
 
-    def list_backups(root, app):
+    def list_backups(root, app, wait=None):
         if recorder["fetch_fail"]:
             raise recorder["fetch_fail"]
         return [f"{app}_latest.zip"]

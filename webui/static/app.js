@@ -2998,11 +2998,27 @@ async function protonSignInStatus(status) {
   stopProtonPoll();
   if (status.state === "connected") {
     toast("Proton Drive connected", "ok");
-    await loadConfig();
+    await refreshProtonCard();
   } else {
     showProtonState({ text: "Not connected yet." });
     if (status.state === "failed") toast(`Could not connect: ${clause(status.error)}`, "fail");
   }
+}
+
+// Only its own section, as it's connected now: loadConfig() would drop
+// whatever else was typed while the user signed in.
+async function refreshProtonCard() {
+  const cfg = (await apiFetch("/api/config")).destinations.proton;
+  const card = destCard("proton");
+  card.querySelector(".d-enabled").checked = cfg.enabled;
+  card.querySelector(".app-card-body").classList.toggle("hidden", !cfg.enabled);
+  if (SETTINGS_SNAPSHOT !== null) {
+    const saved = JSON.parse(SETTINGS_SNAPSHOT);
+    saved.destinations.proton.enabled = cfg.enabled;
+    SETTINGS_SNAPSHOT = JSON.stringify(saved);
+  }
+  updateProtonUI(cfg);
+  updateStorageHints();
 }
 
 async function connectProton() {
@@ -3029,7 +3045,7 @@ async function disconnectProton() {
   try {
     await apiFetch("/api/destinations/proton/disconnect", { method: "POST" });
     toast("Proton Drive disconnected", "ok");
-    await loadConfig();
+    await refreshProtonCard();
     showProtonState({
       open: true,
       text: `Disconnected. Now revoke "${PROTON_SESSION}"${since} in your Proton account, under Security and privacy > Session management.`,

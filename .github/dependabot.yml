@@ -38,6 +38,10 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Proton's CLI only builds with the Bun its own package.json names, so Bun
+    # moves with PROTON_CLI_VERSION.
+    ignore:
+      - dependency-name: "oven/bun"
     groups:
       docker:
         patterns: ["*"]

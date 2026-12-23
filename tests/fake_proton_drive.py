@@ -97,6 +97,9 @@ def run(args):
         sys.exit(1)
     if wrong == "hang":
         time.sleep(60)
+    if wrong == "partway":  # as printIterable: the line only ends after the last item
+        print('[\n{"uid":"a~b","name":{"ok":true,"value":"x"}}', end="", flush=True)
+        raise Failure("Too many server requests, please try again later")
     if wrong and wrong.startswith("error:"):
         raise Failure(wrong[6:])
     paths = [a for a in args[2:-1] if not a.startswith("--") and a != "folder"]
@@ -125,8 +128,11 @@ def run(args):
             raise Failure("1 item(s) failed to upload")
     elif command == "download":
         node = nodes[find(state, paths[0])]
-        with open(os.path.join(paths[1], node["name"]), "wb") as f:
-            f.write(b"damaged" if wrong == "damaged" else bytes.fromhex(node["data"]))
+        with open(os.path.join(paths[1], node["name"]), "wb", buffering=0) as f:
+            data = b"damaged" if wrong == "damaged" else bytes.fromhex(node["data"])
+            for i in range(len(data)):
+                f.write(data[i:i + 1])
+                time.sleep(0.3 if wrong == "slow" else 60 if wrong == "stalls" else 0)
         say({"transferredItems": 1, "transferredBytes": node["size"], "skippedItems": 0, "failedItems": 0, "failures": []})
     elif command in ("trash", "delete"):
         results = []
@@ -160,6 +166,9 @@ def login():
     say({"signInUrl": "https://evil.example.com/" if wrong == "other site"
          else "https://account.proton.me/desktop/login?app=drive&pv=3#payload=secret"})
     for _ in range(600):
+        if load().get("approved") == "slowly":  # `pass` is still running when this one ends
+            subprocess.run(["sh", "-c", f"sleep 1; echo '{{}}' | pass insert -f -m {NAME}"])
+            sys.exit(0)
         if load().get("approved"):
             passwords("insert", "-f", "-m", NAME, data='{"token":"first"}')
             sys.exit(0)

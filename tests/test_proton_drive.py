@@ -137,6 +137,21 @@ def test_an_upload_that_proton_recorded_differently_is_removed_and_fails(account
     assert account.files() == account.files(trashed=True) == []
 
 
+def test_a_damaged_upload_that_cant_be_removed_says_so(account, archive):
+    account.faults(upload="damaged", trash="one fails")
+    with pytest.raises(ProtonDriveError, match=f"couldn't be removed: delete {NAME} on Proton Drive yourself"):
+        upload(archive)
+    assert NAME in account.files()
+
+
+def test_an_upload_waits_for_another_transfer_once(account, archive, monkeypatch):
+    waits = []
+    monkeypatch.setattr(proton_drive, "_upload", lambda *args: waits.append(args[-1]) or proton_cli.session(0.01).__enter__())
+    with proton_cli.locked(1), pytest.raises(proton_cli.ProtonBusyError):
+        upload(archive)
+    assert waits == [storage.RUN_WAIT]
+
+
 def test_an_upload_that_isnt_there_fails_though_the_cli_said_yes(account, archive):
     account.faults(upload="missing")
     with pytest.raises(ProtonDriveError, match="it isn't there"):
@@ -200,6 +215,19 @@ def test_a_listing_that_fails_never_passes_for_an_empty_one(account, radarr):
         destination_util.list_backups(ROOT)
 
 
+def test_a_listing_that_breaks_off_partway_says_why_at_once(account, radarr):
+    account.faults(list="partway")
+    started = time.monotonic()
+    with pytest.raises(ProtonDriveError, match="Proton is limiting requests"):
+        destination_util.list_backups(ROOT)
+    assert time.monotonic() - started < 10
+
+
+def test_a_name_that_looks_like_the_prompt_is_only_a_name(account, radarr):
+    account.add("}proton-drive> ", parent=radarr)
+    assert len(destination_util.list_backups(ROOT)) == 2
+
+
 def test_pages_use_the_last_listing_and_runs_ask_again(account, radarr, archive):
     destination_util.list_backups(ROOT)
     asked = len(account.commands())
@@ -245,6 +273,17 @@ def test_a_download_that_fails_leaves_nothing(account, radarr, tmp_path, name, f
     assert not (tmp_path / "copy.zip").exists()
 
 
+def test_a_download_that_stalls_is_ended_and_a_slow_one_isnt(account, radarr, tmp_path, monkeypatch):
+    monkeypatch.setattr(proton_cli, "STALLED", 1)
+    monkeypatch.setattr(proton_cli, "_LOOK_AGAIN", 0.1)
+    account.faults(download="slow")  # 6 bytes, one every 0.3 s
+    storage.copyto(f"{ROOT}/radarr/{OLD}", str(tmp_path / "slow.zip"))
+    account.faults(download="stalls")
+    with pytest.raises(ProtonDriveError, match="didn't answer"):
+        storage.copyto(f"{ROOT}/radarr/{OLD}", str(tmp_path / "copy.zip"))
+    assert not (tmp_path / "copy.zip").exists()
+
+
 # --- deletes ---------------------------------------------------------------
 
 def test_a_delete_goes_through_the_trash_and_leaves_the_users_own_there(account, radarr):
@@ -272,6 +311,25 @@ def test_several_go_in_one_command_and_one_that_fails_is_named(account, radarr):
     assert results == dict.fromkeys(paths[1:])
     assert account.files() == [OLD] and account.files(trashed=True) == []
     assert account.commands().count("trash") == account.commands().count("delete") == 1
+
+
+def test_those_already_in_the_trash_leave_it_when_a_later_command_fails(account, radarr, caplog):
+    names = [f"radarr_202611{day:02d}_030000.zip" for day in range(1, 31)]
+    for name in names:
+        account.add(name, parent=radarr)
+    account.faults(trash=[None, "error:Too many server requests, please try again later"])
+    results = dict(storage.delete_files([f"{ROOT}/radarr/{name}" for name in names]))
+    assert [error is None for error in results.values()] == [True] * 25 + [False] * 5
+    assert account.files() == sorted([OLD, *names[25:]]) and account.files(trashed=True) == []
+    assert "moving 5 backup(s)" in caplog.text
+
+
+def test_a_delete_that_finds_proton_busy_keeps_the_listing(account, radarr):
+    destination_util.list_backups(ROOT)
+    with proton_cli.locked(1):
+        with pytest.raises(proton_cli.ProtonBusyError):
+            storage.delete_file(f"{ROOT}/radarr/{OLD}", wait=0.01)
+        assert len(destination_util.list_backups(ROOT, wait=0.01, fresh=False)) == 1
 
 
 def test_one_that_stays_in_the_trash_counts_as_deleted_and_is_logged(account, radarr, caplog):
@@ -465,6 +523,46 @@ def test_history_lists_and_deletes_proton_backups(client, config):
     answer = client.post("/api/history/proton/delete", json={"backups": [{"app": "radarr", "file": OLD}]}).get_json()
     assert answer == {"deleted": [{"app": "radarr", "file": OLD}], "failed": []}
     assert client.get("/api/history/proton").get_json()["radarr"] == []
+
+
+def test_the_restore_tab_doesnt_wait_for_a_long_transfer(client, config, monkeypatch):
+    fake = Account(config)
+    sign_in()
+    folder = fake.add("radarr", parent=fake.add("Backuparr", kind="folder"), kind="folder")
+    fake.add(OLD, parent=folder)
+    client.post("/api/config", json={"destinations": {"proton": {"enabled": True}}})
+    monkeypatch.setattr(storage, "PAGE_WAIT", 0.05)
+    started = time.monotonic()
+    with proton_cli.locked(1):
+        busy = client.get("/api/restore/proton/radarr/backups")
+        assert busy.status_code == 500 and "busy" in busy.get_json()["error"]
+    assert time.monotonic() - started < 3
+    client.get("/api/history/proton")
+    monkeypatch.setattr(proton_drive, "LISTING_KEPT", 0)  # too old, but better than nothing
+    with proton_cli.locked(1):
+        assert client.get("/api/restore/proton/radarr/backups").get_json()["files"] == [OLD]
+
+
+def test_settings_save_after_proton_ended_the_session(client, config):
+    sign_in()
+    client.post("/api/config", json={"destinations": {"proton": {"enabled": True}}})
+    proton_cli.forget()
+    everything = {"retention_days": 9, "destinations": {"proton": {"enabled": True, "retention_days": 3}}}
+    assert client.post("/api/config", json=everything).status_code == 200
+    assert saved(client)["enabled"] and saved(client)["retention_days"] == 3
+    client.post("/api/config", json={"destinations": {"proton": {"enabled": False}}})
+    assert client.post("/api/config", json=everything).status_code == 400  # switched on again
+
+
+def test_a_sign_in_cancelled_as_its_session_is_saved_leaves_none(client, config):
+    fake = Account(config)
+    client.post("/api/destinations/proton/connect", json={})
+    fake.set(approved="slowly")
+    time.sleep(0.5)
+    client.post("/api/destinations/proton/connect/cancel", json={})
+    time.sleep(1.5)
+    with proton_cli.locked(5):
+        assert not proton_cli.connected() and not os.path.exists(proton_cli.session_path())
 
 
 def test_disconnecting_waits_for_a_transfer(client, config, monkeypatch):

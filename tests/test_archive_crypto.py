@@ -226,7 +226,7 @@ def encrypted_restore(inline, authed_client, monkeypatch, tmp_path):
     """A Radarr restore whose download is an encrypted archive."""
     seen = {}
 
-    def fetch(root, app, filename=None):
+    def fetch(root, app, filename=None, wait=None):
         work = tmp_path / "work"
         work.mkdir(exist_ok=True)
         (work / "radarr_20260101_030000.zip.enc").write_bytes(encrypt(b"PK radarr", seen.get("made_with")))
@@ -273,7 +273,7 @@ def test_the_key_given_for_a_restore_is_never_logged(authed_client, encrypted_re
 def test_the_sabnzbd_preview_decrypts_and_asks_for_another_key(authed_client, monkeypatch, tmp_path):
     work = tmp_path / "preview"
 
-    def fetch(root, app, filename=None):
+    def fetch(root, app, filename=None, wait=None):
         work.mkdir(exist_ok=True)
         (work / "sabnzbd_20260101_030000.zip.enc").write_bytes(encrypt(b"PK", OTHER_KEY))
         return str(work), str(work / "sabnzbd_20260101_030000.zip.enc"), "sabnzbd_20260101_030000.zip.enc"

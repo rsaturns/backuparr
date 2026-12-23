@@ -47,7 +47,7 @@ class _SignIn:
         self._cancelled.set()
         process = self._process
         if process is not None and process.poll() is None:
-            process.kill()
+            proton_cli.kill(process)
 
     def _run(self):
         try:
@@ -100,9 +100,7 @@ class _SignIn:
                 if not proton_cli.connected():
                     raise ProtonDriveError("Proton's CLI didn't keep the session - connect again")
             finally:
-                if process.poll() is None:
-                    process.kill()
-                process.wait()
+                proton_cli.end(process)  # before forget(): `pass` may still be saving
                 process.stdout.close()
 
     @staticmethod
@@ -142,8 +140,8 @@ def start(on_connected):
     with _lock:
         if _current is not None and _current.state == "waiting":
             _current.cancel()
-        _current = _SignIn(on_connected)
-        _current.start()
+        _current = mine = _SignIn(on_connected)
+    mine.start()  # without the lock, so it can be cancelled meanwhile
     return status()
 
 

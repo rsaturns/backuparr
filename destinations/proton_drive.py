@@ -154,12 +154,13 @@ def list_backups(is_folder, wait=RUN_WAIT, fresh=True):
     listing = None if fresh else _kept_listing(LISTING_KEPT)
     if listing is None:
         try:
-            listing = {}
             with proton_cli.session(wait) as shell:
-                for app, path in _app_folders(shell).items():
-                    if is_folder(app):
-                        listing[app] = _entries(app, _files(shell, path))
-                _keep({app: list(entries) for app, entries in listing.items()})
+                # Another page may have listed them while this one waited.
+                listing = None if fresh else _kept_listing(LISTING_KEPT)
+                if listing is None:
+                    listing = {app: _entries(app, _files(shell, path))
+                               for app, path in _app_folders(shell).items() if is_folder(app)}
+                    _keep({app: list(entries) for app, entries in listing.items()})
         except ProtonBusyError:
             listing = None if fresh else _kept_listing(None)
             if listing is None:
@@ -173,9 +174,15 @@ def names(remote_dir, wait=RUN_WAIT):
     listing = _kept_listing(LISTING_KEPT)
     if listing is not None:
         return [entry["Name"] for entry in listing.get(app, [])]
-    with proton_cli.session(wait) as shell:
-        path = _app_folders(shell).get(app)
-        return [_name(node) for node in _files(shell, path) if _name(node)] if path else []
+    try:
+        with proton_cli.session(wait) as shell:
+            path = _app_folders(shell).get(app)
+            return [_name(node) for node in _files(shell, path) if _name(node)] if path else []
+    except ProtonBusyError:
+        listing = _kept_listing(None)
+        if listing is None:
+            raise
+        return [entry["Name"] for entry in listing.get(app, [])]
 
 
 def check():
@@ -219,7 +226,7 @@ def upload(source, target, wait=RUN_WAIT):
         try:
             return _upload(source, app, name, expected, wait)
         except ProtonDriveError as exc:
-            if exc.permanent or not tries_left:
+            if exc.permanent or not tries_left or isinstance(exc, ProtonBusyError):  # it has waited long enough
                 raise
             log.warning("proton: uploading %s failed, trying again in %ds: %s", name, _TRY_WAIT, exc.detail)
             time.sleep(_TRY_WAIT)
@@ -240,14 +247,16 @@ def _upload(source, app, name, expected, wait):
             return
         if mine:
             # Or it would pass for this app's newest backup.
-            _delete_nodes(shell, [(name, node["uid"]) for node in mine])
-            raise ProtonDriveError("the uploaded file isn't the same as the local one, so it was removed")
+            left = _delete_nodes(shell, [(name, node["uid"]) for node in mine])
+            raise ProtonDriveError("the uploaded file isn't the same as the local one, " + (
+                f"and it couldn't be removed: delete {name} on Proton Drive yourself" if left else "so it was removed"))
         raise ProtonDriveError("Proton's CLI said the file was uploaded, but it isn't there")
 
 
 def download(source, target, wait=RUN_WAIT):
     app, name = _parts(source)
     folder = tempfile.mkdtemp(prefix=".proton-", dir=os.path.dirname(os.path.abspath(target)))
+    copy = os.path.join(folder, name)
     try:
         with proton_cli.session(wait, cwd=folder) as shell:
             path = _app_folders(shell).get(app)
@@ -256,8 +265,8 @@ def download(source, target, wait=RUN_WAIT):
                 forget_listing()
                 raise ProtonDriveError(f"there are {len(found)} files named {name}" if found
                                        else f"{name} isn't on Proton Drive any more", permanent=True)
-            _check_transfer(shell.run("filesystem", "download", _at(found[0]["uid"]), ".", timeout=None))
-        copy = os.path.join(folder, name)
+            _check_transfer(shell.run("filesystem", "download", _at(found[0]["uid"]), ".", timeout=proton_cli.STALLED,
+                                      progress=lambda: os.path.getsize(copy) if os.path.exists(copy) else 0))
         size, sha1 = _recorded(found[0])
         # The CLI itself only logs a wrong SHA-1.
         if (not os.path.isfile(copy) or (size is not None and os.path.getsize(copy) != size)
@@ -291,8 +300,18 @@ def _delete_nodes(shell, files):
     Returns {ID: error} for those that are still in their folder. One that
     can't be deleted from the trash stays there: the log says so."""
     failed, trashed = {}, []
+    stopped = None
     for batch in _batches(files):
-        results = _results(shell, "trash", [_at(uid) for _file, uid in batch])
+        try:
+            if stopped is None:
+                results = _results(shell, "trash", [_at(uid) for _file, uid in batch])
+        except ProtonDriveError as exc:
+            stopped = exc  # the rest aren't tried, but those before it still leave the trash
+            log.warning("proton: moving %d backup(s) to Proton Drive's trash failed; any that got there still use "
+                        "space: %s", len(batch), exc.detail)
+        if stopped is not None:
+            failed.update((uid, stopped) for _file, uid in batch)
+            continue
         for name, uid in batch:
             error = results.get(uid, ProtonDriveError("Proton's CLI didn't say what came of it"))
             if error:
@@ -352,7 +371,7 @@ def delete(paths, wait=RUN_WAIT, missing_ok=False):
             for app, listed in nodes.items():
                 _keep_folder(app, [node for node in listed if node["uid"] not in gone])
     except ProtonDriveError as exc:
-        # Some may be gone already: the next listing says which.
-        forget_listing()
+        if not isinstance(exc, ProtonBusyError):
+            forget_listing()  # some may be gone already: the next listing says which
         return [(path, errors.get(path, exc)) for path in paths]
     return [(path, errors.get(path)) for path in paths]
