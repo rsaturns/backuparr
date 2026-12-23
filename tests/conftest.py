@@ -7,6 +7,7 @@ import tempfile
 import threading
 
 import pytest
+import requests
 
 from backups import app_copies, archive_check, backup, manifest, restore_version, runlog, self_backup
 from core import auth_store, config_store, secrets_crypto
@@ -163,6 +164,21 @@ def load_webui():
     module.app.secret_key = module.auth._load_or_create_secret_key()
     module.app.config.update(TESTING=True)
     return module
+
+
+@pytest.fixture
+def headers_encoded(monkeypatch):
+    """For a fake that replaces HTTPAdapter.send, whose own fixture has to
+    come first: encodes each header as http.client does before it sends any,
+    so a key it can't send fails as it would for real."""
+    fake = requests.adapters.HTTPAdapter.send
+
+    def send(adapter, request, **kwargs):
+        for value in request.headers.values():
+            if isinstance(value, str):
+                value.encode("latin-1")
+        return fake(adapter, request, **kwargs)
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
 
 
 @pytest.fixture

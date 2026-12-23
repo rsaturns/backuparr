@@ -329,6 +329,14 @@ def test_a_restore_that_doesnt_come_back_says_to_check_it_is_running(server, tmp
                        "the API key the backup was made with in Settings, as its settings bring that one back")
 
 
+def test_a_saved_key_that_cant_be_sent_never_fails_a_restore_that_worked(server, tmp_path):
+    url, state = server
+    state.update(keys={"new-install-key"}, restored_keys={"backup-key"})
+    result, message = restore(url, tmp_path, state, key="new-install-key", card_key="pasted-with-an-ellipsis\u2026")
+    assert (result["back"], result["key_ok"], result["attention"]) == (True, False, True)
+    assert "the API key in Settings no longer works" in message
+
+
 def test_a_card_key_check_that_gets_no_answer_says_so(server, tmp_path, monkeypatch):
     url, state = server
     monkeypatch.setattr(bookshelf, "_KEY_CHECK_S", 0.3)

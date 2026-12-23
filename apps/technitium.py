@@ -49,7 +49,7 @@ from apps import cert_pin
 from apps.base import AppError, poll_until, reached_app
 from apps.http_headers import with_headers
 from apps.multipart import MultipartFile
-from apps.servarr import SameHostSession
+from apps.servarr import SameHostSession, UnsendableError
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
@@ -392,7 +392,7 @@ class TechnitiumApp:
             return self._session_info(token, session)
         except cert_pin.CertificateUntrusted:
             raise
-        except (TechnitiumError, requests.RequestException):
+        except (TechnitiumError, UnsendableError, requests.RequestException):
             return None
 
     def restore_from_file(self, local_path, card_key=None, card_cert=None, confirm_cluster=False):

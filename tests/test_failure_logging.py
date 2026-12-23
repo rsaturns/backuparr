@@ -14,7 +14,7 @@ from backups import backup
 from core import config_store
 from destinations import destination_util, rclone_util
 from apps.plex import PlexError
-from apps.servarr import ServarrError, UnsafeRedirectError
+from apps.servarr import ServarrError, UnsafeRedirectError, UnsendableError
 
 KEY = "SECRET-APP-KEY"
 URL = f"http://sonarr-gone:8989/api/v3/command?apikey={KEY}"
@@ -74,6 +74,7 @@ def test_request_failures_get_a_readable_line_without_the_url_or_key(error, expe
     (config_store.ConfigError("config.json isn't valid JSON"), "config.json isn't valid JSON"),
     (ServarrError("sonarr: unauthorized - check the API key"), "sonarr: unauthorized - check the API key"),
     (UnsafeRedirectError("refusing to follow a redirect"), "refusing to follow a redirect"),
+    (UnsendableError("the key has a character that can't be sent"), "the key has a character that can't be sent"),
     (destination_util.DestinationError("Dropbox is not connected"), "Dropbox is not connected"),
     (rclone_util.RcloneError("rclone copyto failed: boom"), "rclone copyto failed: boom"),
 ])
@@ -274,6 +275,6 @@ def test_every_driver_error_is_a_clean_message():
               and obj.__module__ == f"apps.{info.name}"]
     assert len(errors) > 10
     for error in errors:
-        if error.__name__ not in ("RequestHeadersError", "UnsafeRedirectError", "AppError"):
+        if error.__name__ not in ("RequestHeadersError", "UnsafeRedirectError", "UnsendableError", "AppError"):
             assert issubclass(error, AppError), error
         assert backup.describe_failure(error("app: says what to do")) == "app: says what to do"

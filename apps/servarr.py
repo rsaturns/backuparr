@@ -185,6 +185,14 @@ class UnsafeRedirectError(requests.RequestException):
     """A redirect would send the service's API key to a different host."""
 
 
+class UnsendableError(RuntimeError):
+    """A key, login or header with a character HTTP can't carry, so nothing
+    was sent. Never a RequestException, nor a ValueError as the errors it
+    stands for are: drivers take those for an app that doesn't answer, and
+    some then restore over it as stopped. Only a check of the saved key after
+    a restore catches it, as that restore is done."""
+
+
 # Answers from something in front of the app, which may still run: an auth
 # proxy refusing Backuparr (Service Authentication headers missing or
 # expired) or a proxy's rate limit (#301's review).
@@ -302,6 +310,14 @@ class SameHostSession(requests.Session):
                 logger.warning("following a redirect to a different host because %s is set", ALLOW_CROSS_HOST_ENV)
             return True
         return False
+
+    def request(self, *args, **kwargs):
+        try:
+            return super().request(*args, **kwargs)
+        except (UnicodeEncodeError, requests.exceptions.InvalidHeader):
+            # Neither error's own text: both can hold the key.
+            raise UnsendableError("the key, token, password or a header has a character that can't be sent, such as a "
+                                  "line break or a curly quote - enter it again") from None
 
     def send(self, request, **kwargs):
         # Runs on every hop, so redirected POSTs and uploads are refused too.

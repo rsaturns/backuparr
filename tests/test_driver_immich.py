@@ -311,6 +311,16 @@ def test_restore_onto_a_new_install_goes_without_the_key(app, server, tmp_path):
     assert "x-api-key" not in upload.headers and "immich_maintenance_token=jwt-token" in upload.headers["Cookie"]
 
 
+def test_a_saved_key_that_cant_be_sent_never_fails_a_new_installs_restore(server, headers_encoded, tmp_path):
+    """A new install's restore goes without the key, so it's first sent once
+    the restore is done."""
+    server.initialized = False
+    server.restore_statuses = [{"active": True, "action": "restore_database", "task": "restore"},
+                               None, {"active": False, "action": "end"}]
+    app = ImmichApp("http://immich:2283", "pasted-with-an-ellipsis\u2026")
+    assert app.restore_from_file(write_backup(tmp_path)) == {"fresh": True, "key_ok": False, "cleaned": False}
+
+
 def test_a_failed_sql_step_ends_maintenance_mode(app, server, tmp_path):
     server.restore_statuses = [{"active": True, "action": "restore_database", "task": "backup"},
                                {"active": True, "action": "restore_database", "task": "error",

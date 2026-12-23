@@ -55,7 +55,7 @@ from apps import cert_pin
 from apps.http_headers import with_headers
 from apps.base import AppError, poll_until
 from apps.multipart import MultipartFile
-from apps.servarr import SameHostSession
+from apps.servarr import SameHostSession, UnsendableError
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
@@ -603,7 +603,7 @@ class PortainerApp:
             try:
                 res = self._request("GET", "/api/users/me", key=key, session=after if which == "card" else same)
                 result["key_ok"] = res.status_code == 200
-            except (cert_pin.CertificateUntrusted, requests.RequestException):
+            except (cert_pin.CertificateUntrusted, UnsendableError, requests.RequestException):
                 result["key_ok"] = False
             if not result["key_ok"]:
                 logger.warning("portainer: the access token doesn't work with the restored data: make one for an "

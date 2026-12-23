@@ -423,6 +423,11 @@ def test_when_it_doesnt_come_back_the_restore_still_counts(server, tmp_path, mon
     assert "check Technitium's log" in caplog.text
 
 
+def test_a_saved_token_that_cant_be_sent_never_fails_a_restore_that_worked(server, headers_encoded, tmp_path):
+    result = app(ONE_OFF).restore_from_file(make_backup(tmp_path / "b.zip"), card_key="pasted-with-an-ellipsis\u2026")
+    assert result["back"] is True and result["key_ok"] is False and result["logged_out"] is True
+
+
 def test_a_card_token_the_restored_data_lacks(server, tmp_path, caplog):
     server.tokens_after_restore = {ONE_OFF: ("admin", True, True)}
     result = app(ONE_OFF).restore_from_file(make_backup(tmp_path / "b.zip"), card_key=CARD)

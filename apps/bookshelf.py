@@ -26,7 +26,7 @@ import re
 import requests
 
 from apps.base import poll_until
-from apps.servarr import MOVED, ServarrApp, ServarrError, backup_key_changed, own_restart_loops
+from apps.servarr import MOVED, ServarrApp, ServarrError, UnsendableError, backup_key_changed, own_restart_loops
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
@@ -159,6 +159,8 @@ class BookshelfApp(ServarrApp):
             try:
                 res = self.session.get(self._api("/system/status"), headers={"X-Api-Key": key}, timeout=10,
                                        allow_redirects=follow)
+            except UnsendableError:
+                return False  # it never will be
             except requests.RequestException:
                 return None
             if res.is_redirect:

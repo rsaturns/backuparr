@@ -54,7 +54,7 @@ import requests
 from apps import cert_pin, postgres
 from apps.base import AppError, listed, note_copy, note_late, reached_app
 from apps.multipart import MultipartFile
-from apps.servarr import SameHostSession
+from apps.servarr import SameHostSession, UnsendableError
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
@@ -325,7 +325,7 @@ class MealieApp(postgres.AppDatabase):
     def _token_works(self, token=None):
         try:
             return self._request("GET", "/api/admin/backups", token=token).status_code == 200
-        except requests.RequestException:
+        except (UnsendableError, requests.RequestException):
             return False
 
     def _admin_about(self):

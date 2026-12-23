@@ -495,6 +495,11 @@ def test_when_the_card_key_doesnt_work_after_the_restore_the_files_are_named(ser
     assert f"delete {left} on Stirling-PDF's Database page" in message and message.endswith("restored database")
 
 
+def test_a_saved_key_that_cant_be_sent_never_fails_a_restore_that_worked(server, headers_encoded, tmp_path):
+    result = restore(server, tmp_path, card_key="pasted-with-an-ellipsis\u2026")
+    assert result["key_ok"] is False and len(server.imports) == 1
+
+
 def test_a_restore_to_another_url_deletes_nothing(server, tmp_path, caplog):
     with caplog.at_level(logging.WARNING, logger="backuparr.apps.stirlingpdf"):
         result = restore(server, tmp_path, card_key=None, key=OTHER)
