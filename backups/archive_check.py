@@ -28,7 +28,7 @@ import zipfile
 
 from apps import (adguardhome, bitwarden, dispatcharr, gitlab, homeassistant, immich, jellystat, mealie, navidrome, opnsense, pfsense, portainer, postgres,
                   qnap, reactiveresume, stirlingpdf, synology, technitium, truenas, unifi, unraid)
-from apps.base import AppError
+from apps.base import AppError, UNREADABLE_ARCHIVE
 from apps.sqlite_snapshot import quick_check
 from apps.tdarr import COLLECTIONS as TDARR_COLLECTIONS
 from core.config_store import instance_type
@@ -68,6 +68,9 @@ _POSTGRES_REQUIRED = {**{app: [["config.xml"]] for app in (*_SERVARR, "bookshelf
                       "vaultwarden": [["backuparr-vaultwarden.json"]]}
 _SQLITE_SUFFIXES = (".db", ".sqlite", ".sqlite3")
 _CHUNK = 1024 * 1024
+
+
+_UNREADABLE = (OSError, *UNREADABLE_ARCHIVE)
 
 
 class ArchiveCheckError(AppError):
@@ -274,7 +277,7 @@ def holds_postgresql(path):
     try:
         with zipfile.ZipFile(path) as archive:
             return postgres.INFO_NAME in archive.namelist()
-    except (OSError, zipfile.BadZipFile):
+    except _UNREADABLE:  # not a zip, or a damaged one, which the check refuses
         return False
 
 
@@ -333,15 +336,17 @@ def _check(app_type, path, required=None):
             _SINGLE_FILE[app_type](path)
         except AppError as exc:
             raise ArchiveCheckError(str(exc).partition(": ")[2] or str(exc)) from None
+        except _UNREADABLE as exc:
+            raise ArchiveCheckError(f"it's damaged ({exc or type(exc).__name__})") from None
         return
     try:
         archive = _open(path)
-    except (OSError, zipfile.BadZipFile, tarfile.TarError, EOFError) as exc:
+    except _UNREADABLE as exc:
         raise ArchiveCheckError(f"it can't be opened ({type(exc).__name__})") from None
     try:
         try:
             bad = archive.verify()
-        except (OSError, zipfile.BadZipFile, tarfile.TarError, EOFError) as exc:
+        except _UNREADABLE as exc:
             raise ArchiveCheckError(f"it's damaged ({exc or type(exc).__name__})") from None
         if bad:
             raise ArchiveCheckError(f"{bad} in it is damaged")

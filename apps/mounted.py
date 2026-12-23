@@ -19,7 +19,8 @@ import sqlite3
 import stat
 import time
 import zipfile
-import zlib
+
+from apps.base import UNREADABLE_ARCHIVE
 
 # Under "backuparr", like every driver, so its lines reach backup.log and the run log.
 logger = logging.getLogger(f"backuparr.{__name__}")
@@ -515,7 +516,7 @@ def writing(error, app, label):
     do."""
     try:
         yield
-    except (error, OSError, zipfile.BadZipFile, EOFError, zlib.error) as exc:
+    except (error, OSError, *UNREADABLE_ARCHIVE) as exc:
         reason = "the backup is damaged"
         if isinstance(exc, error):
             reason = str(exc).removeprefix(f"{app}: ")

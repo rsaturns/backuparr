@@ -610,7 +610,9 @@ def test_a_disk_that_cant_say_what_is_free_isnt_refused(tmp_path, disk, monkeypa
 @pytest.mark.parametrize("error, reason", [
     (OSError(errno.ENOSPC, "No space left on device"), "No space left on device"),
     (Boom("app: db in /x is a link"), "db in /x is a link"),
-    (zipfile.BadZipFile("Bad CRC-32 for file 'db'"), "the backup is damaged"), (zlib.error("invalid block type"), "the backup is damaged")])
+    (zipfile.BadZipFile("Bad CRC-32 for file 'db'"), "the backup is damaged"), (zlib.error("invalid block type"), "the backup is damaged"),
+    (NotImplementedError("That compression method is not supported"), "the backup is damaged"),
+    (UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"), "the backup is damaged")])
 def test_an_error_among_a_restores_writes_says_what_to_do(error, reason):
     # A file is emptied before it's filled, so the app is left with part of each.
     with pytest.raises(Boom) as caught:

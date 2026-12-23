@@ -1,6 +1,11 @@
 """What the app drivers share."""
 import logging
+import lzma
+import tarfile
 import time
+import zipfile
+import zlib
+from compression import zstd
 from urllib.parse import urlparse
 
 import requests
@@ -15,6 +20,14 @@ _MIB = 1024 * 1024
 # the app's connection dropped: the app may go on with what it was asked.
 # 520 and 524 are Cloudflare's own (it waits about 100 seconds).
 PROXY_GAVE_UP = (502, 503, 504, 520, 524)
+
+
+# What reading a damaged or cut short archive raises, beside OSError: which
+# one depends on the byte that's wrong.
+DAMAGED_ARCHIVE = (zipfile.BadZipFile, tarfile.TarError, EOFError, zlib.error, lzma.LZMAError, zstd.ZstdError)
+# A name or a method in a damaged zip can be one Python can't read either. Only
+# for code that reads an archive: elsewhere these two say something else.
+UNREADABLE_ARCHIVE = (*DAMAGED_ARCHIVE, UnicodeDecodeError, NotImplementedError)
 
 
 class AppError(RuntimeError):

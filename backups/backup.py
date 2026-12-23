@@ -35,7 +35,7 @@ from backups import app_copies, archive_check, archive_crypto, manifest, manifes
 from destinations import destination_util, storage
 from apps.adguardhome import AdGuardHomeApp
 from apps.audiobookshelf import AudiobookshelfApp
-from apps.base import AppError, url_host, where
+from apps.base import AppError, DAMAGED_ARCHIVE, url_host, where
 from apps.bazarr import BazarrApp
 from apps.bookshelf import BookshelfApp
 from apps.emby import EmbyApp
@@ -201,6 +201,8 @@ def describe_failure(exc, url=None):
         return f"request to {at} failed ({type(exc).__name__})"
     if isinstance(exc, zipfile.BadZipFile):
         return "the backup file isn't a valid zip - it may be corrupt or incomplete"
+    if isinstance(exc, DAMAGED_ARCHIVE):
+        return "the backup file can't be read - it may be corrupt or incomplete"
     if isinstance(exc, OSError) and exc.errno in _DISK_ERRORS:
         path = f" ({exc.filename})" if exc.filename else ""
         return f"{_DISK_ERRORS[exc.errno]}{path}"

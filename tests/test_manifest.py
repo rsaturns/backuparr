@@ -405,6 +405,41 @@ def test_backfill_records_existing_backups_with_version_and_checksum(destination
     assert destinations.downloads == ["sonarr-4k/sonarr-4k_20261101_030000.zip"]
 
 
+def test_a_damaged_backup_doesnt_stop_the_others_from_being_recorded(destinations, caplog):
+    # Its compressed data makes no sense: not the error a cut short zip gives.
+    path = destinations.local / "jellyfin" / "jellyfin_20260901_030000.zip"
+    path.parent.mkdir(parents=True)
+    destinations.remote["radarr/radarr_20261101_030000.zip"] = radarr_zip("6.4.4.10685")
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("manifest.json", json.dumps({"ServerVersion": "10.11.0", "pad": "abc" * 300}))
+    data = bytearray(path.read_bytes())
+    data[43:60] = bytes(b ^ 0xFF for b in data[43:60])
+    path.write_bytes(data)
+    manifest_backfill.backfill(destinations.cfg)
+    found = manifest.backups()
+    assert found[f"jellyfin/{path.name}"]["app_version"] is None
+    assert any(entry["app"] == "radarr" and entry["app_version"] for entry in found.values())
+    assert "Traceback" not in caplog.text
+
+
+def test_a_backup_nothing_expected_is_skipped_and_the_others_recorded(destinations, monkeypatch, caplog):
+    """Whatever goes wrong with one file, the next is a file of its own."""
+    for day in ("01", "02"):
+        destinations.remote[f"radarr/radarr_202611{day}_030000.zip"] = radarr_zip(f"6.{day}")
+    first, real = [], manifest_backfill._details_in
+
+    def fails_once(app, name, *args):
+        if not first:
+            first.append(f"{app}/{name}")
+            raise KeyError("a bug")
+        return real(app, name, *args)
+
+    monkeypatch.setattr(manifest_backfill, "_details_in", fails_once)
+    manifest_backfill.backfill(destinations.cfg)
+    assert first == ["radarr/radarr_20261101_030000.zip"] and set(manifest.backups()) == {"radarr/radarr_20261102_030000.zip"}
+    assert f"manifest: skipped {first[0]}" in caplog.text
+
+
 def test_backfill_skips_what_is_recorded_so_an_interrupted_pass_resumes(destinations):
     destinations.remote["radarr/radarr_20261101_030000.zip"] = radarr_zip("6.4")
     destinations.remote["radarr/radarr_20261102_030000.zip"] = radarr_zip("6.5")
