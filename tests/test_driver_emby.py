@@ -379,6 +379,13 @@ def test_restore_never_writes_or_deletes_through_a_link_in_embys_folder(app, ser
     assert (outside / "system.xml").read_text() == "Backuparr's file"
 
 
+def test_a_restore_that_stopped_partway_can_be_done_again(app, server, folder, tmp_path, restored_again):
+    archive = make_backup(app, tmp_path)
+    stop_emby(server)
+    written = restored_again(lambda: app.restore_from_file(archive), folder)
+    assert {"data/library.db", "data/users.db", "config/system.xml"} <= set(written)
+
+
 def test_a_restore_the_disk_fills_up_under_says_to_restore_again(app, server, folder, tmp_path, disk_fills_up):
     archive = make_backup(app, tmp_path)
     stop_emby(server)

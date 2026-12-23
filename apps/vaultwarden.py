@@ -573,7 +573,7 @@ class VaultwardenApp(postgres.AppDatabase):
 
     def _check_stopped(self):
         self._require_stopped()
-        mounted.claim_database(self._path(DATABASE), VaultwardenError, "vaultwarden", "Vaultwarden")
+        sqlite_snapshot.claim_to_replace(self.data_dir, DATABASE, VaultwardenError, "vaultwarden", "Vaultwarden")
 
     def _write(self, zf, info, relative):
         """Writes one member in place: an existing file keeps Vaultwarden's
@@ -619,7 +619,8 @@ class VaultwardenApp(postgres.AppDatabase):
                 backup_level = migration_level(restored)
             except sqlite3.Error as exc:
                 raise VaultwardenError(f"vaultwarden: the backup's database can't be read ({exc})") from exc
-            if backup_level > migration_level(target):
+            installed = sqlite_snapshot.unless_damaged(migration_level, target)
+            if installed is not None and backup_level > installed:
                 raise VaultwardenError("vaultwarden: this backup comes from a newer Vaultwarden than the one installed - "
                                        "update Vaultwarden first")
             files = [i for i in members if i.filename not in (MANIFEST, DATABASE)]

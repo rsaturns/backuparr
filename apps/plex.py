@@ -80,17 +80,22 @@ class PlexError(AppError):
     pass
 
 
-def schema_version(path):
-    """Newest migration Plex applied to a library database. Plex migrates
-    an older database forward on startup, but can't open a newer one."""
+def _newest_migration(path):
     db = sqlite_snapshot.open_ro(path)
     try:
-        row = db.execute("SELECT max(CAST(version AS INTEGER)) FROM schema_migrations").fetchone()
-    except sqlite3.Error as exc:
-        raise PlexError(f"plex: {os.path.basename(path)} isn't a readable Plex library database ({exc})") from None
+        return db.execute("SELECT max(CAST(version AS INTEGER)) FROM schema_migrations").fetchone()[0] or 0
     finally:
         db.close()
-    return row[0] or 0
+
+
+def schema_version(path, replacing=False):
+    """Newest migration Plex applied to a library database. Plex migrates
+    an older database forward on startup, but can't open a newer one.
+    replacing: None for a damaged one (sqlite_snapshot.unless_damaged())."""
+    try:
+        return sqlite_snapshot.unless_damaged(_newest_migration, path) if replacing else _newest_migration(path)
+    except sqlite3.Error as exc:
+        raise PlexError(f"plex: {os.path.basename(path)} isn't a readable Plex library database ({exc})") from None
 
 
 def is_plex_backup(path):
@@ -370,8 +375,10 @@ class PlexApp:
             restored = zf.extract(LIBRARY_DB, work)
             restored_prefs = zf.extract(PREFERENCES, work)
             server_id = self._preferences(restored_prefs).get("ProcessedMachineIdentifier")
-            backup_schema, installed = schema_version(restored), schema_version(target)
-            if backup_schema > installed:
+            backup_schema, installed = schema_version(restored), schema_version(target, replacing=True)
+            if installed is None:
+                logger.warning("plex: %s is damaged - replacing it with the backup's", LIBRARY_DB)
+            elif backup_schema > installed:
                 raise PlexError(
                     "plex: this backup comes from a newer Plex than the one installed (database schema "
                     f"{backup_schema}, installed {installed}) - update Plex first"

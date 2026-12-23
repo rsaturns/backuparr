@@ -8,8 +8,10 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import requests
+from urllib3.exceptions import MaxRetryError, NewConnectionError
 
 from backups import backup, restore_actions
+from apps import sqlite_snapshot
 from apps.lazylibrarian import LazyLibrarianApp, LazyLibrarianError
 from core.config_store import app_meta, restore_supported
 
@@ -72,6 +74,7 @@ def server(monkeypatch, folder):
     LazyLibrarian's dbbackup and answers with its path in LazyLibrarian's container."""
     state = type("Server", (), {})()
     state.sent = []
+    state.down = None  # what every request raises instead
 
     def write_backup():
         snapshot = folder / "snapshot.db"
@@ -94,6 +97,8 @@ def server(monkeypatch, folder):
 
     def send(_adapter, request, **kwargs):
         state.sent.append(request.copy())
+        if state.down is not None:
+            raise state.down
         parts = urlsplit(request.url)
         query = parse_qs(parts.query)
         res = requests.Response()
@@ -101,7 +106,9 @@ def server(monkeypatch, folder):
         handler = state.routes.get(query.get("cmd", [""])[0]) if parts.path == "/api" else None
         if isinstance(handler, Exception):
             raise handler
-        if handler is None:
+        if parts.path == "/api" and not query:
+            res.status_code, body = 200, {"Success": False, "Data": "", "Error": {"Code": 460, "Message": "Missing parameter: apikey"}}
+        elif handler is None:
             res.status_code, body = 404, "not found"
         elif query.get("apikey", [""])[0] != KEY:
             res.status_code, body = 200, {"Success": False, "Data": "", "Error": {"Code": 401, "Message": "Incorrect API key"}}
@@ -127,7 +134,7 @@ def make_backup(app, tmp_path):
 
 
 def stop(server):
-    server.routes["getVersion"] = requests.ConnectionError("refused")
+    server.down = requests.ConnectionError(MaxRetryError(None, "/", reason=NewConnectionError(None, "refused")))
 
 
 # --- connection --------------------------------------------------------------
@@ -435,6 +442,36 @@ def test_a_dropped_call_is_late_but_a_refused_one_isnt(app, server, folder, tmp_
         make_backup(app, tmp_path)
     assert "apikey" not in str(raised.value)  # _call's message still leaves the key out
     assert (getattr(app, "late_copy", None) is not None) == late
+
+
+@pytest.mark.parametrize("database", [None, b"damaged"])
+def test_a_lazylibrarian_that_may_still_run_is_never_written_over(app, server, folder, tmp_path, monkeypatch, database):
+    """A busy one that times out still runs, and whether a damaged database
+    is open can't be told on every folder, such as an Unraid share."""
+    archive = make_backup(app, tmp_path)
+    if database:
+        (folder / "lazylibrarian.db").write_bytes(database)
+    before = (folder / "lazylibrarian.db").read_bytes()
+    monkeypatch.setattr(sqlite_snapshot, "held_open", lambda path: None)
+    server.down = requests.ReadTimeout("read timed out")
+    with pytest.raises(LazyLibrarianError, match="^lazylibrarian: LazyLibrarian gave no clear answer in 3 tries, so Backuparr can't "
+                                                 "tell it's stopped: stop it, then restore again$"):
+        app.restore_from_file(archive)
+    assert (folder / "lazylibrarian.db").read_bytes() == before
+
+
+def test_asking_whether_its_stopped_never_sends_the_key(app, server, folder, tmp_path):
+    archive = make_backup(app, tmp_path)
+    server.sent.clear()
+    with pytest.raises(LazyLibrarianError, match="stop LazyLibrarian before restoring"):
+        app.restore_from_file(archive)
+    assert [r.url for r in server.sent] == ["http://lazylibrarian:5299/api"]
+
+
+def test_a_restore_that_stopped_partway_can_be_done_again(app, server, folder, tmp_path, restored_again):
+    archive = make_backup(app, tmp_path)
+    stop(server)
+    assert {"lazylibrarian.db", "config.ini"} <= set(restored_again(lambda: app.restore_from_file(archive), folder))
 
 
 def test_a_restore_the_disk_fills_up_under_says_to_restore_again(app, server, folder, tmp_path, disk_fills_up):

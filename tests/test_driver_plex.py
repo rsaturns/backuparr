@@ -602,6 +602,21 @@ def test_restore_never_writes_through_a_link_in_plexs_folder(folder, source, tmp
     assert tree() == before
 
 
+def test_a_restore_that_stopped_partway_can_be_done_again(folder, source, tmp_path, restored_again):
+    archive_path = make_backup(driver(str(with_metadata(source)), metadata=True), tmp_path)
+    written = restored_again(lambda: stopped(folder).restore_from_file(archive_path), folder)
+    assert written[-2:] == [f'Plug-in Support/Databases/{LIBRARY_DB}', PREFERENCES] and len(written) > 2
+
+
+def test_another_apps_database_is_never_replaced(folder, source, tmp_path, another_apps_database):
+    archive_path = make_backup(driver(str(source)), tmp_path)
+    database = folder / 'Plug-in Support/Databases' / LIBRARY_DB
+    theirs = another_apps_database(database)
+    with pytest.raises(PlexError, match="isn't a readable Plex library database"):
+        stopped(folder).restore_from_file(archive_path)
+    assert database.read_bytes() == theirs
+
+
 def test_a_restore_the_disk_fills_up_under_says_to_restore_again(folder, source, tmp_path, disk_fills_up):
     archive_path = make_backup(driver(str(source)), tmp_path)
     disk_fills_up()

@@ -927,6 +927,12 @@ def restore_folders(conf, work, backup, tmp_path):
                                                        "config_dir": str(conf), "work_dir": str(work)}, str(tmp_path), backup)
 
 
+def test_a_folder_restore_that_stopped_partway_can_be_done_again(stopped_adguard, tmp_path, restored_again):
+    backup = folder_backup(tmp_path / "b.zip", members={"data/stats.db": b"s" * 20_000})
+    written = restored_again(lambda: restore_folders(*stopped_adguard, backup, tmp_path), *stopped_adguard)
+    assert "data/stats.db" in written and written[-1] == "AdGuardHome.yaml"
+
+
 def test_a_folder_restore_the_disk_fills_up_under_says_to_restore_again(stopped_adguard, tmp_path, disk_fills_up):
     backup = folder_backup(tmp_path / "b.zip")
     disk_fills_up()

@@ -386,6 +386,8 @@ def test_wal_mode_is_read_from_the_header(tmp_path):
     _database(tmp_path / "plain.db", wal=False).close()
     (tmp_path / "text").write_text("not a database")
     (tmp_path / "link.db").symlink_to(tmp_path / "wal.db")
+    (tmp_path / "empty.db").write_bytes(b"")
+    assert sqlite_snapshot.in_wal_mode(str(tmp_path), "empty.db") is None  # nor is it one that can't be read
     assert [sqlite_snapshot.in_wal_mode(str(tmp_path), name)
             for name in ("wal.db", "plain.db", "text", "link.db", "gone.db")] == [True, False, None, None, None]
 

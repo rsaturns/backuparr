@@ -509,18 +509,6 @@ class NavidromeApp:
 
     # Restore ----------------------------------------------------------------
 
-    def _claim(self, name):
-        """Sole use of the database at name, about to be replaced: refused
-        while something has it open. A damaged one can't be claimed, and is
-        what a restore is for."""
-        path = self._path(*name.split("/"))
-        try:
-            mounted.claim_database(path, NavidromeError, "navidrome", "Navidrome")
-        except sqlite3.DatabaseError as exc:
-            if sqlite_snapshot.held_open(path):
-                raise NavidromeError(f"navidrome: stop Navidrome before restoring - {name} is in use") from None
-            logger.warning("navidrome: %s is damaged (%s) - replacing it with the backup's", name, exc)
-
     def _remove_journals(self, name):
         """Removes the journals of a database just replaced, which would be
         replayed over it. A database copied as it is from a plugin's storage/
@@ -563,7 +551,7 @@ class NavidromeApp:
             self._require_stopped()
             for name in sorted(databases, key=lambda name: (name != DATABASE, name)):
                 if not _in_storage(name) and sqlite_snapshot.in_wal_mode(self.data_dir, name) is not None:
-                    self._claim(name)
+                    sqlite_snapshot.claim_to_replace(self.data_dir, name, NavidromeError, "navidrome", "Navidrome")
             # Navidrome's user, as it made navidrome.db.
             owner = os.stat(self._path(DATABASE))
             with mounted.writing(NavidromeError, "navidrome", "Navidrome"):

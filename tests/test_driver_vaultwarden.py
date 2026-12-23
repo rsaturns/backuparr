@@ -499,6 +499,22 @@ def test_a_sqlite_restore_refuses_a_vaultwarden_that_may_run(app, server, folder
     assert (folder / "db.sqlite3").read_bytes() == before
 
 
+def test_a_restore_that_stopped_partway_can_be_done_again(app, server, folder, tmp_path, restored_again):
+    archive = make_backup(app, tmp_path)
+    stop(server)
+    written = restored_again(lambda: app.restore_from_file(archive), folder)
+    assert written[0] == "db.sqlite3" and {"config.json", "rsa_key.pem", "attachments/cipher-1/file-1"} <= set(written)
+
+
+def test_another_apps_database_is_never_replaced(app, server, folder, tmp_path, another_apps_database):
+    archive = make_backup(app, tmp_path)
+    stop(server)
+    theirs = another_apps_database(folder / "db.sqlite3")
+    with pytest.raises(sqlite3.OperationalError, match="no such table"):
+        app.restore_from_file(archive)
+    assert (folder / "db.sqlite3").read_bytes() == theirs
+
+
 def test_a_restore_the_disk_fills_up_under_says_to_restore_again(app, server, folder, tmp_path, disk_fills_up):
     archive = make_backup(app, tmp_path)
     stop(server)
