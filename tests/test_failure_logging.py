@@ -3,8 +3,11 @@ are configuration problems, not crashes: the log gets one readable line and
 the UI a matching message. Real bugs keep their traceback."""
 import errno
 import logging
+import os
 import pathlib
 import socket
+import subprocess
+import sys
 import zipfile
 
 import pytest
@@ -296,3 +299,38 @@ def test_every_driver_error_is_a_clean_message():
 def test_a_notify_url_that_cant_be_read_is_one_log_line(caplog):
     backup.notify("http://[fd00::10:8080/topic", "the run's results")
     assert [r.getMessage() for r in caplog.records] == ["notify: failed to reach NOTIFY_URL"]
+
+
+# --- how much is logged -----------------------------------------------------
+
+_LOG_SCRIPT = """
+import http.server, logging, threading, requests
+from backups import backup
+
+class App(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+    def log_message(self, *args):
+        pass
+
+backup.configure_logging()
+log = logging.getLogger("backuparr.apps.tautulli")
+for level in ("debug", "info", "warning"):
+    getattr(log, level)("Backuparr's own %s line", level)
+app = http.server.HTTPServer(("127.0.0.1", 0), App)
+threading.Thread(target=app.handle_request, daemon=True).start()
+requests.get(f"http://127.0.0.1:{app.server_port}/api/v2", params={"apikey": "THE-APP-KEY"}, timeout=5)
+"""
+
+
+@pytest.mark.parametrize("level, shown", [("DEBUG", {"debug", "info", "warning"}), ("", {"info", "warning"}),
+                                          ("nonsense", {"info", "warning"}), ("warning", {"warning"})])
+def test_log_level_is_for_backuparrs_own_lines(tmp_path, level, shown):
+    """Other libraries never log below INFO: at DEBUG, urllib3 writes each
+    request's address, and some apps take their API key in it."""
+    done = subprocess.run([sys.executable, "-c", _LOG_SCRIPT], capture_output=True, text=True, timeout=30, check=True,
+                          env={**os.environ, "LOG_LEVEL": level, "BACKUPARR_LOG_DIR": str(tmp_path), "PYTHONPATH": os.getcwd()})
+    output = done.stdout + done.stderr
+    assert {name for name in ("debug", "info", "warning") if f"Backuparr's own {name} line" in output} == shown
+    assert "THE-APP-KEY" not in output

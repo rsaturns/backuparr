@@ -98,8 +98,13 @@ _LOG_FORMAT = "%(asctime)s %(levelname)s %(message)s"
 def configure_logging():
     """Logs to stdout at LOG_LEVEL, and Backuparr's own lines to LOG_FILE as
     well, so the web UI's status view can show past runs. Called once, at
-    startup."""
-    logging.basicConfig(level=_log_level(os.environ.get("LOG_LEVEL")), format=_LOG_FORMAT)
+    startup.
+
+    Only Backuparr's own lines go below INFO: at DEBUG, urllib3 logs the
+    address of each request, which can hold an app's API key."""
+    level = logging.getLevelNamesMapping()[_log_level(os.environ.get("LOG_LEVEL"))]
+    logging.basicConfig(level=max(level, logging.INFO), format=_LOG_FORMAT)
+    log.setLevel(level)
     try:
         os.makedirs(os.path.dirname(LOG_FILE), exist_ok=True)
         handler = logging.handlers.RotatingFileHandler(LOG_FILE, maxBytes=1_000_000, backupCount=3)
