@@ -60,6 +60,17 @@
 /* !important since it must win over any element's base display value. */
 .hidden { display: none !important; }
 
+/* For screen readers only. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 body {
   margin: 0;
   min-height: 100vh;
@@ -271,6 +282,12 @@ body {
   justify-content: center;
 }
 
+/* Where it would lie over the page's own buttons, it's under the footer. */
+@media (max-width: 1179px) {
+  .feedback { position: relative; right: auto; bottom: auto; align-items: center; margin: 0 auto 24px; }
+  .feedback-menu { position: absolute; bottom: calc(100% + 10px); }
+}
+
 .feedback-btn:hover,
 .feedback-btn[aria-expanded="true"] { border-color: var(--accent); }
 
@@ -332,9 +349,17 @@ body {
   z-index: 5;
 }
 
+.settings-toolbar h1 { margin: 0; font-size: 16px; }
+
 .settings-toolbar .hint {
   display: block;
   margin: 2px 0 0;
+}
+
+/* On a phone it stays on screen as one short row. */
+@media (max-width: 560px) {
+  .settings-toolbar { padding: 8px 12px; top: calc(var(--topbar-h, 64px) + 6px); }
+  .settings-toolbar .hint { display: none; }
 }
 
 .grid {
@@ -345,7 +370,7 @@ body {
 }
 
 @media (max-width: 860px) {
-  .grid { grid-template-columns: 1fr; }
+  .grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 .right-col {
@@ -391,7 +416,7 @@ body {
   margin-bottom: 20px;
 }
 
-.card h2 {
+.card h1, .card h2 {
   margin: 0 0 4px;
   font-size: 17px;
   font-weight: 600;
@@ -450,6 +475,7 @@ optgroup { font-weight: 700; font-style: normal; }
   :root:not([data-theme="light"]) .category-icon-server { --category-icon: url("icons/server-filled.png"); }
 }
 :root[data-theme="dark"] .category-icon-server { --category-icon: url("icons/server-filled.png"); }
+.category-title { margin: 0; font: inherit; }
 .category-name { font-size: 15.5px; font-weight: 600; flex: 1; }
 .category-count { color: var(--text-muted); font-size: 13.5px; white-space: nowrap; }
 .category-chevron {
@@ -610,6 +636,7 @@ optgroup { font-weight: 700; font-style: normal; }
 
 input[type="text"],
 input[type="password"],
+input[type="search"],
 input[type="number"],
 select,
 textarea {
@@ -943,7 +970,7 @@ a.help-tip-link:focus::after { left: auto; right: -6px; transform: none; }
   margin-bottom: 14px;
 }
 
-.run-head h2 { margin: 0; }
+.run-head h1 { margin: 0; }
 
 .run-head-actions {
   display: flex;
@@ -970,6 +997,11 @@ a.help-tip-link:focus::after { left: auto; right: -6px; transform: none; }
 }
 
 .run-summary strong { color: var(--text); }
+.run-summary .run-failed-count { flex-basis: 100%; color: var(--danger); }
+.run-failures { flex-basis: 100%; margin: -8px 0 0; padding-left: 20px; color: var(--text); overflow-wrap: anywhere; }
+.run-succeeded { flex-basis: 100%; }
+.run-succeeded summary { cursor: pointer; color: var(--ok); font-weight: 600; width: fit-content; }
+.run-succeeded p { margin: 6px 0 0; }
 
 /* A saved schedule that stopped being valid (#166), on Overview and Run & Status. */
 .schedule-warning { color: var(--warn); font-weight: 600; margin: 12px 0 0; }
@@ -1030,6 +1062,13 @@ a.help-tip-link:focus::after { left: auto; right: -6px; transform: none; }
   margin: 0 0 8px;
 }
 
+.history-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
+@media (max-width: 560px) {
+  .history-controls { grid-template-columns: minmax(0, 1fr); }
+}
+.history-controls select, .history-controls input { width: 100%; height: 42px; }
+.history-app .history-more { margin: 8px 8px 0; font-size: 14.5px; }
+
 .history-table {
   width: 100%;
   border-collapse: collapse;
@@ -1054,8 +1093,9 @@ a.help-tip-link:focus::after { left: auto; right: -6px; transform: none; }
   .history-table { table-layout: fixed; }
   .history-table th:nth-child(2) { width: 11em; }
   .history-table th:nth-child(3) { width: 7em; }
-  .history-table th:nth-child(4) { width: 13em; }
-  .history-table th:nth-child(5) { width: 150px; }
+  .history-table th:nth-child(4) { width: 14em; }
+  .history-table th:nth-child(5) { width: 172px; }
+  .history-table td:nth-child(4) { white-space: nowrap; }
   .history-table td:nth-child(2) { overflow-wrap: anywhere; }
   .history-table td:first-child { overflow-wrap: anywhere; }
 }
@@ -1162,14 +1202,21 @@ code {
 .overview-stat {
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
   gap: 2px;
 }
 
+/* As tall as the destinations' icons and names, so every label is in line. */
+.overview-stat .stat-value, .overview-dest-icons { min-height: 43px; }
+
 .overview-stat .stat-value {
+  display: flex;
+  align-items: flex-end;
   font-size: 23px;
   font-weight: 700;
 }
+
+/* Under the label: a tile with a note keeps its number in line too. */
+.overview-stat .stat-note { order: 1; }
 
 .overview-stat .stat-label {
   font-size: 13.5px;
@@ -1185,7 +1232,6 @@ code {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
-  min-height: 20px;
 }
 
 .overview-dest-icon {
@@ -1362,6 +1408,7 @@ code {
   overflow-wrap: anywhere;
 }
 
+.overview-last-good { display: block; margin-top: 6px; color: var(--text); font-weight: 600; }
 .overview-app-last .filename {
   display: block;
   color: var(--text);
@@ -1410,9 +1457,19 @@ code {
 
 .icon-btn:hover { color: var(--danger); border-color: var(--danger); }
 
-.history-table td.actions-cell { width: 1%; white-space: nowrap; }
-.history-table td.actions-cell .icon-btn { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
-.history-table td.actions-cell .icon-btn + .icon-btn { margin-left: 6px; }
+.history-table td.actions-cell { width: 1%; white-space: nowrap; text-align: right; }
+.history-table td.actions-cell .icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  vertical-align: middle;
+}
+.history-table td.actions-cell .icon-btn:not(.icon-btn-delete):hover { color: var(--accent); border-color: var(--accent); }
+/* Apart from Download, so neither is hit for the other. */
+.history-table td.actions-cell .icon-btn-delete { margin-left: 16px; }
+.row-icon { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 
 /* -------------------------------------------------------- destinations --- */
 .dest-description { margin: 6px 0 0; }
@@ -1593,7 +1650,7 @@ code {
   margin-bottom: 20px;
 }
 
-.auth-card h2 {
+.auth-card h1 {
   margin: 0 0 12px;
   font-size: 20.5px;
 }
@@ -1683,11 +1740,11 @@ code {
   .history-table td { padding: 0; border: none; font-size: 14px; color: var(--text-muted); }
   .history-table td:first-child { flex-basis: 100%; color: var(--text); font-size: 15px; overflow-wrap: anywhere; }
   .history-table td.actions-cell { margin-left: auto; width: auto; }
+  .history-table td.actions-cell .icon-btn { width: 40px; height: 40px; }
 }
 
 /* ---------------------------------------------------- encrypted backups --- */
-/* A padlock and a word (#147): closed and filled in green, open and outlined
-   in amber, so the two never look alike. */
+/* An open padlock and a word (#147), only on a backup that isn't encrypted. */
 .enc-badge {
   display: inline-flex;
   align-items: center;
@@ -1696,16 +1753,14 @@ code {
   padding: 1px 8px 1px 6px;
   border: 1px solid currentColor;
   border-radius: 999px;
+  color: var(--warn);
   font-size: 12.5px;
   font-weight: 600;
   line-height: 1.6;
   white-space: nowrap;
   vertical-align: middle;
 }
-.enc-badge.enc-on { color: var(--ok); }
-.enc-badge.enc-off { color: var(--warn); }
 .enc-icon { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
-.enc-icon .enc-icon-fill { fill: currentColor; }
 .overview-app-last .enc-badge { margin: 6px 0 0; }
 /* A Jellyfin, Emby or Plex backup with the app's metadata (#196). */
 .meta-badge {
