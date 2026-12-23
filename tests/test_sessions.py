@@ -1,7 +1,10 @@
 """Signed-in sessions listed on the server, so signing out ends them for a
 copied cookie too (session_store.py)."""
+import errno
 import json
 import os
+
+import pytest
 
 from core import session_store
 from conftest import PASSWORD
@@ -100,3 +103,49 @@ def test_an_unreadable_list_signs_everyone_out(authed_client):
         f.write("{not json")
     session_store.forget()
     assert authed_client.get("/api/config").status_code == 401
+
+
+# --- a disk that can't be written ------------------------------------------
+
+@pytest.fixture
+def full_disk(monkeypatch):
+    def full(path, data):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    return lambda: monkeypatch.setattr(session_store.atomic_file, "write_private", full)
+
+
+def test_signing_in_works_on_a_full_disk(authed_client, isolated_webui, full_disk, caplog):
+    # Old backups are deleted from History, so it's how space is freed.
+    assert authed_client.get("/api/config").status_code == 200  # config.json is there already
+    full_disk()
+    client = isolated_webui.app.test_client()
+    assert client.post("/api/login", json={"username": "admin", "password": PASSWORD}).status_code == 200
+    assert client.get("/api/config").status_code == 200
+    assert "couldn't save who is signed in (No space left on device)" in caplog.text
+
+
+def test_a_session_open_for_days_keeps_working_on_a_full_disk(monkeypatch, full_disk):
+    now = [1_000_000.0]
+    monkeypatch.setattr(session_store.time, "time", lambda: now[0])
+    sid = session_store.start()
+    full_disk()
+    now[0] += 2 * session_store.TOUCH_EVERY
+    assert session_store.valid(sid)
+
+
+@pytest.mark.parametrize("end", [lambda sid: session_store.end(sid), lambda sid: session_store.end_all()])
+def test_a_session_ended_on_a_full_disk_is_still_ended_after_a_restart(full_disk, end):
+    sid = session_store.start()
+    full_disk()
+    end(sid)
+    session_store.forget()  # the restart: read from the file again
+    assert not session_store.valid(sid)
+
+
+def test_ending_a_session_fails_when_the_list_can_neither_be_written_nor_removed(full_disk, monkeypatch):
+    sid = session_store.start()
+    full_disk()
+    monkeypatch.setattr(session_store.os, "remove", lambda path: (_ for _ in ()).throw(PermissionError(errno.EROFS, "Read-only file system")))
+    with pytest.raises(OSError):
+        session_store.end(sid)
