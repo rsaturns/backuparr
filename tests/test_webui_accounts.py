@@ -219,6 +219,14 @@ def test_reset_needs_the_exact_phrase_and_deletes_nothing_without_it(isolated_we
     assert os.path.exists(auth_store.AUTH_PATH) and os.path.exists(backups) and os.path.exists(isolated_webui.auth.CONFIG_PATH)
 
 
+def test_reset_forgets_the_old_installs_last_run(isolated_webui, authed_client):
+    # Home Assistant's status would go on naming its problem.
+    seed_state(isolated_webui, authed_client)
+    isolated_webui.runs.RUN_STATE["problems"] = ["destination gdrive: isn't connected"]
+    authed_client.post("/api/reset", json={"confirm": isolated_webui.auth.RESET_CONFIRM_PHRASE})
+    assert isolated_webui.runs.RUN_STATE["problems"] == []
+
+
 def test_reset_wipes_all_local_state_and_returns_to_setup(isolated_webui, authed_client):
     backups = seed_state(isolated_webui, authed_client)
     anonymous = isolated_webui.app.test_client()  # reset is the forgot-password path: no login needed

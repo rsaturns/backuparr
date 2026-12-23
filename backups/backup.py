@@ -235,6 +235,13 @@ def humanize_error(exc, url=None, app=None):
     return branded(_without_app_prefix(describe_failure(exc, url) or str(exc), app))
 
 
+def run_problem(exc):
+    """The describe_failure() line for what stops a run, not one app's backup.
+    An error it doesn't know is only named: its own text could hold anything,
+    and this goes to the notification and Home Assistant. The log has it."""
+    return describe_failure(exc) or f"unexpected error ({getattr(exc, 'strerror', None) or type(exc).__name__}) - see Backuparr's log"
+
+
 def log_failure(logger, summary, exc, url=None, app=None, hint=""):
     """Logs a failure as one readable ERROR line when describe_failure()
     recognises it, otherwise with the full traceback - unexpected errors
@@ -454,6 +461,9 @@ def apply_retention(root, retention_days, now=None, only=None, dest_id=None):
         manifest.remove_all(dest_id, removed)
 
 
+CANCELLED = "run cancelled"  # in a run's failed list
+
+
 class RunCancelled(Exception):
     pass
 
@@ -572,10 +582,11 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
     ok = []
-    run_tmp = tempfile.mkdtemp(prefix="backuparr-run-")
+    run_tmp = None
     cancelled = False
 
     try:
+        run_tmp = tempfile.mkdtemp(prefix="backuparr-run-")
         for i, name in enumerate(apps, start=1):
             check_cancel()
             if on_progress:
@@ -704,20 +715,28 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
     except RunCancelled:
         cancelled = True
         log.warning("backup run cancelled")
+    except Exception as exc:  # not one app's failure: the run can't go on
+        exc.run_results = (ok, failed)  # what was done before it still counts
+        raise
     finally:
-        shutil.rmtree(run_tmp, ignore_errors=True)
+        if run_tmp:
+            shutil.rmtree(run_tmp, ignore_errors=True)
 
     if cancelled:
-        failed.append("run cancelled")
+        failed.append(CANCELLED)
         return ok, failed
 
-    keep = {dest_id: retention_days(cfg, dest_id) for dest_id in dest_roots}
-    log.info("Applying retention: %s", ", ".join(f"{dest_id} {days}d" for dest_id, days in keep.items()))
-    since = retention_now(timestamp)
-    for dest_id, root in dest_roots.items():
-        apply_retention(root, keep[dest_id], now=since, only=only, dest_id=dest_id)
-    # A run's log stays while any destination still keeps its backup.
-    runlog.prune(max(keep.values()), now=since)
+    try:
+        keep = {dest_id: retention_days(cfg, dest_id) for dest_id in dest_roots}
+        log.info("Applying retention: %s", ", ".join(f"{dest_id} {days}d" for dest_id, days in keep.items()))
+        since = retention_now(timestamp)
+        for dest_id, root in dest_roots.items():
+            apply_retention(root, keep[dest_id], now=since, only=only, dest_id=dest_id)
+        # A run's log stays while any destination still keeps its backup.
+        runlog.prune(max(keep.values()), now=since)
+    except Exception as exc:  # the backups are made: Backuparr's own comes next all the same
+        log_failure(log, "old backups couldn't be removed", exc)
+        failed.append(f"old backups couldn't be removed: {run_problem(exc)}")
 
     # Last, so its manifest and run logs include this run. A single app's run
     # leaves Backuparr's backup as it was.

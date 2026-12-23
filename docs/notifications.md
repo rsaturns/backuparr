@@ -6,7 +6,8 @@ nav_order: 10
 # Notifications
 
 Set **Notify URL** on the Settings tab to get a summary after every run: one
-✅/❌ line per app. Backuparr recognises the services below from the URL and
+✅/❌ line per app. A run that can't start or go on, such as with a full disk,
+sends one too. Backuparr recognises the services below from the URL and
 formats the message for them.
 
 | Service | **Notify URL** |

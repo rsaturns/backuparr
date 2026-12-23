@@ -1,5 +1,6 @@
 """Backuparr's own backup (#110): the encrypted archive, the run that makes
 it, where it shows up, and the encryption key prompt."""
+import errno
 import hashlib
 import json
 import os
@@ -120,6 +121,21 @@ def test_run_reports_failed_uploads_and_a_backup_it_couldnt_make(state, uploads,
 
 
 @pytest.mark.self_backup
+@pytest.mark.parametrize("error, said", [
+    (OSError(errno.ENOSPC, "No space left on device"), "no space left on the device"),
+    (RuntimeError("hunter2"), "unexpected error (RuntimeError) - see Backuparr's log")])
+def test_an_error_it_doesnt_expect_is_its_own_failure_not_the_runs(state, uploads, monkeypatch, error, said):
+    """It's a run's last step: raised, it would take every app's result with it."""
+    def full(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(self_backup.tempfile, "TemporaryDirectory", full)
+    assert self_backup.run({"local": "local:"}, "20261104_030000") == said
+    latest = runlog.latest()["backuparr"]
+    assert latest["ok"] is False and latest["error"] == said
+
+
+@pytest.mark.self_backup
 def test_run_keeps_its_log_like_an_app(state, uploads):
     """The Overview's Backuparr card and History read it (#110 follow-up)."""
     uploads.failing.add("gdrive")
@@ -180,6 +196,24 @@ def test_a_single_app_run_or_the_setting_turned_off_skips_it(full_run):
     assert backup.run_backup(cfg(), only="radarr") == (["radarr"], [])
     assert backup.run_backup(cfg(self_backup=False), on_progress=lambda *step: progress.append(step)) == (["radarr"], [])
     assert full_run.calls == [] and progress == [(1, 1, "radarr")]
+
+
+@pytest.mark.self_backup
+def test_a_run_that_cant_start_keeps_what_went_wrong_before(full_run, monkeypatch):
+    def remote_root(dest_id, cfg):
+        if dest_id == "gdrive":
+            raise destination_util.DestinationError("isn't connected")
+        return "local:"
+
+    def full(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(backup, "enabled_destinations", lambda cfg: ["local", "gdrive"])
+    monkeypatch.setattr(destination_util, "remote_root", remote_root)
+    monkeypatch.setattr(backup.tempfile, "mkdtemp", full)
+    with pytest.raises(OSError) as raised:
+        backup.run_backup({**cfg(), "destinations": {"local": {}, "gdrive": {}}})
+    assert raised.value.run_results == ([], ["destination gdrive: isn't connected"])
 
 
 @pytest.mark.self_backup

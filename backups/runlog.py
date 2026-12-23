@@ -51,10 +51,21 @@ def _load():
 # Parsed once and read again only when the file changes (#231). What
 # _read() returns is that copy: change it only to _write() it.
 _cache = file_cache.ParsedFile()
+# {app: its latest run that couldn't be written, as on a full disk}: without
+# it, the run that failed for that would leave the one before it showing. The
+# next write that works takes them with it.
+_unsaved = {}
 
 
 def _read():
-    return _cache.get(path(), _load)
+    runs = _cache.get(path(), _load)
+    if not _unsaved:
+        return runs
+    return {**runs, **{app: _with(runs.get(app, []), dict(record)) for app, record in _unsaved.items()}}
+
+
+def _with(app_runs, record):
+    return sorted([*(r for r in app_runs if r.get("id") != record["id"]), record], key=lambda r: r["id"])
 
 
 def _write(runs):
@@ -64,6 +75,7 @@ def _write(runs):
         _cache.forget()  # the copy in memory may hold changes the file doesn't
         raise
     _cache.put(path(), runs)
+    _unsaved.clear()
 
 
 class Capture(logging.Handler):
@@ -109,17 +121,15 @@ class Capture(logging.Handler):
 
 def save(record):
     """Adds one app's run. A run log that can't be written is logged, not
-    raised: the backup itself is done."""
-    try:
-        with _lock:
+    raised: the backup itself is done. It's kept in memory (_unsaved)."""
+    with _lock:
+        try:
             runs = _read()
-            app_runs = [r for r in runs.get(record["app"], []) if r.get("id") != record["id"]]
-            app_runs.append(record)
-            app_runs.sort(key=lambda r: r["id"])
-            runs[record["app"]] = app_runs
+            runs[record["app"]] = _with(runs.get(record["app"], []), record)
             _write(runs)
-    except OSError as exc:
-        log.warning("%s: couldn't save this run's log: %s", record["app"], exc.strerror or type(exc).__name__)
+        except OSError as exc:
+            _unsaved[record["app"]] = record
+            log.warning("%s: couldn't save this run's log: %s", record["app"], exc.strerror or type(exc).__name__)
 
 
 def _summary(record):
@@ -204,6 +214,7 @@ def clear():
     """Reset: the run logs go with the rest of Backuparr's config."""
     with _lock:
         _cache.forget()
+        _unsaved.clear()
         try:
             os.remove(path())
         except FileNotFoundError:

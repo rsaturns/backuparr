@@ -1,6 +1,8 @@
 """Fixtures for exercising webui/app.py against a throwaway config."""
+import errno
 import importlib
 import logging
+import os
 import socket
 import sys
 import tempfile
@@ -24,6 +26,7 @@ def manifest_in_tmp(tmp_path, monkeypatch):
     monkeypatch.setattr(manifest, "path", lambda: path)
     run_logs = str(tmp_path / "run_logs.json")
     monkeypatch.setattr(runlog, "path", lambda: run_logs)
+    monkeypatch.setattr(runlog, "_unsaved", {})
     copies = str(tmp_path / "app_copies.json")
     monkeypatch.setattr(app_copies, "path", lambda: copies)
     return path
@@ -215,6 +218,23 @@ def authed_client(isolated_webui):
     response = client.post("/api/setup", json={"username": "admin", "password": PASSWORD})
     assert response.status_code == 200
     return client
+
+
+def io_error_once(monkeypatch, path):
+    """The next look at path fails, as on a network share that drops out for a
+    moment; it works again right after."""
+    left = [1]
+
+    def failing(real):
+        def call(target, *args, **kwargs):
+            if left and str(target) == str(path):
+                left.clear()
+                raise OSError(errno.EIO, "Input/output error", str(path))
+            return real(target, *args, **kwargs)
+        return call
+
+    monkeypatch.setattr(os, "stat", failing(os.stat))
+    monkeypatch.setattr("builtins.open", failing(open))
 
 
 class InlineThread:

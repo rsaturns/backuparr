@@ -141,6 +141,7 @@ def apply(members, key):
     config_store.forget_secrets_key_acknowledged()
     atomic_file.write_private(auth_store.AUTH_PATH, members["auth.json"])
     _write_or_remove(manifest.path(), members.get("manifest.json"))
+    runlog.clear()  # a run that couldn't be saved too
     _write_or_remove(runlog.path(), members.get("run_logs.json"))
     cards = restored.get("apps") if isinstance(restored.get("apps"), dict) else {}
     copies, left_out = app_copies.cleaned(members.get(self_backup.COPIES))

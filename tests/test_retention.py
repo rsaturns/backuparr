@@ -1,5 +1,6 @@
 """Retention only ever deletes Backuparr's own <app>/<app>_<timestamp>
 archives, and always keeps each app's newest one."""
+import errno
 from datetime import datetime
 
 import pytest
@@ -226,3 +227,21 @@ def test_last_weeks_run_goes_however_the_seconds_fall(remote):
     assert remote.deleted == []
     backup.apply_retention("dest:", 7, now=backup.retention_now("20261029_030002"))
     assert remote.deleted == ["dest:/radarr/radarr_20261022_030019.zip"]
+
+
+# --- a problem after the apps' backups --------------------------------------
+
+@pytest.mark.parametrize("error, said", [
+    (OSError(errno.ENOSPC, "No space left on device"), "no space left on the device"),
+    (KeyError("hunter2"), "unexpected error (KeyError) - see Backuparr's log"),
+])
+def test_a_retention_that_fails_is_reported_and_backuparrs_own_backup_still_runs(run, monkeypatch, caplog, error, said):
+    def failing(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(backup, "apply_retention", failing)
+    monkeypatch.setattr(backup, "_self_backup_step", lambda roots, stamp, ok, failed, *rest: ok.append("backuparr"))
+    ok, failed = backup.run_backup(run.cfg)
+    assert ok == ["sabnzbd", "backuparr"]
+    assert failed == [f"old backups couldn't be removed: {said}"]
+    assert ("Traceback" in caplog.text) == ("unexpected" in said)

@@ -300,6 +300,7 @@ def _restore(archive, key):
         except self_restore.SelfRestoreError as exc:
             return jsonify({"error": str(exc).removeprefix("backuparr: ")}), 400
         warnings = self_restore.apply(members, key)
+        runs.RUN_STATE["problems"] = []  # of the install that was, in Home Assistant's status
     _new_session_key()
     session.clear()
     return jsonify({"ok": True, "warnings": warnings})
@@ -470,5 +471,6 @@ def api_reset():
         if runs.busy():
             return jsonify({"error": "A backup or restore is running - reset when it finishes"}), 409
         _reset()
+        runs.RUN_STATE["problems"] = []  # of the install that was, in Home Assistant's status
     session.clear()
     return jsonify({"ok": True})
