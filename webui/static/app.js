@@ -4170,7 +4170,7 @@ function overrideSwitch(caption, hint, checked) {
   label.className = "field toggle-field";
   const toggle = document.createElement("span");
   toggle.className = "switch";
-  const input = Object.assign(document.createElement("input"), { type: "checkbox", className: "r-ovr-extra", checked: !!checked });
+  const input = Object.assign(document.createElement("input"), { type: "checkbox", className: "r-ovr-extra", defaultChecked: !!checked });
   const slider = document.createElement("span");
   slider.className = "slider";
   toggle.append(input, slider);
@@ -4744,7 +4744,9 @@ async function doRestore() {
   if (restoreKey()) payload.key = restoreKey();
   const override = readRestoreOverride();
   if (override) {
-    if (!Object.values(override).some(Boolean)) {
+    // Something typed, or a switch moved from its saved value, where it starts.
+    const moved = [...document.querySelectorAll("#r-override .r-ovr-extra")].some((i) => i.type === "checkbox" && i.checked !== i.defaultChecked);
+    if (!moved && !Object.values(override).some((value) => value && value !== true)) {
       resultEl.textContent = "Enter a URL or key for the different target.";
       resultEl.className = "save-result fail";
       return;
