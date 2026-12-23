@@ -5,7 +5,6 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-import time
 import types
 import zipfile
 
@@ -155,8 +154,8 @@ def test_a_sqlite_file_nothing_holds_open_is_backed_up_with_a_warning(app, serve
     replace that file and the live folder's key and attachments (#301's
     reviews)."""
     waits = []
-    # The driver's own clock: time.sleep itself also paces the child process's wait.
-    monkeypatch.setattr(vaultwarden, "time", types.SimpleNamespace(sleep=waits.append, localtime=time.localtime))
+    # The module's own clock: time.sleep itself also paces the child process's wait.
+    monkeypatch.setattr(sqlite_snapshot, "time", types.SimpleNamespace(sleep=waits.append))
     says = ("Vaultwarden may not be using db.sqlite3 in {} - turn on Vaultwarden uses PostgreSQL and add its database "
             "login, or mount the folder Vaultwarden has, by the same path").format(wal_folder)
     assert app.test_connection() == f"vaultwarden 1.37.5 reachable, data folder OK; {says}"
@@ -164,7 +163,7 @@ def test_a_sqlite_file_nothing_holds_open_is_backed_up_with_a_warning(app, serve
     with pytest.raises(VaultwardenError) as exc:
         app.check_restore_target()
     assert str(exc.value) == f"vaultwarden: restore refused: {says}."
-    assert waits == [vaultwarden._HELD_WAIT_S] * 2 * 3
+    assert waits == [sqlite_snapshot.HELD_WAIT_S] * 2 * 3
     assert f"{says} - backing it up anyway" in caplog.text
 
 

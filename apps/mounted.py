@@ -1,6 +1,6 @@
 """Helpers for the drivers that work on an app's folder mounted into this
-container (Jellyfin, Emby, Plex, Seerr, LazyLibrarian, Vaultwarden, and
-Bazarr's backup folder).
+container (Jellyfin, Emby, Plex, Seerr, LazyLibrarian, Vaultwarden,
+Navidrome, and Bazarr's backup folder).
 
 A restore writes into that folder, which the app controls: it never writes
 through a symbolic link there, or into a linked folder. Such a link could
@@ -79,13 +79,43 @@ def refuse_links(root, names, error, app):
                 raise refusal(error, app, root, parts[:depth], "folder")
 
 
+def refuse_not_files(root, names, error, app):
+    """Raises error, before anything is written, when something that isn't a
+    file (a folder, say) is where a restore would write one of names, so it
+    doesn't stop there with only some of its files written (#290's
+    review)."""
+    real_root = os.path.realpath(root)
+    for name in names:
+        parts = name.split("/")
+        try:
+            mode = os.lstat(os.path.join(real_root, *parts)).st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        if not stat.S_ISREG(mode):
+            raise refusal(error, app, root, parts, "file")
+
+
 _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
-def _open_folder(root, parts, error, app):
+def _give(fd, owner, name, app):
+    """Gives the open file or folder Backuparr just made to owner (uid, gid),
+    if any: only root can, and a refusal (a dropped capability, say) is
+    logged rather than stopping the restore halfway."""
+    if owner is None:
+        return
+    try:
+        os.fchown(fd, *owner)
+    except OSError as exc:
+        logger.warning("%s: couldn't give %s to user %d (%s) - change its owner before starting the app", app, name,
+                       owner[0], exc.strerror)
+
+
+def _open_folder(root, parts, error, app, new_folder_mode=0o755, new_owner=None):
     """A descriptor of the folder at root/parts, opened one folder at a time
-    without following a link; missing folders are made, readable to the
-    app (Backuparr's private umask would hide them)."""
+    without following a link; missing folders are made with
+    new_folder_mode, by default readable to the app (Backuparr's private
+    umask would hide them)."""
     fd = os.open(os.path.realpath(root), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     try:
         for depth, part in enumerate(parts, 1):
@@ -94,13 +124,14 @@ def _open_folder(root, parts, error, app):
                     child = os.open(part, _FOLDER, dir_fd=fd)
                 except FileNotFoundError:
                     try:
-                        os.mkdir(part, 0o755, dir_fd=fd)
+                        os.mkdir(part, new_folder_mode, dir_fd=fd)
                         made = True
                     except FileExistsError:
                         made = False
                     child = os.open(part, _FOLDER, dir_fd=fd)
                     if made:
-                        os.fchmod(child, 0o755)
+                        os.fchmod(child, new_folder_mode)
+                        _give(child, new_owner, "/".join(parts[:depth]), app)
             except OSError as exc:
                 if exc.errno in (errno.ELOOP, errno.ENOTDIR):
                     raise refusal(error, app, root, parts[:depth], "folder") from None
@@ -124,7 +155,8 @@ def _open_file(folder, name):
         return os.open(name, flags | os.O_CREAT | os.O_EXCL, 0o644, dir_fd=folder), True
 
 
-def write_in_place(src, root, name, error, app, mode=None):
+def write_in_place(src, root, name, error, app, mode=None, new_mode=0o644, new_folder_mode=0o755,
+                   new_owner=None):
     """Copies the file object src to name ("/"-separated) in the app's
     folder at root, never through a link (see the module docstring). An
     existing file is truncated in place, so it keeps the app's owner and
@@ -133,10 +165,13 @@ def write_in_place(src, root, name, error, app, mode=None):
     another user. mode, if given, is set on the file either way: before
     the file is truncated, so an existing file Backuparr may write but not
     change the mode of (it isn't its owner) keeps its mode and its contents
-    are still replaced, logged, rather than left empty. Returns whether the
-    file has the mode asked for (True when none was)."""
+    are still replaced, logged, rather than left empty. new_mode and
+    new_folder_mode, without mode, are for a file and folders that aren't
+    there yet (Navidrome's, #290), as is new_owner, the (uid, gid) they're
+    given to when Backuparr runs as root. Returns whether the file has the
+    mode asked for (True when none was)."""
     parts = name.split("/")
-    folder = _open_folder(root, parts[:-1], error, app)
+    folder = _open_folder(root, parts[:-1], error, app, new_folder_mode, new_owner)
     try:
         try:
             fd, made = _open_file(folder, parts[-1])
@@ -150,8 +185,10 @@ def write_in_place(src, root, name, error, app, mode=None):
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise refusal(error, app, root, parts, "file")
         os.set_blocking(fd, True)
-        wanted = 0o644 if mode is None and made else mode
+        wanted = new_mode if mode is None and made else mode
         moded = _set_mode(fd, wanted, name, app)
+        if made:
+            _give(fd, new_owner, name, app)
         os.ftruncate(fd, 0)
         shutil.copyfileobj(src, dst, _MIB)
     return moded
@@ -241,6 +278,52 @@ def copy_in_place(src_path, root, name, error, app, mode=None):
         return write_in_place(src, root, name, error, app, mode)
 
 
+def safe_parts(parts):
+    """Whether the parts of a "/"-separated path are plain names, which stay
+    inside the folder they're joined to."""
+    return bool(parts) and not any(part in ("", ".", "..") or "\x00" in part or "\\" in part for part in parts)
+
+
+def cant_keep(relative, app):
+    """Whether a file of the app's folder has a name a backup can't hold (not
+    UTF-8) or a restore wouldn't write back (safe_parts(): a backslash,
+    say): it's left out, and named in the log, as it would otherwise fail
+    every backup (#292's review)."""
+    try:
+        relative.encode("utf-8")
+    except UnicodeEncodeError:
+        logger.warning("%s: left out %s - its name isn't UTF-8, which a backup can't hold: rename it to back it up",
+                       app, relative.encode("utf-8", "backslashreplace").decode("ascii", "backslashreplace"))
+        return True
+    if not safe_parts(relative.split("/")):
+        logger.warning("%s: left out %s - a restore couldn't write that name back: rename it to back it up", app,
+                       relative)
+        return True
+    return False
+
+
+def restored_mode(info):
+    """The mode a zip member's file had when it was backed up, so a script
+    stays executable and a private file private, but never group- or
+    world-writable (Tim, #292's review). 0644 when the backup holds none."""
+    mode = (info.external_attr >> 16) & 0o777
+    return mode & ~0o022 if mode else 0o644
+
+
+def zip_open_file(zf, arcname, src, mode, compress_type=zipfile.ZIP_DEFLATED):
+    """Adds the open file src (sqlite_snapshot.folder_files()) to the open
+    zip zf as arcname, with its time and mode. Returns its size."""
+    info = os.fstat(src.fileno())
+    entry = zipfile.ZipInfo(arcname, zip_time(info.st_mtime))
+    entry.external_attr = (stat.S_IFREG | mode) << 16
+    entry.compress_type = compress_type
+    # Its size up front: zip64 for a file over 2 GiB.
+    entry.file_size = info.st_size
+    with zf.open(entry, "w") as dst:
+        shutil.copyfileobj(src, dst, _MIB)
+    return info.st_size
+
+
 def zip_time(seconds):
     """A file's time as zip holds it: 1980 to 2107 only."""
     try:
@@ -328,6 +411,20 @@ def write_archive(zip_path, staged_dir, sources, mounted_root, error, app, label
                     except PermissionError as exc:
                         unreadable(full, exc)
     return added
+
+
+def unwritable(root, names):
+    """The first path a restore of these names ("/"-separated, in the app's
+    folder at root) would need to write and can't: the file if it's there,
+    else the nearest folder that is. None when it can write them all."""
+    for name in names:
+        path = os.path.join(root, *name.split("/"))
+        while not os.path.lexists(path):
+            path = os.path.dirname(path)
+        # Nothing can be made in a folder that can't be entered (#290's review).
+        if not os.access(path, os.W_OK) or (os.path.isdir(path) and not os.access(path, os.X_OK)):
+            return path
+    return None
 
 
 def check_writable(members, root, error, app, label):

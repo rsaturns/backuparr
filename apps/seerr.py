@@ -433,7 +433,8 @@ class SeerrApp(postgres.AppDatabase):
 
     def _stopped(self):
         """For a restore: whether Seerr is stopped, True, False or None when
-        it can't be told (servarr.stopped(), shared with Vaultwarden)."""
+        it can't be told (servarr.stopped(), shared with Vaultwarden and
+        Navidrome)."""
         return stopped(self.session, f"{self.url}/api/v1/status", _STATUS_TRIES, _STATUS_TIMEOUT_S)
 
     def _require_stopped(self):

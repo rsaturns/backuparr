@@ -88,6 +88,99 @@ def test_a_file_whose_mode_cant_be_changed_is_still_written_and_keeps_its_mode(t
             in caplog.text)
 
 
+def test_a_new_files_and_folders_modes_can_be_given_and_never_change_what_is_there(tmp_path):
+    """#290: Navidrome's plugin folders are private, and so can its settings file be."""
+    (tmp_path / "plugins").mkdir(mode=0o750)
+    (tmp_path / "plugins").chmod(0o750)
+    (tmp_path / "there.toml").write_text("old")
+    (tmp_path / "there.toml").chmod(0o640)
+    old_umask = os.umask(0o077)
+    try:
+        for name in ("plugins/x/storage/kv", "there.toml", "new.toml"):
+            assert mounted.write_in_place(io.BytesIO(b"new"), str(tmp_path), name, Boom, "app", new_mode=0o600,
+                                          new_folder_mode=0o700) is True
+    finally:
+        os.umask(old_umask)
+
+    def mode(name):
+        return stat.S_IMODE((tmp_path / name).stat().st_mode)
+    assert [mode(n) for n in ("plugins", "plugins/x", "plugins/x/storage", "plugins/x/storage/kv")] == \
+        [0o750, 0o700, 0o700, 0o600]
+    assert mode("there.toml") == 0o640 and mode("new.toml") == 0o600
+
+
+@pytest.mark.parametrize("backed_up, restored", [(0o600, 0o600), (0o644, 0o644), (0o755, 0o755), (0o666, 0o644),
+                                                 (0o777, 0o755), (0o4755, 0o755), (0, 0o644)])
+def test_a_restored_mode_is_the_backed_up_one_never_group_or_world_writable(backed_up, restored):
+    info = zipfile.ZipInfo("data/plugins/_data/x/creds.json")
+    info.external_attr = (stat.S_IFREG | backed_up) << 16 if backed_up else 0
+    assert mounted.restored_mode(info) == restored
+
+
+def test_a_file_zipped_from_a_folder_keeps_its_contents_time_and_mode(tmp_path):
+    (tmp_path / "run.sh").write_text("#!/bin/sh\n")
+    (tmp_path / "run.sh").chmod(0o750)
+    os.utime(tmp_path / "run.sh", (0, 0))  # before 1980, which zip can't hold
+    with zipfile.ZipFile(tmp_path / "b.zip", "w") as zf, open(tmp_path / "run.sh", "rb") as src:
+        assert mounted.zip_open_file(zf, "data/run.sh", src, 0o750, zipfile.ZIP_STORED) == 10
+    with zipfile.ZipFile(tmp_path / "b.zip") as zf:
+        info = zf.getinfo("data/run.sh")
+        assert zf.read(info) == b"#!/bin/sh\n" and info.date_time[0] == 1980
+        assert info.external_attr >> 16 == stat.S_IFREG | 0o750 and info.compress_type == zipfile.ZIP_STORED
+
+
+@pytest.mark.parametrize("name, safe", [("a", True), ("a/b.txt", True), ("a/../b", False), ("./a", False),
+                                        ("a//b", False), ("", False), ("a\\b", False), ("a\0b", False), ("/a", False)])
+def test_only_plain_names_stay_inside_a_folder(name, safe, caplog):
+    assert mounted.safe_parts(name.split("/")) is safe
+    assert mounted.cant_keep(name, "app") is not safe
+
+
+def test_what_a_restore_couldnt_write_is_named(tmp_path):
+    if os.geteuid() == 0:
+        pytest.skip("root writes every file")
+    (tmp_path / "closed").mkdir()
+    (tmp_path / "file").write_text("x")
+    assert mounted.unwritable(str(tmp_path), ["file", "new/deep/file"]) is None
+    (tmp_path / "file").chmod(0o444)
+    (tmp_path / "closed").chmod(0o500)
+    try:
+        assert mounted.unwritable(str(tmp_path), ["new", "file"]) == str(tmp_path / "file")
+        assert mounted.unwritable(str(tmp_path), ["closed/a/b"]) == str(tmp_path / "closed")
+        (tmp_path / "closed").chmod(0o600)  # writable, but it can't be entered
+        assert mounted.unwritable(str(tmp_path), ["closed/a/b"]) == str(tmp_path / "closed")
+    finally:
+        (tmp_path / "closed").chmod(0o755)
+
+
+def test_only_what_a_restore_makes_is_given_away_and_a_refusal_doesnt_stop_it(tmp_path, monkeypatch, caplog):
+    """#290's second review: Backuparr as root, the app as another user."""
+    (tmp_path / "there").mkdir()
+    (tmp_path / "there/old").write_text("old")
+    given = []
+
+    def fchown(fd, uid, gid):
+        given.append((os.path.relpath(os.readlink(f"/proc/self/fd/{fd}"), tmp_path), uid, gid))
+        if len(given) == 3:
+            raise PermissionError(1, "Operation not permitted")
+    monkeypatch.setattr(mounted.os, "fchown", fchown)
+    for name in ("there/old", "there/sub/new", "there/sub/refused"):
+        mounted.write_in_place(io.BytesIO(b"x"), str(tmp_path), name, Boom, "app", new_owner=(1000, 100))
+    assert given == [("there/sub", 1000, 100), ("there/sub/new", 1000, 100), ("there/sub/refused", 1000, 100)]
+    assert (tmp_path / "there/sub/refused").read_bytes() == b"x"
+    assert "app: couldn't give there/sub/refused to user 1000 (Operation not permitted)" in caplog.text
+
+
+def test_a_folder_where_a_file_goes_is_refused_before_anything_is_written(tmp_path):
+    (tmp_path / "a/folder").mkdir(parents=True)
+    (tmp_path / "file").write_text("x")
+    os.mkfifo(tmp_path / "pipe")
+    mounted.refuse_not_files(str(tmp_path), ["file", "new", "new/deeper", "file/below"], Boom, "app")
+    for name in ("a/folder", "pipe"):
+        with pytest.raises(Boom, match=f"^app: {name} in .* isn't a file - Backuparr won't write over it$"):
+            mounted.refuse_not_files(str(tmp_path), ["file", name], Boom, "app")
+
+
 def test_claim_database_is_refused_while_another_connection_writes(tmp_path):
     path = str(tmp_path / "app.db")
     db = sqlite3.connect(path, isolation_level=None)

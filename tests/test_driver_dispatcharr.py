@@ -414,8 +414,8 @@ def test_a_backup_with_a_data_folder_adds_its_files_and_plugin_databases(server,
         files = sorted(n for n in zf.namelist() if n.startswith("data/"))
         assert files == ["data/logos/a.png", "data/plugins/_data/epg-helper/kv.db", "data/plugins/epg-helper.py",
                          "data/scripts/notify.sh", "data/uploads/m3us/list.m3u"]
-        assert dispatcharr._restored_mode(zf.getinfo("data/scripts/notify.sh")) == 0o755
-        assert dispatcharr._restored_mode(zf.getinfo("data/logos/a.png")) == 0o644
+        assert mounted.restored_mode(zf.getinfo("data/scripts/notify.sh")) == 0o755
+        assert mounted.restored_mode(zf.getinfo("data/logos/a.png")) == 0o644
         copy = tmp_path / "kv.db"
         copy.write_bytes(zf.read("data/plugins/_data/epg-helper/kv.db"))
         assert json.loads(zf.read(dispatcharr.MANIFEST))["files"] == 5
@@ -740,14 +740,6 @@ def test_3_settings_and_restores_refuse_a_data_folder_another_instance_uses(auth
     assert answer.status_code == 400 and "is Dispatcharr's Data folder too" in answer.get_json()["error"]
 
 
-@pytest.mark.parametrize("backed_up, restored", [(0o600, 0o600), (0o644, 0o644), (0o755, 0o755), (0o666, 0o644),
-                                                 (0o777, 0o755), (0o4755, 0o755), (0, 0o644)])
-def test_4_files_go_back_with_their_backed_up_mode_never_group_or_world_writable(backed_up, restored):
-    info = zipfile.ZipInfo("data/plugins/_data/x/creds.json")
-    info.external_attr = (stat.S_IFREG | backed_up) << 16 if backed_up else 0
-    assert dispatcharr._restored_mode(info) == restored
-
-
 def test_4_a_private_file_stays_private_after_a_restore(server, clock, data, tmp_path):
     (data / "plugins/_data/epg-helper/creds.json").write_text("{}")
     (data / "plugins/_data/epg-helper/creds.json").chmod(0o644)
@@ -805,7 +797,7 @@ def test_9_the_archive_check_reads_the_real_database_whatever_its_folder(tmp_pat
 def test_a_file_name_a_backup_cant_keep_is_left_out_and_named(server, clock, data, tmp_path, caplog, name, shown):
     with open(os.path.join(os.fsencode(data / "logos"), name), "wb") as f:
         f.write(b"png")
-    caplog.set_level("WARNING", logger="backuparr.apps.dispatcharr")
+    caplog.set_level("WARNING", logger="backuparr.apps.mounted")
     path = DispatcharrApp("http://dispatcharr:9191", KEY, data_dir=str(data)).backup(str(tmp_path / "work"))
     dispatcharr.check_backup(path)
     with zipfile.ZipFile(path) as zf:

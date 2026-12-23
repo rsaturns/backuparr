@@ -76,7 +76,7 @@ this:
   extended file fails to decrypt rather than restoring something else.
 - **On by default for every app**, and always on - with no switch - for apps
   whose backups hold secrets that must never sit readable anywhere: Bookshelf,
-  Seerr, Dispatcharr, Audiobookshelf, AdGuard Home, Pi-hole, Technitium DNS Server, Bitwarden, Vaultwarden, OPNsense, pfSense,
+  Seerr, Dispatcharr, Audiobookshelf, Navidrome, AdGuard Home, Pi-hole, Technitium DNS Server, Bitwarden, Vaultwarden, OPNsense, pfSense,
   UniFi, Home Assistant, GitLab, Mealie, Reactive Resume, Stirling-PDF,
   Portainer, Unraid, Synology DSM, QNAP QuTS hero, TrueNAS and Backuparr's own
   backup.

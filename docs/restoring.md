@@ -86,19 +86,19 @@ install. Install it, restore, then update the app as usual.
 | LazyLibrarian | It has no release numbers, so the message names the commit that its Docker image tag starts with. |
 | Pi-hole | The version is its FTL version, shown at the bottom of Pi-hole's web page (for example `FTL v6.8`). |
 | Bazarr, SABnzbd and Tdarr | Backups made before 2.5.0 don't record a version. They restore with a warning. |
-| Dispatcharr, Mealie, Stirling-PDF and Audiobookshelf | Only backups Backuparr recorded when it made them are restored. See [Dispatcharr's](apps/dispatcharr.md#by-hand), [Mealie's](apps/mealie.md#by-hand), [Stirling-PDF's](apps/stirling-pdf.md#by-hand) and [Audiobookshelf's](apps/audiobookshelf.md#by-hand) By hand for others. |
+| Dispatcharr, Mealie, Stirling-PDF, Audiobookshelf and Navidrome | Only backups Backuparr recorded when it made them are restored. See [Dispatcharr's](apps/dispatcharr.md#by-hand), [Mealie's](apps/mealie.md#by-hand), [Stirling-PDF's](apps/stirling-pdf.md#by-hand), [Audiobookshelf's](apps/audiobookshelf.md#by-hand) and [Navidrome's](apps/navidrome.md#by-hand) By hand for others. |
 | Portainer | The same, onto a new install: the check asks it for its version without a sign-in. [Manual restore](apps/portainer.md#manual-restore) takes any backup. |
 | TrueNAS | The same: its configuration doesn't record TrueNAS's version, so the check uses the one Backuparr recorded. [Manual restore](apps/truenas.md#manual-restore) takes any backup. |
 | AdGuard Home | The same; for a folder backup, [Manual restore](apps/adguardhome.md#a-folder-backup) takes any backup. A folder backup's check also refuses while AdGuard Home's DHCP server is on there. |
 | Technitium DNS Server | The same: its backup doesn't record Technitium's version, so the check uses the one Backuparr recorded. Technitium leaves off a final `.0`: the message names the Docker tag. Restore any other backup in Technitium's own **Restore Settings**. |
-| Emby, Plex, Seerr, LazyLibrarian, Vaultwarden, and AdGuard Home's folder backups | They must be stopped to restore. Pick the backup while the app is still running, then stop it and restore within 6 hours. |
+| Emby, Plex, Seerr, LazyLibrarian, Navidrome, Vaultwarden, and AdGuard Home's folder backups | They must be stopped to restore. Pick the backup while the app is still running, then stop it and restore within 6 hours. |
 | Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf and Bazarr on PostgreSQL | The same: they're stopped while their database is restored. See [PostgreSQL databases](postgresql.md#restoring). |
 
 Every restore also checks the file itself:
 
 - **Checksum:** each download is checked against the checksum recorded when
   the backup was made. A backup with a PostgreSQL database, and any
-  Dispatcharr, Mealie, Stirling-PDF, Portainer, TrueNAS, AdGuard Home, Technitium or Audiobookshelf backup, is only
+  Dispatcharr, Mealie, Stirling-PDF, Portainer, TrueNAS, AdGuard Home, Technitium, Audiobookshelf or Navidrome backup, is only
   restored when it was recorded, with the app's version, and matches.
 - **Encryption:** an [encrypted backup](security.md#encrypted-backups) is
   decrypted after that check. One made with another encryption key asks for
@@ -130,6 +130,7 @@ Every restore also checks the file itself:
 | Home Assistant | Home Assistant restarts, and a token made after the backup stops working. See the [Home Assistant note](apps/homeassistant.md). |
 | Pi-hole | Pi-hole restarts, and the backup's passwords come back too. See the [Pi-hole note](apps/pihole.md). |
 | Emby, Plex, Seerr, LazyLibrarian and Vaultwarden | Stop the app, restore, then start it again. Seerr and Vaultwarden on PostgreSQL: their database comes first, with the app's own database login from its card. See the [Emby](apps/emby.md), [Plex](apps/plex.md), [Seerr](apps/seerr.md), [LazyLibrarian](apps/lazylibrarian.md) and [Vaultwarden](apps/vaultwarden.md) notes. |
+| Navidrome | Stop Navidrome, restore, put back its music and any plugin files kept outside its data folder, then start it. See the [Navidrome note](apps/navidrome.md#restoring). |
 
 **Restored by hand:** [Profilarr](apps/profilarr.md),
 [OPNsense](apps/opnsense.md), [pfSense](apps/pfsense.md),

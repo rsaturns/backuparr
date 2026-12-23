@@ -13,6 +13,7 @@ import pytest
 from adguardhome_backup import api_backup as adguardhome_api_backup, folder_backup as adguardhome_folder_backup
 from audiobookshelf_backup import make_backup as audiobookshelf_backup
 from ha_backup import make_ha_backup
+from navidrome_backup import make_backup as navidrome_backup
 from gitlab_backup import backuparr_zip
 from reactiveresume_export import backuparr_zip as reactiveresume_zip
 from portainer_backup import make_backup as portainer_backup
@@ -129,6 +130,8 @@ def sound_archives(tmp_path):
         "technitium-secondary": technitium_backup(tmp_path / "technitium-backup.zip", logs=True, cluster=True),
         # Audiobookshelf's own zip, as it makes it (#284).
         "audiobookshelf-family": audiobookshelf_backup(tmp_path / "audiobookshelf.zip"),
+        # Backuparr's zip of Navidrome's data folder (#290).
+        "navidrome": navidrome_backup(tmp_path / "navidrome.zip"),
     }
 
 

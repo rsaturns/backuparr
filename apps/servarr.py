@@ -210,7 +210,8 @@ def _never_connected(exc):
 
 
 def stopped(session, url, tries, timeout_s):
-    """For a restore of an app that must be stopped (Seerr, Vaultwarden):
+    """For a restore of an app that must be stopped (Seerr, Vaultwarden,
+    Navidrome):
     False while url answers; True for any other answer, a proxy's 502, 503
     or 504 included, or a request that never connects (refused, a name that
     doesn't resolve, or a connection that times out on every try: a
