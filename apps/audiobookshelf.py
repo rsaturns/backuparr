@@ -405,11 +405,12 @@ class AudiobookshelfApp:
         self._apply(details["id"])
         logger.info("audiobookshelf: Audiobookshelf restored the backup")
         key_ok, key_lost = None, False
-        if card_key and holds_key(local_path, card_key) is False:
-            key_ok, key_lost = False, True
-        elif card_key:
+        if card_key:
+            # The backup is restored by now: nothing here may say it failed.
             try:
-                key_ok = self._request("GET", "", key=card_key).status_code == 200
-            except (AudiobookshelfError, cert_pin.CertificateUntrusted, requests.RequestException):
+                key_lost = holds_key(local_path, card_key) is False
+                key_ok = not key_lost and self._request("GET", "", key=card_key).status_code == 200
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("audiobookshelf: couldn't check the saved API key (%s)", type(exc).__name__)
                 key_ok = False
         return {"uploaded": name, "key_ok": key_ok, "key_lost": key_lost}

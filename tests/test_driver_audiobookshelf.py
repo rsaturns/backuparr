@@ -4,6 +4,7 @@ localhost that answers as 2.26.0, 2.39.0 and 3.0.1 did in the lab
 server's minute, one of the same minute replaced, its oldest dropped past
 "Number of backups to keep", and an apply whose failures mostly stop the
 server without an answer."""
+import base64
 import json
 import logging
 import re
@@ -446,6 +447,12 @@ def test_the_upload_check_finds_a_damaged_file(tmp_path):
 
 # Restore ----------------------------------------------------------------
 
+def token_with(key_id):
+    """An API key as Audiobookshelf signs it, naming key_id."""
+    payload = base64.urlsafe_b64encode(json.dumps({"keyId": key_id, "type": "api"}).encode()).decode().rstrip("=")
+    return f"eyJhbGciOiJIUzI1NiJ9.{payload}.signature"
+
+
 def _backup(tmp_path, **kwargs):
     return make_backup(tmp_path / "restore.zip", **kwargs)
 
@@ -509,6 +516,13 @@ def test_an_audiobookshelf_gone_after_the_restore_counts_as_a_key_that_doesnt_wo
     assert driver.restore_from_file(_backup(tmp_path), card_key=KEY)["key_ok"] is False
 
 
+@pytest.mark.parametrize("key", ["pasted-with-an-ellipsis\u2026", token_with(10 ** 30)])
+def test_a_saved_key_that_cant_be_sent_or_read_never_fails_a_restore_that_worked(server, tmp_path, caplog, key):
+    result = app(server, ONE_OFF).restore_from_file(_backup(tmp_path), card_key=key)
+    assert server.applied == [ID] and (result["key_ok"], result["key_lost"]) == (False, False)
+    assert "couldn't check the saved API key" in caplog.text and key not in caplog.text
+
+
 def test_another_backup_of_the_same_minute_is_never_replaced(server, tmp_path):
     """An upload takes the place of a listed backup with its id, whichever
     install made it."""
@@ -526,6 +540,16 @@ def test_a_renamed_backup_with_the_same_file_name_is_never_replaced(server, tmp_
     text = refused(app(server).restore_from_file, _backup(tmp_path), card_key=KEY)
     assert f"has another backup named {ID}.audiobookshelf" in text and "nothing was restored" in text
     assert not server.uploads and not server.applied
+
+
+def test_a_backup_with_the_same_id_in_a_renamed_file_is_never_replaced(server, tmp_path):
+    """Audiobookshelf's list keeps one backup per id, whatever its file is
+    called: the upload would take this one's place there."""
+    own = server.add(ID, CREATED + 7)
+    own["name"] = "before-the-upgrade.audiobookshelf"
+    text = refused(app(server).restore_from_file, _backup(tmp_path), card_key=KEY)
+    assert "has another backup" in text and "nothing was restored" in text
+    assert own in server.backups and not server.uploads and not server.applied
 
 
 @pytest.mark.parametrize("changes", [
