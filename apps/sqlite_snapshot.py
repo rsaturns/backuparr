@@ -199,17 +199,27 @@ def open_ro(src):
     return sqlite3.connect(uri, uri=True, timeout=30)
 
 
-def quick_check(db):
-    """SQLite's quick_check on an open connection: the problems it finds,
-    an empty list when the database is sound. Type notes aren't problems."""
-    rows = [row[0] for row in db.execute(f"PRAGMA quick_check({_MAX_ROWS})")]
+def _problems(db, check):
+    rows = [row[0] for row in db.execute(f"PRAGMA {check}({_MAX_ROWS})")]
     notes = [row for row in rows if _TYPE_NOTE.fullmatch(row)]
     if notes:
-        logger.debug("quick_check type notes, not damage: %s", "; ".join(notes[:3]))
+        logger.debug("%s type notes, not damage: %s", check, "; ".join(notes[:3]))
     problems = [row for row in rows if row != "ok" and not _TYPE_NOTE.fullmatch(row)]
     if not problems and len(rows) >= _MAX_ROWS:
         problems = [f"over {_MAX_ROWS} type notes, so the rest wasn't checked"]
     return problems
+
+
+def quick_check(db):
+    """SQLite's quick_check on an open connection: the problems it finds,
+    an empty list when the database is sound. Type notes aren't problems."""
+    return _problems(db, "quick_check")
+
+
+def integrity_check(db):
+    """quick_check(), and each index against its table: slower, for a
+    database whose rows are read back through its indexes (#291)."""
+    return _problems(db, "integrity_check")
 
 
 def snapshot(src, dest):
