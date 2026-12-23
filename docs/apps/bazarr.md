@@ -1,7 +1,7 @@
 ---
 title: Bazarr
 parent: Apps
-nav_order: 2
+nav_order: 3
 ---
 
 # Bazarr

@@ -45,6 +45,7 @@ in, it needs its login on the card or **Disabled for Local Addresses** - see
 | [Seerr](seerr.md) | Its database and settings, from its mounted folder | From the web UI, while it's stopped |
 | [Immich](immich.md) (2.5.0+) | Its database, not photos, over the API | From the web UI |
 | [Dispatcharr](dispatcharr.md) (0.20.0+) | Its own backup over the API, and its files from its mounted Data folder (optional) | From the web UI |
+| [Audiobookshelf](audiobookshelf.md) (2.26.0+) | Its own backup, not your audiobooks and podcasts, over its API | From the web UI |
 
 ## Network
 
@@ -91,7 +92,7 @@ in, it needs its login on the card or **Disabled for Local Addresses** - see
 
 ## Good to know
 
-- Backups of Bookshelf, AdGuard Home, Pi-hole, Technitium DNS Server, Bitwarden, Vaultwarden, OPNsense, pfSense,
+- Backups of Bookshelf, Audiobookshelf, AdGuard Home, Pi-hole, Technitium DNS Server, Bitwarden, Vaultwarden, OPNsense, pfSense,
   UniFi, Home Assistant, GitLab, Mealie, Reactive Resume, Stirling-PDF,
   Portainer, Unraid, Synology
   DSM, QNAP QuTS hero and TrueNAS are always encrypted -
