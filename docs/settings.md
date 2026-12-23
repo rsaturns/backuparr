@@ -62,9 +62,9 @@ Audiobookshelf and Jellystat. Each Dispatcharr instance has its own Data folder,
 instance its own Backup method and folders, and each Reactive Resume
 instance backs up one account.
 
-Click **Add another** under the app's card and name the instance, such as `4K`
-or `Anime`. Each instance has its own settings, backups, History and Restore
-entry, and can get its own
+Click **Add another** under the app's card, there once the app is switched on,
+and name the instance, such as `4K` or `Anime`. Each instance has its own
+settings, backups, History and Restore entry, and can get its own
 [authentication headers](#service-authentication-headers).
 
 - **The name** also sets the instance's backup folder and archive names: `4K`

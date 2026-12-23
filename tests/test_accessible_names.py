@@ -134,6 +134,17 @@ def _colours():
     return {"light": _tokens(light), "dark": _tokens(dark)}
 
 
+def test_every_box_you_type_in_takes_the_themes_colours(authed_client):
+    """A type missing from the shared rule keeps the browser's own white box,
+    as the schedule's time did in the dark theme."""
+    page = _parse(authed_client.get("/").get_data(as_text=True))
+    types = {a.get("type", "text") for what, a, _ in page.fields if what.startswith("<input")}
+    rule = re.search(r'^((?:input\[type="[a-z]+"\],\n)+)select,\ntextarea \{(.*?)^\}', STYLE.read_text(), re.S | re.M)
+    assert "background: var(--bg);" in rule.group(2) and "color: var(--text);" in rule.group(2)
+    assert "time" in types
+    assert types - {"checkbox", "radio", "file"} <= set(re.findall(r'"([a-z]+)"', rule.group(1)))
+
+
 def test_the_system_dark_theme_matches_the_dark_toggle():
     """The dark colours are written twice: for a system set to dark, and for
     the theme toggle. The contrast tests read the toggle's, so the two must

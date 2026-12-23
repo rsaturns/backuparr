@@ -714,7 +714,7 @@ def test_a_test_connection_hands_the_card_what_it_found(authed_client, isolated_
 def test_the_card_renders_its_options(authed_client):
     html = authed_client.get("/").get_data(as_text=True)
     card = html[html.index('data-app="homeassistant"'):]
-    card = card[:card.index('class="instance-add"')]
+    card = card[:card.index('class="instance-add app-off"')]
     assert '<input type="checkbox" checked disabled>' in card  # Settings: always on
     assert 'data-field="history" data-default="true"' in card
     assert card.count('data-only-install="supervisor"') == 5
