@@ -300,7 +300,7 @@ def test_restore_keeps_each_files_owner_and_mode(app, server, folder, tmp_path):
 def test_restore_is_refused_while_seerr_answers(app, server, folder, tmp_path):
     archive = make_backup(app, tmp_path)
     server.routes["GET /api/v1/status"] = (200, {"version": "3.5.1"})
-    with pytest.raises(SeerrError, match="it's still answering at http://seerr:5055"):
+    with pytest.raises(SeerrError, match="it's still answering at seerr:5055"):
         app.restore_from_file(archive)
     assert all(r.method == "GET" for r in server.sent)
 

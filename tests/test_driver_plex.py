@@ -332,7 +332,7 @@ def test_restore_is_refused_while_plex_has_its_databases_open(folder, source, tm
 
 def test_restore_is_refused_while_plex_answers(folder, source, tmp_path):
     archive_path = make_backup(driver(str(source)), tmp_path)
-    with pytest.raises(PlexError, match="it's still answering at http://plex:32400/base"):
+    with pytest.raises(PlexError, match="it's still answering at plex:32400"):
         driver(str(folder)).restore_from_file(archive_path)
 
 

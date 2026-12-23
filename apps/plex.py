@@ -53,7 +53,7 @@ from urllib.parse import urljoin, urlsplit
 import requests
 
 from apps import mounted, sqlite_snapshot
-from apps.base import AppError
+from apps.base import AppError, where
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
@@ -346,7 +346,7 @@ class PlexApp:
         except requests.RequestException:
             running = False
         if running:
-            raise PlexError("plex: stop Plex before restoring - it's still answering at " + self.url)
+            raise PlexError("plex: stop Plex before restoring - it's still answering at " + where(self.url))
 
     def restore_from_file(self, local_zip_path):
         """Writes the backup's library database and Preferences.xml over

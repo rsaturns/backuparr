@@ -293,7 +293,7 @@ def test_a_running_seerr_is_refused_before_anything_changes(pg_folder, archive, 
     api.routes["GET /api/v1/status"] = (200, {"version": "3.5.2"})
     with pytest.raises(SeerrError) as exc:
         restore(pg_folder, archive, tmp_path)
-    assert str(exc.value) == "seerr: stop Seerr before restoring - it's still answering at http://seerr:5055"
+    assert str(exc.value) == "seerr: stop Seerr before restoring - it's still answering at seerr:5055"
     assert pg.calls == [] and title(pg_folder) == "Changed since"
 
 
