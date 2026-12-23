@@ -12,13 +12,14 @@ import requests
 from backups import manifest, restore_actions
 from apps.servarr import ServarrError
 from core.config_store import APP_NAMES
+from destinations import rclone_util
 
 
 @pytest.fixture
 def rclone(isolated_webui, monkeypatch):
     """Fake rclone_util calls; returns the lists they record into."""
     calls = {"lsjson": [], "delete": [], "copyto": [], "lsf": []}
-    fake = isolated_webui.backups.rclone_util
+    fake = rclone_util
     monkeypatch.setattr(fake, "lsjson", lambda root, recursive=False, include=(): calls["lsjson"].append((root, recursive)) or calls.get("entries", []))
     monkeypatch.setattr(fake, "delete_file", lambda path: calls["delete"].append(path))
     monkeypatch.setattr(fake, "copyto", lambda src, dst: calls["copyto"].append((src, dst)) or open(dst, "wb").write(b"backup bytes"))
@@ -69,9 +70,9 @@ def test_history_lists_only_backups_directly_in_an_apps_folder(authed_client, rc
 
 def test_history_reports_a_destination_it_cant_list(authed_client, isolated_webui, monkeypatch):
     def expired(root, recursive=False, include=()):
-        raise isolated_webui.backups.rclone_util.RcloneError("rclone lsjson failed", "invalid_grant (reconnect it)", 1)
+        raise rclone_util.RcloneError("rclone lsjson failed", "invalid_grant (reconnect it)", 1)
 
-    monkeypatch.setattr(isolated_webui.backups.rclone_util, "lsjson", expired)
+    monkeypatch.setattr(rclone_util, "lsjson", expired)
     response = authed_client.get("/api/history/local")
     assert response.status_code == 502 and response.get_json() == {"error": "invalid_grant (reconnect it)"}
 
@@ -127,9 +128,9 @@ def test_unknown_apps_are_refused(authed_client, rclone):
 
 def test_delete_reports_an_rclone_failure(authed_client, isolated_webui, monkeypatch):
     def fail(path):
-        raise isolated_webui.backups.rclone_util.RcloneError("permission denied")
+        raise rclone_util.RcloneError("permission denied")
 
-    monkeypatch.setattr(isolated_webui.backups.rclone_util, "delete_file", fail)
+    monkeypatch.setattr(rclone_util, "delete_file", fail)
     response = authed_client.delete("/api/history/local/radarr/radarr_20260109_030000.zip")
     assert response.status_code == 500 and "permission denied" in response.get_json()["error"]
 
@@ -181,9 +182,9 @@ def test_a_failed_download_cleans_up_and_explains(authed_client, isolated_webui,
 
     def fail(src, dst):
         seen.append(dst)
-        raise isolated_webui.backups.rclone_util.RcloneError("not found")
+        raise rclone_util.RcloneError("not found")
 
-    monkeypatch.setattr(isolated_webui.backups.rclone_util, "copyto", fail)
+    monkeypatch.setattr(rclone_util, "copyto", fail)
     response = authed_client.get("/api/history/dropbox/radarr/radarr_20260109_030000.zip/download")
     assert response.status_code == 500 and "not found" in response.get_json()["error"]
     assert not os.path.exists(os.path.dirname(seen[0]))
@@ -214,7 +215,7 @@ def test_restore_listing_reports_an_rclone_failure(authed_client, isolated_webui
     def fail(path):
         raise requests.exceptions.ConnectionError("boom")
 
-    monkeypatch.setattr(isolated_webui.backups.rclone_util, "lsf", fail)
+    monkeypatch.setattr(rclone_util, "lsf", fail)
     response = authed_client.get("/api/restore/local/radarr/backups")
     assert response.status_code == 500 and "couldn't connect" in response.get_json()["error"]
 
@@ -638,9 +639,9 @@ def test_bulk_delete_removes_the_picked_backups_and_failed_runs(authed_client, r
 
 def test_bulk_delete_reports_what_it_couldnt_delete(authed_client, isolated_webui, monkeypatch):
     def refuse(path):
-        raise isolated_webui.backups.rclone_util.RcloneError("delete failed", "permission denied")
+        raise rclone_util.RcloneError("delete failed", "permission denied")
 
-    monkeypatch.setattr(isolated_webui.backups.rclone_util, "delete_file", refuse)
+    monkeypatch.setattr(rclone_util, "delete_file", refuse)
     body = authed_client.post("/api/history/local/delete", json={
         "backups": [{"app": "radarr", "file": "radarr_20260101_030000.zip"}], "runs": [{"app": "radarr", "run_id": "radarr_20260109_030000"}]}).get_json()
     assert body["deleted"] == []
@@ -650,9 +651,9 @@ def test_bulk_delete_reports_what_it_couldnt_delete(authed_client, isolated_webu
 
 def test_bulk_delete_counts_a_backup_already_gone_as_deleted(authed_client, rclone, monkeypatch, isolated_webui):
     def gone(path):
-        raise isolated_webui.backups.rclone_util.RcloneError(
+        raise rclone_util.RcloneError(
             "rclone deletefile ...", "Failed to deletefile: radarr_20260101_030000.zip is a directory or doesn't exist: object not found")
-    monkeypatch.setattr(isolated_webui.backups.rclone_util, "delete_file", gone)
+    monkeypatch.setattr(rclone_util, "delete_file", gone)
     body = authed_client.post("/api/history/local/delete", json={"backups": [{"app": "radarr", "file": "radarr_20260101_030000.zip"}]}).get_json()
     assert body == {"deleted": [{"app": "radarr", "file": "radarr_20260101_030000.zip"}], "failed": []}
 

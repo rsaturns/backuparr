@@ -13,6 +13,7 @@ from cryptography.fernet import Fernet
 
 from backups import archive_crypto, backup, manifest, manifest_backfill, restore_actions, self_backup
 from core import config_store, secrets_crypto
+from destinations import rclone_util
 
 OTHER_KEY = Fernet.generate_key().decode("ascii")
 
@@ -157,7 +158,7 @@ def run(monkeypatch, tmp_path):
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         Path(dst).write_bytes(Path(src).read_bytes())
 
-    monkeypatch.setattr(backup.rclone_util, "copyto", copyto)
+    monkeypatch.setattr(rclone_util, "copyto", copyto)
 
     def go(**app):
         ok, failed = backup.run_backup({"apps": {"radarr": {"enabled": True, "url": "http://radarr", **app}},
@@ -296,7 +297,7 @@ def local_file(isolated_webui, app, name, data):
 def test_history_marks_encrypted_backups(authed_client, isolated_webui, monkeypatch):
     entries = [{"Path": f"radarr/{n}", "Name": n, "Size": 1, "ModTime": "2026-01-01T00:00:00Z", "IsDir": False}
                for n in ("radarr_20260101_030000.zip", "radarr_20260102_030000.zip.enc")]
-    monkeypatch.setattr(isolated_webui.backups.rclone_util, "lsjson", lambda root, recursive=False, include=(): entries)
+    monkeypatch.setattr(rclone_util, "lsjson", lambda root, recursive=False, include=(): entries)
     history = authed_client.get("/api/history/local").get_json()
     assert {e["name"]: e["encrypted"] for e in history["radarr"]} == {"radarr_20260101_030000.zip": False, "radarr_20260102_030000.zip.enc": True}
 
@@ -319,7 +320,7 @@ def test_a_cloud_backup_downloads_decrypted_and_leaves_no_copy(authed_client, is
         copies.append(dst)
         Path(dst).write_bytes(encrypt(b"PK cloud"))
 
-    monkeypatch.setattr(isolated_webui.backups.rclone_util, "copyto", copyto)
+    monkeypatch.setattr(rclone_util, "copyto", copyto)
     response = authed_client.get("/api/history/dropbox/radarr/radarr_20260101_030000.zip.enc/download")
     assert response.status_code == 200 and response.data == b"PK cloud"
     response.close()

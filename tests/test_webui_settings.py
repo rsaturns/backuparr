@@ -6,7 +6,7 @@ import re
 import pytest
 import requests
 
-from destinations import destination_util
+from destinations import destination_util, rclone_util
 from core.config_store import APP_CATEGORIES, APP_META, APP_NAMES, DEST_NAMES, DESTINATION_META, SELF_APP
 
 
@@ -361,7 +361,7 @@ def test_token_pasted_cannot_make_a_destination_connected(authed_client, isolate
 
 def test_cloud_destination_test_checks_the_remote(authed_client, isolated_webui, monkeypatch):
     checked = []
-    monkeypatch.setattr(isolated_webui.backups.rclone_util, "check_remote", checked.append)
+    monkeypatch.setattr(rclone_util, "check_remote", checked.append)
     drive = {"refresh_token": "rt", "folder_name": "Backups", "client_id": "id"}
     result = authed_client.post("/api/test-destination/gdrive", json=drive).get_json()
     # refresh_token is not an editable field, so the request alone cannot make it "connected"
@@ -387,10 +387,10 @@ def test_cloud_destination_test_reports_a_rejected_remote(authed_client, isolate
     isolated_webui.settings.save_config(cfg)
 
     def reject(root):
-        raise isolated_webui.backups.rclone_util.RcloneError(
+        raise rclone_util.RcloneError(
             "rclone lsd --max-depth 1 backuparr-gdrive: failed: invalid_grant", "invalid_grant (reconnect it in Settings)")
 
-    monkeypatch.setattr(isolated_webui.backups.rclone_util, "check_remote", reject)
+    monkeypatch.setattr(rclone_util, "check_remote", reject)
     result = authed_client.post("/api/test-destination/gdrive", json={}).get_json()
     # The cause, not rclone's command line.
     assert result == {"ok": False, "message": "invalid_grant (reconnect it in Settings)"}

@@ -26,7 +26,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "1/7 every module and PostgreSQL client is in the image"
+echo "1/7 every module, PostgreSQL client and Proton's CLI is in the image"
 # Every module in the root and in each folder of the app's code
 # (tests/test_repo_layout.py checks none is missing), as apps.radarr.
 MODULES="$(cd "$ROOT" && for f in *.py apps/*.py backups/*.py core/*.py destinations/*.py webui/*.py; do
@@ -41,6 +41,10 @@ CLIENTS="$(docker run --rm --entrypoint sh "$IMAGE" -c '
         case "$out" in *"(PostgreSQL) $v."*) ;; *) echo "$v/$tool: $out" ;; esac
     done; done')"
 [ -z "$CLIENTS" ] || fail "a PostgreSQL client is missing or the wrong version (check the Dockerfile's apk line): $CLIENTS"
+
+# Proton's CLI (#299), which none of the tests can run.
+PROTON="$(docker run --rm -i --network none --entrypoint python "$IMAGE" - <"$ROOT/scripts/proton_cli_check.py" 2>&1)" \
+    || fail "Proton's CLI doesn't work as Backuparr expects (scripts/proton_cli_check.py): $PROTON"
 
 echo "2/7 container starts and turns healthy"
 docker run -d --name "$NAME" -p 127.0.0.1::8990 -p 127.0.0.1::8991 -e PUID="$(id -u)" -e PGID="$(id -g)" \

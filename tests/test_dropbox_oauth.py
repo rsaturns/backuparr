@@ -4,7 +4,7 @@ import pytest
 import requests
 
 from backups import backup
-from destinations import destination_util, dropbox_oauth
+from destinations import destination_util, dropbox_oauth, rclone_util
 
 
 class FakeResponse:
@@ -108,7 +108,7 @@ def test_backups_upload_under_the_backuparr_folder(tmp_path, monkeypatch):
     monkeypatch.setattr(backup, "enabled_destinations", lambda c: ["dropbox"])
     monkeypatch.setattr(backup.destination_util, "sync", lambda c: None)
     monkeypatch.setattr(backup, "build_app", lambda name, app_cfg: FakeApp())
-    monkeypatch.setattr(backup.rclone_util, "copyto", lambda src, dst: uploaded.append(dst))
+    monkeypatch.setattr(rclone_util, "copyto", lambda src, dst: uploaded.append(dst))
     monkeypatch.setattr(backup, "apply_retention", lambda root, days, **kw: retention.append(root))
     ok, failed = backup.run_backup(cfg)
     assert (ok, failed) == (["radarr"], [])

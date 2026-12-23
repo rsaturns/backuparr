@@ -7,6 +7,7 @@ import zipfile
 import pytest
 
 from backups import restore_actions
+from destinations import rclone_util
 
 
 # --- SAFE_FILENAME -----------------------------------------------------
@@ -144,7 +145,7 @@ def test_an_app_without_automated_restore_is_refused():
 
 def test_only_backuparrs_archives_are_listed_and_picked_as_latest(monkeypatch):
     # rclone lsf lists folders with a trailing "/", and anything else kept there.
-    monkeypatch.setattr(restore_actions.rclone_util, "lsf", lambda remote_dir: [
+    monkeypatch.setattr(rclone_util, "lsf", lambda remote_dir: [
         "radarr_20261101_030000.zip", "radarr_20261107_030000.zip", "zz-notes.txt", "radarr_old/",
         "sonarr_20261109_030000.zip",
     ])
@@ -153,6 +154,6 @@ def test_only_backuparrs_archives_are_listed_and_picked_as_latest(monkeypatch):
 
 
 def test_a_folder_with_no_archives_has_no_latest(monkeypatch):
-    monkeypatch.setattr(restore_actions.rclone_util, "lsf", lambda remote_dir: ["notes.txt"])
+    monkeypatch.setattr(rclone_util, "lsf", lambda remote_dir: ["notes.txt"])
     with pytest.raises(FileNotFoundError, match="no backups of radarr on this destination"):
         restore_actions.latest_backup("dest:", "radarr")

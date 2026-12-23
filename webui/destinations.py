@@ -1,5 +1,5 @@
-"""Destinations: their test, Google Drive's OAuth flow, and connecting or
-disconnecting OneDrive and Dropbox."""
+"""Destinations: their test, Google Drive's OAuth flow, connecting or
+disconnecting OneDrive and Dropbox, and signing in to Proton Drive."""
 import hmac
 import logging
 import os
@@ -8,11 +8,13 @@ import secrets
 import threading
 import time
 import urllib.parse
+from datetime import datetime, timezone
 
 from flask import Blueprint, jsonify, redirect, request, session
 
 from destinations import (
-    destination_util, dropbox_oauth, gdrive_oauth, onedrive_oauth, rclone_token, rclone_util, s3_storage,
+    destination_util, dropbox_oauth, gdrive_oauth, onedrive_oauth, proton_cli, proton_drive, proton_sign_in,
+    rclone_token, rclone_util, s3_storage, storage,
 )
 from backups.backup import humanize_error, log_failure
 from core.config_store import DEFAULT_DEST, DEST_EDITABLE_FIELDS, DEST_NAMES, editing_config, load_config
@@ -77,6 +79,12 @@ def api_test_destination(dest_id):
             s3_storage.test_connection(dest_cfg)
             return jsonify({"ok": True, "message": f"can list {s3_storage.backup_target(dest_cfg)}"})
 
+        if dest_id == "proton":
+            if not proton_cli.connected():
+                return jsonify({"ok": False, "message": "Not connected yet - click Connect Proton Drive first"})
+            proton_drive.check()
+            return jsonify({"ok": True, "message": f"connected, backing up to {proton_drive.backup_target()}"})
+
         remote = destination_util.OAUTH_REMOTES[dest_id]
         if not dest_cfg.get(remote.TOKEN_FIELD):
             return jsonify({"ok": False, "message": _not_connected_message(dest_id, data)})
@@ -86,7 +94,7 @@ def api_test_destination(dest_id):
         return jsonify({"ok": True, "message": f"connected, backing up to {remote.backup_target(dest_cfg)}"})
     except s3_storage.S3StorageError as exc:
         return jsonify({"ok": False, "message": str(exc)}), 400
-    except (rclone_util.RcloneError, destination_util.DestinationError, OSError) as exc:
+    except (storage.StorageError, destination_util.DestinationError, OSError) as exc:
         return jsonify({"ok": False, "message": humanize_error(exc)})
 
 
@@ -261,4 +269,46 @@ def api_dropbox_connect():
         dropbox_cfg["enabled"] = True
     # force=True: fresh token should win over whatever's already stored.
     dropbox_oauth.sync_rclone_remote(dropbox_cfg, force=True)
+    return jsonify({"ok": True})
+
+
+# ----------------------------------------------------- proton drive ----
+def _proton_connected():
+    with editing_config() as cfg:
+        cfg["destinations"]["proton"].update(
+            enabled=True, signed_in_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+
+
+@bp.post("/api/destinations/proton/connect")
+def api_proton_connect():
+    """Starts a sign-in: {"state": "waiting", "url"} with Proton's page to
+    sign in on, or "failed" with why. The page then asks for its state."""
+    if proton_cli.connected():
+        return jsonify({"error": "Proton Drive is already connected"}), 409
+    return jsonify(proton_sign_in.start(_proton_connected))
+
+
+@bp.get("/api/destinations/proton/connect")
+def api_proton_connect_status():
+    return jsonify(proton_sign_in.status())
+
+
+@bp.post("/api/destinations/proton/connect/cancel")
+def api_proton_connect_cancel():
+    proton_sign_in.cancel()
+    return jsonify({"ok": True})
+
+
+@bp.post("/api/destinations/proton/disconnect")
+def api_proton_disconnect():
+    """Forgets the session. Only the user can end it at Proton: the CLI
+    doesn't, and Settings says how."""
+    try:
+        with proton_cli.locked(proton_cli.PAGE_WAIT):
+            proton_cli.forget()
+    except proton_cli.ProtonBusyError as exc:
+        return jsonify({"error": exc.detail}), 409
+    proton_drive.forget_listing()
+    with editing_config() as cfg:
+        cfg["destinations"]["proton"].update(enabled=False, signed_in_at="")
     return jsonify({"ok": True})

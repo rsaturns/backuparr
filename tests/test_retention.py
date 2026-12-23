@@ -5,7 +5,7 @@ from datetime import datetime
 import pytest
 
 from backups import backup
-from destinations import destination_util
+from destinations import destination_util, rclone_util
 
 NOW = datetime(2026, 10, 29, 3, 0, 0)
 
@@ -21,11 +21,11 @@ def remote(monkeypatch):
 
     def delete_file(path):
         if path in state.fail:
-            raise backup.rclone_util.RcloneError("rclone deletefile failed", "permission denied")
+            raise rclone_util.RcloneError("rclone deletefile failed", "permission denied")
         state.deleted.append(path)
 
-    monkeypatch.setattr(backup.rclone_util, "lsjson", lsjson)
-    monkeypatch.setattr(backup.rclone_util, "delete_file", delete_file)
+    monkeypatch.setattr(rclone_util, "lsjson", lsjson)
+    monkeypatch.setattr(rclone_util, "delete_file", delete_file)
     return state
 
 
@@ -94,8 +94,8 @@ def test_a_real_local_folder_with_other_files(tmp_path, monkeypatch):
     def lsjson(r, recursive=False, include=()):
         return [{"Path": p.relative_to(tmp_path).as_posix(), "Name": p.name, "IsDir": p.is_dir()} for p in tmp_path.rglob("*")]
 
-    monkeypatch.setattr(backup.rclone_util, "lsjson", lsjson)
-    monkeypatch.setattr(backup.rclone_util, "delete_file", lambda path: __import__("os").remove(path))
+    monkeypatch.setattr(rclone_util, "lsjson", lsjson)
+    monkeypatch.setattr(rclone_util, "delete_file", lambda path: __import__("os").remove(path))
     backup.apply_retention(root, 7, now=NOW)
     assert sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file()) == [
         "media/old.mkv", "radarr/keep.txt", "radarr/radarr_20261029_030000.zip",
@@ -104,9 +104,9 @@ def test_a_real_local_folder_with_other_files(tmp_path, monkeypatch):
 
 def test_a_destination_that_cant_be_listed_is_left_alone(monkeypatch, caplog):
     def expired(root, recursive=False, include=()):
-        raise backup.rclone_util.RcloneError("rclone lsjson failed", "token expired", 1)
+        raise rclone_util.RcloneError("rclone lsjson failed", "token expired", 1)
 
-    monkeypatch.setattr(backup.rclone_util, "lsjson", expired)
+    monkeypatch.setattr(rclone_util, "lsjson", expired)
     backup.apply_retention("dest:", 7, now=NOW)
     assert "retention: couldn't list dest:, nothing removed: token expired" in caplog.text
 
@@ -146,7 +146,7 @@ def run(monkeypatch):
     monkeypatch.setattr(destination_util, "sync", lambda cfg: None)
     monkeypatch.setattr(destination_util, "remote_root", lambda dest_id, cfg: f"{dest_id}:")
     monkeypatch.setattr(backup, "build_app", lambda name, app_cfg: _FakeApp())
-    monkeypatch.setattr(backup.rclone_util, "copyto", lambda src, dst: state.uploaded.append(dst))
+    monkeypatch.setattr(rclone_util, "copyto", lambda src, dst: state.uploaded.append(dst))
 
     def apply_retention(root, days, now=None, only=None, dest_id=None):
         state.retention.append((dest_id, days, only))

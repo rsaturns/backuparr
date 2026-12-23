@@ -4,7 +4,7 @@ import re
 
 from flask import Blueprint, jsonify, request
 
-from destinations import destination_util, s3_storage
+from destinations import destination_util, proton_cli, s3_storage
 from apps import cert_pin, postgres
 from apps.http_headers import headers_for_app, refusal_hint, RequestHeadersError, validate_request_headers
 from backups.backup import branded, build_app, humanize_error, notify
@@ -93,6 +93,7 @@ def api_get_config():
     # connect and disconnect routes write it, so it never has to come back.
     for dest, remote in destination_util.OAUTH_REMOTES.items():
         cfg["destinations"][dest][remote.TOKEN_FIELD] = bool(cfg["destinations"][dest][remote.TOKEN_FIELD])
+    cfg["destinations"]["proton"]["connected"] = proton_cli.connected()
     s3_cfg = cfg["destinations"]["s3"]
     s3_cfg["has_secret_access_key"] = bool(s3_cfg.pop("secret_access_key"))
     # For the Overview's warning; Save never sends it back.
@@ -264,6 +265,8 @@ def _validate_config(data, cfg):
             return "OneDrive: connect it first (paste a token from `rclone authorize onedrive`) before enabling"
         if name == "dropbox" and dest_data.get("enabled") and not cfg["destinations"]["dropbox"].get("token"):
             return "Dropbox: connect it first (paste a token from `rclone authorize dropbox`) before enabling"
+        if name == "proton" and dest_data.get("enabled") and not proton_cli.connected():
+            return "Proton Drive: connect it first (click Connect Proton Drive) before enabling"
         if name == "s3":
             if "enabled" in dest_data and not isinstance(dest_data["enabled"], bool):
                 return "Cloud Storage: enabled must be true or false"

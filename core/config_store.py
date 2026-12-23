@@ -1159,7 +1159,7 @@ for _meta in APP_META:
     _meta["category"] = _APP_CATEGORY[_meta["id"]]
     _meta["help_url"] = f"{DOCS_URL}apps/{docs_page(_meta['id'])}/#{SETUP_SECTION}"
 
-DEST_NAMES = ["local", "gdrive", "onedrive", "dropbox", "s3"]
+DEST_NAMES = ["local", "gdrive", "onedrive", "dropbox", "proton", "s3"]
 
 # Default local-destination backup path - same volume as config.json.
 DEFAULT_LOCAL_DIR = "/config/backuparr/backups"
@@ -1186,6 +1186,10 @@ DEFAULT_DEST = {
         "item_id": "",
         "retention_days": None,
     },
+    # Its session is a file of its own (destinations/proton_cli.py), which says
+    # whether it's connected. signed_in_at: when, to tell it from others in
+    # the user's Proton account.
+    "proton": {"enabled": False, "signed_in_at": "", "retention_days": None},
     "s3": {
         "enabled": False,
         **dict.fromkeys(s3_storage.SETTING_FIELDS, ""),
@@ -1200,6 +1204,7 @@ DEST_EDITABLE_FIELDS = {
     "gdrive": {"enabled", "client_id", "client_secret", "developer_key", "retention_days"},
     "dropbox": {"enabled", "retention_days"},
     "onedrive": {"enabled", "retention_days"},
+    "proton": {"enabled", "retention_days"},
     "s3": {"enabled", "retention_days", *s3_storage.SETTING_FIELDS},
 }
 
@@ -1364,6 +1369,35 @@ DESTINATION_META = [
                 {"label": "rclone's Dropbox docs", "url": "https://rclone.org/dropbox/"},
                 {"label": "rclone's remote setup docs", "url": "https://rclone.org/remote_setup/"},
             ],
+        },
+    },
+    {
+        "id": "proton",
+        "label": "Proton Drive",
+        "icon": "proton-drive.svg",
+        "description": "Backed up to a Backuparr folder in your Proton Drive. You sign in on Proton's own page, so Backuparr never sees your password.",
+        "setup_help": {
+            "title": "Connect Proton Drive",
+            "intro": "This is a third-party application not officially supported by Proton.",
+            "steps": [
+                {
+                    "text": "Click Connect Proton Drive below, then Open sign-in page. The link works on any device for 10 minutes.",
+                    "link": None,
+                },
+                {
+                    "text": "Sign in to Proton, with your 2FA code if you use one.",
+                    "link": None,
+                },
+                {
+                    "text": "Approve the access request. It doesn't name Backuparr, so only approve one you've just started here.",
+                    "link": None,
+                },
+                {
+                    "text": "Come back to this page: it says Connected within a few seconds.",
+                    "link": None,
+                },
+            ],
+            "links": [{"label": "Proton Drive documentation", "url": f"{DOCS_URL}destinations/#proton-drive"}],
         },
     },
     {

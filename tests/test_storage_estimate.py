@@ -40,9 +40,9 @@ def test_the_estimate_matches_what_retention_keeps(monkeypatch, schedule, days):
     backups of an app it leaves after a run is kept_runs, one more is there
     while a run uploads, and Backuparr's own never has more than kept_runs."""
     files = []
-    monkeypatch.setattr(backup.rclone_util, "lsjson", lambda root, recursive=False, include=(): [
+    monkeypatch.setattr(rclone_util, "lsjson", lambda root, recursive=False, include=(): [
         {"Path": p, "Name": p.rsplit("/", 1)[-1], "IsDir": False} for p in files])
-    monkeypatch.setattr(backup.rclone_util, "delete_file", lambda path: files.remove(path.removeprefix("dest:/")))
+    monkeypatch.setattr(rclone_util, "delete_file", lambda path: files.remove(path.removeprefix("dest:/")))
 
     def count(app):
         return sum(1 for p in files if p.startswith(f"{app}/"))
@@ -326,7 +326,7 @@ def test_estimate_route_checks_its_body(authed_client, change, error):
 
 def test_space_route(authed_client, isolated_webui, monkeypatch):
     roots = []
-    monkeypatch.setattr(isolated_webui.backups.rclone_util, "about",
+    monkeypatch.setattr(rclone_util, "about",
                         lambda root: roots.append(root) or {"total": 1000, "free": 600})
     response = authed_client.get("/api/storage/local/space")
     assert response.status_code == 200 and response.get_json() == {"total": 1000, "free": 600}
@@ -342,7 +342,7 @@ def test_space_route_when_rclone_fails(authed_client, isolated_webui, monkeypatc
     def fail(root):
         raise rclone_util.RcloneError("rclone about failed: couldn't connect", "couldn't connect")
 
-    monkeypatch.setattr(isolated_webui.backups.rclone_util, "about", fail)
+    monkeypatch.setattr(rclone_util, "about", fail)
     response = authed_client.get("/api/storage/local/space")
     assert response.status_code == 502 and "couldn't connect" in response.get_json()["error"]
 
@@ -352,7 +352,7 @@ def test_space_is_asked_once_a_minute(authed_client, isolated_webui, monkeypatch
     calls = []
     clock = [1000.0]
     monkeypatch.setattr(backups.time, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(backups.rclone_util, "about", lambda root: calls.append(root) or {"total": 1000, "free": 600})
+    monkeypatch.setattr(rclone_util, "about", lambda root: calls.append(root) or {"total": 1000, "free": 600})
     for _ in range(3):
         assert authed_client.get("/api/storage/local/space").get_json() == {"total": 1000, "free": 600}
     assert len(calls) == 1
@@ -370,7 +370,7 @@ def test_a_failure_is_kept_for_a_minute_too(authed_client, isolated_webui, monke
         calls.append(root)
         raise rclone_util.RcloneError("rclone about failed: couldn't connect", "couldn't connect")
 
-    monkeypatch.setattr(isolated_webui.backups.rclone_util, "about", fail)
+    monkeypatch.setattr(rclone_util, "about", fail)
     for _ in range(2):
         response = authed_client.get("/api/storage/local/space")
         assert response.status_code == 502 and "couldn't connect" in response.get_json()["error"]
@@ -387,7 +387,7 @@ def test_two_views_at_once_start_rclone_once(isolated_webui, monkeypatch):
         release.wait(5)
         return {"total": 1000, "free": 600}
 
-    monkeypatch.setattr(backups.rclone_util, "about", about)
+    monkeypatch.setattr(rclone_util, "about", about)
     threads = [threading.Thread(target=lambda: answers.append(backups._destination_space("local", "/x"))) for _ in range(2)]
     threads[0].start()
     assert started.wait(5)

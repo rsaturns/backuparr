@@ -13,7 +13,7 @@ from flask import Blueprint, current_app, jsonify, redirect, render_template, re
 
 from backups import app_copies, manifest, runlog, self_restore
 from core import atomic_file, auth_store, config_store, secrets_crypto, session_store
-from destinations import destination_util
+from destinations import destination_util, proton_cli, proton_drive, proton_sign_in
 from core.config_store import CONFIG_PATH, load_config
 from webui import hosts
 from webui.body import json_object
@@ -443,6 +443,9 @@ def _reset():
             os.remove(path)
         except FileNotFoundError:
             pass
+    proton_sign_in.cancel()
+    proton_cli.forget_now()  # Proton Drive's session, before a new login could use it
+    proton_drive.forget_listing()
     manifest.clear()
     runlog.clear()
     app_copies.clear()

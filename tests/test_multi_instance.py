@@ -12,6 +12,7 @@ from backups import backup, restore_actions
 from core import config_store, secrets_crypto
 from apps.radarr import RadarrApp
 from apps.sonarr import SonarrApp
+from destinations import rclone_util
 
 
 @pytest.fixture
@@ -144,7 +145,7 @@ def test_each_instance_gets_its_own_folder_and_archive_names(monkeypatch):
     monkeypatch.setattr(backup.destination_util, "sync", lambda cfg: None)
     monkeypatch.setattr(backup.destination_util, "remote_root", lambda dest_id, cfg: "/dest")
     monkeypatch.setattr(backup, "build_app", lambda name, app_cfg: built.append((name, app_cfg["url"])) or Fake())
-    monkeypatch.setattr(backup.rclone_util, "copyto", lambda src, dst: uploaded.append(dst))
+    monkeypatch.setattr(rclone_util, "copyto", lambda src, dst: uploaded.append(dst))
     monkeypatch.setattr(backup, "apply_retention", lambda *args, **kwargs: None)
 
     ok, failed = backup.run_backup(cfg)
@@ -170,7 +171,7 @@ def test_a_single_app_run_backs_up_and_prunes_only_that_instance(monkeypatch):
     monkeypatch.setattr(backup.destination_util, "sync", lambda cfg: None)
     monkeypatch.setattr(backup.destination_util, "remote_root", lambda dest_id, cfg: "/dest")
     monkeypatch.setattr(backup, "build_app", lambda name, app_cfg: built.append(name) or Fake())
-    monkeypatch.setattr(backup.rclone_util, "copyto", lambda src, dst: uploaded.append(dst))
+    monkeypatch.setattr(rclone_util, "copyto", lambda src, dst: uploaded.append(dst))
     monkeypatch.setattr(backup, "apply_retention", lambda root, days, only=None, **kw: retention.append((root, only)))
     progress = []
 
@@ -194,9 +195,9 @@ def test_retention_covers_instances_and_keeps_a_removed_ones_newest(monkeypatch)
              "radarr/radarr-4k_20260101_030000.zip", "radarr-4k/radarr_20260101_030000.zip",
              "plex-2/plex-2_20260101_030000.zip", "plex-2/plex-2_20260102_030000.zip"]
     deleted = []
-    monkeypatch.setattr(backup.rclone_util, "lsjson", lambda root, recursive=False, include=(): [
+    monkeypatch.setattr(rclone_util, "lsjson", lambda root, recursive=False, include=(): [
         {"Path": p, "Name": p.rsplit("/", 1)[-1], "IsDir": False} for p in files])
-    monkeypatch.setattr(backup.rclone_util, "delete_file", deleted.append)
+    monkeypatch.setattr(rclone_util, "delete_file", deleted.append)
     backup.apply_retention("dest:", 7, now=datetime(2026, 10, 29))
     # Another app's names in a folder, and folders that aren't instances, are left alone.
     assert deleted == ["dest:/radarr-4k/radarr-4k_20260101_030000.zip"]
@@ -297,7 +298,7 @@ def test_history_lists_instances_including_removed_ones_with_backups_left(authed
     save(authed_client, apps={"sonarr-anime": {"name": "Anime"}})
     entries = [{"Path": p, "Name": p.rsplit("/", 1)[-1], "Size": 1, "ModTime": "2026-01-01T00:00:00Z", "IsDir": False}
                for p in ("radarr-old/radarr-old_20260101_030000.zip", "plex-2/plex-2_20260101_030000.zip")]
-    monkeypatch.setattr(isolated_webui.backups.rclone_util, "lsjson", lambda root, recursive=False, include=(): entries)
+    monkeypatch.setattr(rclone_util, "lsjson", lambda root, recursive=False, include=(): entries)
     history = authed_client.get("/api/history/local").get_json()
     assert history["sonarr-anime"] == []
     assert [f["name"] for f in history["radarr-old"]] == ["radarr-old_20260101_030000.zip"]

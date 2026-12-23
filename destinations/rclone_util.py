@@ -4,14 +4,14 @@ import re
 import subprocess
 import time
 
+from destinations.errors import StorageError
 
-class RcloneError(RuntimeError):
-    """str() is the full failed command line; .detail is just the cause (and
-    a hint), which is what a log line or the UI needs."""
+
+class RcloneError(StorageError):
+    """str() is the full failed command line."""
 
     def __init__(self, message, detail=None, returncode=None):
-        super().__init__(message)
-        self.detail = detail or message
+        super().__init__(message, detail)
         self.returncode = returncode
 
 

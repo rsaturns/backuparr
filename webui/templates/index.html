@@ -347,6 +347,20 @@
                 <div class="app-card-actions">
                   <button type="button" class="btn btn-ghost btn-sm setup-guide-btn" data-dest="{{ m.id }}">Setup guide</button>
                 </div>
+                {% elif m.id == 'proton' %}
+                <p id="proton-status" class="hint" role="status">Not connected yet.</p>
+                <p id="proton-notice" class="hint">This is a third-party application not officially supported by Proton.</p>
+                <div class="app-card-actions">
+                  <button type="button" class="btn btn-ghost btn-sm" id="proton-connect-btn">Connect Proton Drive</button>
+                  <a class="btn btn-primary btn-sm hidden" id="proton-sign-in-link" target="_blank" rel="noopener noreferrer">Open sign-in page</a>
+                  <button type="button" class="btn btn-ghost btn-sm hidden" id="proton-cancel-btn">Cancel</button>
+                  <button type="button" class="btn btn-ghost btn-sm hidden" id="proton-disconnect-btn">Disconnect</button>
+                  <button type="button" class="btn btn-ghost btn-sm test-dest-btn">Test</button>
+                  <span class="test-result"></span>
+                </div>
+                <div class="app-card-actions">
+                  <button type="button" class="btn btn-ghost btn-sm setup-guide-btn" data-dest="{{ m.id }}">Setup guide</button>
+                </div>
                 {% elif m.id == 's3' %}
                 <label class="field">
                   <span class="field-label">Storage provider</span>

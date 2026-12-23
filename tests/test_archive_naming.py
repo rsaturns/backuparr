@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from backups import backup
+from destinations import rclone_util
 
 
 def make_zip(path):
@@ -57,7 +58,7 @@ def test_run_backup_names_each_archive_by_its_real_format(tmp_path, monkeypatch)
     monkeypatch.setattr(backup.destination_util, "sync", lambda cfg: None)
     monkeypatch.setattr(backup.destination_util, "remote_root", lambda dest_id, cfg: "/dest")
     monkeypatch.setattr(backup, "build_app", lambda name, cfg: Fake(kinds[name]))
-    monkeypatch.setattr(backup.rclone_util, "copyto", lambda src, dst: uploaded.append(dst))
+    monkeypatch.setattr(rclone_util, "copyto", lambda src, dst: uploaded.append(dst))
     monkeypatch.setattr(backup, "apply_retention", lambda *args, **kwargs: None)
 
     # Encrypted by default (#147): the format's extension stays, .enc after it.

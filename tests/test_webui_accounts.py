@@ -163,6 +163,8 @@ PROTECTED = [
     ("POST", "/api/destinations/onedrive/disconnect"),
     ("POST", "/api/destinations/dropbox/connect"), ("POST", "/api/destinations/dropbox/disconnect"),
     ("POST", "/api/destinations/local/disconnect"),
+    ("POST", "/api/destinations/proton/connect"), ("GET", "/api/destinations/proton/connect"),
+    ("POST", "/api/destinations/proton/connect/cancel"), ("POST", "/api/destinations/proton/disconnect"),
     ("POST", "/api/ha/token"), ("POST", "/api/ha/disable"),
     ("GET", "/api/https"), ("POST", "/api/https/only"),
 ]

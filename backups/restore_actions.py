@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from backups import archive_check, archive_crypto
-from destinations import rclone_util
+from destinations import storage
 from apps import postgres
 from apps.base import AppError
 from apps.bazarr import BACK_UP_S as BAZARR_BACK_UP_S
@@ -43,7 +43,7 @@ def list_backups(rclone_remote, app_name):
     """Backuparr's archives in app_name's folder, oldest first: never a
     subfolder or another file kept there."""
     remote_dir = f"{rclone_remote.rstrip('/')}/{app_name}/"
-    return sorted(name for name in rclone_util.lsf(remote_dir) if is_backup_name(app_name, name))
+    return sorted(name for name in storage.lsf(remote_dir) if is_backup_name(app_name, name))
 
 
 def latest_backup(rclone_remote, app_name):
@@ -62,7 +62,7 @@ def fetch_backup(rclone_remote, app_name, filename=None):
 
     tmp_dir = tempfile.mkdtemp(prefix=f"arrrestore-{app_name}-")
     local_zip = os.path.join(tmp_dir, filename)
-    rclone_util.copyto(f"{remote_dir}{filename}", local_zip)
+    storage.copyto(f"{remote_dir}{filename}", local_zip)
     return tmp_dir, local_zip, filename
 
 
