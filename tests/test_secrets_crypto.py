@@ -50,3 +50,18 @@ def test_decrypt_with_different_key_returns_empty_string(tmp_path, monkeypatch):
     monkeypatch.setattr(secrets_crypto, "_fernet", None)
 
     assert secrets_crypto.decrypt(encrypted) == ""
+
+
+@pytest.mark.parametrize("key", ["not-a-key", "x" * 44, "clé", "\udcff\udc80" * 16])  # the last: bytes that aren't text
+def test_a_key_that_isnt_one_is_named_never_shown(monkeypatch, tmp_path, key):
+    monkeypatch.setenv("BACKUPARR_SECRETS_KEY", key)
+    with pytest.raises(secrets_crypto.SecretsKeyError) as caught:
+        secrets_crypto.encrypt("x")
+    assert str(caught.value) == ("BACKUPARR_SECRETS_KEY isn't an encryption key (44 characters, the last one =): check it was copied "
+                                 "whole, or remove it to use secrets.key")
+    assert secrets_crypto.key_problem() == str(caught.value)  # as the start logs it
+    monkeypatch.delenv("BACKUPARR_SECRETS_KEY")
+    (tmp_path / "secrets.key").write_bytes(key.encode("utf-8", "surrogateescape"))
+    with pytest.raises(secrets_crypto.SecretsKeyError, match="^secrets.key isn't an encryption key") as caught:
+        secrets_crypto.current_key()
+    assert key not in str(caught.value) and "put back the one you saved" in str(caught.value)

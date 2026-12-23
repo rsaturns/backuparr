@@ -362,8 +362,9 @@ def backfill(cfg=None, should_stop=None, should_pause=None):
                 return
             if added:
                 log.info("manifest: recorded %d existing backup(s) on %s", added, dest_id)
-    except Exception:
-        log.exception("manifest: checking existing backups failed")
+    except Exception as exc:
+        from backups import backup  # here: it imports this module
+        backup.log_failure(log, "manifest: checking existing backups failed", exc)
     finally:
         _running.release()
 

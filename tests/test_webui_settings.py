@@ -659,3 +659,24 @@ def test_an_instance_cant_use_another_instances_folder_of_either_kind(authed_cli
 def test_switch_and_text_fields_can_be_shown_for_one_setting_only(authed_client, two_methods):
     page = authed_client.get("/").get_data(as_text=True)
     assert """<label class="field show-if hidden" data-show-if='[{"method": ["folders"]}]'>""" in page
+
+
+def test_a_destination_error_no_route_handles_is_an_answer_the_page_can_show(authed_client, isolated_webui, monkeypatch):
+    # The settings are saved by then: rclone.conf is what can't be read.
+    def unreadable(*args):
+        raise rclone_util.RcloneError("rclone config dump failed: rclone.conf is damaged", "rclone.conf is damaged")
+
+    monkeypatch.setattr(isolated_webui.settings.destination_util, "sync", unreadable)
+    response = authed_client.post("/api/config", json={"retention_days": 9})
+    assert response.status_code == 500 and response.get_json() == {"error": "rclone.conf is damaged"}
+
+
+@pytest.mark.key_prompt
+def test_a_secrets_key_that_isnt_one_is_said_on_the_page_and_in_the_log(isolated_webui, monkeypatch, caplog):
+    monkeypatch.setenv("BACKUPARR_SECRETS_KEY", "not-a-key")
+    isolated_webui.create_app()
+    assert "BACKUPARR_SECRETS_KEY isn't an encryption key" in caplog.text  # at startup
+    client = isolated_webui.app.test_client()
+    client.post("/api/setup", json={"username": "admin", "password": "test-password"})
+    response = client.get("/api/secrets-key")
+    assert response.status_code == 500 and "BACKUPARR_SECRETS_KEY isn't an encryption key" in response.get_json()["error"]

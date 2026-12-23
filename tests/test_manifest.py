@@ -14,6 +14,7 @@ import pytest
 import requests
 
 from backups import backup, manifest, manifest_backfill, runlog
+from core.secrets_crypto import SecretsKeyError
 from destinations import destination_util, rclone_util
 from apps.bazarr import BazarrApp
 from apps.sabnzbd import SabnzbdApp
@@ -438,6 +439,21 @@ def test_a_backup_nothing_expected_is_skipped_and_the_others_recorded(destinatio
     manifest_backfill.backfill(destinations.cfg)
     assert first == ["radarr/radarr_20261101_030000.zip"] and set(manifest.backups()) == {"radarr/radarr_20261102_030000.zip"}
     assert f"manifest: skipped {first[0]}" in caplog.text
+
+
+@pytest.mark.parametrize("error, said, traceback", [
+    (SecretsKeyError("BACKUPARR_SECRETS_KEY isn't an encryption key"), " - BACKUPARR_SECRETS_KEY isn't an encryption key", False),
+    (OSError(28, "No space left on device"), " - no space left on the device", False),
+    (KeyError("a bug"), "", True)])
+def test_a_check_that_cant_be_made_is_one_line_unless_its_a_bug(destinations, monkeypatch, caplog, error, said, traceback):
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(manifest_backfill.tempfile, "mkdtemp", fail)
+    destinations.remote["radarr/radarr_20261101_030000.zip"] = radarr_zip("6.4")
+    manifest_backfill.backfill(destinations.cfg)
+    [line] = [r for r in caplog.records if "checking existing backups failed" in r.getMessage()]
+    assert line.getMessage() == f"manifest: checking existing backups failed{said}" and bool(line.exc_info) is traceback
 
 
 def test_backfill_skips_what_is_recorded_so_an_interrupted_pass_resumes(destinations):

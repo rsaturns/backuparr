@@ -76,6 +76,7 @@ from apps.synology import SynologyApp
 from apps.truenas import TrueNASApp
 from apps.qnap import QnapApp
 from apps.unraid import UnraidApp
+from core.secrets_crypto import SecretsKeyError
 from core.config_store import (ConfigError, app_label, app_meta, enabled_apps, enabled_destinations, encrypts, instance_type, retention_days,
                                self_backup_on)
 from webui.version import VERSION
@@ -119,6 +120,7 @@ def configure_logging():
 _CLEAN_MESSAGE_ERRORS = (
     AppError,
     ConfigError,
+    SecretsKeyError,
     destination_util.DestinationError,
     RequestHeadersError,
     UnsafeRedirectError,

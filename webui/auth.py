@@ -421,7 +421,7 @@ def _reset():
         cfg = load_config()
         local_backup_dir = destination_util.local_root(cfg["destinations"]["local"])
     except Exception as exc:  # reset still goes ahead: it's how a lost password is recovered
-        why = str(exc) if isinstance(exc, (config_store.ConfigError, OSError)) else type(exc).__name__
+        why = str(exc) if isinstance(exc, (config_store.ConfigError, secrets_crypto.SecretsKeyError, OSError)) else type(exc).__name__
         log.warning("reset: couldn't find the Local storage folder (%s), so its backups stay - "
                     "delete them by hand if needed", why)
 

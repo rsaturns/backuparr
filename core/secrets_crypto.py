@@ -27,10 +27,15 @@ _fernet = None
 _key = None  # the key _fernet was made with
 
 
+class SecretsKeyError(RuntimeError):
+    """The encryption key set or kept isn't one. The message says where it's
+    from and what to do, never the key."""
+
+
 def _load_or_create_key():
     env_key = os.environ.get("BACKUPARR_SECRETS_KEY")
     if env_key:
-        return env_key.encode("ascii")
+        return env_key.encode("utf-8", "surrogateescape")  # any bytes: what isn't a key is said by _load()
     try:
         with open(KEY_PATH, "rb") as f:
             return f.read().strip()
@@ -44,9 +49,26 @@ def _load_or_create_key():
 def _get_fernet():
     global _fernet, _key
     if _fernet is None:
-        _key = _load_or_create_key()
-        _fernet = Fernet(_key)
+        key = _load_or_create_key()
+        try:
+            _fernet = Fernet(key)
+        except ValueError:
+            given = bool(os.environ.get("BACKUPARR_SECRETS_KEY"))
+            raise SecretsKeyError(
+                f"{'BACKUPARR_SECRETS_KEY' if given else 'secrets.key'} isn't an encryption key (44 characters, the last one =): "
+                + ("check it was copied whole, or remove it to use secrets.key" if given else "put back the one you saved")) from None
+        _key = key
     return _fernet
+
+
+def key_problem():
+    """Why the key set or kept can't be used, or None. Never makes one."""
+    try:
+        if os.environ.get("BACKUPARR_SECRETS_KEY") or os.path.exists(KEY_PATH):
+            _get_fernet()
+    except (SecretsKeyError, OSError) as exc:
+        return str(exc)
+    return None
 
 
 def forget_key():

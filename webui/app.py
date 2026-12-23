@@ -11,8 +11,10 @@ from flask.sessions import SecureCookieSessionInterface
 
 from backups import backup, manifest_backfill
 from backups.backup import describe_failure
-from core import temp_folder
+from core import secrets_crypto, temp_folder
 from core.config_store import APP_CATEGORIES, APP_META, ConfigError, DESTINATION_META, DISCOVERABLE_APPS, SELF_APP
+from core.secrets_crypto import SecretsKeyError
+from destinations.errors import StorageError
 from webui import auth, backups, cookies, destinations, forwarded, ha, hosts, https, runs, serve, services, settings
 from webui.version import VERSION
 
@@ -78,9 +80,12 @@ def _security_headers(response):
 
 # --------------------------------------------------------------- errors ----
 # Safety net for failures no route handles itself: a full or read-only
-# volume when settings are saved, an unreadable or hand-broken config.json.
+# volume when settings are saved, an unreadable or hand-broken config.json
+# or rclone.conf, an encryption key that isn't one.
 @app.errorhandler(OSError)
 @app.errorhandler(ConfigError)
+@app.errorhandler(StorageError)
+@app.errorhandler(SecretsKeyError)
 def _operational_error(exc):
     message = describe_failure(exc)
     if message is None:  # an unfamiliar OS error: keep the stack for the bug report
@@ -122,6 +127,9 @@ def create_app():
     calls this, once."""
     backup.configure_logging()
     temp_folder.start()
+    problem = secrets_crypto.key_problem()
+    if problem:
+        log.error("%s", problem)
     hosts.load()
     if auth._AUTH_DISABLED:
         log.warning("BACKUPARR_DISABLE_AUTH is set: local authentication is DISABLED. "

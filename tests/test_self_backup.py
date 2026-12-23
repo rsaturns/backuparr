@@ -306,6 +306,14 @@ def test_reset_with_a_broken_config_still_resets_and_says_why_backups_stay(authe
 
 # ------------------------------------------------------------ key prompt ----
 
+def test_reset_with_a_key_that_isnt_one_names_it(authed_client, isolated_webui, monkeypatch, caplog):
+    authed_client.post("/api/config", json={"apps": {"radarr": {"enabled": True, "url": "http://r", "api_key": "k"}}})
+    secrets_crypto.forget_key()
+    monkeypatch.setenv("BACKUPARR_SECRETS_KEY", "cut-short")
+    assert authed_client.post("/api/reset", json={"confirm": isolated_webui.auth.RESET_CONFIRM_PHRASE}).status_code == 200
+    assert "couldn't find the Local storage folder (BACKUPARR_SECRETS_KEY isn't an encryption key" in caplog.text
+
+
 @pytest.mark.key_prompt
 def test_until_the_key_is_saved_only_the_prompt_and_logout_work(authed_client):
     response = authed_client.get("/api/config")
