@@ -547,6 +547,14 @@ def test_every_destination_card_has_a_retention_field(authed_client):
     ({"apps": {"radarr": {"api_key": {"k": 1}}}}, "radarr: api_key must be text"),
     ({"notify_url": "discord.com/api/webhooks/1/x"}, "must start with http:// or https://"),
     ({"apps": {"radarr": {"enabled": True, "url": "radarr:7878", "api_key": "k"}}}, "radarr: the URL must start with"),
+    # Addresses nothing can be sent to: no "]", a full-width colon, no such port, no host.
+    ({"apps": {"radarr": {"enabled": True, "url": "http://[fd00::10:7878", "api_key": "k"}}}, "radarr: the URL isn't valid: check"),
+    ({"apps": {"radarr": {"enabled": True, "url": "http://radarr\uff1a7878", "api_key": "k"}}}, "radarr: the URL isn't valid: check"),
+    ({"apps": {"radarr": {"enabled": True, "url": "http://radarr:78780", "api_key": "k"}}}, "radarr: the URL isn't valid: check"),
+    ({"notify_url": "https://"}, "The Notify URL isn't valid: check"),
+    # A name with an empty part, or one that's too long.
+    ({"apps": {"radarr": {"enabled": True, "url": "http://radarr..lan:7878", "api_key": "k"}}}, "radarr: the URL isn't valid: check"),
+    ({"notify_url": f"https://{'n' * 64}.example/backups"}, "The Notify URL isn't valid: check"),
     # TrueNAS revokes an API key sent over plain HTTP (#293).
     ({"apps": {"truenas": {"enabled": True, "url": "http://truenas.lan", "api_key": "k", "username": "u"}}},
      "truenas: the URL must start with https:// - TrueNAS revokes an API key sent over plain HTTP"),
@@ -562,6 +570,31 @@ def test_settings_fields_must_be_the_right_kind(authed_client, body, message):
     authed_client.post("/api/secrets-key/acknowledge", json={"confirm": True})
     response = authed_client.post("/api/config", json=body)
     assert response.status_code == 400 and message in response.get_json()["error"]
+
+
+@pytest.mark.parametrize("url", ["http://radarr:7878/base", "http://[fd00::10]:7878", "https://user:pa[ss@radarr.example",
+                                 "http://my_radarr:7878", "http://radarr", "http://radarr.lan.:7878", "http://b\u00fccher.example"])
+def test_a_url_a_request_can_be_sent_to_is_saved(authed_client, url):
+    from core import config_store
+    authed_client.post("/api/secrets-key/acknowledge", json={"confirm": True})
+    response = authed_client.post("/api/config", json={"apps": {"radarr": {"enabled": True, "url": url, "api_key": "k"}}})
+    assert response.status_code == 200 and config_store.load_config()["apps"]["radarr"]["url"] == url
+
+
+def test_an_enabled_apps_url_is_checked_when_it_or_its_switch_changes(authed_client):
+    from core import config_store
+    authed_client.post("/api/secrets-key/acknowledge", json={"confirm": True})
+    cfg = config_store.load_config()
+    bad = {"url": "http://[fd00::10:7878", "api_key": "k"}
+    cfg["apps"]["radarr"].update(bad, enabled=True)  # saved before the check existed
+    cfg["apps"]["sonarr"].update(bad)
+    config_store.save_config(cfg)
+
+    def save(app, **card):
+        return authed_client.post("/api/config", json={"retention_days": 9, "apps": {app: {**bad, "enabled": True, **card}}})
+    assert save("radarr").status_code == 200 and config_store.load_config()["retention_days"] == 9
+    for refused in (save("radarr", url="http://[fd00::11:7878"), save("sonarr")):
+        assert refused.status_code == 400 and "the URL isn't valid" in refused.get_json()["error"]
 
 
 def test_a_url_left_on_a_disabled_card_or_an_unchanged_notify_url_doesnt_stop_a_save(authed_client, isolated_webui):

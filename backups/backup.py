@@ -35,7 +35,7 @@ from backups import app_copies, archive_check, archive_crypto, manifest, manifes
 from destinations import destination_util, storage
 from apps.adguardhome import AdGuardHomeApp
 from apps.audiobookshelf import AudiobookshelfApp
-from apps.base import AppError, where
+from apps.base import AppError, url_host, where
 from apps.bazarr import BazarrApp
 from apps.bookshelf import BookshelfApp
 from apps.emby import EmbyApp
@@ -139,7 +139,7 @@ def is_dns_failure(exc):
 
 def dns_failure_message(url):
     """For a lookup that failed; names the host only (see apps.base.where)."""
-    host = urlparse(url or "").hostname
+    host = url_host(url)
     target = f"hostname '{host}'" if host else "the hostname in the URL"
     return f"couldn't resolve {target} - check the URL and that this container can look it up (same Docker network, or working DNS)"
 
@@ -352,22 +352,25 @@ _SLACK_WEBHOOK_RE = re.compile(r"hooks\.slack\.com/services/")
 _TELEGRAM_RE = re.compile(r"api\.telegram\.org/bot")
 
 
-def _is_gotify_url(parsed):
+def _is_gotify_url(url):
     # Gotify is self-hosted, so match by shape: /message path + ?token=.
+    try:
+        parsed = urlparse(url)
+    except ValueError:  # not a URL: sending to it says so
+        return False
     return parsed.path.rstrip("/").endswith("/message") and "token" in parse_qs(parsed.query)
 
 
 def notify(notify_url, message, raise_on_error=False):
     if not notify_url:
         return
-    parsed = urlparse(notify_url)
     try:
         if _DISCORD_WEBHOOK_RE.search(notify_url):
             res = requests.post(notify_url, json={"content": message[:2000]}, timeout=10)  # 2000 = Discord's limit
         elif _SLACK_WEBHOOK_RE.search(notify_url) or _TELEGRAM_RE.search(notify_url):
             # Telegram's chat_id stays in notify_url's own query string.
             res = requests.post(notify_url, json={"text": message}, timeout=10)
-        elif _is_gotify_url(parsed):
+        elif _is_gotify_url(notify_url):
             res = requests.post(notify_url, json={"title": "Backuparr", "message": message}, timeout=10)
         else:
             res = requests.post(notify_url, data=message.encode("utf-8"), timeout=10)

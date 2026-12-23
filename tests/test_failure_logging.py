@@ -112,13 +112,15 @@ def test_log_failure_writes_one_line_or_the_full_stack(caplog):
 
 @pytest.fixture
 def one_app_run(tmp_path, monkeypatch):
-    def run(app_url, key=KEY, app_name="sonarr"):
-        monkeypatch.setattr(backup, "enabled_apps", lambda cfg: [app_name])
+    def run(app_url, key=KEY, app_name="sonarr", others=None):
+        """others: apps backed up before it, as {id: its settings}."""
+        others = others or {}
+        monkeypatch.setattr(backup, "enabled_apps", lambda cfg: [*others, app_name])
         monkeypatch.setattr(backup, "enabled_destinations", lambda cfg: ["local"])
         monkeypatch.setattr(destination_util, "sync", lambda cfg: None)
         monkeypatch.setattr(destination_util, "remote_root", lambda dest_id, cfg: str(tmp_path))
         monkeypatch.setattr(backup, "apply_retention", lambda *args, **kwargs: None)
-        cfg = {"retention_days": 7, "apps": {app_name: {"url": app_url, "api_key": key}}, "destinations": {"local": {}}}
+        cfg = {"retention_days": 7, "apps": {**others, app_name: {"url": app_url, "api_key": key}}, "destinations": {"local": {}}}
         return backup.run_backup(cfg)
 
     return run
@@ -169,6 +171,17 @@ def test_a_work_folder_that_cannot_be_created_fails_that_app_only(one_app_run, m
         ok, failed = one_app_run("http://sonarr:8989")
     assert not ok and failed[0].startswith("sonarr: permission denied - Backuparr runs as PUID:PGID")
     assert failure_records(caplog)[0].exc_info is None
+
+
+@pytest.mark.parametrize("url", ["http://[fd00::10:7878", "http://radarr\uff1a7878"])
+def test_an_app_url_that_cant_be_read_fails_that_app_only(one_app_run, monkeypatch, url):
+    # An IPv6 address without its "]", and a full-width colon.
+    monkeypatch.setattr(backup.SonarrApp, "backup", lambda self, work_dir: write_archive(work_dir))
+    monkeypatch.setattr(backup.SonarrApp, "app_version", lambda self: "4.0.15.2941")
+    monkeypatch.setattr(rclone_util, "copyto", lambda src, dst: None)
+    ok, failed = one_app_run("http://sonarr:8989", others={"radarr": {"url": url, "api_key": KEY}})
+    assert ok == ["sonarr"]
+    assert failed == ["radarr: that doesn't look like a valid URL - it should start with http:// or https://"]
 
 
 @pytest.mark.parametrize("app_name, driver, error", [
@@ -278,3 +291,8 @@ def test_every_driver_error_is_a_clean_message():
         if error.__name__ not in ("RequestHeadersError", "UnsafeRedirectError", "UnsendableError", "AppError"):
             assert issubclass(error, AppError), error
         assert backup.describe_failure(error("app: says what to do")) == "app: says what to do"
+
+
+def test_a_notify_url_that_cant_be_read_is_one_log_line(caplog):
+    backup.notify("http://[fd00::10:8080/topic", "the run's results")
+    assert [r.getMessage() for r in caplog.records] == ["notify: failed to reach NOTIFY_URL"]

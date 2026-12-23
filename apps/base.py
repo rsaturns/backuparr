@@ -22,18 +22,28 @@ class AppError(RuntimeError):
     with "<app>: " and holds no URL or credential."""
 
 
+def url_host(url):
+    """The host in url, or None, also for one that can't be read as a URL,
+    such as an IPv6 address without its "]": naming an address must never
+    fail, as it's what an error message does."""
+    try:
+        return urlparse(url or "").hostname or None
+    except ValueError:
+        return None
+
+
 def where(url):
     """host[:port], for an error or the log. Never the URL itself: it can hold
     a login (http://user:password@host), and some apps take their API key in
     the query string."""
-    parsed = urlparse(url or "")
-    if not parsed.hostname:
+    host = url_host(url)
+    if not host:
         return "the app"
     try:
-        port = parsed.port
+        port = urlparse(url).port
     except ValueError:
         port = None
-    return f"{parsed.hostname}:{port}" if port else parsed.hostname
+    return f"{host}:{port}" if port else host
 
 
 def note_copy(driver, label, name, **details):

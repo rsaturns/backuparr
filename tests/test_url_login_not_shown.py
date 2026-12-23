@@ -109,6 +109,8 @@ def test_a_restore_refused_while_the_app_runs_doesnt_show_it(name, tmp_path, mon
 @pytest.mark.parametrize("url, shown", [
     ("http://radarr:7878/base", "radarr:7878"), ("https://user:pw@nas.example/x?apikey=1", "nas.example"),
     ("http://host:notaport", "host"), ("http://[::1]:80", "::1:80"), ("", "the app"), (None, "the app"),
-    ("no scheme", "the app")])
+    ("no scheme", "the app"),
+    # Not URLs at all: an IPv6 address without its "]", and a full-width colon.
+    ("http://[fd00::10:7878", "the app"), ("http://radarr\uff1a7878", "the app")])
 def test_where_names_only_the_host_and_port(url, shown):
     assert where(url) == shown
