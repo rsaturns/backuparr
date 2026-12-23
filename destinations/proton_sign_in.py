@@ -60,6 +60,8 @@ class _SignIn:
                 secrets_crypto.current_key()  # proton_pass doesn't make one
                 try:
                     self._sign_in()
+                    if self._cancelled.is_set():
+                        raise ProtonDriveError("cancelled")
                     self._on_connected()
                 except BaseException:
                     proton_cli.forget()

@@ -2,6 +2,7 @@
 (fake_proton_drive.py) with its real shell protocol and the real `pass`
 stand-in (destinations/proton_pass.py). scripts/proton_cli_check.py runs the
 CLI itself, in the image."""
+import errno
 import json
 import os
 import shutil
@@ -164,6 +165,14 @@ def test_an_upload_is_tried_again(account, archive):
     assert account.files() == [NAME] and account.commands().count("upload") == 3
 
 
+def test_a_name_the_cli_cant_be_given_only_fails_there(account, tmp_path):
+    odd = "radarr_20261222_030000.b$k"
+    (tmp_path / odd).write_bytes(b"x")
+    with pytest.raises(ProtonDriveError, match="has a character"):
+        storage.copyto(str(tmp_path / odd), f"{ROOT}/radarr/{odd}")
+    assert account.commands() == []
+
+
 @pytest.mark.parametrize("error, says", [
     ("ValidationError: You have insufficient storage quota", "your Proton storage is full"),
     ("APICodeError: Could not verify the nodeKey was used for encrypting , contentKeyPacket", "clock may be ahead"),
@@ -226,6 +235,27 @@ def test_a_listing_that_breaks_off_partway_says_why_at_once(account, radarr):
 def test_a_name_that_looks_like_the_prompt_is_only_a_name(account, radarr):
     account.add("}proton-drive> ", parent=radarr)
     assert len(destination_util.list_backups(ROOT)) == 2
+
+
+def test_a_name_that_cant_be_read_never_counts_as_gone(account, radarr, caplog):
+    """Or retention would drop the records of backups that are still there."""
+    account.add(None, parent=radarr)
+    recorded = []
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(backup.manifest, "reconcile", lambda *args: recorded.append(args))
+        backup.apply_retention(ROOT, 7, now=datetime(2026, 12, 22, 4), dest_id="proton")
+    assert recorded == [] and "can't be read" in caplog.text
+    assert len(destination_util.list_backups(ROOT, fresh=False)) == 1  # a page shows the rest
+
+
+def test_only_the_backup_folders_name_matters_among_the_users_own(account, radarr):
+    account.add(None, kind="folder")
+    assert len(destination_util.list_backups(ROOT)) == 1
+    state = account.read()
+    next(n for n in state["nodes"].values() if n["name"] == "Backuparr")["name"] = None
+    account.write(state)
+    with pytest.raises(ProtonDriveError, match="in My files can't be read"):
+        destination_util.list_backups(ROOT)
 
 
 def test_pages_use_the_last_listing_and_runs_ask_again(account, radarr, archive):
@@ -313,7 +343,7 @@ def test_several_go_in_one_command_and_one_that_fails_is_named(account, radarr):
     assert account.commands().count("trash") == account.commands().count("delete") == 1
 
 
-def test_those_already_in_the_trash_leave_it_when_a_later_command_fails(account, radarr, caplog):
+def test_those_already_in_the_trash_leave_it_when_a_later_command_fails(account, radarr):
     names = [f"radarr_202611{day:02d}_030000.zip" for day in range(1, 31)]
     for name in names:
         account.add(name, parent=radarr)
@@ -321,7 +351,7 @@ def test_those_already_in_the_trash_leave_it_when_a_later_command_fails(account,
     results = dict(storage.delete_files([f"{ROOT}/radarr/{name}" for name in names]))
     assert [error is None for error in results.values()] == [True] * 25 + [False] * 5
     assert account.files() == sorted([OLD, *names[25:]]) and account.files(trashed=True) == []
-    assert "moving 5 backup(s)" in caplog.text
+    assert proton_drive._left_in_trash() == {}  # the 5 never got there
 
 
 def test_a_delete_that_finds_proton_busy_keeps_the_listing(account, radarr):
@@ -336,6 +366,21 @@ def test_one_that_stays_in_the_trash_counts_as_deleted_and_is_logged(account, ra
     account.faults(delete="error:Something went wrong")
     storage.delete_file(f"{ROOT}/radarr/{OLD}")
     assert account.files(trashed=True) == [OLD] and "still use space" in caplog.text
+
+
+def test_the_next_delete_clears_what_an_earlier_one_left_in_the_trash(account, radarr, caplog):
+    theirs = account.add(OLD, trashed=True)
+    account.add("radarr_20261202_030000.zip", parent=radarr)
+    account.add("radarr_20261203_030000.zip", parent=radarr)
+    storage.delete_file(f"{ROOT}/radarr/{OLD}")  # stays: another there has its name
+    account.faults(delete=["error:Something went wrong"])
+    storage.delete_file(f"{ROOT}/radarr/radarr_20261202_030000.zip")  # stays: the command fails
+    assert len(proton_drive._left_in_trash()) == 2 and len(account.files(trashed=True)) == 3
+    state = account.read()
+    del state["nodes"][theirs]  # the user emptied theirs
+    account.write(state)
+    storage.delete_file(f"{ROOT}/radarr/radarr_20261203_030000.zip")
+    assert account.files(trashed=True) == [] and proton_drive._left_in_trash() == {}
 
 
 def test_one_thats_already_gone_can_be_fine(account, radarr):
@@ -380,6 +425,27 @@ def test_the_cli_gets_none_of_backuparrs_other_secrets(account, monkeypatch):
     env = proton_cli._env()
     assert "x" not in env.values() and env["HTTPS_PROXY"] == "http://proxy:3128"
     assert env["PROTON_DRIVE_CREDENTIALS_STORE"] == "pass" and env["PROTON_DRIVE_LOG_LEVEL"] == "WARNING"
+
+
+def test_a_cut_off_lock_file_doesnt_stop_the_cli(account):
+    with open(os.path.join(proton_cli.folder(), "events.lock"), "w"):
+        pass
+    proton_drive.check()
+
+
+def test_an_error_of_this_server_is_only_proton_drives(account, radarr, archive, tmp_path, monkeypatch):
+    def no_memory(*args, **kwargs):
+        raise OSError(errno.ENOMEM, "Cannot allocate memory")
+
+    monkeypatch.setattr(proton_cli.subprocess, "Popen", no_memory)
+    path = f"{ROOT}/radarr/{OLD}"
+    for fails in (lambda: upload(archive), lambda: destination_util.list_backups(ROOT),
+                  lambda: storage.copyto(path, str(tmp_path / "copy.zip"))):
+        with pytest.raises(storage.StorageError, match="Cannot allocate memory"):
+            fails()
+    assert "Cannot allocate memory" in dict(storage.delete_files([path]))[path].detail
+    with pytest.raises(storage.StorageError, match="No such file"):
+        storage.copyto(path, str(tmp_path / "no folder" / "copy.zip"))
 
 
 @pytest.mark.parametrize("text, detail", [
@@ -543,6 +609,26 @@ def test_the_restore_tab_doesnt_wait_for_a_long_transfer(client, config, monkeyp
         assert client.get("/api/restore/proton/radarr/backups").get_json()["files"] == [OLD]
 
 
+def test_a_download_of_several_waits_for_another_transfer(client, config, monkeypatch):
+    fake = Account(config)
+    sign_in()
+    folder = fake.add("radarr", parent=fake.add("Backuparr", kind="folder"), kind="folder")
+    files = [fake.add(name, parent=folder) and name for name in (OLD, NAME)]
+    client.post("/api/config", json={"destinations": {"proton": {"enabled": True}}})
+    monkeypatch.setattr(storage, "PAGE_WAIT", 0.01)
+    with proton_cli.locked(1):
+        job = client.post("/api/history/proton/download",
+                          json={"backups": [{"app": "radarr", "file": name} for name in files]}).get_json()["job_id"]
+        time.sleep(0.3)
+    for _ in range(100):
+        status = client.get(f"/api/history/proton/download/{job}").get_json()
+        if status.get("ready") or status.get("error") or status.get("state") in ("ready", "failed"):
+            break
+        time.sleep(0.05)
+    assert not status.get("error"), status
+    assert client.get(f"/api/history/proton/download/{job}/file").status_code == 200
+
+
 def test_settings_save_after_proton_ended_the_session(client, config):
     sign_in()
     client.post("/api/config", json={"destinations": {"proton": {"enabled": True}}})
@@ -571,6 +657,21 @@ def test_disconnecting_waits_for_a_transfer(client, config, monkeypatch):
     with proton_cli.locked(1):
         assert client.post("/api/destinations/proton/disconnect", json={}).status_code == 409
     assert proton_cli.connected()
+
+
+def test_a_reset_ends_a_sign_in_thats_finishing(client, config):
+    """Without leaving settings behind: with some, the setup screen would ask
+    for the key the reset deleted (#123)."""
+    fake = Account(config)
+    client.post("/api/destinations/proton/connect", json={})
+    current = proton_sign_in._current
+    finished = current._on_connected
+    current._on_connected = lambda: time.sleep(0.5) or finished()
+    fake.set(approved=True)
+    time.sleep(0.6)
+    assert client.post("/api/reset", json={"confirm": "i-want-to-reset-and-delete-files"}).status_code == 200
+    time.sleep(0.6)
+    assert not os.path.exists(config_store.CONFIG_PATH) and not os.path.exists(proton_cli.folder())
 
 
 def test_a_reset_forgets_the_session(client, config):

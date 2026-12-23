@@ -49,7 +49,8 @@ def fault(state, command):
 
 
 def shown(uid, node):
-    out = {"uid": uid, "parentUid": node["parent"], "name": {"ok": True, "value": node["name"]}, "type": node["type"],
+    out = {"uid": uid, "parentUid": node["parent"], "type": node["type"],
+           "name": {"ok": True, "value": node["name"]} if node["name"] else {"ok": False, "error": {}},
            "creationTime": "2026-12-22T03:00:05.000Z"}
     if node["type"] == "file":
         out["totalStorageSize"] = node["size"] + 100
@@ -186,6 +187,12 @@ if __name__ == "__main__":
         print(f"Failed to load session in pass: {result.stderr.strip()}", file=sys.stderr)
         sys.exit(1)
     signed_in = result.returncode == 0
+    lock = os.path.join(HOME, "events.lock")
+    if os.path.exists(lock):  # as the CLI: it stops at one that isn't JSON
+        with open(lock) as f:
+            json.load(f)
+    with open(lock, "w") as f:
+        f.write('{"pid":1}')
     while True:
         print("proton-drive> ", end="", flush=True)
         line = sys.stdin.readline()

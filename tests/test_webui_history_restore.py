@@ -773,7 +773,7 @@ def test_a_bulk_download_counts_up_as_it_prepares(authed_client, isolated_webui,
     gate = threading.Event()
     real = isolated_webui.backups._plain_copy
 
-    def held(dest_id, root, app_name, filename, tmp_dir):
+    def held(dest_id, root, app_name, filename, tmp_dir, **kwargs):
         if filename == "radarr_20260102_030000.zip":
             gate.wait(5)
         return real(dest_id, root, app_name, filename, tmp_dir)

@@ -154,8 +154,8 @@ one, Settings shows when Backuparr signed in.
   revoke it. Runs then fail for Proton Drive and say to connect again.
 - **Deleted backups** go through Proton's trash and are then deleted from it,
   as files there still use your storage. Backuparr never empties the trash or
-  deletes anything else in it. If another file there has the same name, it
-  leaves the backup in the trash, and the log says so.
+  deletes anything else in it. If another file there has the same name, the
+  backup stays in the trash, the log says so, and the next delete tries again.
 - **One transfer at a time:** while a large backup uploads, a download from
   History waits up to 30 seconds, then says that Proton Drive is busy.
 - **History and the Overview** can show a list up to 10 minutes old. Uploads

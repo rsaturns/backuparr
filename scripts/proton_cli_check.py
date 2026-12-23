@@ -140,6 +140,8 @@ with open(proton_cli.session_path(), "w", encoding="utf-8") as f:
     f.write(secrets_crypto.encrypt(json.dumps({
         "userKeyPassword": SECRETS[0], "telemetryEnabled": True,
         "session": {"uid": "uid", "accessToken": SECRETS[1], "refreshToken": SECRETS[2]}})))
+with open(os.path.join(proton_cli.folder(), "events.lock"), "w", encoding="utf-8"):
+    pass  # as a power failure can leave it, which stops the CLI
 said = ask()
 check("it loads the session", SECRETS[2] in seen["refreshes"], said)
 check("its shell gives an error Proton answers with", "Nothing to see here" in (said or ""), said)

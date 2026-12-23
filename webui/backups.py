@@ -264,7 +264,7 @@ class _NotThere(Exception):
     (response body, status)."""
 
 
-def _plain_copy(dest_id, root, app_name, filename, tmp_dir):
+def _plain_copy(dest_id, root, app_name, filename, tmp_dir, wait=None):
     """(path, name) of one backup ready to hand to the browser: the file
     where it is on Local storage, else a copy in tmp_dir; for an app's
     encrypted backup its decrypted copy in tmp_dir under the plain name.
@@ -278,7 +278,7 @@ def _plain_copy(dest_id, root, app_name, filename, tmp_dir):
     else:
         path = os.path.join(tmp_dir, filename)
         try:
-            storage.copyto(f"{root}/{app_name}/{filename}", path, wait=storage.PAGE_WAIT)
+            storage.copyto(f"{root}/{app_name}/{filename}", path, wait=storage.PAGE_WAIT if wait is None else wait)
         except storage.StorageError as exc:
             raise _NotThere({"error": humanize_error(exc)}, 500) from None
     if not _decrypts_on_download(app_name, filename):
@@ -430,7 +430,7 @@ def _build_download(job_id, dest_id, root, backups):
         # Stored, not deflated: the archives are compressed already.
         with zipfile.ZipFile(bundle, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as z:
             for done, (app_name, filename) in enumerate(backups, 1):
-                path, name = _plain_copy(dest_id, root, app_name, filename, tmp_dir)
+                path, name = _plain_copy(dest_id, root, app_name, filename, tmp_dir, wait=storage.RUN_WAIT)
                 z.write(path, f"{app_name}/{name}")
                 if path.startswith(tmp_dir):
                     os.remove(path)
@@ -578,11 +578,11 @@ def _version_gate(app_name, file, app_cfg):
 def _restore_work(app_name, root, app_cfg, data, bazarr_backup_dir, card_key=None, elsewhere=False):
     tmp_dir = None
     try:
-        filename = data.get("file") or ra.latest_backup(root, app_name, wait=storage.PAGE_WAIT)
+        filename = data.get("file") or ra.latest_backup(root, app_name)
         RESTORE_RUN_STATE["file"] = filename
         check = _version_gate(app_name, filename, app_cfg)
         log.info("restore: fetching %s backup...", app_name)
-        tmp_dir, local_zip, filename = ra.fetch_backup(root, app_name, filename, wait=storage.PAGE_WAIT)
+        tmp_dir, local_zip, filename = ra.fetch_backup(root, app_name, filename)
         checksum_matched = rv.verify_checksum(app_name, filename, local_zip)
         if checksum_matched:
             log.info("restore: the download matches the backup's checksum")

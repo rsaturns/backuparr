@@ -11,6 +11,7 @@ What the CLI says is checked, never taken as it is:
 - Trash and delete can fail for a file and still end well, so each file's own
   result is read."""
 import hashlib
+import json
 import logging
 import os
 import shutil
@@ -18,6 +19,7 @@ import tempfile
 import threading
 import time
 
+from core import atomic_file
 from destinations import proton_cli
 from destinations.proton_cli import PAGE_WAIT, RUN_WAIT, ProtonBusyError, ProtonDriveError
 
@@ -69,12 +71,22 @@ def _at(uid):
     return f"{_TOP}/{uid}"
 
 
+def _all_readable(nodes, where):
+    """Raises when Proton's CLI couldn't decrypt one's name: taken for one
+    that isn't there, its backups' records would be dropped."""
+    if not all(map(_name, nodes)):
+        raise ProtonDriveError(f"the name of something in {where} can't be read - look there on Proton Drive")
+
+
 def _folders(shell, path, only=None):
     """{name: path by ID} of the folders in one, or of the one named only."""
     found = {}
-    for node in _list(shell, path, "--type", "folder"):
+    nodes = _list(shell, path, "--type", "folder")
+    if only is None or only not in map(_name, nodes):
+        _all_readable(nodes, "My files" if path == _TOP else f"the {BACKUP_FOLDER} folder")
+    for node in nodes:
         name = _name(node)
-        if not name or only not in (None, name):
+        if only not in (None, name):
             continue
         if name in found:
             raise ProtonDriveError(f"there are two folders named {name}", permanent=True)
@@ -110,7 +122,9 @@ def _entry(app, node):
             "ModTime": revision.get("claimedModificationTime") or node.get("creationTime") or ""}
 
 
-def _entries(app, nodes):
+def _entries(app, nodes, strict=False):
+    if strict:
+        _all_readable(nodes, f"the {app} folder")
     return [_entry(app, node) for node in nodes if _name(node)]
 
 
@@ -158,7 +172,7 @@ def list_backups(is_folder, wait=RUN_WAIT, fresh=True):
                 # Another page may have listed them while this one waited.
                 listing = None if fresh else _kept_listing(LISTING_KEPT)
                 if listing is None:
-                    listing = {app: _entries(app, _files(shell, path))
+                    listing = {app: _entries(app, _files(shell, path), strict=fresh)
                                for app, path in _app_folders(shell).items() if is_folder(app)}
                     _keep({app: list(entries) for app, entries in listing.items()})
         except ProtonBusyError:
@@ -221,7 +235,10 @@ def upload(source, target, wait=RUN_WAIT):
     app, name = _parts(target)
     if os.path.basename(source) != name:
         raise ValueError("a file keeps its name on Proton Drive")
-    expected = (os.path.getsize(source), _sha1(source))
+    if not proton_cli.can_send(name):  # an app's own file type: only this destination fails
+        raise ProtonDriveError(f"{name} has a character that can't be sent to Proton's CLI", permanent=True)
+    with proton_cli.disk_errors():
+        expected = (os.path.getsize(source), _sha1(source))
     for tries_left in reversed(range(_TRIES)):
         try:
             return _upload(source, app, name, expected, wait)
@@ -254,7 +271,11 @@ def _upload(source, app, name, expected, wait):
 
 
 def download(source, target, wait=RUN_WAIT):
-    app, name = _parts(source)
+    with proton_cli.disk_errors():
+        _download(*_parts(source), target, wait)
+
+
+def _download(app, name, target, wait):
     folder = tempfile.mkdtemp(prefix=".proton-", dir=os.path.dirname(os.path.abspath(target)))
     copy = os.path.join(folder, name)
     try:
@@ -295,11 +316,34 @@ def _results(shell, command, paths):
     return found
 
 
+def _trash_file():
+    return os.path.join(proton_cli.folder(), "trash.json")
+
+
+def _left_in_trash():
+    """{ID: name} of the backups an earlier delete left in the trash."""
+    try:
+        with open(_trash_file(), encoding="utf-8") as f:
+            left = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return left if isinstance(left, dict) else {}
+
+
+def _keep_left(left):
+    try:
+        atomic_file.write_private(_trash_file(), json.dumps(left))
+    except OSError as exc:
+        log.warning("proton: couldn't note what's still in Proton Drive's trash: %s", exc.strerror or type(exc).__name__)
+
+
 def _delete_nodes(shell, files):
     """Moves (name, ID) files to the trash, then deletes them from it.
     Returns {ID: error} for those that are still in their folder. One that
-    can't be deleted from the trash stays there: the log says so."""
-    failed, trashed = {}, []
+    can't be deleted from the trash stays there for now: the log says so, and
+    the next delete tries again."""
+    failed, trashed = {}, {}
+    earlier = _left_in_trash()
     stopped = None
     for batch in _batches(files):
         try:
@@ -307,8 +351,7 @@ def _delete_nodes(shell, files):
                 results = _results(shell, "trash", [_at(uid) for _file, uid in batch])
         except ProtonDriveError as exc:
             stopped = exc  # the rest aren't tried, but those before it still leave the trash
-            log.warning("proton: moving %d backup(s) to Proton Drive's trash failed; any that got there still use "
-                        "space: %s", len(batch), exc.detail)
+            earlier.update((uid, name) for name, uid in batch)  # some of these may be there too
         if stopped is not None:
             failed.update((uid, stopped) for _file, uid in batch)
             continue
@@ -317,34 +360,46 @@ def _delete_nodes(shell, files):
             if error:
                 failed[uid] = error
             else:
-                trashed.append((name, uid))
-    if trashed:
+                trashed[uid] = name
+    if trashed or earlier:
+        _keep_left({**earlier, **trashed})  # first, in case this ends here
         try:
-            _delete_trashed(shell, trashed)
+            _keep_left(_delete_trashed(shell, trashed, earlier))
         except ProtonDriveError as exc:
-            log.warning("proton: couldn't delete %d backup(s) from Proton Drive's trash, where they still use space: %s",
-                        len(trashed), exc.detail)
+            log.warning("proton: couldn't delete %d backup(s) from Proton Drive's trash, where they still use space. "
+                        "The next delete tries again: %s", len(trashed) + len(earlier), exc.detail)
     return failed
 
 
-def _delete_trashed(shell, files):
+def _delete_trashed(shell, trashed, earlier):
+    """Deletes from the trash those just put there, and those an earlier
+    delete left or that may be there. Returns the {ID: name} still there."""
     in_trash = {}
     for node in _list(shell, "/trash"):
         in_trash.setdefault(_name(node), []).append(node["uid"])
-    ours = []
-    for name, uid in files:
-        if in_trash.get(name) == [uid]:
+    ours, left = [], {}
+
+    def leave(uid, name, why):
+        left[uid] = name
+        if uid in trashed:  # said once
+            log.warning("proton: left %s in Proton Drive's trash, where it still uses space. The next delete tries "
+                        "again: %s", name, why)
+
+    for uid, name in {**earlier, **trashed}.items():
+        there = in_trash.get(name, [])
+        if there == [uid]:
             ours.append((name, uid))
-        else:
-            log.warning("proton: left %s in Proton Drive's trash, where it still uses space: %s", name,
-                        "another file there has the same name" if uid in in_trash.get(name, []) else "it isn't listed there")
+        elif uid in there:
+            leave(uid, name, "another file there has the same name")
+        elif uid in trashed:
+            leave(uid, name, "it isn't listed there")
     for batch in _batches(ours):
         results = _results(shell, "delete", [f"/trash/{name}" for name, _uid in batch])
         for name, uid in batch:
             error = results.get(uid, ProtonDriveError("Proton's CLI didn't say what came of it"))
             if error:
-                log.warning("proton: couldn't delete %s from Proton Drive's trash, where it still uses space: %s",
-                            name, error.detail)
+                leave(uid, name, error.detail)
+    return left
 
 
 def delete(paths, wait=RUN_WAIT, missing_ok=False):
@@ -370,6 +425,8 @@ def delete(paths, wait=RUN_WAIT, missing_ok=False):
             gone = {uid for _file, uid in found.values()} - set(failed)
             for app, listed in nodes.items():
                 _keep_folder(app, [node for node in listed if node["uid"] not in gone])
+            if failed:
+                forget_listing()  # some of a command that broke off may be gone too
     except ProtonDriveError as exc:
         if not isinstance(exc, ProtonBusyError):
             forget_listing()  # some may be gone already: the next listing says which

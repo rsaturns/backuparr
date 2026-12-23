@@ -106,7 +106,7 @@ Each table's last column is the risk that's left, if any.
 
 | Threat | What stops it | What's left |
 |---|---|---|
-| A compromised dependency, Action or base image | Every Python package is pinned with its hash and the base image by its digest; Proton's CLI is built from its source at a pinned commit, with its packages pinned by hash; a new version waits a week before it's proposed; Actions are pinned to commits. Every change runs the tests, CodeQL and a Trivy scan, and high or critical findings block it. Releases are built from scratch, the job that holds the registry credentials runs only after those checks, and each image carries signed provenance and an SBOM. See [How the code is checked](security-principles.md#how-the-code-is-checked). | - |
+| A compromised dependency, Action or base image | Every Python package is pinned with its hash and the base image by its digest; Proton's CLI is built from its source at a pinned commit, with its packages pinned by hash; a new version waits a week before it's proposed; Actions are pinned to commits. Every change runs the tests, CodeQL and a Trivy scan, and high or critical findings block it. Releases are built from scratch, the job that holds the registry credentials runs only after those checks, and each image carries signed provenance and an SBOM. See [How the code is checked](security-principles.md#how-the-code-is-checked). | The scan can't look inside Proton's CLI, which is compiled into one file with its packages. A weekly check says when Proton has a newer one. |
 
 ## Not covered
 

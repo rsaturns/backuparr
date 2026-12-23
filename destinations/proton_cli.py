@@ -147,16 +147,34 @@ def _env():
 
 
 def start(args, cwd=None, **streams):
-    """The CLI's process. Hold the lock."""
+    """The CLI's process. Hold the lock. cwd must be a folder only Backuparr
+    writes to: the CLI's runtime (Bun) also takes settings, and code to run,
+    from a .env or bunfig.toml there."""
     global _running
-    os.makedirs(folder(), mode=0o700, exist_ok=True)
-    os.chmod(folder(), 0o700)
     try:
+        os.makedirs(folder(), mode=0o700, exist_ok=True)
+        os.chmod(folder(), 0o700)
+        # Its own lock against a second one, which can't be running. A file cut
+        # off by a power failure or a full disk would stop every command.
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(os.path.join(folder(), "events.lock"))
         _running = subprocess.Popen([CLI, *args], cwd=cwd or folder(), env=_env(), umask=0o077,
                                     start_new_session=True, **streams)  # a group of its own, for kill()
-    except FileNotFoundError:
-        raise ProtonDriveError("Proton's CLI isn't in this image", permanent=True) from None
+    except OSError as exc:
+        if isinstance(exc, FileNotFoundError) and shutil.which(CLI) is None:
+            raise ProtonDriveError("Proton's CLI isn't in this image", permanent=True) from None
+        raise ProtonDriveError(f"couldn't start Proton's CLI: {exc.strerror or type(exc).__name__}") from exc
     return _running
+
+
+@contextlib.contextmanager
+def disk_errors():
+    """A full disk or the like here is this destination's failure: the run
+    goes on with the others."""
+    try:
+        yield
+    except OSError as exc:
+        raise ProtonDriveError(f"{exc.strerror or type(exc).__name__} on this server", permanent=True) from exc
 
 
 @contextlib.contextmanager
@@ -220,11 +238,16 @@ def _log_notices(text):
 _ARGUMENT = re.compile(r"(?:--?[a-z][a-z-]*|[A-Za-z0-9/.][A-Za-z0-9/._~=-]*)")
 
 
+def can_send(argument):
+    return _ARGUMENT.fullmatch(argument) is not None
+
+
 class Shell:
     """The CLI's shell. Use it through session()."""
 
     def __init__(self, cwd=None):
-        self._errors = tempfile.TemporaryFile()
+        with disk_errors():
+            self._errors = tempfile.TemporaryFile()
         self._said_until = 0
         self._process = start((), cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self._errors)
         self._read(TIMEOUT)
@@ -273,7 +296,7 @@ class Shell:
     def run(self, *args, timeout=TIMEOUT, progress=None):
         """The JSON one command answers. A transfer's has its failures in it.
         timeout and progress as in _read()."""
-        bad = next((a for a in args if not _ARGUMENT.fullmatch(a)), None)
+        bad = next((a for a in args if not can_send(a)), None)
         if bad is not None:
             raise ValueError(f"not something to send Proton's CLI: {bad!r}")
         if self._process.stdout.closed:
