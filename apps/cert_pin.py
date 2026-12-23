@@ -44,7 +44,7 @@ _WHOSE = {"homeassistant": "Home Assistant's", "unifi": "UniFi's", "unraid": "Un
           "synology": "DSM's", "qnap": "QNAP's", "dispatcharr": "Dispatcharr's", "gitlab": "GitLab's",
           "reactiveresume": "Reactive Resume's", "mealie": "Mealie's", "stirlingpdf": "Stirling-PDF's",
           "portainer": "Portainer's", "truenas": "TrueNAS's", "adguardhome": "AdGuard Home's",
-          "technitium": "Technitium's"}
+          "technitium": "Technitium's", "audiobookshelf": "Audiobookshelf's"}
 _FIREWALLS = "the firewall's"
 
 
