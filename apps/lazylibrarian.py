@@ -37,7 +37,7 @@ import tempfile
 import requests
 
 from apps import mounted, sqlite_snapshot
-from apps.base import AppError, note_copy, note_late, reached_app
+from apps.base import PROXY_GAVE_UP, AppError, note_copy, note_late, reached_app
 from apps.servarr import SameHostSession, UnsafeRedirectError
 
 logger = logging.getLogger(f"backuparr.{__name__}")
@@ -171,7 +171,7 @@ class LazyLibrarianApp:
                 note_late(self, "lazylibrarian", before=before)
             raise
         except LazyLibrarianError as exc:
-            if getattr(exc, "status", None) in (502, 503, 504) and before is not None:
+            if getattr(exc, "status", None) in PROXY_GAVE_UP and before is not None:
                 note_late(self, "lazylibrarian", before=before)  # a proxy stopped waiting
             raise
         name = made.replace("\\", "/").rsplit("/", 1)[-1]

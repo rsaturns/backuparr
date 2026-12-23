@@ -86,7 +86,7 @@ install. Install it, restore, then update the app as usual.
 | LazyLibrarian | It has no release numbers, so the message names the commit that its Docker image tag starts with. |
 | Pi-hole | The version is its FTL version, shown at the bottom of Pi-hole's web page (for example `FTL v6.8`). |
 | Bazarr, SABnzbd and Tdarr | Backups made before 2.5.0 don't record a version. They restore with a warning. |
-| Dispatcharr, Mealie and Stirling-PDF | Only backups Backuparr recorded when it made them are restored. See [Dispatcharr's](apps/dispatcharr.md#by-hand), [Mealie's](apps/mealie.md#by-hand) and [Stirling-PDF's](apps/stirling-pdf.md#by-hand) By hand for others. |
+| Dispatcharr, Mealie, Stirling-PDF and Audiobookshelf | Only backups Backuparr recorded when it made them are restored. See [Dispatcharr's](apps/dispatcharr.md#by-hand), [Mealie's](apps/mealie.md#by-hand), [Stirling-PDF's](apps/stirling-pdf.md#by-hand) and [Audiobookshelf's](apps/audiobookshelf.md#by-hand) By hand for others. |
 | Portainer | The same, onto a new install: the check asks it for its version without a sign-in. [Manual restore](apps/portainer.md#manual-restore) takes any backup. |
 | TrueNAS | The same: its configuration doesn't record TrueNAS's version, so the check uses the one Backuparr recorded. [Manual restore](apps/truenas.md#manual-restore) takes any backup. |
 | AdGuard Home | The same; for a folder backup, [Manual restore](apps/adguardhome.md#a-folder-backup) takes any backup. A folder backup's check also refuses while AdGuard Home's DHCP server is on there. |
@@ -98,7 +98,7 @@ Every restore also checks the file itself:
 
 - **Checksum:** each download is checked against the checksum recorded when
   the backup was made. A backup with a PostgreSQL database, and any
-  Dispatcharr, Mealie, Stirling-PDF, Portainer, TrueNAS, AdGuard Home or Technitium backup, is only
+  Dispatcharr, Mealie, Stirling-PDF, Portainer, TrueNAS, AdGuard Home, Technitium or Audiobookshelf backup, is only
   restored when it was recorded, with the app's version, and matches.
 - **Encryption:** an [encrypted backup](security.md#encrypted-backups) is
   decrypted after that check. One made with another encryption key asks for
@@ -120,6 +120,7 @@ Every restore also checks the file itself:
 | Jellyfin | Jellyfin restarts. Read the [Jellyfin note](apps/jellyfin.md) before restoring onto a new install. |
 | Immich | Immich restores in maintenance mode and restarts, also onto a new install. See the [Immich note](apps/immich.md). |
 | Dispatcharr | Dispatcharr keeps running and makes a backup of its own first. With a Data folder, its files are written back afterwards. See the [Dispatcharr note](apps/dispatcharr.md#restoring). |
+| Audiobookshelf | Audiobookshelf keeps running while its whole database is replaced, so nobody should use it meanwhile. The uploaded backup stays in its own backups. On a new install, restart it afterwards so it loads the restored keys. See the [Audiobookshelf note](apps/audiobookshelf.md#restoring). |
 | Mealie | Mealie keeps running and makes a backup of its own first, which stays if the restore fails. Everyone is signed out. On PostgreSQL, the database login on its card is checked first. See the [Mealie note](apps/mealie.md#restoring). |
 | Stirling-PDF | Stirling-PDF keeps running and makes a backup of its own first, which stays with its own backups. Its whole database is replaced; restart it afterwards. See the [Stirling-PDF note](apps/stirling-pdf.md#restoring). |
 | Portainer | Only onto a new install, within 5 minutes of its start, with the setup token from its log. A new install's certificate is trusted for that restore only. Portainer restarts itself with the restored data, then Backuparr checks the token on the card. See the [Portainer note](apps/portainer.md#restoring). |

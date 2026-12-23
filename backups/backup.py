@@ -34,6 +34,7 @@ import requests
 from backups import app_copies, archive_check, archive_crypto, manifest, manifest_backfill, runlog, self_backup
 from destinations import destination_util, rclone_util
 from apps.adguardhome import AdGuardHomeApp
+from apps.audiobookshelf import AudiobookshelfApp
 from apps.base import AppError
 from apps.bazarr import BazarrApp
 from apps.bookshelf import BookshelfApp
@@ -302,6 +303,7 @@ DRIVERS = {
     "truenas": TrueNASApp,
     "adguardhome": AdGuardHomeApp,
     "technitium": TechnitiumApp,
+    "audiobookshelf": AudiobookshelfApp,
 }
 
 

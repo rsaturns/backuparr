@@ -118,7 +118,7 @@ def restore(tmp_path, monkeypatch):
     return run
 
 
-@pytest.mark.parametrize("status", [502, 503, 504])
+@pytest.mark.parametrize("status", [502, 503, 504, 520, 524])
 def test_a_proxy_gateway_error_during_the_restart_counts_as_started(restore, status, caplog):
     caplog.set_level("INFO")
     result, _ = restore(patch_result=reply(status))

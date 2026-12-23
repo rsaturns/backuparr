@@ -57,7 +57,7 @@ import zipfile
 import requests
 
 from apps import mounted, postgres
-from apps.base import AppError, listed, note_copy, note_late, poll_until, reached_app, save_stream
+from apps.base import PROXY_GAVE_UP, AppError, listed, note_copy, note_late, poll_until, reached_app, save_stream
 from apps.servarr import START_WAIT_S, SameHostSession
 
 logger = logging.getLogger(f"backuparr.{__name__}")
@@ -474,7 +474,7 @@ class BazarrApp(postgres.AppDatabase):
             # expected outcome, not a failure.
             logger.info("bazarr: connection dropped as expected during restart")
         else:
-            if res.status_code in (502, 503, 504):
+            if res.status_code in PROXY_GAVE_UP:
                 # The same dropped connection, as reported by a reverse proxy.
                 logger.info("bazarr: proxy returned HTTP %s as expected during restart", res.status_code)
             else:

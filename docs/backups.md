@@ -62,8 +62,8 @@ Destinations, for example 28 days on Local Storage and 7 on Google Drive.
 ## The app's own copy
 
 Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf, Profilarr, Bazarr,
-Immich, Dispatcharr, Jellyfin, LazyLibrarian, Home Assistant and Stirling-PDF keep a copy of each backup
-Backuparr asks them to make. Backuparr deletes that copy only once its own
+Immich, Dispatcharr, Audiobookshelf, Jellyfin, LazyLibrarian, Home Assistant
+and Stirling-PDF keep a copy of each backup Backuparr asks them to make. Backuparr deletes that copy only once its own
 backup is confirmed good:
 
 - it passed Backuparr's check (and the encryption check, when it's
@@ -107,8 +107,9 @@ What happens to the copy otherwise:
   back too. That record never stops a restore: any part of it Backuparr
   can't read is left out, and the restore's warnings say so.
 - A kept copy counts toward the app's own limit on backups, where it has one,
-  such as Immich's **keep last** count, Dispatcharr's **Retention** or
-  the six newest Stirling-PDF keeps.
+  such as Immich's **keep last** count, Dispatcharr's **Retention**,
+  Audiobookshelf's **Number of backups to keep** or the six newest Stirling-PDF
+  keeps.
 - **Radarr, Sonarr, Lidarr, Whisparr, Prowlarr and Bookshelf** keep a backup
   Backuparr can't tell is only its own: one the app was already making when
   Backuparr asked, or one that took the place of a backup with the same name.

@@ -55,6 +55,8 @@ _REQUIRED = {
     # Bookshelf's own backup holds its SQLite database. On PostgreSQL its
     # backup carries a dump instead, checked through _POSTGRES_REQUIRED.
     "bookshelf": [["config.xml"], ["readarr.db"]],
+    # Audiobookshelf's own backup zip, unchanged (#284).
+    "audiobookshelf": [["absdatabase.sqlite"], ["details"]],
 }
 # Apps whose backup can carry a PostgreSQL dump (#301), and what their own
 # backup needs beside it: its settings, as the database is in the dump.
