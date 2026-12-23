@@ -222,6 +222,14 @@ def test_cancelled_between_two_uploads_the_backup_is_recorded_and_the_copy_delet
     assert radarr.copies == {} and kept_name() is None
 
 
+def test_an_upload_that_failed_before_the_run_was_cancelled_is_still_said(radarr):
+    radarr.fail_upload, radarr.cancel_at = {"local"}, 3
+    ok, failed = radarr.go()
+    assert (ok, failed) == ([], ["radarr: failed on local: quota exceeded", "run cancelled"])
+    assert runlog.latest()["radarr"]["error"] == "the run was cancelled; failed on local: quota exceeded"
+    assert kept_name() == "radarr_backup_1.zip"
+
+
 # --------------------------------------------- at most one kept copy ----
 
 def test_repeated_failed_runs_never_leave_more_than_one_copy(radarr):

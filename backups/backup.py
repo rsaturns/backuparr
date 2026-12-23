@@ -468,6 +468,12 @@ class RunCancelled(Exception):
     pass
 
 
+def _restored_only_with_record(name):
+    """Whether an app is restored only from a backup recorded when it was made."""
+    from backups import restore_version  # here: it imports this module
+    return restore_version.recorded_only(name)
+
+
 def _utc_now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -651,6 +657,7 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
                 checked = True
                 uploaded = []
                 dest_failures = []
+                unrecorded = None  # why this backup can't be restored, though it's uploaded
                 stopped = False
                 for dest_id, root in dest_roots.items():
                     try:
@@ -682,19 +689,22 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
                     except OSError as exc:
                         # The backup itself is uploaded; only its record is missing.
                         log.warning("%s: couldn't write the backup record: %s", name, exc.strerror or type(exc).__name__)
-                    confirmed = True
-                    app_copies.confirmed(app, name, app_label(name, app_cfg), _made_copy(app),
-                                         lambda exc: humanize_error(exc, app_cfg.get("url"), app=name))
+                        if postgresql or _restored_only_with_record(name):
+                            unrecorded = f"uploaded, but the record its restore needs couldn't be saved: {humanize_error(exc)}"
+                    if not unrecorded:
+                        confirmed = True
+                        app_copies.confirmed(app, name, app_label(name, app_cfg), _made_copy(app),
+                                             lambda exc: humanize_error(exc, app_cfg.get("url"), app=name))
+                if dest_failures or unrecorded:
+                    run["error"] = "; ".join(filter(None, [dest_failures and f"failed on {'; '.join(dest_failures)}", unrecorded]))
+                    failed.append(f"{name}: {run['error']}")
                 if stopped:
                     raise RunCancelled()
-                if dest_failures:
-                    run["error"] = f"failed on {'; '.join(dest_failures)}"
-                    failed.append(f"{name}: {run['error']}")
-                else:
+                if not run["error"]:
                     run["ok"] = True
                     ok.append(name)
             except RunCancelled:
-                run["error"] = "the run was cancelled"
+                run["error"] = "; ".join(filter(None, ["the run was cancelled", run["error"]]))
                 raise
             except Exception as exc:
                 hint = refusal_hint(app, exc, cfg.get("request_headers"))

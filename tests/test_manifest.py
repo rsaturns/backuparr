@@ -13,7 +13,7 @@ from datetime import datetime
 import pytest
 import requests
 
-from backups import backup, manifest, manifest_backfill
+from backups import backup, manifest, manifest_backfill, runlog
 from destinations import destination_util, rclone_util
 from apps.bazarr import BazarrApp
 from apps.sabnzbd import SabnzbdApp
@@ -203,6 +203,39 @@ def test_a_manifest_that_cannot_be_written_does_not_fail_the_backup(run, monkeyp
     ok, failed = run.go()
     assert ok == ["radarr"] and failed == []
     assert "couldn't write the backup record" in caplog.text
+
+
+@pytest.mark.parametrize("app, dump", [("audiobookshelf", False), ("sonarr-4k", True)])
+def test_a_backup_that_cant_be_restored_without_its_record_isnt_ok_without_it(run, monkeypatch, app, dump):
+    """An app restored only from a backup recorded when it was made, and any
+    backup with a PostgreSQL dump: the copy in the app is then the only one a
+    restore could use, so it stays there."""
+    copies = []
+    write = manifest.atomic_file.write_private
+
+    def full(path, *args, **kwargs):
+        if path == manifest.path():
+            raise OSError(28, "No space left on device")
+        return write(path, *args, **kwargs)
+
+    monkeypatch.setattr(manifest.atomic_file, "write_private", full)
+    monkeypatch.setattr(backup.app_copies, "confirmed", lambda *args: copies.append("deleted"))
+    monkeypatch.setattr(backup.app_copies, "failed", lambda *args: copies.append("kept"))
+    monkeypatch.setattr(backup.archive_check, "holds_postgresql", lambda path: dump)
+    monkeypatch.setattr(backup, "enabled_apps", lambda cfg: [app])
+    if dump:  # Backuparr's own zip of a folder; an app's own file never holds a dump
+        run.app.backup = lambda dest_dir: dest_dir
+    run.cfg["apps"] = {app: {"url": "http://app", "api_key": "k", "encrypt": False}}
+    ok, failed = run.go()
+    problem = "uploaded, but the record its restore needs couldn't be saved: no space left on the device"
+    assert ok == [] and failed == [f"{app}: {problem}"]
+    assert run.uploads and copies == ["kept"]
+
+    # Cancelled after the first upload, it's still said.
+    polls = iter(range(1, 100))
+    ok, failed = backup.run_backup(run.cfg, should_cancel=lambda: next(polls) >= 3)
+    assert ok == [] and failed == [f"{app}: {problem}", "run cancelled"]
+    assert runlog.latest()[app]["error"] == f"the run was cancelled; {problem}"
 
 
 # ----------------------------------------------------------- retention ----
