@@ -32,12 +32,16 @@ FILE_BLOCK = 1024 * 1024
 # reading - or a connection that stalls - otherwise holds its worker thread
 # for good, and with every worker held the web UI stops answering.
 SEND_TIMEOUT = 300
-
+# How long a request's body may go without a byte arriving. Hypercorn leaves
+# that to the app, and a connection that drops without a word would hold its
+# upload slot for good.
+BODY_TIMEOUT = 60
 
 # A route that takes a body bigger than this (Backuparr's own backup, to
 # restore it) needs one of the adapter's upload slots while its body is held.
 LARGE_BODY = 1024 * 1024
 BUSY = b'{"error": "Busy - try again in a moment"}'
+STALLED = b'{"error": "The upload stopped arriving - check the connection and try again"}'
 
 
 class ClientGone(Exception):
@@ -137,11 +141,14 @@ class WsgiToAsgi:
     upload_slots: a threading.BoundedSemaphore shared the same way, one slot
     per large body (a route allowing more than LARGE_BODY) that may be held
     at once (#228): uploads come before the login check, so without it many
-    at once could fill the disk. None limits nothing."""
+    at once could fill the disk. None limits nothing.
 
-    def __init__(self, app, max_body, executor=None, send_timeout=SEND_TIMEOUT, upload_slots=None):
+    body_timeout: seconds without a byte of a body before it's given up."""
+
+    def __init__(self, app, max_body, executor=None, send_timeout=SEND_TIMEOUT, upload_slots=None, body_timeout=BODY_TIMEOUT):
         self.app = app
         self.send_timeout = send_timeout
+        self.body_timeout = body_timeout
         self.max_body = max_body if callable(max_body) else (lambda _path: max_body)
         self.executor = executor or new_executor()
         self.upload_slots = upload_slots
@@ -173,7 +180,11 @@ class WsgiToAsgi:
         try:
             size = 0
             while True:
-                message = await receive()
+                try:
+                    message = await asyncio.wait_for(receive(), self.body_timeout)
+                except TimeoutError:
+                    await _plain(send, 408, STALLED, b"application/json")
+                    return
                 if message["type"] == "http.disconnect":
                     return
                 chunk = message.get("body", b"")

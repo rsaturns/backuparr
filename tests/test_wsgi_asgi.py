@@ -199,6 +199,47 @@ def test_a_large_body_over_its_limit_frees_its_slot():
     assert slots._value == 1
 
 
+def uploaded(body_timeout, gap, chunks, stops):
+    """An upload whose chunks come gap seconds apart, and that then ends or
+    just stops arriving: what was answered, and the free upload slots."""
+    def app(environ, start_response):
+        start_response("200 OK", [])
+        return [str(len(environ["wsgi.input"].read())).encode()]
+
+    slots = threading.BoundedSemaphore(1)
+    adapter = WsgiToAsgi(app, lambda path: 2 * 1024 * 1024, upload_slots=slots, body_timeout=body_timeout)
+    sent, left = [], list(range(chunks))
+
+    async def receive():
+        if not left:
+            await asyncio.Event().wait()  # nothing more, and the connection stays open
+        await asyncio.sleep(gap)
+        left.pop()
+        return {"type": "http.request", "body": b"x" * 10, "more_body": bool(left) or stops}
+
+    async def send(message):
+        sent.append(message)
+
+    async def go():
+        await asyncio.wait_for(adapter(scope(), receive, send), timeout=10)
+
+    asyncio.run(go())
+    return sent, slots._value
+
+
+def test_an_upload_that_stops_arriving_is_ended_and_frees_its_slot():
+    # A connection that drops without a word would hold the slot until a restart.
+    sent, free = uploaded(body_timeout=0.05, gap=0, chunks=1, stops=True)
+    assert sent[0]["status"] == 408 and b"stopped arriving" in body_of(sent)
+    assert free == 1
+
+
+def test_a_slow_upload_that_keeps_arriving_is_taken():
+    sent, free = uploaded(body_timeout=1, gap=0.15, chunks=8, stops=False)  # longer than the limit in all
+    assert sent[0]["status"] == 200 and body_of(sent) == b"80"
+    assert free == 1
+
+
 def test_a_chunked_body_reaches_flask():
     # No Content-Length: a script streaming its body (Transfer-Encoding: chunked).
     from flask import Flask, request
