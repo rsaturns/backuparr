@@ -62,7 +62,7 @@ import zipfile
 from datetime import datetime, timedelta, timezone
 
 from apps import mounted, postgres, sqlite_snapshot
-from apps.base import AppError
+from apps.base import AppError, where
 from apps.servarr import SameHostSession, stopped
 
 logger = logging.getLogger(f"backuparr.{__name__}")
@@ -443,7 +443,7 @@ class SeerrApp(postgres.AppDatabase):
             raise SeerrError(f"seerr: Seerr gave no clear answer in {_STATUS_TRIES} tries, so Backuparr can't tell it's "
                              "stopped: stop it, then restore again.")
         if not stopped:
-            raise SeerrError("seerr: stop Seerr before restoring - it's still answering at " + self.url)
+            raise SeerrError("seerr: stop Seerr before restoring - it's still answering at " + where(self.url))
 
     def _check_stopped(self):
         self._require_stopped()

@@ -37,7 +37,7 @@ import tempfile
 import requests
 
 from apps import mounted, sqlite_snapshot
-from apps.base import PROXY_GAVE_UP, AppError, note_copy, note_late, reached_app
+from apps.base import PROXY_GAVE_UP, AppError, note_copy, note_late, reached_app, where
 from apps.servarr import SameHostSession, UnsafeRedirectError
 
 logger = logging.getLogger(f"backuparr.{__name__}")
@@ -243,7 +243,7 @@ class LazyLibrarianApp:
         except (requests.RequestException, LazyLibrarianError):
             running = False
         if running:
-            raise LazyLibrarianError("lazylibrarian: stop LazyLibrarian before restoring - it's still answering at " + self.url)
+            raise LazyLibrarianError("lazylibrarian: stop LazyLibrarian before restoring - it's still answering at " + where(self.url))
         mounted.claim_database(self._path(DATABASE), LazyLibrarianError, "lazylibrarian", "LazyLibrarian")
 
     def restore_from_file(self, local_path):

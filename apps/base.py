@@ -1,6 +1,7 @@
 """What the app drivers share."""
 import logging
 import time
+from urllib.parse import urlparse
 
 import requests
 from urllib3.exceptions import NewConnectionError
@@ -19,6 +20,20 @@ PROXY_GAVE_UP = (502, 503, 504, 520, 524)
 class AppError(RuntimeError):
     """A driver failure whose message was written for the user: it starts
     with "<app>: " and holds no URL or credential."""
+
+
+def where(url):
+    """host[:port], for an error or the log. Never the URL itself: it can hold
+    a login (http://user:password@host), and some apps take their API key in
+    the query string."""
+    parsed = urlparse(url or "")
+    if not parsed.hostname:
+        return "the app"
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    return f"{parsed.hostname}:{port}" if port else parsed.hostname
 
 
 def note_copy(driver, label, name, **details):

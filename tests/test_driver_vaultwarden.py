@@ -331,7 +331,7 @@ def test_a_stopped_vaultwardens_leftover_wal_is_never_replayed_over_the_restore(
 
 def test_restore_is_refused_while_vaultwarden_answers(app, server, folder, tmp_path):
     archive = make_backup(app, tmp_path)
-    with pytest.raises(VaultwardenError, match="it's still answering at http://vaultwarden"):
+    with pytest.raises(VaultwardenError, match="it's still answering at vaultwarden"):
         app.restore_from_file(archive)
     assert all(r.method == "GET" for r in server.sent)
 

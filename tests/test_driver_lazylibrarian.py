@@ -289,7 +289,7 @@ def test_restore_keeps_each_files_mode(app, server, folder, tmp_path):
 def test_restore_is_refused_while_lazylibrarian_answers(app, server, folder, tmp_path):
     archive = make_backup(app, tmp_path)
     make_db(folder / "lazylibrarian.db", rows=("current",)).close()
-    with pytest.raises(LazyLibrarianError, match="it's still answering at http://lazylibrarian:5299"):
+    with pytest.raises(LazyLibrarianError, match="it's still answering at lazylibrarian:5299"):
         app.restore_from_file(archive)
     assert rows(folder / "lazylibrarian.db") == ["current"]
 

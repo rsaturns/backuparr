@@ -35,7 +35,7 @@ from backups import app_copies, archive_check, archive_crypto, manifest, manifes
 from destinations import destination_util, rclone_util
 from apps.adguardhome import AdGuardHomeApp
 from apps.audiobookshelf import AudiobookshelfApp
-from apps.base import AppError
+from apps.base import AppError, where
 from apps.bazarr import BazarrApp
 from apps.bookshelf import BookshelfApp
 from apps.emby import EmbyApp
@@ -136,21 +136,8 @@ def is_dns_failure(exc):
     return _in_chain(exc, socket.gaierror) is not None
 
 
-def _where(url):
-    """host[:port] for log text. Never the full URL: the exception text
-    repeats it, and some apps put their API key in the query string."""
-    parsed = urlparse(url or "")
-    if not parsed.hostname:
-        return "the app"
-    try:
-        port = parsed.port
-    except ValueError:
-        port = None
-    return f"{parsed.hostname}:{port}" if port else parsed.hostname
-
-
 def dns_failure_message(url):
-    """For a lookup that failed; names the host only (see _where)."""
+    """For a lookup that failed; names the host only (see apps.base.where)."""
     host = urlparse(url or "").hostname
     target = f"hostname '{host}'" if host else "the hostname in the URL"
     return f"couldn't resolve {target} - check the URL and that this container can look it up (same Docker network, or working DNS)"
@@ -183,7 +170,7 @@ def describe_failure(exc, url=None):
     can act on (unreachable app, wrong key, full disk, ...), or None for
     anything else - an unexpected error that deserves its full traceback.
     `url` is the app/destination the work was for; only its host is used."""
-    where = _where(url)
+    at = where(url)
     if isinstance(exc, (requests.exceptions.MissingSchema, requests.exceptions.InvalidSchema, requests.exceptions.InvalidURL)):
         return "that doesn't look like a valid URL - it should start with http:// or https://"
     if isinstance(exc, rclone_util.RcloneError):
@@ -191,21 +178,21 @@ def describe_failure(exc, url=None):
     if isinstance(exc, _CLEAN_MESSAGE_ERRORS):
         return str(exc)
     if isinstance(exc, (requests.exceptions.JSONDecodeError, json.JSONDecodeError)):
-        return f"{where} didn't answer with API data - the URL probably points at something other than the app's API (check the URL and any base path)"
+        return f"{at} didn't answer with API data - the URL probably points at something other than the app's API (check the URL and any base path)"
     if isinstance(exc, requests.exceptions.RequestException):
         if is_dns_failure(exc):
             return dns_failure_message(url)
         if isinstance(exc, requests.exceptions.SSLError):
-            return f"TLS/SSL error talking to {where} - check http:// vs https:// and the app's certificate"
+            return f"TLS/SSL error talking to {at} - check http:// vs https:// and the app's certificate"
         if isinstance(exc, requests.exceptions.Timeout):
-            return f"couldn't connect - timed out waiting for {where}; is the app overloaded, or a firewall dropping the traffic?"
+            return f"couldn't connect - timed out waiting for {at}; is the app overloaded, or a firewall dropping the traffic?"
         if isinstance(exc, requests.exceptions.ConnectionError):
             if _in_chain(exc, ConnectionRefusedError):
-                return f"couldn't connect - connection refused by {where}; is the app running, and is the port right?"
+                return f"couldn't connect - connection refused by {at}; is the app running, and is the port right?"
             return "couldn't connect - check the URL and that it's reachable from this container"
         if isinstance(exc, requests.exceptions.HTTPError) and exc.response is not None:
-            return _http_status_message(exc.response.status_code, where)
-        return f"request to {where} failed ({type(exc).__name__})"
+            return _http_status_message(exc.response.status_code, at)
+        return f"request to {at} failed ({type(exc).__name__})"
     if isinstance(exc, zipfile.BadZipFile):
         return "the backup file isn't a valid zip - it may be corrupt or incomplete"
     if isinstance(exc, OSError) and exc.errno in _DISK_ERRORS:

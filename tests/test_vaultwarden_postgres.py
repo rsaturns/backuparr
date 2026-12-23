@@ -380,7 +380,7 @@ def test_a_running_vaultwarden_is_refused_before_anything_changes(pg_folder, arc
     with pytest.raises(VaultwardenError) as exc:
         restore(pg_folder, archive, tmp_path)
     assert str(exc.value) == ("vaultwarden: stop Vaultwarden before restoring - it's still answering at "
-                              "http://vaultwarden")
+                              "vaultwarden")
     assert pg.calls == [] and not restored(pg_folder)
 
 
