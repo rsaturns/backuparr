@@ -4520,14 +4520,15 @@ async function renderRestoreExtra() {
     extraRoot.appendChild(note);
   });
   if (typeof result.metadata === "boolean") extraRoot.appendChild(restoreMetadataNote(appId, result.metadata));
-  if (result.postgresql) extraRoot.appendChild(restoreDatabaseBlock(appId));
+  if (result.postgresql && !result.stays_stopped) extraRoot.appendChild(restoreDatabaseBlock(appId));
   renderRestoreDetails(appId, extraRoot, result.asks || []);
   setRestoreReady(true);
 }
 
 // A backup with a PostgreSQL database (#301): restored with the app stopped,
 // with the app's own database login from Settings, or for another database
-// the one Restore to a different target gives.
+// the one Restore to a different target gives. Not for Seerr and Vaultwarden:
+// they stay stopped until it's done, as their own warning says.
 function restoreDatabaseBlock(appId) {
   const block = document.createElement("div");
   block.className = "extra-field-block";

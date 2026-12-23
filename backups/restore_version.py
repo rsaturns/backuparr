@@ -206,8 +206,9 @@ def check(app, file, app_cfg):
     RestoreVersionError on a mismatch or when the app can't be asked.
     "metadata" is whether a Jellyfin, Emby or Plex backup holds the app's
     metadata (#196), None when that isn't recorded. "postgresql": the backup
-    holds a PostgreSQL dump (#301); "database": what the app uses now (None
-    for an app that can't use PostgreSQL). "notices": what the driver says
+    holds a PostgreSQL dump (#301); "stays_stopped": the app is started only
+    once the restore is done, not while it waits; "database": what the app
+    uses now (None for an app that can't use PostgreSQL). "notices": what the driver says
     about this backup before its restore, from what was recorded when it was
     made (Portainer's encrypted database, #283). "asks": the "asked"
     restore_fields the Restore tab shows for it (Technitium's cluster tick,
@@ -233,8 +234,8 @@ def check(app, file, app_cfg):
         if postgresql and kind == "sqlite":
             raise RestoreVersionError(f"{app}: this backup holds a PostgreSQL database and {label} now uses SQLite.")
         _check_target(app, app_cfg, file, entry)
-        return {"postgresql": postgresql, "database": kind, "notices": _notices(app, app_cfg, entry),
-                "asks": _asks(app, app_cfg, entry)}
+        return {"postgresql": postgresql, "stays_stopped": app_type in STOPPED_FOR_RESTORE, "database": kind,
+                "notices": _notices(app, app_cfg, entry), "asks": _asks(app, app_cfg, entry)}
     if not backup_version:
         reason = ("This backup doesn't record " + label + "'s version" if entry
                   else "This backup's version hasn't been read yet")

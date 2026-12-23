@@ -137,7 +137,17 @@ def test_matching_versions_pass(installed):
     result = rv.check("radarr", "radarr_1.zip", {"url": "http://radarr:7878"})
     assert result == {"status": "match", "backup_version": "6.4.4.10685", "installed_version": "6.4.4.10685",
                       "message": "This backup is from Radarr 6.4.4.10685, the installed version.", "metadata": None,
-                      "postgresql": False, "database": None, "notices": [], "asks": []}
+                      "postgresql": False, "stays_stopped": False, "database": None, "notices": [], "asks": []}
+
+
+@pytest.mark.parametrize("app, stays", [("radarr", False), ("bazarr", False), ("seerr", True), ("vaultwarden", True)])
+def test_the_check_says_which_app_stays_stopped_until_a_database_restore_is_done(installed, monkeypatch, app, stays):
+    # Radarr is started while the restore waits for it; Seerr's files are only written while it's stopped.
+    installed[app] = "1.0"
+    monkeypatch.setattr(rv, "_database", lambda *args: "postgresql")
+    monkeypatch.setattr(rv, "_check_target", lambda *args: None)
+    manifest.record(app, f"{app}_1.zip", ["local"], app_version="1.0", sha256="a", size=1, backuparr_version="3.5.0", postgresql=True)
+    assert rv.check(app, f"{app}_1.zip", {"url": "http://app"})["stays_stopped"] is stays
 
 
 def test_the_check_says_whether_a_media_servers_backup_holds_metadata(installed):
