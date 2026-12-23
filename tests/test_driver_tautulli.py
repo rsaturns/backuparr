@@ -4,6 +4,7 @@ import re
 import pytest
 import requests
 
+from apps.servarr import UnsafeRedirectError
 from apps.tautulli import TautulliApp, TautulliError
 
 KEY = "tautulli-secret-key"
@@ -242,3 +243,14 @@ def test_a_network_error_starting_the_import_does_not_leak_the_key(tmp_path):
     with pytest.raises(requests.exceptions.ConnectionError) as caught:
         app.restore(folder(tmp_path, db=False))
     assert KEY not in str(caught.value) and caught.value.__cause__ is None
+
+
+def test_a_restore_is_never_sent_on_to_another_host(tmp_path):
+    from test_servarr_redirects import RedirectAdapter
+    app = TautulliApp("https://tautulli.example", KEY)
+    app.session.trust_env = False
+    adapter = RedirectAdapter("https://login.example/sso", 307)
+    app.session.mount("https://", adapter)
+    with pytest.raises(UnsafeRedirectError, match="redirected to a different host"):  # and says what to do
+        app.restore(folder(tmp_path, db=False))
+    assert len(adapter.sent) == 1
