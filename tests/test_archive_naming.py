@@ -82,6 +82,7 @@ def test_run_backup_names_each_archive_by_its_real_format(tmp_path, monkeypatch)
 
 ENTRYPOINT = Path(__file__).resolve().parent.parent / "entrypoint.sh"
 UMASK_BLOCK = re.search(r'UMASK="\$\{UMASK:-077\}".*?umask "\$UMASK"\n', ENTRYPOINT.read_text(), re.S).group(0)
+PASSWORD_BLOCK = re.search(r'if \[ -z "\$\{RCLONE_CONFIG_PASS:-\}" \].*?\nexport RCLONE_CONFIG_PASS\n', ENTRYPOINT.read_text(), re.S).group(0)
 
 
 def effective_umask(value):
@@ -102,3 +103,14 @@ def effective_umask(value):
 ])
 def test_entrypoint_umask_defaults_private_and_rejects_bad_values(value, expected):
     assert effective_umask(value) == expected
+
+
+@pytest.mark.parametrize("own", [None, "the-users-own"])
+def test_the_entrypoint_says_which_file_the_rclone_password_is_from(tmp_path, own):
+    # Reset makes a new one there; the user's own RCLONE_CONFIG_PASS it keeps.
+    file = tmp_path / "rclone.pass"
+    env = {"PATH": os.environ["PATH"], "RCLONE_CONFIG_PASS_FILE": str(file), **({"RCLONE_CONFIG_PASS": own} if own else {})}
+    out = subprocess.run(["bash", "-euc", PASSWORD_BLOCK + "env"], env=env, capture_output=True, text=True, check=True)
+    exported = dict(line.partition("=")[::2] for line in out.stdout.splitlines())
+    assert exported["RCLONE_CONFIG_PASS"] == (own or file.read_text().strip())
+    assert exported.get("BACKUPARR_RCLONE_PASS_FILE") == (None if own else str(file))

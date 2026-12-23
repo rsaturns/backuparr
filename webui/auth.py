@@ -13,7 +13,7 @@ from flask import Blueprint, current_app, jsonify, redirect, render_template, re
 
 from backups import app_copies, manifest, runlog, self_restore
 from core import atomic_file, auth_store, config_store, secrets_crypto, session_store
-from destinations import destination_util, proton_cli, proton_drive, proton_sign_in
+from destinations import destination_util, proton_cli, proton_drive, proton_sign_in, rclone_util
 from core.config_store import CONFIG_PATH, load_config
 from webui import hosts
 from webui.body import json_object
@@ -442,21 +442,21 @@ def _reset():
     proton_sign_in.cancel()
     proton_cli.forget_now()
     proton_drive.forget_listing()
-    rclone_conf_path = os.environ.get("RCLONE_CONFIG", "/config/backuparr/rclone.conf")
-    rclone_pass_path = os.environ.get("RCLONE_CONFIG_PASS_FILE", "/config/backuparr/rclone.pass")
     # secret_key too, so it invalidates any other already-logged-in session.
-    for path in (CONFIG_PATH, rclone_conf_path, rclone_pass_path, auth_store.AUTH_PATH, SECRET_KEY_PATH, secrets_crypto.KEY_PATH,
-                 session_store.SESSIONS_PATH):
+    for path in (CONFIG_PATH, auth_store.AUTH_PATH, SECRET_KEY_PATH, secrets_crypto.KEY_PATH, session_store.SESSIONS_PATH):
         try:
             os.remove(path)
         except FileNotFoundError:
             pass
+    # In memory too, at once: from here another tab can set Backuparr up,
+    # and what that saves has to be with the new key.
+    secrets_crypto.forget_key()
+    config_store.forget_secrets_key_acknowledged()
+    session_store.forget()
     manifest.clear()
     runlog.clear()
     app_copies.clear()
-    session_store.forget()
-    secrets_crypto.forget_key()
-    config_store.forget_secrets_key_acknowledged()
+    rclone_util.reset_config()  # last: rclone can take minutes
 
 
 @bp.post("/api/reset")
