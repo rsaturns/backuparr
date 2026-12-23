@@ -283,7 +283,9 @@ class NavidromeApp:
             config = None
         if not isinstance(config, dict):
             # Never the URL itself: it can hold a login (#290's review).
-            raise NavidromeError("navidrome: the URL doesn't look like Navidrome's - check it")
+            error = NavidromeError("navidrome: the URL doesn't look like Navidrome's - check it")
+            error.status = res.status_code
+            raise error
         text = config.get("version")
         if not isinstance(text, str) or not text:
             raise _refusal("navidrome: this Navidrome doesn't give its version - update it to 0.44.0 or newer")

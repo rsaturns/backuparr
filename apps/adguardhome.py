@@ -377,7 +377,9 @@ class AdGuardHomeApp:
     @staticmethod
     def _parsed(res, path):
         if res.status_code == 404:
-            raise AdGuardHomeError(f"adguardhome: AdGuard Home has no {path} route - check the URL is AdGuard Home's")
+            error = AdGuardHomeError(f"adguardhome: AdGuard Home has no {path} route - check the URL is AdGuard Home's")
+            error.status = 404
+            raise error
         res.raise_for_status()
         try:
             return res.json()

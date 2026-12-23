@@ -201,7 +201,9 @@ class PlexApp:
                 raise PlexError("plex: access denied; use the server owner's Plex token")
             if 300 <= status < 400:
                 raise PlexError(f"plex: redirect refused at {endpoint}; check the server URL and proxy")
-            raise PlexError(f"plex: HTTP {status} at {endpoint}")
+            error = PlexError(f"plex: HTTP {status} at {endpoint}")
+            error.status = status
+            raise error
         return response
 
     def _xml(self, path):

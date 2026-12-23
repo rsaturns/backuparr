@@ -32,9 +32,12 @@ them, told by the backup's name (STOPPED_FOR_RESTORE_FILES: AdGuard Home's
 folder backups, #294)."""
 import re
 
+import requests
+
 from backups import manifest
 from apps import adguardhome, cert_pin
-from apps.base import AppError
+from apps.base import AppError, reached_app
+from apps.servarr import UNCLEAR_STATUSES
 from backups.backup import build_app, humanize_error
 from core.config_store import app_meta, instance_type, manual_restore_for, recorded_metadata
 
@@ -72,6 +75,10 @@ class RestoreVersionError(AppError):
     pass
 
 
+class NoAnswer(RestoreVersionError):
+    """Nothing answered at the app's URL, as when it's stopped."""
+
+
 class BackupRefused(RestoreVersionError):
     """A refusal from the backup's own record, whatever the app says: the
     restore gives it as it is, even with the app stopped."""
@@ -99,6 +106,23 @@ def _install_hint(app_type, label, version):
     return f"Install {label} {version}, then restore."
 
 
+def _nothing_answered(exc):
+    """Whether exc comes from a request that never connected, or that a proxy
+    in front of the app answered for it with an error, as Traefik's 404 once
+    the app is stopped: what a restore takes for stopped (servarr.stopped()).
+    An app that refuses the key runs, and one that's slow to answer may."""
+    while exc is not None:
+        if isinstance(exc, (requests.exceptions.SSLError, requests.exceptions.ProxyError)):
+            return False
+        if isinstance(exc, requests.ConnectionError) and not reached_app(exc):
+            return True
+        status = getattr(exc, "status", getattr(getattr(exc, "response", None), "status_code", None))
+        if status is not None:
+            return status >= 400 and status not in UNCLEAR_STATUSES
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
 def installed_version(app, app_cfg):
     """The running app's version, normalised. Raises RestoreVersionError,
     saying why, when the app can't be asked."""
@@ -113,7 +137,7 @@ def installed_version(app, app_cfg):
         if isinstance(exc, cert_pin.CertificateUntrusted):
             raise _untrusted(app, exc, f"{app}: {detail}") from None
         end = "" if detail.endswith((".", "?", "!")) else "."
-        raise RestoreVersionError(
+        raise (NoAnswer if _nothing_answered(exc) else RestoreVersionError)(
             f"{app}: couldn't ask {label} for its version, so the backup can't be checked against it - "
             f"{detail}{end} {label} must be running for the check."
         ) from None

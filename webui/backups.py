@@ -785,6 +785,12 @@ def api_restore_check(dest_id, app_name):
                             "message": f"{label}'s certificate at this URL isn't the one its card trusts. If this is "
                                        f"the new {label} you're restoring to, check the certificate and trust it for "
                                        "this restore."})
+        # On a tab opened again, an app that's stopped by now keeps the check
+        # made while it ran, as the restore itself takes it.
+        if isinstance(exc, rv.NoAnswer) and rv.stopped_for_restore(app_name, file):
+            earlier = _remembered_check(app_name, file, app_cfg)
+            if earlier:
+                return jsonify(earlier)
         return jsonify({"status": "refused", "message": humanize_error(exc, app=app_name)})
     _remember_check(app_name, file, app_cfg, result)
     return jsonify(result)

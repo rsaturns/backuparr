@@ -91,7 +91,7 @@ install. Install it, restore, then update the app as usual.
 | TrueNAS | The same: its configuration doesn't record TrueNAS's version, so the check uses the one Backuparr recorded. [Manual restore](apps/truenas.md#manual-restore) takes any backup. |
 | AdGuard Home | The same; for a folder backup, [Manual restore](apps/adguardhome.md#a-folder-backup) takes any backup. A folder backup's check also refuses while AdGuard Home's DHCP server is on there. |
 | Technitium DNS Server | The same: its backup doesn't record Technitium's version, so the check uses the one Backuparr recorded. Technitium leaves off a final `.0`: the message names the Docker tag. Restore any other backup in Technitium's own **Restore Settings**. |
-| Emby, Plex, Seerr, LazyLibrarian, Navidrome, Vaultwarden, and AdGuard Home's folder backups | They must be stopped to restore. Pick the backup while the app is still running, then stop it and restore within 6 hours. |
+| Emby, Plex, Seerr, LazyLibrarian, Navidrome, Vaultwarden, and AdGuard Home's folder backups | They must be stopped to restore. Pick the backup while the app is still running, then stop it and restore within 6 hours, without restarting Backuparr meanwhile. |
 | Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf and Bazarr on PostgreSQL | The same: they're stopped while their database is restored. See [PostgreSQL databases](postgresql.md#restoring). |
 
 Every restore also checks the file itself:

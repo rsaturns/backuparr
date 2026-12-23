@@ -197,7 +197,7 @@ class UnsendableError(RuntimeError):
 # Answers from something in front of the app, which may still run: an auth
 # proxy refusing Backuparr (Service Authentication headers missing or
 # expired) or a proxy's rate limit (#301's review).
-_UNCLEAR_STATUSES = {401, 403, 407, 429}
+UNCLEAR_STATUSES = {401, 403, 407, 429}
 
 
 def _never_connected(exc):
@@ -236,7 +236,7 @@ def stopped(session, url, tries, timeout_s):
             continue
         except requests.RequestException:  # cut off after connecting, too many redirects
             continue
-        if res.status_code in _UNCLEAR_STATUSES:
+        if res.status_code in UNCLEAR_STATUSES:
             continue
         return not res.ok
     return True if never_connected == tries else None

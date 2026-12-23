@@ -239,7 +239,9 @@ class VaultwardenApp(postgres.AppDatabase):
         login, and answers with a JSON string."""
         res = self.session.get(f"{self.url}/api/version", timeout=10)
         if res.status_code == 404:
-            raise VaultwardenError(f"vaultwarden: {where(self.url)} doesn't look like Vaultwarden (no /api/version) - check the URL")
+            error = VaultwardenError(f"vaultwarden: {where(self.url)} doesn't look like Vaultwarden (no /api/version) - check the URL")
+            error.status = 404
+            raise error
         res.raise_for_status()
         try:
             version = res.json()
