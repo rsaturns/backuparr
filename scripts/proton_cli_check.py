@@ -116,6 +116,7 @@ with open(f"{CONFIG}/cert.pem", "wb") as f:
 with open(f"{CONFIG}/key.pem", "wb") as f:
     f.write(key.private_bytes(pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.minimum_version = ssl.TLSVersion.TLSv1_2
 context.load_cert_chain(f"{CONFIG}/cert.pem", f"{CONFIG}/key.pem")
 server = ThreadingHTTPServer(("127.0.0.1", 0), Proton)
 server.handle_error = lambda request, client: None  # a connection the CLI closed
