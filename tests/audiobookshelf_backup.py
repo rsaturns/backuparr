@@ -11,15 +11,18 @@ CREATED = 1797908400123
 ITEM = "metadata-items/7ac74470-00ff-41ca-93ac-bcc41a5752df/"
 
 
-def database():
-    """A small absdatabase.sqlite's bytes."""
+def database(changes=""):
+    """A small absdatabase.sqlite's bytes, holding the key the tests' card has.
+    changes: SQL run on it."""
     handle, path = tempfile.mkstemp(suffix=".sqlite")
     os.close(handle)
     try:
         db = sqlite3.connect(path)
-        db.executescript("CREATE TABLE users (id UUID PRIMARY KEY, username VARCHAR(255), type VARCHAR(255));"
-                         "CREATE TABLE apiKeys (id UUID PRIMARY KEY, name VARCHAR(255), isActive TINYINT(1));"
-                         "INSERT INTO users VALUES ('u1', 'root', 'root'), ('u2', 'backuparr', 'admin');")
+        db.executescript("CREATE TABLE users (id UUID PRIMARY KEY, username VARCHAR(255), type VARCHAR(255), isActive "
+                         "TINYINT(1)); CREATE TABLE apiKeys (id UUID PRIMARY KEY, name VARCHAR(255), isActive TINYINT(1), "
+                         "userId UUID); INSERT INTO users VALUES ('u1', 'root', 'root', 1), ('u2', 'backuparr', 'admin', 1), "
+                         "('u3', 'reader', 'user', 1); INSERT INTO apiKeys VALUES ('card', 'Backuparr', 1, 'u2');")
+        db.executescript(changes)
         db.commit()
         db.close()
         with open(path, "rb") as f:

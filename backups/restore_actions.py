@@ -571,6 +571,9 @@ def _audiobookshelf_done(result):
         return "{name} restore complete, Audiobookshelf has the backup's data"
     if result.get("key_ok") is None:
         return "{name} restore complete. Restart the restored Audiobookshelf so it loads the restored keys."
+    if result.get("key_lost"):
+        return ("{name} restore complete, but the saved API key isn't a working one in this backup. Restart Audiobookshelf, "
+                "make a new key there, then enter it in Settings and Test connection.")
     return ("{name} restore complete. Restart Audiobookshelf so it loads the restored keys, then Test connection.")
 
 

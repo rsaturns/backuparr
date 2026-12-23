@@ -82,10 +82,10 @@ for no limit. Audiobookshelf's log is under **Settings** > **Logs**.
 Backuparr's backup shows with Audiobookshelf's own on **Settings** >
 **Backups** until Backuparr deletes it.
 
-- **Raise "Number of backups to keep" by one** if Audiobookshelf's **Automatic
-  backups** are on. When Audiobookshelf holds more than that number, 2 by
-  default, it deletes its oldest, so a Backuparr run would push one of its own
-  out.
+- **Raise "Number of backups to keep" by one.** When Audiobookshelf holds more
+  than that number, 2 by default, it deletes its oldest, whether you or its
+  **Automatic backups** made it. Without the room, a Backuparr run pushes one of
+  yours out, and the run's log names it.
 - **After a failed run,** the copy Backuparr keeps counts too, until a backup
   works.
 - **Pick another time for its schedule than Backuparr's.** Two backups started
@@ -124,10 +124,11 @@ Good to know:
 - **Anything added since** the backup is gone from the database. Your library
   files aren't touched.
 - **The uploaded backup stays** on Audiobookshelf's **Backups** page. If another
-  backup there has the same name, nothing is restored until you delete that one.
+  backup there has the same name or time, nothing is restored until you delete
+  that one.
 - **The card's key:** if it doesn't work after the restore, Backuparr says to
-  restart Audiobookshelf. A key made after the backup isn't in it: it can go
-  on working until Audiobookshelf restarts, then you need a new one.
+  restart Audiobookshelf. If it was made after the backup, it isn't in the
+  restored data, and Backuparr says to make a new one.
 
 ### If the restore fails
 

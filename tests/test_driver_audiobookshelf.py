@@ -28,6 +28,8 @@ READER = "eyJhbGciOiJIUzI1NiJ9.eyJrZXlJZCI6InJlYWRlciIsInR5cGUiOiJhcGkifQ.reader
 OWN = "2026-12-22T0130"  # Audiobookshelf's own, from its schedule
 FAILED = "Audiobookshelf couldn't make a backup: see its log, or raise Maximum backup size in Settings > Backups."
 RESTART = "Restart Audiobookshelf so it loads the restored keys, then Test connection."
+NEW_KEY = ("audiobookshelf restore complete, but the saved API key isn't a working one in this backup. Restart Audiobookshelf, "
+           "make a new key there, then enter it in Settings and Test connection.")
 DROP = "drop"  # closes the connection without an answer, as a crash does
 
 
@@ -293,6 +295,23 @@ def test_a_backup_that_replaced_audiobookshelfs_own_is_never_noted_for_deletion(
     assert f"this backup replaced {ID}.audiobookshelf, already there from the same minute" in caplog.text
 
 
+def test_the_backup_audiobookshelf_deletes_for_this_one_is_named(server, tmp_path, caplog):
+    """Its POST drops its oldest past "Number of backups to keep", whoever
+    made that one."""
+    server.add("2026-12-21T0130", CREATED - 90000000)
+    with caplog.at_level(logging.WARNING, logger="backuparr"):
+        app(server).backup(str(tmp_path / "work"))
+    assert server.names() == [f"{OWN}.audiobookshelf", f"{ID}.audiobookshelf"]
+    assert ("Audiobookshelf deleted 2026-12-21T0130.audiobookshelf to make room for this backup - raise its Number of "
+            "backups to keep by one") in caplog.text
+
+
+def test_with_room_for_this_backup_nothing_is_said(server, tmp_path, caplog):
+    with caplog.at_level(logging.WARNING, logger="backuparr"):
+        app(server).backup(str(tmp_path / "work"))
+    assert not caplog.records
+
+
 def test_two_new_backups_in_one_run_leave_both_alone(server, tmp_path):
     server.keep = 9
     server.also = ["2026-12-22T0259"]
@@ -434,7 +453,7 @@ def _backup(tmp_path, **kwargs):
 def test_a_restore_uploads_the_backup_then_applies_it_and_checks_the_cards_key(server, tmp_path):
     path = _backup(tmp_path)
     result = app(server).restore_from_file(path, card_key=KEY)
-    assert result == {"uploaded": f"{ID}.audiobookshelf", "key_ok": True}
+    assert result == {"uploaded": f"{ID}.audiobookshelf", "key_ok": True, "key_lost": False}
     with open(path, "rb") as f:
         assert server.uploads == [(f"{ID}.audiobookshelf", f.read())]
     assert server.applied == [ID]
@@ -497,6 +516,39 @@ def test_another_backup_of_the_same_minute_is_never_replaced(server, tmp_path):
     text = refused(app(server).restore_from_file, _backup(tmp_path), card_key=KEY)
     assert f"has another backup named {ID}.audiobookshelf" in text and "nothing was restored" in text
     assert own in server.backups and not server.uploads and not server.applied
+
+
+def test_a_renamed_backup_with_the_same_file_name_is_never_replaced(server, tmp_path):
+    """Audiobookshelf writes the upload over a file of its name before it
+    reads the id in it."""
+    own = server.add("2026-11-01T0130", CREATED - 4400000000)
+    own["name"] = f"{ID}.audiobookshelf"
+    text = refused(app(server).restore_from_file, _backup(tmp_path), card_key=KEY)
+    assert f"has another backup named {ID}.audiobookshelf" in text and "nothing was restored" in text
+    assert not server.uploads and not server.applied
+
+
+@pytest.mark.parametrize("changes", [
+    "DELETE FROM apiKeys", "UPDATE apiKeys SET isActive = 0", "UPDATE apiKeys SET userId = 'u3'",
+    "UPDATE users SET isActive = 0 WHERE id = 'u2'", "DELETE FROM users WHERE id = 'u2'"])
+def test_a_card_key_the_backup_doesnt_have_isnt_taken_for_a_working_one(server, tmp_path, changes):
+    """Audiobookshelf keeps the keys it has used in memory, so one that isn't
+    in the restored data still works, until it restarts."""
+    path = _backup(tmp_path, members={"absdatabase.sqlite": database(changes)})
+    result = restore_actions.restore_app("audiobookshelf", {"url": server.url, "api_key": KEY}, str(tmp_path), path,
+                                         card_key=KEY)
+    assert server.applied == [ID] and (result["key_ok"], result["key_lost"], result["attention"]) == (False, True, True)
+    assert restore_actions.restore_message("audiobookshelf", result) == NEW_KEY
+    assert [entry.name for entry in tmp_path.iterdir() if entry.name.startswith("database-")] == []
+
+
+@pytest.mark.parametrize("key, changes", [(KEY, "DROP TABLE apiKeys"), ("not-a-token", ""), ("a.b.c", ""), ("a.W10.c", "")])
+def test_a_key_that_cant_be_looked_for_is_tried_instead(server, tmp_path, key, changes):
+    server.keys[key] = True
+    path = _backup(tmp_path, members={"absdatabase.sqlite": database(changes)})
+    result = app(server).restore_from_file(path, card_key=key)
+    assert (result["key_ok"], result["key_lost"]) == (True, False)
+    assert server.sent[-1] == ("GET", "/api/backups", f"Bearer {key}")
 
 
 def test_the_same_backup_already_listed_is_restored(server, tmp_path):

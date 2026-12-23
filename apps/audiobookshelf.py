@@ -31,13 +31,21 @@ someone else while the database is closed does it too, #3156): then nobody
 can say what was restored. Audiobookshelf reads the secret that signs its
 keys only as it starts, so on another install the restored keys work after a
 restart. Until then it also takes keys it has used since it started, whether
-or not they are in the restored database.
+or not they are in the restored database (models/ApiKey.js keeps them in
+memory), so the card's key is first looked for in the backup itself.
 """
+import base64
+import contextlib
+import json
 import logging
 import os
 import re
+import shutil
+import sqlite3
+import tempfile
 import zipfile
 import zlib
+from urllib.parse import quote
 
 import requests
 
@@ -106,6 +114,26 @@ def read_details(path):
             or not _VERSION.fullmatch(lines[3])):
         raise AudiobookshelfError("audiobookshelf: details in the backup isn't what Audiobookshelf writes")
     return {"id": lines[0], "created": int(lines[2]), "version": lines[3]}
+
+
+def holds_key(path, key):
+    """Whether an admin's API key works with a backup's data: its id is in the
+    backup's database, switched on, for an active admin. None when that can't
+    be read. The key is a signed token that names its own id."""
+    try:
+        payload = key.split(".")[1]
+        key_id = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))["keyId"]
+        with tempfile.TemporaryDirectory(prefix="database-", dir=os.path.dirname(path)) as tmp:
+            database = os.path.join(tmp, "absdatabase.sqlite")
+            with zipfile.ZipFile(path) as archive, archive.open("absdatabase.sqlite") as source, open(database, "wb") as f:
+                shutil.copyfileobj(source, f)
+            with contextlib.closing(sqlite3.connect(f"file:{quote(database)}?mode=ro&immutable=1", uri=True)) as db:
+                return db.execute("SELECT 1 FROM apiKeys k JOIN users u ON u.id = k.userId WHERE k.id = ? AND k.isActive "
+                                  "AND u.isActive AND u.type IN ('root', 'admin')", (key_id,)).fetchone() is not None
+    except (IndexError, KeyError, TypeError, ValueError, OSError, EOFError, NotImplementedError, zlib.error,
+            zipfile.BadZipFile, sqlite3.Error) as exc:
+        logger.warning("audiobookshelf: couldn't look for the saved API key in the backup (%s)", type(exc).__name__)
+        return None
 
 
 class AudiobookshelfApp:
@@ -248,7 +276,12 @@ class AudiobookshelfApp:
             raise AudiobookshelfError("audiobookshelf: Audiobookshelf couldn't make a backup: see its log, or raise "
                                       "Maximum backup size in Settings > Backups.")
         res.raise_for_status()
-        made = [entry for entry in self._entries(res)
+        after = self._entries(res)
+        gone = sorted(entry["name"] for entry in before.values() if entry["id"] not in {e["id"] for e in after})
+        if gone:
+            logger.warning("audiobookshelf: Audiobookshelf deleted %s to make room for this backup - raise its Number of "
+                           "backups to keep by one (%s)", ", ".join(gone), _BACKUPS_PAGE)
+        made = [entry for entry in after
                 if entry["id"] not in before or entry["created"] != before[entry["id"]]["created"]]
         if not made:
             raise AudiobookshelfError("audiobookshelf: Audiobookshelf didn't list a new backup: see its log")
@@ -355,10 +388,14 @@ class AudiobookshelfApp:
         key, when the restore goes to the card's URL. Returns {"uploaded":
         the name it has in Audiobookshelf's list, where it stays, "key_ok":
         the card's key works afterwards (None when it wasn't checked: another
-        URL)}."""
+        URL), "key_lost": it won't once Audiobookshelf restarts, as the
+        restored data doesn't have it}."""
         details = read_details(local_path)
         name = f"{details['id']}.audiobookshelf"
-        if any(entry["id"] == details["id"] and entry["created"] != details["created"] for entry in self._backups()):
+        # Its upload takes the place of a file with that name, and of a listed
+        # backup with that id: they differ when someone renamed a file.
+        if any(name == entry["name"] or details["id"] == entry["id"] for entry in self._backups()
+               if (entry["id"], entry["created"]) != (details["id"], details["created"])):
             raise _refusal(f"audiobookshelf: Audiobookshelf has another backup named {name}, which this one would "
                            f"replace, so nothing was restored: delete it in {_BACKUPS_PAGE}, then restore again")
         logger.info("audiobookshelf: sending the backup to Audiobookshelf, which keeps it in its own backups as %s...",
@@ -367,10 +404,12 @@ class AudiobookshelfApp:
         logger.info("audiobookshelf: restoring it - Audiobookshelf replaces its database with the backup's...")
         self._apply(details["id"])
         logger.info("audiobookshelf: Audiobookshelf restored the backup")
-        key_ok = None
-        if card_key:
+        key_ok, key_lost = None, False
+        if card_key and holds_key(local_path, card_key) is False:
+            key_ok, key_lost = False, True
+        elif card_key:
             try:
                 key_ok = self._request("GET", "", key=card_key).status_code == 200
             except (AudiobookshelfError, cert_pin.CertificateUntrusted, requests.RequestException):
                 key_ok = False
-        return {"uploaded": name, "key_ok": key_ok}
+        return {"uploaded": name, "key_ok": key_ok, "key_lost": key_lost}
