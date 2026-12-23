@@ -44,6 +44,11 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Back up and restore Jellystat 2.0.0 or newer over its API, with an API key with Full admin access (#291). Each backup is Jellystat's own backup file: its watch history, accounts, media servers, users and libraries, not the media servers' API keys or Jellystat's own. Its backups are always encrypted, and only backups Backuparr recorded when it made them are restored. A restore adds to the data Jellystat has and can't be undone. Jellystat 1 isn't supported, as it's no longer developed. See https://docs.backuparr.com/apps/jellystat/
 - Error messages name an app's host and port instead of its whole URL, for Bitwarden, Emby, LazyLibrarian, NZBGet, Plex, Seerr and Vaultwarden.
 - New contributors: @sschadwick made their first contribution in #295.
+- The Overview: a failed app's card also says when its last good backup was, and the schedule reads "Daily at 3:00 AM" with the time to the next run, in your browser's time zone.
+- History shows each app's newest 3 backups, with Show all for the rest and Find an app to search. Deleting has its own icon, apart from Download.
+- Only a backup that isn't encrypted is marked, as Not encrypted. Before, every other one said Encrypted, which hid it.
+- Run & Status lists each failure on its own line, counts the apps that succeeded, and says when the next run is.
+- On phones and small windows, the logo menu is under the footer instead of over the page's buttons, and the Save bar in Settings takes one row. Dates leave out the seconds, and every page has a main heading for screen readers.
 
 ## [3.0.6] - 2026-12-22
 

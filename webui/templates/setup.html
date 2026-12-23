@@ -21,7 +21,7 @@
       </span>
     </div>
     <div id="choice-step"{% if needs_key %} class="hidden"{% endif %}>
-    <h2>Welcome to Backuparr</h2>
+    <h1>Welcome to Backuparr</h1>
     <p class="hint">Do you wish to restore your Backuparr configuration?</p>
     <div class="save-row">
       <button type="button" class="btn btn-primary" id="choice-new-btn">No, set up new</button>
@@ -29,7 +29,7 @@
     </div>
     </div>
     <div id="restore-step" class="hidden">
-    <h2>Restore Backuparr</h2>
+    <h1>Restore Backuparr</h1>
     <p class="hint">Select your Backuparr backup and enter your saved encryption key.</p>
     <label class="field">
       <span class="field-label">Backup file</span>
@@ -46,7 +46,7 @@
     </div>
     </div>
     <div id="restored-step" class="hidden">
-    <h2>Backuparr Is Restored</h2>
+    <h1>Backuparr Is Restored</h1>
     <div id="sr-warnings"></div>
     <p class="hint">Sign in with the restored username and password.</p>
     <div class="save-row">
@@ -55,14 +55,14 @@
     </div>
     <div id="account-step"{% if not needs_key %} class="hidden"{% endif %}>
     {% if needs_key %}
-    <h2>Create a New Login</h2>
+    <h1>Create a New Login</h1>
     <p class="hint">Backuparr already has settings. Enter your encryption key to keep them.</p>
     <label class="field">
       <span class="field-label">Encryption key</span>
       <input type="text" id="su-key" autocomplete="off" spellcheck="false">
     </label>
     {% else %}
-    <h2>Create an Admin Account</h2>
+    <h1>Create an Admin Account</h1>
     <p class="hint">This one-time setup creates the admin account that protects Backuparr's web UI. If you forget the password, see <a href="https://docs.backuparr.com/security/#forgot-your-password" target="_blank" rel="noopener noreferrer">password recovery</a>.</p>
     {% endif %}
     <label class="field">
@@ -83,7 +83,7 @@
     </div>
     </div>
     <div id="key-step" class="hidden">
-    <h2>Save Your Encryption Key</h2>
+    <h1>Save Your Encryption Key</h1>
     <p class="hint">This key encrypts the passwords, API keys and cloud logins Backuparr stores, and your backups. You need it to restore Backuparr or an encrypted backup.</p>
     <div class="key-box">
       <code id="key-value" class="key-value"></code>

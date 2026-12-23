@@ -11,6 +11,8 @@ preload_screenshot: run
 - **The schedule** is under **Settings → Schedule & Notifications**: daily,
   weekly, every few hours, or a 5-field cron schedule. Changes apply without a
   restart.
+- **The Overview and Run & Status** say when the next run is, in your browser's
+  time zone. The schedule itself runs in the container's (`TZ`).
 - **A saved schedule that isn't valid** runs no scheduled backups. The Overview and
   Run & Status say so until you fix it in Settings.
 - **Run & Status → Run backup now** backs up every app, or the one you pick
@@ -32,6 +34,8 @@ app and instance, and of Backuparr itself:
 | A backup is running | "Backing up...", until the run ends |
 
 - **Click a line** to jump to that app's card, which has its log.
+- **A failed app's card** also says when its last good backup was, the one you
+  could restore now.
 - **A backup that failed on one destination** counts as failed.
 
 **Each run** and **Storage needed** say how much room your backups take: see
@@ -184,9 +188,14 @@ latest run is always kept.
 
 ## History
 
-Pick a destination to list each app's backups there, with their size, date,
-the app version each one came from, and whether it's encrypted. You can
-download or delete any of them, or open its log.
+Pick a destination to list each app's backups there, with their size, date and
+the app version each one came from. You can download or delete any of them, or
+open its log.
+
+- **The newest 3** of each app are shown, and its newest good one if those
+  failed. **Show all** lists the rest.
+- **Find an app** shows only the apps with that text in their name.
+- **Not encrypted** marks a backup that isn't; all others are.
 
 - **An encrypted backup downloads decrypted** - see
   [Encrypted backups](security.md#encrypted-backups).
@@ -196,10 +205,12 @@ download or delete any of them, or open its log.
   Settings, each with a header that folds it away. Backuparr's own backups are
   under Server. Which categories are folded is remembered in your browser.
 
-{% include screenshot.html name="history" alt="History tab: the categories folded except Server, which lists Backuparr's own backups with their version, size, date and Encrypted badge, and Select and Refresh buttons" %}
+{% include screenshot.html name="history" alt="History tab: a destination picker, Find an app, and each app's newest 3 backups with their version, size, date, log, download and delete, under a header for their category" %}
 
 **Several at once:** click **Select**, tick the backups (or a whole app with
-the box beside its name), then use the bar at the bottom of the window:
+the box beside its name, which shows them all), then use the bar at the bottom
+of the window. It says when some you ticked aren't shown, such as in a folded
+category:
 
 - **Download** gets one backup as usual, or several in one zip, each as a
   single download would give it. The bar shows "Preparing 3 of 5..." while
