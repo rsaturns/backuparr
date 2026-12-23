@@ -113,7 +113,8 @@ never sees your password.
 Backuparr is a third-party application not officially supported by Proton.
 
 1. In **Settings**, turn on **Proton Drive** and click **Connect Proton Drive**.
-2. Click **Open sign-in page** within 10 minutes. The link also works on
+2. Proton's sign-in page opens in a new window. If your browser blocks it,
+   click **Open sign-in page**. You have 10 minutes, and the link also works on
    another device.
 3. Sign in to Proton, with your 2FA code if you use one.
 4. Approve the access request. It shows an IP address and a location, but not

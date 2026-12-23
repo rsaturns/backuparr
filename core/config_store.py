@@ -1382,7 +1382,7 @@ DESTINATION_META = [
             "intro": "This is a third-party application not officially supported by Proton.",
             "steps": [
                 {
-                    "text": "Click Connect Proton Drive below, then Open sign-in page. The link works on any device for 10 minutes.",
+                    "text": "Click Connect Proton Drive below. Proton's sign-in page opens in a new window. If your browser blocks it, click Open sign-in page.",
                     "link": None,
                 },
                 {

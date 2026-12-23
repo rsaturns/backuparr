@@ -2973,13 +2973,15 @@ async function disconnectTokenDest(destId) {
 }
 
 // ------------------------------------------------------- Proton Drive ----
-// The user signs in on Proton's own page, opened from the link its CLI gives,
-// while the server waits (destinations/proton_sign_in.py). This asks how it's
-// going until it ends.
+// The user signs in on Proton's own page, in a window of its own, while the
+// server waits (destinations/proton_sign_in.py). This asks how it's going until
+// it ends. The link to that page is a button too: for a window the browser
+// blocked or the user closed, and to open it on another device.
 const PROTON_SESSION = 'Proton Drive Generic Client';
 const PROTON_POLL_MS = 3000;
 let PROTON_CFG = {};
 let PROTON_TIMER = null;
+let PROTON_WINDOW = false; // whether this sign-in's page opened in a window
 
 function showProtonState({ connected = false, url = null, busy = false, open = false, text }) {
   const show = (id, on) => document.getElementById(id).classList.toggle("hidden", !on);
@@ -3000,6 +3002,10 @@ function showProtonState({ connected = false, url = null, busy = false, open = f
   const link = document.getElementById("proton-sign-in-link");
   if (url) link.href = url;
   else link.removeAttribute("href");
+  // The way in when there's no window, and only a way back to it when there is.
+  link.classList.toggle("btn-primary", !PROTON_WINDOW);
+  link.classList.toggle("btn-ghost", PROTON_WINDOW);
+  link.textContent = PROTON_WINDOW ? "Open it again" : "Open sign-in page";
   document.getElementById("proton-status").textContent = text;
 }
 
@@ -3029,7 +3035,11 @@ function stopProtonPoll() {
 
 async function protonSignInStatus(status) {
   if (status.state === "waiting") {
-    showProtonState({ url: status.url, busy: true, text: "Sign in on Proton's page within 10 minutes. This page updates by itself." });
+    showProtonState({
+      url: status.url, busy: true,
+      text: PROTON_WINDOW ? "Sign in to Proton in the new window, within 10 minutes. This page updates by itself."
+        : "Open Proton's sign-in page and sign in, within 10 minutes. This page updates by itself.",
+    });
     PROTON_TIMER = setTimeout(async () => {
       let next = status;
       try {
@@ -3040,6 +3050,7 @@ async function protonSignInStatus(status) {
     return;
   }
   stopProtonPoll();
+  PROTON_WINDOW = false;
   if (status.state === "connected") {
     toast("Proton Drive connected", "ok");
     await refreshProtonCard();
@@ -3066,10 +3077,25 @@ async function refreshProtonCard() {
 }
 
 async function connectProton() {
+  // Opened by the click itself, empty, as a browser blocks one that's opened
+  // later. Null when it's blocked all the same.
+  const page = window.open("", "_blank", "popup,width=560,height=760");
+  if (page) page.document.body.textContent = "Opening Proton's sign-in page...";
   showProtonState({ busy: true, text: "Asking Proton for a sign-in page..." });
   try {
-    await protonSignInStatus(await apiFetch("/api/destinations/proton/connect", { method: "POST" }));
+    const status = await apiFetch("/api/destinations/proton/connect", { method: "POST" });
+    PROTON_WINDOW = !!page && !!status.url;
+    if (PROTON_WINDOW) {
+      // Proton's page gets no hold on this one. Nor has this one on it, so
+      // it's the user's to close.
+      page.opener = null;
+      page.location.replace(status.url);
+    } else if (page) {
+      page.close();
+    }
+    await protonSignInStatus(status);
   } catch (e) {
+    if (page) page.close();
     showProtonState({ text: "Not connected yet." });
     toast(`Could not connect: ${clause(e.message)}`, "fail");
   }
@@ -3077,6 +3103,7 @@ async function connectProton() {
 
 async function cancelProtonSignIn() {
   stopProtonPoll();
+  PROTON_WINDOW = false;
   showProtonState({ text: "Not connected yet." });
   try {
     await apiFetch("/api/destinations/proton/connect/cancel", { method: "POST" });
