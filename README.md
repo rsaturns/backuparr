@@ -29,7 +29,7 @@ Scheduled backups of the apps you host, sent to every destination you enable.
 
 If you like Backuparr, give it a ⭐ star - it helps the project grow.
 
-<a href="docs/screenshots/overview.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png"><img src="docs/screenshots/overview.png" alt="Overview tab: enabled services, destinations, schedule, retention, what each run uploads and the storage each destination needs beside what's used and free, a line saying all 32 backups succeeded, and each app's last backup" width="900"></picture></a>
+<a href="docs/screenshots/overview.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png"><img src="docs/screenshots/overview.png" alt="Overview tab: enabled services, destinations, schedule, retention, what each run uploads and the storage each destination needs beside what's used and free, a line saying all 39 backups succeeded, and each app's last backup" width="900"></picture></a>
 
 </div>
 
@@ -63,7 +63,7 @@ backups and credentials are kept safe:
     <td width="50%" align="center"><a href="docs/screenshots/run.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/run-dark.png"><img src="docs/screenshots/run.png" alt="Run and Status tab: a backup in progress with its live log"></picture></a><br><b>Run &amp; Status</b></td>
   </tr>
   <tr>
-    <td width="50%" align="center"><a href="docs/screenshots/history.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/history-dark.png"><img src="docs/screenshots/history.png" alt="History tab: each category's apps, Backuparr's own backups under Server, with each backup's version, size, date and whether it's encrypted"></picture></a><br><b>History</b></td>
+    <td width="50%" align="center"><a href="docs/screenshots/history.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/history-dark.png"><img src="docs/screenshots/history.png" alt="History tab: each category's apps, Backuparr's own backups under Server, with each app's newest backups, their version, size and date"></picture></a><br><b>History</b></td>
     <td width="50%" align="center"><a href="docs/screenshots/restore.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/restore-dark.png"><img src="docs/screenshots/restore.png" alt="Restore tab: Radarr and a backup picked, with the check saying the backup is from the installed Radarr version"></picture></a><br><b>Restore</b></td>
   </tr>
 </table>

@@ -7,8 +7,9 @@ import logging
 import os
 import re
 import threading
+from datetime import datetime
 
-from croniter import croniter
+from croniter import croniter, CroniterBadDateError
 
 from core import atomic_file, secrets_crypto
 from destinations import s3_storage
@@ -1448,6 +1449,18 @@ def valid_schedule(schedule):
     saved before an update can stop being one: croniter 7.0 rejects some forms
     6.x took, such as non-ASCII digits (#166)."""
     return isinstance(schedule, str) and len(schedule.split()) == 5 and croniter.is_valid(schedule)
+
+
+def next_run(schedule, now=None):
+    """When the schedule next runs, as an ISO time with its UTC offset, or None
+    for one that isn't valid or never comes. The schedule is in this
+    container's time zone, which can differ from the browser's."""
+    if not valid_schedule(schedule):
+        return None
+    try:
+        return croniter(schedule, now or datetime.now()).get_next(datetime).astimezone().isoformat(timespec="minutes")
+    except CroniterBadDateError:  # a date that never comes, such as 30 February
+        return None
 
 
 DEFAULTS = {

@@ -48,6 +48,7 @@
 <main class="content">
 
   <section id="tab-overview" class="tab-panel active">
+    <h1 class="visually-hidden">Overview</h1>
     <div class="card">
       <h2>At a Glance</h2>
       <div id="overview-summary" class="overview-summary"></div>
@@ -60,8 +61,8 @@
   <section id="tab-settings" class="tab-panel">
     <div class="settings-toolbar">
       <div>
-        <strong>Settings</strong>
-        <span class="hint">Covers everything below - the apps on the left and storage &amp; schedule on the right.</span>
+        <h1>Settings</h1>
+        <span class="hint">Saves everything on this page: apps, destinations and schedule.</span>
       </div>
       <div class="save-row">
         <button type="button" class="btn btn-primary" id="save-btn">Save settings</button>
@@ -544,7 +545,7 @@
   <section id="tab-run" class="tab-panel">
     <div class="card">
       <div class="run-head">
-        <h2>Run &amp; Status</h2>
+        <h1>Run &amp; Status</h1>
         <div class="run-head-actions">
           <button type="button" class="btn btn-ghost hidden" id="cancel-run-btn">Cancel</button>
           <select id="run-app" aria-label="App to back up"><option value="">All apps</option></select>
@@ -563,7 +564,7 @@
   <section id="tab-history" class="tab-panel">
     <div class="card">
       <div class="run-head">
-        <h2>Backup History</h2>
+        <h1>Backup History</h1>
         <div class="run-head-actions">
           <button type="button" class="btn btn-ghost btn-sm btn-icon-text" id="history-select-btn" aria-pressed="false">
             <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="9" height="9" rx="2"/><path d="M4.2 6.6l2 2 3-3.6"/><rect x="2" y="13" width="9" height="9" rx="2"/><path d="M4.2 17.6l2 2 3-3.6"/><path d="M14.5 6.5h7.5M14.5 17.5h7.5"/></svg>
@@ -572,10 +573,17 @@
           <button type="button" class="btn btn-ghost btn-sm" id="history-refresh-btn">Refresh</button>
         </div>
       </div>
-      <label class="field">
-        <span class="field-label">Destination</span>
-        <select id="h-destination"></select>
-      </label>
+      <div class="history-controls">
+        <label class="field">
+          <span class="field-label">Destination</span>
+          <select id="h-destination"></select>
+        </label>
+        <label class="field">
+          <span class="field-label">Find an app</span>
+          <input type="search" id="h-filter" autocomplete="off" spellcheck="false">
+        </label>
+      </div>
+      <p id="history-no-match" class="empty-note hidden" role="status"></p>
       <div id="history-root"></div>
       {# Shown while picking backups: what's picked and what to do with it. #}
       <div id="history-bulk-bar" class="bulk-bar hidden" role="region" aria-label="Selected backups">
@@ -590,7 +598,7 @@
 
   <section id="tab-restore" class="tab-panel">
     <div class="card">
-      <h2>Restore</h2>
+      <h1>Restore</h1>
       <p class="hint">Restoring overwrites the target app's live configuration. Double check the source, app, and file before confirming.</p>
       <label class="field">
         <span class="field-label">Source</span>

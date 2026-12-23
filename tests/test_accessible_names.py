@@ -177,3 +177,16 @@ def test_cloud_storage_placeholders_meet_wcag_aa_contrast(theme):
     assert color and re.search(r"\bopacity:\s*1\s*;", placeholder[1])
     colours = _colours()[theme]
     assert _contrast(colours[color[1]], colours["bg"]) >= 4.5
+
+
+def test_every_page_has_one_main_heading(isolated_webui):
+    """Each tab, and each step of the setup, is a page of its own: only one is
+    shown at a time."""
+    client = isolated_webui.app.test_client()
+    setup = client.get("/setup").get_data(as_text=True)
+    steps = re.split(r'<div id="[\w-]+-step"', setup)[1:]
+    assert len(steps) > 2 and all(step.count("<h1") == 1 for step in steps)
+    assert client.post("/api/setup", json={"username": "admin", "password": PASSWORD}).status_code == 200
+    tabs = re.split(r'<section id="tab-', client.get("/").get_data(as_text=True))[1:]
+    assert len(tabs) == 5 and all(tab.count("<h1") == 1 for tab in tabs)
+    assert isolated_webui.app.test_client().get("/login").get_data(as_text=True).count("<h1") == 1

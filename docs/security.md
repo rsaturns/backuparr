@@ -173,8 +173,8 @@ they were, and they work again once the original key is back.
 App backups are encrypted with your [encryption key](#your-encryption-key)
 before they're uploaded, so a destination only ever holds files it can't read.
 An encrypted backup is named `<app>_<date>_<time>.<ext>.enc` (for example
-`radarr_20261108_030000.zip.enc`). History and the Overview mark each backup
-**Encrypted** or **Not encrypted**.
+`radarr_20261108_030000.zip.enc`). History and the Overview mark a backup
+that isn't as **Not encrypted**.
 
 - **Encrypt backup** on each app's card under Settings turns it off for that
   app. It's on for every app unless you turn it off, including apps set up

@@ -31,7 +31,7 @@ explains what Backuparr protects, how, and what it leaves to you.
 [Get started](getting-started.md){: .btn .btn-primary }
 [View on GitHub](https://github.com/rsaturns/backuparr){: .btn }
 
-{% include screenshot.html name="overview" alt="Overview tab: enabled services, destinations, schedule, retention, what each run uploads and the storage each destination needs beside what's used and free, a line saying all 32 backups succeeded, and each app's last backup" %}
+{% include screenshot.html name="overview" alt="Overview tab: enabled services, destinations, schedule, retention, what each run uploads and the storage each destination needs beside what's used and free, a line saying all 39 backups succeeded, and each app's last backup" %}
 
 ## Where to find things
 

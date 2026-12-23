@@ -12,7 +12,7 @@ from flask import Blueprint, jsonify
 from backups import backup, runlog
 from core import config_store
 from backups.backup import describe_failure, format_run_message, log_failure, notify, run_backup
-from core.config_store import load_config, valid_schedule
+from core.config_store import load_config, next_run, valid_schedule
 from webui.body import json_object
 
 
@@ -352,7 +352,9 @@ def api_runlog(app_name, run_id):
 @bp.get("/api/backup/status")
 def api_backup_status():
     state = dict(RUN_STATE)
-    state["schedule_valid"] = valid_schedule(_scheduled_cron())
+    schedule = _scheduled_cron()
+    state["schedule_valid"] = valid_schedule(schedule)
+    state["next_run"] = next_run(schedule)
     # The UI shows the run's own log while it runs, backup.log's tail after.
     state["log_tail"] = []
     if not state["running"]:

@@ -78,13 +78,39 @@ function fmtBytes(n) {
   return `${v.toFixed(v >= 10 || i === 0 ? 0 : 1)} ${units[i]}`;
 }
 
+// To the minute, in the browser's time zone.
 function fmtTime(iso) {
   if (!iso) return "-";
   try {
-    return new Date(iso).toLocaleString();
+    return new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
   } catch (e) {
     return iso;
   }
+}
+
+// "2 days ago", "in 5 hours".
+function fmtRelative(iso) {
+  const minutes = Math.round((new Date(iso) - Date.now()) / 60000);
+  const [value, unit] = Math.abs(minutes) < 60 ? [minutes, "minute"]
+    : Math.abs(minutes) < 48 * 60 ? [Math.round(minutes / 60), "hour"] : [Math.round(minutes / 1440), "day"];
+  return new Intl.RelativeTimeFormat("en").format(value, unit);
+}
+
+const WEEKDAYS = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"];
+
+// The schedule in words, for the shapes the picker in Settings makes; any
+// other cron schedule as it is. The time and day are the next run's, so
+// they're in the browser's time zone, like every other time on the page.
+function scheduleText(cron, nextRun) {
+  const [minute, hour, day, month, weekday] = (cron || "").trim().split(/\s+/);
+  if (!nextRun || day !== "*" || month !== "*" || !/^\d+$/.test(minute)) return cron || "-";
+  const every = /^\*(?:\/(\d+))?$/.exec(hour);
+  if (every && weekday === "*") return !every[1] || every[1] === "1" ? "Every hour" : `Every ${every[1]} hours`;
+  if (!/^\d+$/.test(hour)) return cron;
+  const next = new Date(nextRun);
+  const time = next.toLocaleTimeString([], { timeStyle: "short" });
+  if (weekday === "*") return `Daily at ${time}`;
+  return /^\d$/.test(weekday) ? `${WEEKDAYS[next.getDay()]} at ${time}` : cron;
 }
 
 // Local storage can be a USB disk that spins down to save power: the server
@@ -336,15 +362,7 @@ function storageRow(id, d) {
 }
 
 // ---------------------------------------------------------- encryption ----
-// Whether a backup is encrypted (#147): a padlock and a word, so it reads at
-// a glance, at small sizes and to screen readers. Used wherever a backup is
-// listed - History, the Overview, and the Restore tab.
-const LOCK_SHACKLE = {
-  closed: "M8 11V7a4 4 0 0 1 8 0v4",
-  open: "M8 11V7a4 4 0 0 1 7.75-1.4",
-};
-
-function lockIcon(closed) {
+function openLockIcon() {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
@@ -352,17 +370,18 @@ function lockIcon(closed) {
   svg.setAttribute("class", "enc-icon");
   const body = document.createElementNS(ns, "rect");
   Object.entries({ x: 5, y: 11, width: 14, height: 10, rx: 2 }).forEach(([k, v]) => body.setAttribute(k, v));
-  if (closed) body.setAttribute("class", "enc-icon-fill");
   const shackle = document.createElementNS(ns, "path");
-  shackle.setAttribute("d", closed ? LOCK_SHACKLE.closed : LOCK_SHACKLE.open);
+  shackle.setAttribute("d", "M8 11V7a4 4 0 0 1 7.75-1.4");
   svg.append(body, shackle);
   return svg;
 }
 
-function encryptionBadge(encrypted) {
+// Only on a backup that isn't encrypted: they all are unless it's turned off,
+// so a badge on each would hide the one that isn't.
+function notEncryptedBadge() {
   const badge = document.createElement("span");
-  badge.className = `enc-badge ${encrypted ? "enc-on" : "enc-off"}`;
-  badge.append(lockIcon(encrypted), document.createTextNode(encrypted ? "Encrypted" : "Not encrypted"));
+  badge.className = "enc-badge";
+  badge.append(openLockIcon(), document.createTextNode("Not encrypted"));
   return badge;
 }
 
@@ -432,7 +451,7 @@ function appIconUrls(appId) {
   };
 }
 
-function overviewCard(appId, { label, icon, iconDark, latest, failure, latestRun, idleText }) {
+function overviewCard(appId, { label, icon, iconDark, latest, failure, latestRun, idleText, unlisted }) {
   const card = document.createElement("div");
   card.className = "overview-app-card";
   card.id = `overview-card-${appId}`; // the status bar's failure lines scroll here
@@ -446,6 +465,9 @@ function overviewCard(appId, { label, icon, iconDark, latest, failure, latestRun
   const dot = document.createElement("span");
   dot.className = "status-dot";
   dot.dataset.state = failure ? "fail" : latest ? "ok" : "idle";
+  dot.setAttribute("role", "img");
+  dot.title = failure ? "The last run failed" : latest ? "The last backup succeeded" : "No backup yet";
+  dot.setAttribute("aria-label", dot.title);
   head.appendChild(dot);
   card.appendChild(head);
 
@@ -456,13 +478,25 @@ function overviewCard(appId, { label, icon, iconDark, latest, failure, latestRun
     failLine.textContent = `Last run failed: ${clause(failure)}`;
     last.appendChild(failLine);
     if (isCertificateFailure(failure)) last.appendChild(cardLink(appId));
-  } else if (latest) {
+  }
+  if (latest) {
+    // After a failure, what there is to go back to matters most.
     const summaryLine = document.createElement("span");
-    summaryLine.textContent = `Last backup: ${fmtTime(latest.mod_time)} (${fmtBytes(latest.size)})`;
+    summaryLine.className = failure ? "overview-last-good" : "";
+    summaryLine.textContent = failure
+      ? `Last good backup: ${fmtRelative(latest.mod_time)}, ${fmtTime(latest.mod_time)} (${fmtBytes(latest.size)})`
+      : `Last backup: ${fmtTime(latest.mod_time)} (${fmtBytes(latest.size)})`;
     const fn = document.createElement("span");
     fn.className = "filename";
     fn.textContent = latest.name;
-    last.append(summaryLine, fn, encryptionBadge(latest.encrypted));
+    last.append(summaryLine, fn);
+    if (!latest.encrypted) last.appendChild(notEncryptedBadge());
+  } else if (failure) {
+    const none = document.createElement("span");
+    none.className = "overview-last-good";
+    // One could be on a destination that didn't answer.
+    none.textContent = unlisted ? "Couldn't check for a good backup." : "There's no good backup to restore.";
+    last.appendChild(none);
   } else {
     last.textContent = idleText;
   }
@@ -621,11 +655,13 @@ async function loadOverview() {
     const cfg = await apiFetch("/api/config");
     const destIds = enabledDestinationIds(cfg);
 
+    let unlisted = false; // whether a destination's backups couldn't be listed
     const [histories, latestRuns, runState] = await Promise.all([
       Promise.all(destIds.map((id) => whileStorageWakes(id, apiFetch(`/api/history/${id}`), () => {
         summaryEl.textContent = STORAGE_WAIT_TEXT;
       }).catch((e) => {
         toast(`${destLabel(id)}: ${clause(e.message)}`, "fail");
+        unlisted = true;
         return {};
       }))),
       apiFetch("/api/runlogs"),
@@ -655,7 +691,7 @@ async function loadOverview() {
     summaryEl.innerHTML = "";
     const textStats = [
       { label: "Enabled services", value: `${enabledIds.length} / ${allIds.length}` },
-      { label: "Cron schedule", value: cfg.cron_schedule || "-" },
+      { label: "Schedule", value: scheduleText(cfg.cron_schedule, cfg.next_run) },
     ];
     const [enabledStat, cronStat] = textStats.map((s) => {
       const div = document.createElement("div");
@@ -669,6 +705,14 @@ async function loadOverview() {
       div.append(value, label);
       return div;
     });
+    if (cfg.next_run) {
+      const note = document.createElement("div");
+      note.className = "stat-note";
+      note.textContent = `Next run ${fmtRelative(cfg.next_run)}`;
+      note.title = fmtTime(cfg.next_run);
+      cronStat.firstChild.title = `Cron schedule ${cfg.cron_schedule}, in the server's time zone`;
+      cronStat.firstChild.after(note);
+    }
     const [runStat, storageStat] = storageStats();
     summaryEl.append(enabledStat, destinationsStat(destIds), cronStat, retentionStat(cfg, destIds), runStat, storageStat);
     fillStorageStats(runStat, storageStat, destIds);
@@ -688,7 +732,7 @@ async function loadOverview() {
     appsEl.appendChild(overviewCard("backuparr", {
       label: "Backuparr", ...appIconUrls("backuparr"), latest: latestByApp.backuparr,
       failure: failureByApp.backuparr, latestRun: (latestRuns || {}).backuparr,
-      idleText: cfg.self_backup === false ? "Turned off in Settings." : "No backups yet.",
+      idleText: cfg.self_backup === false ? "Turned off in Settings." : "No backups yet.", unlisted,
     }));
     if (!enabledIds.length) {
       const empty = document.createElement("p");
@@ -700,7 +744,7 @@ async function loadOverview() {
     enabledIds.forEach((appId) => {
       appsEl.appendChild(overviewCard(appId, {
         label: appLabel(appId), ...appIconUrls(appId), latest: latestByApp[appId],
-        failure: failureByApp[appId], latestRun: (latestRuns || {})[appId], idleText: "No backups yet.",
+        failure: failureByApp[appId], latestRun: (latestRuns || {})[appId], idleText: "No backups yet.", unlisted,
       }));
     });
   } catch (e) {
@@ -3322,6 +3366,37 @@ function initSettingsEvents() {
 }
 
 // -------------------------------------------------------------- run tab ----
+// What came of the last run: each failure on a line of its own, and the apps
+// that succeeded as a count that opens to their names.
+function runResults(ok, failed) {
+  const parts = [];
+  if (failed.length) {
+    const head = document.createElement("strong");
+    head.className = "run-failed-count";
+    head.textContent = `${failed.length} failed`;
+    const list = document.createElement("ul");
+    list.className = "run-failures";
+    failed.forEach((entry) => {
+      const li = document.createElement("li");
+      li.textContent = namedFailure(entry);
+      if (isCertificateFailure(entry)) li.append(" ", cardLink(entry.split(": ")[0]));
+      list.appendChild(li);
+    });
+    parts.push(head, list);
+  }
+  if (ok.length) {
+    const details = document.createElement("details");
+    details.className = "run-succeeded";
+    const count = document.createElement("summary");
+    count.textContent = `${ok.length} succeeded`;
+    const names = document.createElement("p");
+    names.textContent = ok.map(appLabel).join(", ");
+    details.append(count, names);
+    parts.push(details);
+  }
+  return parts;
+}
+
 function renderRunState(state) {
   const summary = document.getElementById("run-summary");
   const logView = document.getElementById("run-log");
@@ -3363,12 +3438,9 @@ function renderRunState(state) {
     }
   } else if (state.finished_at) {
     addPart(null, `Last run finished ${fmtTime(state.finished_at)}`);
-    addPart("OK:", (state.ok || []).map(appLabel).join(", ") || "none");
-    if ((state.failed || []).length) {
-      addPart("Failed:", state.failed.map(namedFailure).join("; "), true);
-      state.failed.filter(isCertificateFailure).forEach((entry) => summary.appendChild(cardLink(entry.split(": ")[0])));
-    }
   }
+  if (!state.running && state.next_run) addPart(null, `Next run ${fmtTime(state.next_run)}`);
+  if (!state.running && state.finished_at) summary.append(...runResults(state.ok || [], state.failed || []));
 
   if (state.running && state.total_apps) {
     progress.classList.remove("hidden");
@@ -3528,7 +3600,10 @@ async function deleteBackup(destId, appId, filename, row) {
   try {
     await whileStorageWakes(destId, apiFetch(`/api/history/${destId}/${appId}/${encodeURIComponent(filename)}`, { method: "DELETE" }),
       () => toast(STORAGE_WAIT_TEXT));
+    const section = row.closest(".history-app");
     row.remove();
+    showNewest(section); // an older one takes its place
+    updateHistoryBulkBar();
     toast(`Deleted ${filename}`, "ok");
   } catch (e) {
     toast(`Delete failed: ${clause(e.message)}`, "fail");
@@ -3568,6 +3643,7 @@ async function initHistoryTab() {
 function initHistoryEvents() {
   document.getElementById("history-refresh-btn").addEventListener("click", loadHistory);
   document.getElementById("h-destination").addEventListener("change", loadHistory);
+  document.getElementById("h-filter").addEventListener("input", filterHistory);
   document.getElementById("history-select-btn").addEventListener("click", () =>
     setHistorySelecting(!document.getElementById("history-root").classList.contains("selecting")));
   document.getElementById("history-bulk-download").addEventListener("click", downloadPicked);
@@ -3575,10 +3651,61 @@ function initHistoryEvents() {
   document.getElementById("history-bulk-cancel").addEventListener("click", () => setHistorySelecting(false));
 }
 
+// The apps whose older backups are shown too, until the page is loaded again.
+const HISTORY_ALL_SHOWN = new Set();
+const HISTORY_NEWEST = 3;
+
+// An app's newest backups, and a button for the rest. The newest good one is
+// always among them, even after a few failed runs.
+function showNewest(section) {
+  const all = HISTORY_ALL_SHOWN.has(section.dataset.app);
+  const rows = Array.from(section.querySelectorAll("tbody tr"));
+  const shown = new Set(rows.slice(0, HISTORY_NEWEST));
+  const good = rows.find((row) => !row.classList.contains("history-missing"));
+  if (good) shown.add(good);
+  const more = rows.length - shown.size;
+  rows.forEach((row) => row.classList.toggle("hidden", !all && more > 1 && !shown.has(row)));
+  const button = section.querySelector(".history-more");
+  button.classList.toggle("hidden", more <= 1);
+  button.textContent = all ? `Show the newest ${shown.size}` : `Show all ${rows.length}`;
+  button.setAttribute("aria-expanded", String(all));
+}
+
+function showAllOf(section) {
+  HISTORY_ALL_SHOWN.add(section.dataset.app);
+  showNewest(section);
+}
+
+// Only the apps whose name has the text typed in Find an app, their
+// categories open; without any, each category as it was left.
+function filterHistory() {
+  const text = document.getElementById("h-filter").value.trim().toLowerCase();
+  const layout = savedLayout("history");
+  let found = 0;
+  document.querySelectorAll("#history-root .history-category").forEach((group) => {
+    let here = 0;
+    group.querySelectorAll(".history-app").forEach((section) => {
+      const match = appLabel(section.dataset.app).toLowerCase().includes(text);
+      section.classList.toggle("hidden", !match);
+      here += match;
+    });
+    group.classList.toggle("hidden", !here);
+    setOpen(group.querySelector(".category-head"), group.querySelector(".category-body"),
+      !!text || layout[group.dataset.category] !== false);
+    found += here;
+  });
+  const none = document.getElementById("history-no-match");
+  const listed = document.querySelector("#history-root .history-app");
+  none.textContent = listed && !found ? "No app with backups here has that in its name." : "";
+  none.classList.toggle("hidden", !none.textContent);
+  updateHistoryBulkBar();
+}
+
 async function loadHistory() {
   const root = document.getElementById("history-root");
   const destId = document.getElementById("h-destination").value;
   clearHistorySelection();
+  document.getElementById("history-no-match").classList.add("hidden");
   root.textContent = "Loading...";
   if (!destId) {
     root.innerHTML = '<p class="empty-note">No destinations enabled - turn one on in Settings first.</p>';
@@ -3613,7 +3740,11 @@ function renderHistory(root, destId, history) {
     if (!ids.length) return;
     const group = document.createElement("section");
     group.className = "history-category";
+    group.dataset.category = category.id;
+    const title = document.createElement("h2");
+    title.className = "category-title";
     const head = categoryHead(category, `history-category-${category.id}`);
+    title.appendChild(head);
     const body = document.createElement("div");
     body.className = "category-body";
     body.id = `history-category-${category.id}`;
@@ -3623,11 +3754,14 @@ function renderHistory(root, destId, history) {
     head.addEventListener("click", () => {
       const open = !isOpen(head);
       setOpen(head, body, open);
-      rememberOpen("history", category.id, open);
+      // While looking for an app they're all open, which isn't how they were left.
+      if (!document.getElementById("h-filter").value.trim()) rememberOpen("history", category.id, open);
+      updateHistoryBulkBar();
     });
-    group.append(head, body);
+    group.append(title, body);
     root.appendChild(group);
   });
+  filterHistory();
 }
 
 function categoryHead(category, controls) {
@@ -3656,15 +3790,18 @@ function categoryHead(category, controls) {
 function historyAppSection(destId, appId, entries) {
   const section = document.createElement("div");
   section.className = "history-app";
+  section.dataset.app = appId;
   const heading = document.createElement("h3");
   const all = document.createElement("input");
   all.type = "checkbox";
   all.className = "history-select history-select-all";
   all.setAttribute("aria-label", `Select every ${appLabel(appId)} backup`);
   all.addEventListener("change", () => {
+    const picked = all.checked;
+    if (picked) showAllOf(section); // nothing is picked unseen
     section.querySelectorAll("tbody .history-select").forEach((box) => {
-      box.checked = all.checked;
-      setHistoryPicked(box, all.checked);
+      box.checked = picked;
+      setHistoryPicked(box, picked);
     });
     updateHistoryBulkBar();
   });
@@ -3688,7 +3825,8 @@ function historyAppSection(destId, appId, entries) {
     nameText.className = "history-file";
     nameText.textContent = e.name;
     nameTd.append(historyCheckbox({ kind: "backup", app: appId, file: e.name, encrypted: e.encrypted }, e.name),
-      nameText, encryptionBadge(e.encrypted));
+      nameText);
+    if (!e.encrypted) nameTd.appendChild(notEncryptedBadge());
     if (e.metadata) nameTd.appendChild(metadataBadge());
     const versionTd = document.createElement("td");
     versionTd.textContent = e.app_version || "-";
@@ -3704,14 +3842,16 @@ function historyAppSection(destId, appId, entries) {
     const dlLink = document.createElement("a");
     dlLink.className = "icon-btn";
     dlLink.title = "Download this backup";
-    dlLink.textContent = "↓";
+    dlLink.setAttribute("aria-label", `Download ${e.name}`);
+    dlLink.appendChild(rowIcon("download"));
     dlLink.href = `/api/history/${encodeURIComponent(destId)}/${encodeURIComponent(appId)}/${encodeURIComponent(e.name)}/download`;
     warnWhenDownloadIsDecrypted(dlLink, appId, e);
     const delBtn = document.createElement("button");
     delBtn.type = "button";
-    delBtn.className = "icon-btn";
+    delBtn.className = "icon-btn icon-btn-delete";
     delBtn.title = "Delete this backup";
-    delBtn.textContent = "×";
+    delBtn.setAttribute("aria-label", `Delete ${e.name}`);
+    delBtn.appendChild(rowIcon("delete"));
     delBtn.addEventListener("click", () => deleteBackup(destId, appId, e.name, tr));
     if (e.run_id) actionsTd.append(viewLogButton(appId, e.run_id));
     actionsTd.append(dlLink, delBtn);
@@ -3719,8 +3859,34 @@ function historyAppSection(destId, appId, entries) {
     tbody.appendChild(tr);
   });
   table.appendChild(tbody);
-  section.appendChild(table);
+  const more = document.createElement("button");
+  more.type = "button";
+  more.className = "link-btn history-more";
+  more.addEventListener("click", () => {
+    if (HISTORY_ALL_SHOWN.delete(appId)) showNewest(section);
+    else showAllOf(section);
+    updateHistoryBulkBar();
+  });
+  section.append(table, more);
+  showNewest(section);
   return section;
+}
+
+const ROW_ICONS = {
+  download: "M12 4v11M7 10.5l5 5 5-5M5 20h14",
+  delete: "M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10.2 11v5.5M13.8 11v5.5",
+};
+
+function rowIcon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", "row-icon");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", ROW_ICONS[name]);
+  svg.appendChild(path);
+  return svg;
 }
 
 // ------------------------------------------------- picking several (#148) ----
@@ -3768,11 +3934,19 @@ function clearHistorySelection() {
   updateHistoryBulkBar();
 }
 
+// How many of the picked rows are folded away or filtered out.
+function unseenPicks() {
+  const unseen = Array.from(document.querySelectorAll("#history-root tbody .history-select"))
+    .filter((box) => box.checked && box.closest(".hidden")).length;
+  return unseen ? ` (${unseen} not shown)` : "";
+}
+
 function updateHistoryBulkBar() {
+  if (HISTORY_BUSY) return; // the bar shows the progress, its buttons off
   showHistoryBulkError(null);
   const items = Array.from(HISTORY_PICKED.values());
   const backups = items.filter((item) => item.kind === "backup");
-  document.getElementById("history-bulk-count").textContent = `${items.length} selected`;
+  document.getElementById("history-bulk-count").textContent = `${items.length} selected${unseenPicks()}`;
   document.getElementById("history-bulk-download").disabled = !backups.length;
   document.getElementById("history-bulk-delete").disabled = !items.length;
   // Each app's "every backup" box: ticked, empty or in between.
@@ -3858,7 +4032,7 @@ async function deletePicked() {
   const runs = items.filter((item) => item.kind === "run");
   const what = [backups.length && countText(backups.length, "backup", "backups"),
     runs.length && countText(runs.length, "failed run", "failed runs")].filter(Boolean).join(" and ");
-  if (!what || HISTORY_BUSY || !confirm(`Delete ${what} from ${destLabel(destId)}? This can't be undone.`)) return;
+  if (!what || HISTORY_BUSY || !confirm(`Delete ${what}${unseenPicks()} from ${destLabel(destId)}? This can't be undone.`)) return;
   // One per request, so the count goes up by one; each is one delete either way.
   const failed = [];
   let deleted = 0;
@@ -3889,7 +4063,9 @@ async function deletePicked() {
   document.querySelectorAll("#history-root tbody .history-select").forEach((box) => {
     const item = JSON.parse(box.dataset.item);
     box.checked = keep.has(historyKey(item));
-    if (box.checked) HISTORY_PICKED.set(historyKey(item), item);
+    if (!box.checked) return;
+    HISTORY_PICKED.set(historyKey(item), item);
+    showAllOf(box.closest(".history-app"));
   });
   updateHistoryBulkBar();
   document.getElementById("history-bulk-count").textContent =

@@ -8,7 +8,7 @@ from destinations import destination_util, proton_cli, s3_storage
 from apps import cert_pin, postgres
 from apps.http_headers import headers_for_app, refusal_hint, RequestHeadersError, validate_request_headers
 from backups.backup import branded, build_app, humanize_error, notify
-from core.config_store import acknowledge_encryption_notice, app_label, app_meta, APP_NAMES, CONFIG_LOCK, DEFAULT_APP, DEFAULT_INSTANCE, DEST_EDITABLE_FIELDS, DEST_NAMES, field_shown, folder_in_use, instance_ids, instance_type, key_required, load_config, MAX_EXTRA_INSTANCES, MULTI_INSTANCE_APPS, save_config, valid_schedule
+from core.config_store import acknowledge_encryption_notice, app_label, app_meta, APP_NAMES, CONFIG_LOCK, DEFAULT_APP, DEFAULT_INSTANCE, DEST_EDITABLE_FIELDS, DEST_NAMES, field_shown, folder_in_use, instance_ids, instance_type, key_required, load_config, MAX_EXTRA_INSTANCES, MULTI_INSTANCE_APPS, next_run, save_config, valid_schedule
 from webui import runs
 from webui.body import json_object
 
@@ -98,6 +98,7 @@ def api_get_config():
     s3_cfg["has_secret_access_key"] = bool(s3_cfg.pop("secret_access_key"))
     # For the Overview's warning; Save never sends it back.
     cfg["schedule_valid"] = valid_schedule(cfg.get("cron_schedule"))
+    cfg["next_run"] = next_run(cfg.get("cron_schedule"))
     # Home Assistant's token is shown once, when it's made; not even its hash comes back.
     cfg.pop("ha_token_hash", None)
     return jsonify(cfg)
