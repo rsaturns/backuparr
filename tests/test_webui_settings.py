@@ -328,16 +328,25 @@ def test_local_destination_test_reports_an_unusable_path(authed_client, tmp_path
 
 
 def test_local_destination_test_explains_a_folder_it_cant_write(authed_client, tmp_path, monkeypatch):
-    real_open = open
-
-    def denied(path, *args, **kwargs):
-        if str(path).endswith(".backuparr-write-test"):
-            raise PermissionError(13, "Permission denied", str(path))
-        return real_open(path, *args, **kwargs)
-
-    monkeypatch.setattr("builtins.open", denied)
-    message = authed_client.post("/api/test-destination/local", json={"path": str(tmp_path)}).get_json()["message"]
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    folder.chmod(0o500)
+    try:
+        message = authed_client.post("/api/test-destination/local", json={"path": str(folder)}).get_json()["message"]
+    finally:
+        folder.chmod(0o700)
     assert message.startswith("permission denied - Backuparr runs as PUID:PGID") and "Errno" not in message
+
+
+def test_local_destination_test_never_writes_through_a_link_in_the_folder(authed_client, tmp_path):
+    # Others can write to a shared backups folder.
+    folder, elsewhere = tmp_path / "backups", tmp_path / "elsewhere"
+    folder.mkdir()
+    elsewhere.write_text("not Backuparr's")
+    (folder / ".backuparr-write-test").symlink_to(elsewhere)
+    assert authed_client.post("/api/test-destination/local", json={"path": str(folder)}).get_json()["ok"] is True
+    assert elsewhere.read_text() == "not Backuparr's"
+    assert sorted(p.name for p in folder.iterdir()) == [".backuparr-wake", ".backuparr-write-test"]  # nothing of the test's left
 
 
 def test_cloud_destinations_must_be_connected_first(authed_client):

@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import secrets
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -69,10 +70,13 @@ def api_test_destination(dest_id):
     try:
         if dest_id == "local":
             path = destination_util.local_root(dest_cfg)
-            probe = os.path.join(path, ".backuparr-write-test")
-            with open(probe, "w") as f:
-                f.write("ok")
-            os.remove(probe)
+            # A new file under a name of its own: never one that's there, or a link.
+            fd, probe = tempfile.mkstemp(prefix=".backuparr-write-test-", dir=path)
+            try:
+                with os.fdopen(fd, "w") as f:
+                    f.write("ok")
+            finally:
+                os.remove(probe)
             return jsonify({"ok": True, "message": f"{path} is writable"})
 
         if dest_id == "s3":
