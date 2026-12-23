@@ -93,7 +93,7 @@ def freshness(branches, all_branches, dependabot_yml, files, latest_rclone, late
         if rclone and version_key(rclone) < version_key(latest_rclone):
             errors.append(
                 f"{branch}: the Dockerfile has rclone {rclone}; {latest_rclone} is out "
-                "(bump RCLONE_VERSION)."
+                "(bump RCLONE_VERSION and its two SHA-256s, as the comment there says)."
             )
         proton = dockerfile_arg(texts.get("Dockerfile", ""), "PROTON_CLI_VERSION")
         if proton and version_key(proton) < version_key(latest_proton):

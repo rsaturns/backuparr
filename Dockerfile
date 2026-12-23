@@ -47,9 +47,13 @@ RUN --network=none set -eu; \
 # python:3.15-alpine moves, so Alpine and Python fixes arrive as tested PRs.
 FROM python:3.15-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
 
-# rclone from its own GitHub release, not apk - apk's build lags
-# upstream and carries known CVEs in its bundled Go dependencies.
+# rclone's own build, not apk's, which lags upstream and carries known CVEs in
+# its bundled Go dependencies. The SHA-256 of each zip is from that release's
+# SHA256SUMS, once its signature is checked (by rclone's key,
+# FBF737ECE9F8AB18604BD2AC93935E02FF3B54FA): the three change together.
 ARG RCLONE_VERSION=1.76.1
+ARG RCLONE_SHA256_AMD64=76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31
+ARG RCLONE_SHA256_ARM64=3eef4b7ed3f71f9d8c37ab63939caafb35f61441819bb91c53b4ce5c1181c698
 ARG TARGETARCH
 
 # Alpine's security updates first: they ship between rebuilds of the python
@@ -57,8 +61,7 @@ ARG TARGETARCH
 # 3.5.9-r0, with fixes out in zlib 1.4 and 3.5.9-r1). scripts/test_in_image.sh
 # installs the same updates, so the tests still run on what ships.
 # su-exec (from the community repo, enabled in python:alpine) drops from root
-# to the PUID/PGID entrypoint.sh resolves at startup. rclone's zip is
-# checksum-verified against its own SHA256SUMS.
+# to the PUID/PGID entrypoint.sh resolves at startup.
 # CI sets ALPINE_UPDATES to the date (checks.yml), so its cached copy of
 # this step is rebuilt daily and gets new updates. It's empty elsewhere.
 # The PostgreSQL clients (#301), one per supported server version: a dump and
@@ -70,9 +73,8 @@ RUN apk upgrade --no-cache \
         postgresql17-client postgresql18-client postgresql19-client \
     && cd /tmp \
     && wget -q "https://downloads.rclone.org/v${RCLONE_VERSION}/rclone-v${RCLONE_VERSION}-linux-${TARGETARCH}.zip" \
-    && wget -q "https://downloads.rclone.org/v${RCLONE_VERSION}/SHA256SUMS" \
-    && grep " rclone-v${RCLONE_VERSION}-linux-${TARGETARCH}.zip\$" SHA256SUMS > rclone.sha256 \
-    && sha256sum -c rclone.sha256 \
+    && case "$TARGETARCH" in amd64) sum="$RCLONE_SHA256_AMD64" ;; arm64) sum="$RCLONE_SHA256_ARM64" ;; *) sum=none ;; esac \
+    && echo "$sum  rclone-v${RCLONE_VERSION}-linux-${TARGETARCH}.zip" | sha256sum -c \
     && python3 -m zipfile -e "rclone-v${RCLONE_VERSION}-linux-${TARGETARCH}.zip" . \
     && mv "rclone-v${RCLONE_VERSION}-linux-${TARGETARCH}/rclone" /usr/local/bin/rclone \
     && chmod +x /usr/local/bin/rclone \
