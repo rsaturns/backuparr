@@ -590,6 +590,23 @@ def _audiobookshelf_done(result):
     return ("{name} restore complete. Restart Audiobookshelf so it loads the restored keys, then Test connection.")
 
 
+def _jellystat(app, tmp_dir, local_file, options):
+    # card_key: the card's own API key, None when the restore went to another
+    # URL (webui.backups._card_key).
+    result = app.restore_from_file(local_file, card_key=options.get("card_key"))
+    return {**result, "attention": result["key_ok"] is False or bool(result["keys_needed"])}
+
+
+def _jellystat_done(result):
+    notes = []
+    if result.get("keys_needed"):
+        notes.append("enter the API key of these media servers in Jellystat again (Settings > Servers & Users): "
+                     f"{result['keys_needed']}")
+    if result.get("key_ok") is False:
+        notes.append("the saved API key didn't work afterwards: run Test connection")
+    return "{name} restore complete" + (f": {'; '.join(notes)}" if notes else ", Jellystat has the backup's data")
+
+
 def _truenas(app, tmp_dir, local_file, options):
     # card_key: the card's own key, None when the restore goes to another URL
     # (webui.backups._card_key); card_username: the account it belongs to;
@@ -751,6 +768,7 @@ RESTORES = {
                           "backup's", _technitium, _technitium_done),
     "audiobookshelf": Restore("restoring {name}: Audiobookshelf replaces its database and images with the backup's",
                               _audiobookshelf, _audiobookshelf_done),
+    "jellystat": Restore("restoring {name}: Jellystat adds the backup's data to its own", _jellystat, _jellystat_done),
     "navidrome": Restore("writing the backup into {name}'s data folder", _navidrome, _navidrome_done),
 }
 

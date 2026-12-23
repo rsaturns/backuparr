@@ -30,7 +30,7 @@ class ConfigError(RuntimeError):
     truncated by a full disk, ...). The message says what to do about it."""
 
 
-APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf", "dispatcharr", "gitlab", "reactiveresume", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome", "technitium", "audiobookshelf", "navidrome"]
+APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf", "dispatcharr", "gitlab", "reactiveresume", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome", "technitium", "audiobookshelf", "navidrome", "jellystat"]
 
 # encrypt: whether its backups are encrypted (#147) - on unless turned off,
 # and ignored for an app whose APP_META sets always_encrypted.
@@ -41,7 +41,7 @@ DEFAULT_APP = {"enabled": False, "url": "", "api_key": "", "username": "", "pass
 # archive names never change; each extra one is "<app>-<suffix>" (radarr-4k),
 # an id fixed when it's added because it names the instance's backup folder.
 # Only its display name can change later.
-MULTI_INSTANCE_APPS = ("radarr", "sonarr", "lidarr", "whisparr", "bookshelf", "pihole", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "synology", "qnap", "dispatcharr", "reactiveresume", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome", "technitium", "audiobookshelf")
+MULTI_INSTANCE_APPS = ("radarr", "sonarr", "lidarr", "whisparr", "bookshelf", "pihole", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "synology", "qnap", "dispatcharr", "reactiveresume", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome", "technitium", "audiobookshelf", "jellystat")
 MAX_EXTRA_INSTANCES = 10
 _EXTRA_INSTANCE_ID = re.compile(rf"({'|'.join(MULTI_INSTANCE_APPS)})-([a-z0-9]+(?:-[a-z0-9]+)*)")
 _MAX_INSTANCE_ID_LENGTH = 40
@@ -121,7 +121,7 @@ _APP_CATEGORY = {
     "sabnzbd": "downloaders", "nzbget": "downloaders",
     "plex": "media-servers", "jellyfin": "media-servers", "emby": "media-servers", "tautulli": "media-servers",
     "seerr": "media-servers", "immich": "media-servers", "dispatcharr": "media-servers",
-    "audiobookshelf": "media-servers", "navidrome": "media-servers",
+    "audiobookshelf": "media-servers", "navidrome": "media-servers", "jellystat": "media-servers",
     "adguardhome": "network", "pihole": "network", "opnsense": "network", "pfsense": "network", "unifi": "network",
     "technitium": "network",
     "bitwarden": "security", "vaultwarden": "security",
@@ -752,6 +752,24 @@ APP_META = [
         # logins, and the keys of the services it and its plugins use.
         "always_encrypted": True,
         "restore_warning": {"lead": "Stop Navidrome first", "text": "- the restore is refused while it's running. It replaces Navidrome's database with the backup's - users, playlists, play counts and ratings - and writes back its uploaded images, plugins, navidrome.toml and resources/. Anything added since is lost. Put its music back before starting it again."},
+    },
+    {
+        "id": "jellystat",
+        "label": "Jellystat",
+        "icon": "jellystat.png",
+        "key_required": True,
+        # Jellystat 2's own backup over its API (#291) - see
+        # apps/jellystat.py. Its backup and restore routes take only a key
+        # with full admin access.
+        "key_help": "a key with Full admin access, from Settings > Integrations",
+        "url_placeholder": "http://jellystat:8080",
+        "extra_fields": [],
+        "multi_instance": True,
+        "max_extra_instances": MAX_EXTRA_INSTANCES,
+        # Its accounts' password hashes, and viewers' IP addresses and devices.
+        "always_encrypted": True,
+        "pins_certificate": True,
+        "restore_warning": {"lead": "Adds to Jellystat's data", "text": "- the backup's accounts (with their passwords), media servers, users, libraries and watch history are added, and matching ones replaced. Nothing added since is removed, and this can't be undone."},
     },
     {
         "id": "homeassistant",

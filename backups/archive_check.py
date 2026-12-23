@@ -26,7 +26,7 @@ import tarfile
 import tempfile
 import zipfile
 
-from apps import (adguardhome, bitwarden, dispatcharr, gitlab, homeassistant, immich, mealie, navidrome, opnsense, pfsense, portainer, postgres,
+from apps import (adguardhome, bitwarden, dispatcharr, gitlab, homeassistant, immich, jellystat, mealie, navidrome, opnsense, pfsense, portainer, postgres,
                   qnap, reactiveresume, stirlingpdf, synology, technitium, truenas, unifi, unraid)
 from apps.base import AppError
 from apps.sqlite_snapshot import quick_check
@@ -263,7 +263,9 @@ _SINGLE_FILE = {"opnsense": opnsense.check_config, "pfsense": pfsense.check_conf
                 # Backuparr's zip of Navidrome's data folder (#290). Databases
                 # in a plugin's storage/ are copied as they are, maybe while
                 # in use, so they aren't checked as SQLite.
-                "navidrome": navidrome.check_backup}
+                "navidrome": navidrome.check_backup,
+                # Jellystat's own backup, a SQLite file, unchanged (#291).
+                "jellystat": jellystat.check_backup}
 
 
 def holds_postgresql(path):

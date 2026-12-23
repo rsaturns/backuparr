@@ -47,6 +47,7 @@ from apps.mealie import MealieApp
 from apps.navidrome import NavidromeApp
 from apps.immich import ImmichApp
 from apps.jellyfin import JellyfinApp
+from apps.jellystat import JellystatApp
 from apps.lazylibrarian import LazyLibrarianApp
 from apps.lidarr import LidarrApp
 from apps.nzbget import NzbgetApp
@@ -294,6 +295,7 @@ DRIVERS = {
     "technitium": TechnitiumApp,
     "audiobookshelf": AudiobookshelfApp,
     "navidrome": NavidromeApp,
+    "jellystat": JellystatApp,
 }
 
 
