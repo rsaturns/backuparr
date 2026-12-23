@@ -64,9 +64,10 @@ services:
       # in Docker its data volume's backups). Read-only is enough.
       # - /share/Container/gitlab/data/backups:/mnt/gitlab-backups:ro
     # Optional: the private network of a PostgreSQL database that Radarr,
-    # Sonarr, Lidarr, Whisparr, Prowlarr or Bookshelf use, so Backuparr can
-    # back it up (https://docs.backuparr.com/postgresql/). Add "db" to the
-    # database's and the app's networks too.
+    # Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf, Bazarr, Seerr or
+    # Vaultwarden use, so Backuparr can back it up, or Mealie, to restore it
+    # (https://docs.backuparr.com/postgresql/). Add "db" to the database's and
+    # the app's networks too.
     # networks: [default, db]
 
 # networks:
