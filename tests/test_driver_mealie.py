@@ -467,6 +467,11 @@ def test_a_restore_whose_card_token_stops_working_keeps_both_files(server, tmp_p
     assert "restart Mealie, then run Test connection. If it fails, make a new API token" in caplog.text
 
 
+def test_a_saved_token_that_cant_be_sent_never_fails_a_restore_that_worked(server, headers_encoded, tmp_path):
+    result = restore(server, tmp_path, card_key="pasted-with-an-ellipsis\u2026")
+    assert result["key_ok"] is False and len(server.restored) == 1
+
+
 def test_a_restore_to_another_url_asks_for_a_restart_and_names_both_files(server, tmp_path, caplog):
     result = restore(server, tmp_path, card_key=None)
     assert result["key_ok"] is None and not result["cleaned"]

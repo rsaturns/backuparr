@@ -54,7 +54,7 @@ import requests
 from apps import cert_pin
 from apps.base import PROXY_GAVE_UP, AppError, listed, note_copy, note_late, reached_app
 from apps.multipart import MultipartFile
-from apps.servarr import SameHostSession
+from apps.servarr import SameHostSession, UnsendableError
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
@@ -396,7 +396,7 @@ class StirlingPdfApp:
     def _key_works(self, key):
         try:
             return self._request("GET", "/api/v1/proprietary/ui-data/database", key=key).status_code == 200
-        except requests.RequestException:
+        except (UnsendableError, requests.RequestException):
             return False
 
     def _delete(self, name, key=None):

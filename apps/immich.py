@@ -51,7 +51,7 @@ import requests
 
 from apps.base import AppError, listed, note_copy, note_late, poll_until, reached_app, save_stream
 from apps.multipart import MultipartFile
-from apps.servarr import SameHostSession
+from apps.servarr import SameHostSession, UnsendableError
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
@@ -524,7 +524,7 @@ class ImmichApp:
         self.session.cookies.clear()
         try:
             key_ok = self._request("GET", "/admin/database-backups").status_code != 401
-        except requests.RequestException:
+        except (UnsendableError, requests.RequestException):
             key_ok = False
         cleaned = key_ok and self._delete(uploaded)
         return {"fresh": fresh, "key_ok": key_ok, "cleaned": cleaned}

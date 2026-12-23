@@ -15,7 +15,7 @@ from portainer_backup import PASSWORD, bolt, encrypt, make_backup, members, tar_
 from apps import cert_pin, portainer
 from apps.multipart import MultipartFile
 from apps.portainer import PortainerApp, PortainerError, check_backup, decrypt, password_protected
-from apps.servarr import SameHostSession
+from apps.servarr import SameHostSession, UnsendableError
 from backups import archive_check, backup, manifest_backfill, restore_actions, restore_version
 from core.config_store import always_encrypted, app_meta, restore_supported
 
@@ -495,6 +495,17 @@ def test_a_token_the_restored_data_doesnt_have_is_reported(fresh, tmp_path):
     fresh.keys_after_restore = {"another": 1}
     result = app().restore_from_file(make_backup(tmp_path / "b.tar.gz"), setup_token=SETUP, card_key=TOKEN)
     assert result["back"] is True and result["key_ok"] is False
+
+
+def test_a_saved_token_that_cant_be_sent_never_fails_a_restore_that_worked(fresh, headers_encoded, tmp_path):
+    result = app().restore_from_file(make_backup(tmp_path / "b.tar.gz"), setup_token=SETUP, card_key="pasted-with-an-ellipsis\u2026")
+    assert result["back"] is True and result["key_ok"] is False
+
+
+def test_a_setup_token_that_cant_be_sent_says_so_and_restores_nothing(fresh, headers_encoded, tmp_path):
+    with pytest.raises(UnsendableError, match="token, password or a header has a character that can't be sent"):
+        app().restore_from_file(make_backup(tmp_path / "b.tar.gz"), setup_token="setup\u201d", card_key=TOKEN)
+    assert not fresh.restored
 
 
 def test_at_another_url_without_a_token_nothing_is_checked_after(fresh, tmp_path):

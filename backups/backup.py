@@ -62,7 +62,7 @@ from apps.technitium import TechnitiumApp
 from apps.stirlingpdf import StirlingPdfApp
 from apps.sabnzbd import SabnzbdApp
 from apps.seerr import SeerrApp
-from apps.servarr import UnsafeRedirectError
+from apps.servarr import UnsafeRedirectError, UnsendableError
 from apps.sonarr import SonarrApp
 from apps.tautulli import TautulliApp
 from apps.tdarr import TdarrApp
@@ -115,6 +115,7 @@ _CLEAN_MESSAGE_ERRORS = (
     destination_util.DestinationError,
     RequestHeadersError,
     UnsafeRedirectError,
+    UnsendableError,
 )
 
 def _in_chain(exc, kind):
