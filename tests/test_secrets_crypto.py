@@ -1,5 +1,8 @@
 """Tests for secrets_crypto.encrypt()/decrypt() round-trip and the
 documented "wrong key -> return empty string, don't crash" behavior."""
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 
 from conftest import io_error_once
@@ -24,6 +27,20 @@ def test_encrypt_decrypt_roundtrip():
     assert encrypted != original
     assert encrypted.startswith(secrets_crypto.PREFIX)
     assert secrets_crypto.decrypt(encrypted) == original
+
+
+def test_requests_at_once_on_a_first_start_make_one_key():
+    # As the page's first requests do: with two, what one encrypted is lost.
+    together = threading.Barrier(8)
+
+    def ask(_number):
+        together.wait()
+        return secrets_crypto.current_key()
+
+    with ThreadPoolExecutor(8) as requests:
+        keys = set(requests.map(ask, range(8)))
+    with open(secrets_crypto.KEY_PATH) as kept:
+        assert keys == {kept.read()}
 
 
 def test_a_key_that_cant_be_read_for_a_moment_isnt_replaced(monkeypatch):
