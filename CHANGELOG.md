@@ -50,6 +50,8 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Only a backup that isn't encrypted is marked, as Not encrypted. Before, every other one said Encrypted, which hid it.
 - Run & Status lists each failure on its own line, counts the apps that succeeded, and says when the next run is.
 - On phones and small windows, the logo menu is under the footer instead of over the page's buttons, and the Save bar in Settings takes one row. Dates leave out the seconds, and every page has a main heading for screen readers.
+- Settings: Add another shows on an app only once it's switched on for backup.
+- The schedule's time box in Settings follows the dark theme. Before, it stayed white.
 
 ## [3.0.6] - 2026-12-22
 
