@@ -672,12 +672,13 @@ async function loadOverview() {
     ]);
     if (seq !== overviewSeq) return;
     // Per app, the single most recent backup across every enabled destination.
+    // By date, not as text: each destination gives times in a zone of its own.
     const latestByApp = {};
     histories.forEach((history, i) => {
       const destId = destIds[i];
       Object.keys(history).forEach((appId) => {
         const entry = (history[appId] || []).find((e) => !e.missing);
-        if (entry && (!latestByApp[appId] || entry.mod_time > latestByApp[appId].mod_time)) {
+        if (entry && (!latestByApp[appId] || Date.parse(entry.mod_time) > Date.parse(latestByApp[appId].mod_time))) {
           latestByApp[appId] = { ...entry, destId };
         }
       });
@@ -2910,7 +2911,7 @@ async function gdrivePickerCallback(data) {
       body: JSON.stringify({ folder_id: folder.id, folder_name: folder.name }),
     });
     toast(`Backing up to "${folder.name}"`, "ok");
-    await loadConfig();
+    await refreshDestCard("gdrive", false);
   } catch (e) {
     toast(`Could not save the selected folder: ${clause(e.message)}`, "fail");
   }
@@ -2921,10 +2922,32 @@ async function disconnectGdrive() {
   try {
     await apiFetch("/api/destinations/gdrive/disconnect", { method: "POST" });
     toast("Google Drive disconnected", "ok");
-    await loadConfig();
+    await refreshDestCard("gdrive");
   } catch (e) {
     toast(`Could not disconnect: ${clause(e.message)}`, "fail");
   }
+}
+
+// A destination's card once it's connected, disconnected or given a folder:
+// how it is now, as the server has saved it. loadConfig() would drop whatever
+// else was typed on the page and not saved yet. switched: connecting it and
+// disconnecting it switch it on or off too; choosing a folder doesn't.
+async function refreshDestCard(destId, switched = true) {
+  const cfg = (await apiFetch("/api/config")).destinations[destId];
+  if (switched) {
+    const card = destCard(destId);
+    card.querySelector(".d-enabled").checked = cfg.enabled;
+    card.querySelector(".app-card-body").classList.toggle("hidden", !cfg.enabled);
+    if (SETTINGS_SNAPSHOT !== null) {
+      const saved = JSON.parse(SETTINGS_SNAPSHOT);
+      saved.destinations[destId].enabled = cfg.enabled;
+      SETTINGS_SNAPSHOT = JSON.stringify(saved);
+    }
+  }
+  if (destId === "gdrive") updateGdriveUI(cfg);
+  else if (destId === "proton") updateProtonUI(cfg);
+  else updateTokenDestUI(destId, cfg);
+  updateStorageHints();
 }
 
 // ------------------------------------------- token-paste destinations ----
@@ -2965,7 +2988,7 @@ async function connectTokenDest(destId) {
     });
     input.value = "";
     toast(`${label} connected`, "ok");
-    await loadConfig();
+    await refreshDestCard(destId);
   } catch (e) {
     toast(`Could not connect: ${clause(e.message)}`, "fail");
   } finally {
@@ -2979,7 +3002,7 @@ async function disconnectTokenDest(destId) {
   try {
     await apiFetch(`/api/destinations/${destId}/disconnect`, { method: "POST" });
     toast(`${label} disconnected`, "ok");
-    await loadConfig();
+    await refreshDestCard(destId);
   } catch (e) {
     toast(`Could not disconnect: ${clause(e.message)}`, "fail");
   }
@@ -3066,27 +3089,11 @@ async function protonSignInStatus(status) {
   PROTON_WINDOW = false;
   if (status.state === "connected") {
     toast("Proton Drive connected", "ok");
-    await refreshProtonCard();
+    await refreshDestCard("proton");
   } else {
     showProtonState({ text: "Not connected yet." });
     if (status.state === "failed") toast(`Could not connect: ${clause(status.error)}`, "fail");
   }
-}
-
-// Only its own section, as it's connected now: loadConfig() would drop
-// whatever else was typed while the user signed in.
-async function refreshProtonCard() {
-  const cfg = (await apiFetch("/api/config")).destinations.proton;
-  const card = destCard("proton");
-  card.querySelector(".d-enabled").checked = cfg.enabled;
-  card.querySelector(".app-card-body").classList.toggle("hidden", !cfg.enabled);
-  if (SETTINGS_SNAPSHOT !== null) {
-    const saved = JSON.parse(SETTINGS_SNAPSHOT);
-    saved.destinations.proton.enabled = cfg.enabled;
-    SETTINGS_SNAPSHOT = JSON.stringify(saved);
-  }
-  updateProtonUI(cfg);
-  updateStorageHints();
 }
 
 async function connectProton() {
@@ -3129,7 +3136,7 @@ async function disconnectProton() {
   try {
     await apiFetch("/api/destinations/proton/disconnect", { method: "POST" });
     toast("Proton Drive disconnected", "ok");
-    await refreshProtonCard();
+    await refreshDestCard("proton");
     showProtonState({
       open: true,
       text: `Disconnected. Now revoke "${PROTON_SESSION}"${since} in your Proton account, under Security and privacy > Session management.`,
