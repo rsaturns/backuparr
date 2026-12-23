@@ -68,6 +68,7 @@ from urllib3.exceptions import MaxRetryError, NewConnectionError
 
 from apps import postgres
 from apps.base import AppError, listed, note_copy, note_late, poll_until, reached_app
+from apps.multipart import MultipartFile
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
@@ -867,9 +868,12 @@ class ServarrApp(postgres.AppDatabase):
         """Uploads the zip to /system/backup/restore/upload, without the
         restart that applies it. config.xml is written at once, the database
         kept for the next start (Radarr's BackupService.Restore)."""
-        with open(file_path, "rb") as f:
-            files = {"file": (os.path.basename(file_path), f, "application/zip")}
-            res = self.session.post(self._api("/system/backup/restore/upload"), files=files, timeout=120)
+        body = MultipartFile(file_path, "file", os.path.basename(file_path), "application/zip")
+        try:
+            res = self.session.post(self._api("/system/backup/restore/upload"), data=body,
+                                    headers={"Content-Type": body.content_type}, timeout=120)
+        finally:
+            body.close()
         res.raise_for_status()
         return res.json()
 

@@ -99,7 +99,8 @@ def ph(monkeypatch):
                 if state.export_status != 200:
                     return reply(request, state.export_status, {"error": {"key": "x", "message": "boom"}})
                 return reply(request, 200, content=state.export, headers={"Content-Type": "application/zip"})
-            state.imported = request
+            assert not isinstance(request.body, bytes)  # read from disk while it's sent
+            state.imported, state.imported_body = request, request.body.read()
             status, body = state.import_reply
             if status == 200:
                 # The import ends every session (FLAG_INVALIDATE_SESSIONS), the
@@ -249,9 +250,8 @@ def test_restore_imports_waits_for_the_restart_and_checks_the_password_again(ph,
         archived = f.read()  # not built again: a zip holds the time it was made
     result = app.restore_from_file(archive)
     assert result == {"back": True, "password_ok": True, "sudo_ok": True}
-    upload = ph.imported
-    assert b'name="file"; filename="backuparr-teleporter.zip"' in upload.body
-    assert archived in upload.body
+    assert b'name="file"; filename="backuparr-teleporter.zip"' in ph.imported_body
+    assert archived in ph.imported_body
     assert calls(ph).count(("POST", "/api/auth")) == 2 and logged_out(ph)
     assert restore_actions.restore_message("pihole", result) == "pihole restore complete, Pi-hole restarted to apply it"
 

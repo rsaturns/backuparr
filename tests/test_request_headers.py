@@ -431,7 +431,7 @@ def test_scheduled_backup_and_web_restore_send_headers_at_every_phase(authed_cli
         if path == "/backup/manual/config.zip":
             return reply(request, content=zip_bytes)
         if path.endswith("/restore/upload"):
-            assert b"config.xml" in request.body
+            assert b"config.xml" in request.body.read()  # streamed
         return reply(request)
 
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
