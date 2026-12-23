@@ -559,6 +559,21 @@ def _technitium_done(result):
     return "{name} restore complete: " + "; ".join(notes)
 
 
+def _audiobookshelf(app, tmp_dir, local_zip, options):
+    # card_key: the card's own API key, None when the restore went to another
+    # URL (webui.backups._card_key).
+    result = app.restore_from_file(local_zip, card_key=options.get("card_key"))
+    return {**result, "attention": result["key_ok"] is not True}
+
+
+def _audiobookshelf_done(result):
+    if result.get("key_ok"):
+        return "{name} restore complete, Audiobookshelf has the backup's data"
+    if result.get("key_ok") is None:
+        return "{name} restore complete. Restart the restored Audiobookshelf so it loads the restored keys."
+    return ("{name} restore complete. Restart Audiobookshelf so it loads the restored keys, then Test connection.")
+
+
 def _truenas(app, tmp_dir, local_file, options):
     # card_key: the card's own key, None when the restore goes to another URL
     # (webui.backups._card_key); card_username: the account it belongs to;
@@ -718,6 +733,8 @@ RESTORES = {
     "adguardhome": Restore("restoring {name}", _adguardhome, _adguardhome_done),
     "technitium": Restore("restoring {name} with the one-off token: Technitium replaces its settings with the "
                           "backup's", _technitium, _technitium_done),
+    "audiobookshelf": Restore("restoring {name}: Audiobookshelf replaces its database and images with the backup's",
+                              _audiobookshelf, _audiobookshelf_done),
 }
 
 
