@@ -1,7 +1,7 @@
 ---
 title: Tdarr
 parent: Apps
-nav_order: 30
+nav_order: 31
 ---
 
 # Tdarr

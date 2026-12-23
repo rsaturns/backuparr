@@ -1,7 +1,7 @@
 ---
 title: QNAP QuTS hero
 parent: Apps
-nav_order: 22
+nav_order: 23
 ---
 
 # QNAP QuTS hero
