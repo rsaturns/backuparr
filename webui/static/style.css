@@ -286,6 +286,8 @@ body {
 @media (max-width: 1179px) {
   .feedback { position: relative; right: auto; bottom: auto; align-items: center; margin: 0 auto 24px; }
   .feedback-menu { position: absolute; bottom: calc(100% + 10px); }
+  /* History's selection bar is fixed over this spot. */
+  body:has(#tab-history.active .bulk-bar:not(.hidden)) .feedback { visibility: hidden; }
 }
 
 .feedback-btn:hover,

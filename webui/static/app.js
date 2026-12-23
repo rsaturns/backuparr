@@ -451,7 +451,7 @@ function appIconUrls(appId) {
   };
 }
 
-function overviewCard(appId, { label, icon, iconDark, latest, failure, latestRun, idleText }) {
+function overviewCard(appId, { label, icon, iconDark, latest, failure, latestRun, idleText, unlisted }) {
   const card = document.createElement("div");
   card.className = "overview-app-card";
   card.id = `overview-card-${appId}`; // the status bar's failure lines scroll here
@@ -494,7 +494,8 @@ function overviewCard(appId, { label, icon, iconDark, latest, failure, latestRun
   } else if (failure) {
     const none = document.createElement("span");
     none.className = "overview-last-good";
-    none.textContent = "There's no good backup to restore.";
+    // One could be on a destination that didn't answer.
+    none.textContent = unlisted ? "Couldn't check for a good backup." : "There's no good backup to restore.";
     last.appendChild(none);
   } else {
     last.textContent = idleText;
@@ -654,11 +655,13 @@ async function loadOverview() {
     const cfg = await apiFetch("/api/config");
     const destIds = enabledDestinationIds(cfg);
 
+    let unlisted = false; // whether a destination's backups couldn't be listed
     const [histories, latestRuns, runState] = await Promise.all([
       Promise.all(destIds.map((id) => whileStorageWakes(id, apiFetch(`/api/history/${id}`), () => {
         summaryEl.textContent = STORAGE_WAIT_TEXT;
       }).catch((e) => {
         toast(`${destLabel(id)}: ${clause(e.message)}`, "fail");
+        unlisted = true;
         return {};
       }))),
       apiFetch("/api/runlogs"),
@@ -729,7 +732,7 @@ async function loadOverview() {
     appsEl.appendChild(overviewCard("backuparr", {
       label: "Backuparr", ...appIconUrls("backuparr"), latest: latestByApp.backuparr,
       failure: failureByApp.backuparr, latestRun: (latestRuns || {}).backuparr,
-      idleText: cfg.self_backup === false ? "Turned off in Settings." : "No backups yet.",
+      idleText: cfg.self_backup === false ? "Turned off in Settings." : "No backups yet.", unlisted,
     }));
     if (!enabledIds.length) {
       const empty = document.createElement("p");
@@ -741,7 +744,7 @@ async function loadOverview() {
     enabledIds.forEach((appId) => {
       appsEl.appendChild(overviewCard(appId, {
         label: appLabel(appId), ...appIconUrls(appId), latest: latestByApp[appId],
-        failure: failureByApp[appId], latestRun: (latestRuns || {})[appId], idleText: "No backups yet.",
+        failure: failureByApp[appId], latestRun: (latestRuns || {})[appId], idleText: "No backups yet.", unlisted,
       }));
     });
   } catch (e) {
@@ -3468,6 +3471,7 @@ async function deleteBackup(destId, appId, filename, row) {
     const section = row.closest(".history-app");
     row.remove();
     showNewest(section); // an older one takes its place
+    updateHistoryBulkBar();
     toast(`Deleted ${filename}`, "ok");
   } catch (e) {
     toast(`Delete failed: ${clause(e.message)}`, "fail");
@@ -3533,7 +3537,6 @@ function showNewest(section) {
   button.classList.toggle("hidden", more <= 1);
   button.textContent = all ? `Show the newest ${shown.size}` : `Show all ${rows.length}`;
   button.setAttribute("aria-expanded", String(all));
-  updateHistoryBulkBar();
 }
 
 function showAllOf(section) {
@@ -3570,6 +3573,7 @@ async function loadHistory() {
   const root = document.getElementById("history-root");
   const destId = document.getElementById("h-destination").value;
   clearHistorySelection();
+  document.getElementById("history-no-match").classList.add("hidden");
   root.textContent = "Loading...";
   if (!destId) {
     root.innerHTML = '<p class="empty-note">No destinations enabled - turn one on in Settings first.</p>';
@@ -3620,6 +3624,7 @@ function renderHistory(root, destId, history) {
       setOpen(head, body, open);
       // While looking for an app they're all open, which isn't how they were left.
       if (!document.getElementById("h-filter").value.trim()) rememberOpen("history", category.id, open);
+      updateHistoryBulkBar();
     });
     group.append(title, body);
     root.appendChild(group);
@@ -3728,6 +3733,7 @@ function historyAppSection(destId, appId, entries) {
   more.addEventListener("click", () => {
     if (HISTORY_ALL_SHOWN.delete(appId)) showNewest(section);
     else showAllOf(section);
+    updateHistoryBulkBar();
   });
   section.append(table, more);
   showNewest(section);
@@ -3804,6 +3810,7 @@ function unseenPicks() {
 }
 
 function updateHistoryBulkBar() {
+  if (HISTORY_BUSY) return; // the bar shows the progress, its buttons off
   showHistoryBulkError(null);
   const items = Array.from(HISTORY_PICKED.values());
   const backups = items.filter((item) => item.kind === "backup");
@@ -3924,7 +3931,9 @@ async function deletePicked() {
   document.querySelectorAll("#history-root tbody .history-select").forEach((box) => {
     const item = JSON.parse(box.dataset.item);
     box.checked = keep.has(historyKey(item));
-    if (box.checked) HISTORY_PICKED.set(historyKey(item), item);
+    if (!box.checked) return;
+    HISTORY_PICKED.set(historyKey(item), item);
+    showAllOf(box.closest(".history-app"));
   });
   updateHistoryBulkBar();
   document.getElementById("history-bulk-count").textContent =

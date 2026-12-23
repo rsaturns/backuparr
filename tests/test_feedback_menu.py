@@ -37,3 +37,9 @@ def test_the_button_never_lies_over_the_pages_own():
     widest = int(re.search(r"\.content \{[^}]*max-width: (\d+)px", css).group(1))
     cards_right_edge = (limit + 1) / 2 + (widest - 2 * 24) / 2
     assert cards_right_edge <= limit + 1 - 20 - 48
+
+
+def test_the_button_gives_way_to_historys_selection_bar():
+    """Both are at the bottom centre of a narrower window."""
+    css = (Path(__file__).resolve().parent.parent / "webui" / "static" / "style.css").read_text()
+    assert "body:has(#tab-history.active .bulk-bar:not(.hidden)) .feedback { visibility: hidden; }" in css
