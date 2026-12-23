@@ -156,6 +156,18 @@ def _plugins(db):
     return [str(row[0]) for row in db.execute("SELECT id FROM plugin ORDER BY id")]
 
 
+def _gone(path):
+    """Whether nothing is at path; False when it can't be told, as in a folder
+    Backuparr can list but not enter (os.path.lexists() says it's gone)."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        pass
+    return False
+
+
 def _is_database_member(archive, name):
     with archive.open(name) as src:
         return src.read(len(sqlite_snapshot.HEADER)) == sqlite_snapshot.HEADER
@@ -270,7 +282,8 @@ class NavidromeApp:
         except ValueError:
             config = None
         if not isinstance(config, dict):
-            raise NavidromeError(f"navidrome: {self.url} doesn't look like Navidrome - check the URL")
+            # Never the URL itself: it can hold a login (#290's review).
+            raise NavidromeError("navidrome: the URL doesn't look like Navidrome's - check it")
         text = config.get("version")
         if not isinstance(text, str) or not text:
             raise _refusal("navidrome: this Navidrome doesn't give its version - update it to 0.44.0 or newer")
@@ -294,7 +307,7 @@ class NavidromeApp:
                 raise NavidromeError(f"navidrome: Navidrome gave no clear answer in {_STATUS_TRIES} tries, so "
                                      "Backuparr can't tell it's stopped: stop it, then restore again")
             if not state:
-                raise NavidromeError("navidrome: stop Navidrome before restoring - it's still answering at " + self.url)
+                raise NavidromeError("navidrome: stop Navidrome before restoring - it's still answering at its URL")
 
     # Its data folder --------------------------------------------------------
 
@@ -364,7 +377,7 @@ class NavidromeApp:
                 path = os.path.join(here, name)
                 # One deleted since it was listed isn't unreadable (#290's review).
                 if not os.path.islink(path) and _is_member(f"{relative}/{name}") and not os.access(path, os.R_OK) \
-                        and os.path.lexists(path):
+                        and not _gone(path):
                     return f"{relative}/{name}"
         unlisted = next((exc for exc in failed if not isinstance(exc, FileNotFoundError)), None)
         return os.path.relpath(unlisted.filename, self.data_dir).replace(os.sep, "/") if unlisted else None
@@ -537,6 +550,10 @@ class NavidromeApp:
             blocked = mounted.unwritable(self.data_dir, [
                 *sorted(names), *(name.rpartition("/")[0] or "." for name in sorted(databases))])
             if blocked:
+                info = os.stat(blocked)
+                if info.st_uid == os.geteuid() and not info.st_mode & 0o200:
+                    raise NavidromeError(f"navidrome: {os.path.normpath(blocked)} is read-only - make it writable, then "
+                                         "restore again")
                 raise NavidromeError(f"navidrome: Backuparr can't write {os.path.normpath(blocked)} - mount the data folder read-write to "
                                      "restore, and run Navidrome as Backuparr's user (it runs as root by default)")
             replaced = [*sorted(names), *sorted(journals)]
@@ -546,9 +563,11 @@ class NavidromeApp:
             for name in sorted(databases, key=lambda name: (name != DATABASE, name)):
                 if not _in_storage(name) and sqlite_snapshot.in_wal_mode(self.data_dir, name) is not None:
                     self._claim(name)
+            # Navidrome's user, as it made navidrome.db.
+            owner = os.stat(self._path(DATABASE))
             try:
                 for info in members:
-                    self._write(archive, info)
+                    self._write(archive, info, owner)
                     if info.filename in databases:
                         self._remove_journals(info.filename)
             except (OSError, NavidromeError) as exc:
@@ -566,13 +585,25 @@ class NavidromeApp:
                     "deletes the data of songs it can't find")
         return {"files_elsewhere": elsewhere}
 
-    def _write(self, archive, info):
+    def _write(self, archive, info, owner):
         """Writes one file in place: one already there keeps Navidrome's owner
         and mode, a new one gets the mode it was backed up with, never group-
-        or world-writable (Tim, #290), and a new plugin folder is private, as
-        Navidrome makes them."""
+        or world-writable (Tim, #290) but always writable by its owner, so a
+        second restore can replace it. A new plugin folder is private, as
+        Navidrome makes them.
+
+        owner: navidrome.db's, whose user Navidrome runs as. As root, new
+        files and folders are given to it. As another user, which can't, new
+        folders stay open to it, and a private file it can't read is named
+        (#290's second review)."""
+        name, us = info.filename, os.geteuid()
+        mode = mounted.restored_mode(info) | 0o200
+        apart = us not in (0, owner.st_uid) and owner.st_uid != 0
+        if apart and not mode & 0o004 and _gone(self._path(*name.split("/"))):
+            logger.warning("navidrome: %s is private, and Backuparr's user made it - give it to Navidrome's user before "
+                           "starting Navidrome", name)
         with archive.open(info) as src:
-            mounted.write_in_place(src, self.data_dir, info.filename, NavidromeError, "navidrome",
-                                   new_mode=mounted.restored_mode(info),
-                                   new_folder_mode=_PLUGIN_FOLDER_MODE if info.filename.startswith(f"{PLUGINS}/")
-                                   else 0o755)
+            mounted.write_in_place(src, self.data_dir, name, NavidromeError, "navidrome", new_mode=mode,
+                                   new_folder_mode=_PLUGIN_FOLDER_MODE if name.startswith(f"{PLUGINS}/") and not apart
+                                   else 0o755,
+                                   new_owner=(owner.st_uid, owner.st_gid) if us == 0 != owner.st_uid else None)

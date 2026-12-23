@@ -98,7 +98,20 @@ def refuse_not_files(root, names, error, app):
 _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
-def _open_folder(root, parts, error, app, new_folder_mode=0o755):
+def _give(fd, owner, name, app):
+    """Gives the open file or folder Backuparr just made to owner (uid, gid),
+    if any: only root can, and a refusal (a dropped capability, say) is
+    logged rather than stopping the restore halfway."""
+    if owner is None:
+        return
+    try:
+        os.fchown(fd, *owner)
+    except OSError as exc:
+        logger.warning("%s: couldn't give %s to user %d (%s) - change its owner before starting the app", app, name,
+                       owner[0], exc.strerror)
+
+
+def _open_folder(root, parts, error, app, new_folder_mode=0o755, new_owner=None):
     """A descriptor of the folder at root/parts, opened one folder at a time
     without following a link; missing folders are made with
     new_folder_mode, by default readable to the app (Backuparr's private
@@ -118,6 +131,7 @@ def _open_folder(root, parts, error, app, new_folder_mode=0o755):
                     child = os.open(part, _FOLDER, dir_fd=fd)
                     if made:
                         os.fchmod(child, new_folder_mode)
+                        _give(child, new_owner, "/".join(parts[:depth]), app)
             except OSError as exc:
                 if exc.errno in (errno.ELOOP, errno.ENOTDIR):
                     raise refusal(error, app, root, parts[:depth], "folder") from None
@@ -141,7 +155,8 @@ def _open_file(folder, name):
         return os.open(name, flags | os.O_CREAT | os.O_EXCL, 0o644, dir_fd=folder), True
 
 
-def write_in_place(src, root, name, error, app, mode=None, new_mode=0o644, new_folder_mode=0o755):
+def write_in_place(src, root, name, error, app, mode=None, new_mode=0o644, new_folder_mode=0o755,
+                   new_owner=None):
     """Copies the file object src to name ("/"-separated) in the app's
     folder at root, never through a link (see the module docstring). An
     existing file is truncated in place, so it keeps the app's owner and
@@ -152,10 +167,11 @@ def write_in_place(src, root, name, error, app, mode=None, new_mode=0o644, new_f
     change the mode of (it isn't its owner) keeps its mode and its contents
     are still replaced, logged, rather than left empty. new_mode and
     new_folder_mode, without mode, are for a file and folders that aren't
-    there yet (Navidrome's, #290). Returns whether the file has the mode
-    asked for (True when none was)."""
+    there yet (Navidrome's, #290), as is new_owner, the (uid, gid) they're
+    given to when Backuparr runs as root. Returns whether the file has the
+    mode asked for (True when none was)."""
     parts = name.split("/")
-    folder = _open_folder(root, parts[:-1], error, app, new_folder_mode)
+    folder = _open_folder(root, parts[:-1], error, app, new_folder_mode, new_owner)
     try:
         try:
             fd, made = _open_file(folder, parts[-1])
@@ -171,6 +187,8 @@ def write_in_place(src, root, name, error, app, mode=None, new_mode=0o644, new_f
         os.set_blocking(fd, True)
         wanted = new_mode if mode is None and made else mode
         moded = _set_mode(fd, wanted, name, app)
+        if made:
+            _give(fd, new_owner, name, app)
         os.ftruncate(fd, 0)
         shutil.copyfileobj(src, dst, _MIB)
     return moded
@@ -403,7 +421,8 @@ def unwritable(root, names):
         path = os.path.join(root, *name.split("/"))
         while not os.path.lexists(path):
             path = os.path.dirname(path)
-        if not os.access(path, os.W_OK):
+        # Nothing can be made in a folder that can't be entered (#290's review).
+        if not os.access(path, os.W_OK) or (os.path.isdir(path) and not os.access(path, os.X_OK)):
             return path
     return None
 

@@ -147,8 +147,28 @@ def test_what_a_restore_couldnt_write_is_named(tmp_path):
     try:
         assert mounted.unwritable(str(tmp_path), ["new", "file"]) == str(tmp_path / "file")
         assert mounted.unwritable(str(tmp_path), ["closed/a/b"]) == str(tmp_path / "closed")
+        (tmp_path / "closed").chmod(0o600)  # writable, but it can't be entered
+        assert mounted.unwritable(str(tmp_path), ["closed/a/b"]) == str(tmp_path / "closed")
     finally:
         (tmp_path / "closed").chmod(0o755)
+
+
+def test_only_what_a_restore_makes_is_given_away_and_a_refusal_doesnt_stop_it(tmp_path, monkeypatch, caplog):
+    """#290's second review: Backuparr as root, the app as another user."""
+    (tmp_path / "there").mkdir()
+    (tmp_path / "there/old").write_text("old")
+    given = []
+
+    def fchown(fd, uid, gid):
+        given.append((os.path.relpath(os.readlink(f"/proc/self/fd/{fd}"), tmp_path), uid, gid))
+        if len(given) == 3:
+            raise PermissionError(1, "Operation not permitted")
+    monkeypatch.setattr(mounted.os, "fchown", fchown)
+    for name in ("there/old", "there/sub/new", "there/sub/refused"):
+        mounted.write_in_place(io.BytesIO(b"x"), str(tmp_path), name, Boom, "app", new_owner=(1000, 100))
+    assert given == [("there/sub", 1000, 100), ("there/sub/new", 1000, 100), ("there/sub/refused", 1000, 100)]
+    assert (tmp_path / "there/sub/refused").read_bytes() == b"x"
+    assert "app: couldn't give there/sub/refused to user 1000 (Operation not permitted)" in caplog.text
 
 
 def test_a_folder_where_a_file_goes_is_refused_before_anything_is_written(tmp_path):

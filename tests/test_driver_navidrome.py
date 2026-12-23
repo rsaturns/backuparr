@@ -153,8 +153,20 @@ def test_a_version_before_the_minimum_is_told_to_update(app, server, answer, say
                                     (200, 'window.__APP_CONFIG__ = "not json"'), (200, 'window.__APP_CONFIG__ = "[]"')])
 def test_something_else_at_the_url_is_reported(app, server, answer):
     server.routes["/app/"] = answer
-    with pytest.raises(NavidromeError, match="doesn't look like Navidrome - check the URL"):
+    with pytest.raises(NavidromeError, match="^navidrome: the URL doesn't look like Navidrome's - check it$"):
         app.app_version()
+
+
+def test_no_error_shows_a_login_in_the_url(server, data, tmp_path):
+    """#290's second review: an error reaches the log and notifications."""
+    app = NavidromeApp("http://someone:S3cret@navidrome:4533", data_dir=str(data))
+    with pytest.raises(NavidromeError, match="still answering") as running:
+        app.restore_from_file(make_backup(tmp_path / "b.zip"))
+    server.routes["/app/"] = (200, "<html>a proxy's page</html>")
+    with pytest.raises(NavidromeError, match="doesn't look like") as wrong:
+        app.test_connection()
+    for error in (running, wrong):
+        assert "S3cret" not in str(error.value) and "http" not in str(error.value)
 
 
 # --- Test connection --------------------------------------------------------
@@ -288,6 +300,18 @@ def test_an_unreadable_file_or_folder_shows_in_test_connection(app, running, nam
     finally:
         (running / name).chmod(0o755)
         (running / "artwork/hashed").chmod(0o755)
+
+
+def test_a_folder_that_can_be_listed_but_not_entered_shows_in_test_connection(app, running):
+    """#290's second review: its files looked deleted, so only backups failed."""
+    if os.geteuid() == 0:
+        pytest.skip("root enters every folder")
+    (running / "artwork/artist").chmod(0o644)
+    try:
+        with pytest.raises(NavidromeError, match="can't read artwork/artist/a1_cover.png in"):
+            app.test_connection()
+    finally:
+        (running / "artwork/artist").chmod(0o755)
 
 
 def test_a_linked_plugins_folder_is_refused_with_plugins_installed(app, running, tmp_path):
@@ -579,17 +603,75 @@ def test_a_restore_never_writes_through_a_link(server, data, tmp_path, linked):
     assert os.listdir(target) == [] and rows(data / "navidrome.db") == ["alice"]
 
 
-def test_a_read_only_folder_refuses_a_restore_before_anything_is_written(server, data, tmp_path):
+def test_a_read_only_folder_refuses_a_restore_before_anything_is_written(server, data, tmp_path, monkeypatch):
     if os.geteuid() == 0:
         pytest.skip("root writes every file")
     stop(server)
     (data / "plugins/lyrics").chmod(0o500)
     try:
-        with pytest.raises(NavidromeError, match="can't write .*plugins/lyrics - mount the data folder read-write"):
+        with pytest.raises(NavidromeError, match="plugins/lyrics is read-only - make it writable, then restore again"):
             restore(data, make_backup(tmp_path / "b.zip"), tmp_path)
     finally:
         (data / "plugins/lyrics").chmod(0o755)
+    monkeypatch.setattr(mounted.os, "access", lambda path, mode: not mode & os.W_OK)  # a read-only mount
+    with pytest.raises(NavidromeError, match="can't write .*navidrome.* - mount the data folder read-write"):
+        restore(data, make_backup(tmp_path / "b.zip"), tmp_path)
     assert rows(data / "navidrome.db") == ["alice"]
+
+
+def test_a_read_only_file_in_a_backup_doesnt_block_the_next_restore(server, tmp_path):
+    """#290's second review: a new file is always writable by its owner."""
+    stop(server)
+    new = tmp_path / "new"
+    new.mkdir()
+    make_db(new / "navidrome.db")
+    path = make_backup(tmp_path / "b.zip", modes={"resources/i18n/en.json": 0o444})
+    for _again in range(2):
+        restore(new, path, tmp_path)
+    assert stat.S_IMODE((new / "resources/i18n/en.json").stat().st_mode) == 0o644
+
+
+def _restore_as(us, owner, tmp_path, monkeypatch):
+    """A restore onto a new install whose navidrome.db is owner's, with
+    Backuparr as us. Returns ({name: mode}, [(name, uid, gid) given away])."""
+    new = tmp_path / "new"
+    new.mkdir()
+    make_db(new / "navidrome.db")
+    given, real = [], os.stat
+    monkeypatch.setattr(navidrome.os, "geteuid", lambda: us)
+    monkeypatch.setattr(mounted.os, "fchown", lambda fd, uid, gid: given.append(
+        (os.path.relpath(os.readlink(f"/proc/self/fd/{fd}"), new), uid, gid)))
+
+    def owned(path, *args, **kwargs):
+        info = real(path, *args, **kwargs)
+        if str(path) != str(new / "navidrome.db"):
+            return info
+        return os.stat_result([*info[:4], owner, 100, *info[6:10]])
+    monkeypatch.setattr(navidrome.os, "stat", owned)
+    restore(new, make_backup(tmp_path / "b.zip", modes={"navidrome.toml": 0o600}), tmp_path)
+    monkeypatch.undo()
+    return {n: stat.S_IMODE((new / n).stat().st_mode) for n in ("plugins", "plugins/lyrics", "navidrome.toml")}, given
+
+
+def test_as_root_new_files_are_navidromes(server, tmp_path, monkeypatch):
+    """#290's second review: made by root, its private folders would be closed to it."""
+    stop(server)
+    modes, given = _restore_as(0, 1000, tmp_path, monkeypatch)
+    assert modes == {"plugins": 0o700, "plugins/lyrics": 0o700, "navidrome.toml": 0o600}
+    assert {name for name, _uid, _gid in given} == {
+        "navidrome.toml", "artwork", "artwork/artist", "artwork/artist/a1_cover.png", "resources", "resources/i18n",
+        "resources/i18n/en.json", "plugins", "plugins/lyrics.ndp", "plugins/lyrics", "plugins/lyrics/kvstore.db",
+        "plugins/lyrics/storage", "plugins/lyrics/storage/note.txt"}
+    assert {(uid, gid) for _name, uid, gid in given} == {(1000, 100)}
+
+
+@pytest.mark.parametrize("owner, folders, warned", [(1000, 0o700, False), (2000, 0o755, True), (0, 0o700, False)])
+def test_as_another_user_new_folders_stay_open_to_navidrome(server, tmp_path, monkeypatch, caplog, owner, folders, warned):
+    """It can't give files away: a private one is named. As root, Navidrome reads them all."""
+    stop(server)
+    modes, given = _restore_as(1000, owner, tmp_path, monkeypatch)
+    assert modes == {"plugins": folders, "plugins/lyrics": folders, "navidrome.toml": 0o600} and not given
+    assert ("navidrome.toml is private, and Backuparr's user made it" in caplog.text) is warned
 
 
 @pytest.mark.parametrize("name", ["plugins/lyrics/storage/note.txt", "navidrome.toml", "plugins/lyrics/kvstore.db-wal"])
@@ -602,10 +684,11 @@ def test_a_folder_where_the_backup_has_a_file_refuses_before_anything_is_written
     assert rows(data / "navidrome.db") == ["alice"]
 
 
-def test_a_plugins_folder_of_another_user_refuses_a_restore_in_plain_words(server, data, tmp_path):
+def test_a_plugins_folder_of_another_user_refuses_a_restore_in_plain_words(server, data, tmp_path, monkeypatch):
     if os.geteuid() == 0:
         pytest.skip("root reads every folder")
     stop(server)
+    monkeypatch.setattr(navidrome.os, "geteuid", lambda: 12345)  # the folder is then someone else's
     (data / "plugins").chmod(0)
     try:
         with pytest.raises(NavidromeError, match="can't write .*/plugins - mount the data folder read-write to restore, "
