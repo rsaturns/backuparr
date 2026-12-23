@@ -2,6 +2,7 @@
 documented "wrong key -> return empty string, don't crash" behavior."""
 import pytest
 
+from conftest import io_error_once
 from core import secrets_crypto
 
 
@@ -23,6 +24,17 @@ def test_encrypt_decrypt_roundtrip():
     assert encrypted != original
     assert encrypted.startswith(secrets_crypto.PREFIX)
     assert secrets_crypto.decrypt(encrypted) == original
+
+
+def test_a_key_that_cant_be_read_for_a_moment_isnt_replaced(monkeypatch):
+    # A new key over it would lose every stored secret and encrypted backup.
+    token = secrets_crypto.encrypt("the app's key")
+    secrets_crypto.forget_key()  # as after a restart
+    with monkeypatch.context() as patch:
+        io_error_once(patch, secrets_crypto.KEY_PATH)
+        with pytest.raises(OSError):
+            secrets_crypto.decrypt(token)
+    assert secrets_crypto.decrypt(token) == "the app's key"
 
 
 def test_empty_string_passes_through_unchanged():

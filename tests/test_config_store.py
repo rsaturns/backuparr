@@ -6,6 +6,7 @@ import os
 
 import pytest
 
+from conftest import io_error_once
 from core import config_store, secrets_crypto
 
 
@@ -29,6 +30,17 @@ def test_load_config_creates_defaults_when_missing():
     assert cfg["cron_schedule"] == config_store.DEFAULTS["cron_schedule"]
     assert cfg["apps"]["radarr"] == config_store.DEFAULT_APP
     assert cfg["destinations"]["local"] == config_store.DEFAULT_DEST["local"]
+
+
+def test_a_config_that_cant_be_read_for_a_moment_isnt_replaced(monkeypatch):
+    cfg = config_store.load_config()
+    cfg["apps"]["radarr"].update(enabled=True, url="http://radarr:7878", api_key="the key")
+    config_store.save_config(cfg)
+    with monkeypatch.context() as patch:
+        io_error_once(patch, config_store.CONFIG_PATH)
+        with pytest.raises(OSError):
+            config_store.load_config()
+    assert config_store.load_config()["apps"]["radarr"]["api_key"] == "the key"
 
 
 def test_save_and_load_roundtrip_plain_and_encrypted_fields():

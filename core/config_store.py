@@ -1665,14 +1665,15 @@ def load_config():
 
 
 def _load_config():
-    if not os.path.exists(CONFIG_PATH):
+    try:
+        data = _read_stored()
+    except FileNotFoundError:  # any other error is raised: the settings are there
         cfg = copy.deepcopy(DEFAULTS)
         cfg["encryption_notice_acknowledged"] = True  # new: there's no change to tell about
         cfg["upgrade_self_backup_tried"] = True  # nor old backups of itself
         save_config(cfg)
         return cfg
 
-    data = _read_stored()
     merged = _merge_defaults(data)
 
     # Decrypt in place; a legacy plaintext value gets re-saved encrypted.

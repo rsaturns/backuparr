@@ -31,9 +31,11 @@ def _load_or_create_key():
     env_key = os.environ.get("BACKUPARR_SECRETS_KEY")
     if env_key:
         return env_key.encode("ascii")
-    if os.path.exists(KEY_PATH):
+    try:
         with open(KEY_PATH, "rb") as f:
             return f.read().strip()
+    except FileNotFoundError:
+        pass  # any other error is raised: a new key would replace the one that's there
     key = Fernet.generate_key()
     atomic_file.write_private(KEY_PATH, key)
     return key

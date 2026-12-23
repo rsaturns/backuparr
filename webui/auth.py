@@ -34,9 +34,11 @@ MIN_PASSWORD_LENGTH = 8
 
 def _load_or_create_secret_key():
     """Session-signing key, persisted so sessions survive restarts."""
-    if os.path.exists(SECRET_KEY_PATH):
+    try:
         with open(SECRET_KEY_PATH, "rb") as f:
             return f.read()
+    except FileNotFoundError:
+        pass
     key = secrets.token_bytes(32)
     atomic_file.write_private(SECRET_KEY_PATH, key)
     return key
