@@ -378,13 +378,17 @@ class PlexApp:
                 )
             metadata = self._metadata_members(zf)
             mounted.check_writable(metadata, self.data_dir, PlexError, "plex", "Plex")
-            # The metadata goes first: a disk filling up stops the restore
-            # before the database and settings are touched.
-            mounted.write_files(zf, metadata, self.data_dir, PlexError, "plex")
-            mounted.copy_in_place(restored, self.data_dir, _DATABASE_NAME, PlexError, "plex")
-            mounted.copy_in_place(restored_prefs, self.data_dir, PREFERENCES, PlexError, "plex")
-        # No -wal exists (checked above), so a -shm index is stale.
-        mounted.remove_journal_files(target)
+            mounted.require_room([(self.data_dir, {
+                **{i.filename: i.file_size for i in metadata}, _DATABASE_NAME: os.path.getsize(restored),
+                PREFERENCES: os.path.getsize(restored_prefs)})], PlexError, "plex")
+            # The metadata goes first: an error among its many files stops the
+            # restore before the database and settings are touched.
+            with mounted.writing(PlexError, "plex", "Plex"):
+                mounted.write_files(zf, metadata, self.data_dir, PlexError, "plex")
+                mounted.copy_in_place(restored, self.data_dir, _DATABASE_NAME, PlexError, "plex")
+                mounted.copy_in_place(restored_prefs, self.data_dir, PREFERENCES, PlexError, "plex")
+                # No -wal exists (checked above), so a -shm index is stale.
+                mounted.remove_journal_files(target)
         logger.info("plex: restored the library database and server settings%s (server %s) into %s - start Plex to load them",
                     f", and {len(metadata)} metadata file(s)" if metadata else "", server_id or "?", self.data_dir)
 

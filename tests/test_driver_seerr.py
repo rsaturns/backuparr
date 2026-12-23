@@ -614,3 +614,23 @@ def test_creation_times_are_compared_to_the_millisecond():
     # Seerr's API drops anything finer, as JavaScript's dates do.
     assert seerr.created_ms("2026-12-06T18:19:37.601999+00:00") == 1796581177601
     assert seerr.created_ms("not a time") is None and seerr.created_ms(None) is None
+
+
+def test_a_restore_the_disk_fills_up_under_says_to_restore_again(app, server, folder, tmp_path, disk_fills_up):
+    archive = make_backup(app, tmp_path)
+    stop_seerr(server)
+    disk_fills_up()
+    with pytest.raises(SeerrError) as caught:
+        app.restore_from_file(archive)
+    assert str(caught.value) == ("seerr: the restore stopped partway (No space left on device) - restore again before "
+                                 "starting Seerr")
+
+
+def test_a_restore_without_room_changes_nothing(app, server, folder, tmp_path, no_room):
+    archive = make_backup(app, tmp_path)
+    (folder / "settings.json").write_text(settings(title="S"))
+    stop_seerr(server)
+    no_room()
+    with pytest.raises(SeerrError, match="so nothing was restored - free some space first"):
+        app.restore_from_file(archive)
+    assert (folder / "settings.json").read_text() == settings(title="S")

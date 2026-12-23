@@ -600,3 +600,22 @@ def test_restore_never_writes_through_a_link_in_plexs_folder(folder, source, tmp
     with pytest.raises(PlexError, match=f"^plex: {linked} in .* is a link - Backuparr won't write through it$"):
         stopped(folder).restore_from_file(archive_path)
     assert tree() == before
+
+
+def test_a_restore_the_disk_fills_up_under_says_to_restore_again(folder, source, tmp_path, disk_fills_up):
+    archive_path = make_backup(driver(str(source)), tmp_path)
+    disk_fills_up()
+    with pytest.raises(PlexError) as caught:
+        stopped(folder).restore_from_file(archive_path)
+    assert str(caught.value) == ("plex: the restore stopped partway (No space left on device) - restore again before starting "
+                                 "Plex")
+
+
+def test_a_restore_without_room_changes_nothing(folder, source, tmp_path, no_room):
+    archive_path = make_backup(driver(str(source)), tmp_path)
+    shorter = '<Preferences ProcessedMachineIdentifier="fixture-server"/>'
+    (folder / PREFERENCES).write_text(shorter)
+    no_room()
+    with pytest.raises(PlexError, match='so nothing was restored - free some space first'):
+        stopped(folder).restore_from_file(archive_path)
+    assert (folder / PREFERENCES).read_text() == shorter

@@ -559,22 +559,18 @@ class NavidromeApp:
             replaced = [*sorted(names), *sorted(journals)]
             mounted.refuse_links(self.data_dir, replaced, NavidromeError, "navidrome")
             mounted.refuse_not_files(self.data_dir, replaced, NavidromeError, "navidrome")
+            mounted.require_room([(self.data_dir, {info.filename: info.file_size for info in members})], NavidromeError, "navidrome")
             self._require_stopped()
             for name in sorted(databases, key=lambda name: (name != DATABASE, name)):
                 if not _in_storage(name) and sqlite_snapshot.in_wal_mode(self.data_dir, name) is not None:
                     self._claim(name)
             # Navidrome's user, as it made navidrome.db.
             owner = os.stat(self._path(DATABASE))
-            try:
+            with mounted.writing(NavidromeError, "navidrome", "Navidrome"):
                 for info in members:
                     self._write(archive, info, owner)
                     if info.filename in databases:
                         self._remove_journals(info.filename)
-            except (OSError, NavidromeError) as exc:
-                reason = str(exc).partition(": ")[2] if isinstance(exc, NavidromeError) else \
-                    exc.strerror or type(exc).__name__
-                raise NavidromeError(f"navidrome: the restore stopped partway ({reason}) - restore again before starting "
-                                     "Navidrome") from exc
         elsewhere = [plugin for plugin in files_elsewhere(manifest)
                      if not os.path.isfile(self._path(PLUGINS, f"{os.path.basename(plugin)}{_PLUGIN_FILE}"))]
         logger.info("navidrome: restored the database and %d other files into %s", len(members) - 1, self.data_dir)

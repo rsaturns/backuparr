@@ -773,3 +773,13 @@ def test_the_open_database_helper_is_what_a_running_navidrome_does(tmp_path):
     assert (tmp_path / "navidrome.db-wal").exists()
     db.close()
     assert not (tmp_path / "navidrome.db-wal").exists()
+
+
+def test_a_restore_without_room_changes_nothing(server, data, tmp_path, no_room):
+    stop(server)
+    before = rows(data / "navidrome.db")
+    backup = make_backup(tmp_path / "b.zip", {"artwork/radio/new.jpg": b"x" * 10_000})
+    no_room()
+    with pytest.raises(NavidromeError, match="so nothing was restored - free some space first"):
+        restore(data, backup, tmp_path)
+    assert rows(data / "navidrome.db") == before and not (data / "artwork/radio/new.jpg").exists()

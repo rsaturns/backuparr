@@ -377,3 +377,36 @@ def test_restore_never_writes_or_deletes_through_a_link_in_embys_folder(app, ser
         app.restore_from_file(archive)
     assert sorted(os.listdir(outside)) == ["auth.json", "system.xml"]
     assert (outside / "system.xml").read_text() == "Backuparr's file"
+
+
+def test_a_restore_the_disk_fills_up_under_says_to_restore_again(app, server, folder, tmp_path, disk_fills_up):
+    archive = make_backup(app, tmp_path)
+    stop_emby(server)
+    disk_fills_up()
+    with pytest.raises(EmbyError) as caught:
+        app.restore_from_file(archive)
+    assert str(caught.value) == ("emby: the restore stopped partway (No space left on device) - restore again before "
+                                 "starting Emby")
+
+
+def test_what_a_restore_deletes_makes_room_for_it(app, server, folder, tmp_path, no_room):
+    # A collection made since the backup goes before the databases are written.
+    archive = make_backup(app, tmp_path)
+    (folder / "metadata/collections/Later").mkdir()
+    (folder / "metadata/collections/Later/poster.jpg").write_bytes(b"x" * 100_000)
+    (folder / "config/system.xml").write_text("")
+    stop_emby(server)
+    no_room()
+    app.restore_from_file(archive)
+    assert (folder / "config/system.xml").read_text() and not (folder / "metadata/collections/Later").exists()
+
+
+def test_a_restore_without_room_changes_nothing(app, server, folder, tmp_path, no_room):
+    archive = make_backup(app, tmp_path)
+    make_db(folder / "data/library.db", rows=("after the backup",)).close()
+    (folder / "metadata/collections/Set/collection.nfo").unlink()
+    stop_emby(server)
+    no_room()
+    with pytest.raises(EmbyError, match="so nothing was restored - free some space first"):
+        app.restore_from_file(archive)
+    assert rows(folder / "data/library.db") == ["after the backup"]

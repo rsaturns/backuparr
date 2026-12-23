@@ -920,3 +920,27 @@ def test_a_restore_that_fails_before_changing_anything_says_so(its_own, tmp_path
     assert str(exc.value) == ("adguardhome: AdGuard Home answered HTTP 500 to /clients (see its log) - nothing was "
                               "changed")
     assert its_own.writes == 0
+
+
+def restore_folders(conf, work, backup, tmp_path):
+    return restore_actions.restore_app("adguardhome", {"url": URL, "username": USER, "password": PASSWORD,
+                                                       "config_dir": str(conf), "work_dir": str(work)}, str(tmp_path), backup)
+
+
+def test_a_folder_restore_the_disk_fills_up_under_says_to_restore_again(stopped_adguard, tmp_path, disk_fills_up):
+    backup = folder_backup(tmp_path / "b.zip")
+    disk_fills_up()
+    with pytest.raises(AdGuardHomeError) as caught:
+        restore_folders(*stopped_adguard, backup, tmp_path)
+    assert str(caught.value) == ("adguardhome: the restore stopped partway (No space left on device) - restore again before "
+                                 "starting AdGuard Home")
+
+
+def test_a_folder_restore_without_room_changes_nothing(stopped_adguard, tmp_path, no_room):
+    conf, work = stopped_adguard
+    before = {path: path.read_bytes() for folder in (conf, work) for path in folder.rglob("*") if path.is_file()}
+    backup = folder_backup(tmp_path / "b.zip", members={"data/stats.db": b"x" * 10_000})
+    no_room()
+    with pytest.raises(AdGuardHomeError, match="so nothing was restored - free some space first"):
+        restore_folders(conf, work, backup, tmp_path)
+    assert {path: path.read_bytes() for path in before} == before

@@ -255,6 +255,30 @@ def inline(isolated_webui, monkeypatch):
 
 
 @pytest.fixture
+def disk_fills_up(monkeypatch):
+    """Call it for the disk of an app's folder to be full from a restore's
+    first write there on."""
+    from apps import mounted
+
+    def full(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    return lambda: monkeypatch.setattr(mounted, "write_in_place", full)
+
+
+@pytest.fixture
+def no_room(monkeypatch):
+    """Call it for the disk of an app's folder to have nothing free."""
+    from apps import mounted, sqlite_snapshot
+    disk = type("Disk", (), {"f_blocks": 1000, "f_bavail": 0, "f_frsize": 4096})
+
+    def full():
+        monkeypatch.setattr(mounted.os, "statvfs", lambda path: disk)
+        monkeypatch.setattr(sqlite_snapshot, "filesystem_type", lambda path: "ext4")
+    return full
+
+
+@pytest.fixture
 def dns_down(monkeypatch):
     """Every hostname lookup fails, as for a container that isn't on the
     caller's Docker network - the real requests/urllib3 error chain, no

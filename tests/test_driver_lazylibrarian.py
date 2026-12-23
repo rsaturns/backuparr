@@ -435,3 +435,24 @@ def test_a_dropped_call_is_late_but_a_refused_one_isnt(app, server, folder, tmp_
         make_backup(app, tmp_path)
     assert "apikey" not in str(raised.value)  # _call's message still leaves the key out
     assert (getattr(app, "late_copy", None) is not None) == late
+
+
+def test_a_restore_the_disk_fills_up_under_says_to_restore_again(app, server, folder, tmp_path, disk_fills_up):
+    archive = make_backup(app, tmp_path)
+    stop(server)
+    disk_fills_up()
+    with pytest.raises(LazyLibrarianError) as caught:
+        app.restore_from_file(archive)
+    assert str(caught.value) == ("lazylibrarian: the restore stopped partway (No space left on device) - restore again before "
+                                 "starting LazyLibrarian")
+
+
+def test_a_restore_without_room_changes_nothing(app, server, folder, tmp_path, no_room):
+    archive = make_backup(app, tmp_path)
+    make_db(folder / "lazylibrarian.db", rows=("added later",)).close()
+    (folder / "dicts.json").write_text("{}")
+    stop(server)
+    no_room()
+    with pytest.raises(LazyLibrarianError, match="so nothing was restored - free some space first"):
+        app.restore_from_file(archive)
+    assert rows(folder / "lazylibrarian.db") == ["added later"]

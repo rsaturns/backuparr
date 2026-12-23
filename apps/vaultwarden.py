@@ -622,17 +622,17 @@ class VaultwardenApp(postgres.AppDatabase):
             if backup_level > migration_level(target):
                 raise VaultwardenError("vaultwarden: this backup comes from a newer Vaultwarden than the one installed - "
                                        "update Vaultwarden first")
+            files = [i for i in members if i.filename not in (MANIFEST, DATABASE)]
+            mounted.require_room([(self.data_dir, {DATABASE: os.path.getsize(restored), **{i.filename: i.file_size for i in files}})],
+                                 VaultwardenError, "vaultwarden")
             self._check_stopped()
-            mounted.copy_in_place(restored, self.data_dir, DATABASE, VaultwardenError, "vaultwarden")
-        mounted.remove_journal_files(target)
-        written = 0
-        with zipfile.ZipFile(local_zip_path) as zf:
-            for info in members:
-                if info.filename not in (MANIFEST, DATABASE):
+            with mounted.writing(VaultwardenError, "vaultwarden", "Vaultwarden"), zipfile.ZipFile(local_zip_path) as zf:
+                mounted.copy_in_place(restored, self.data_dir, DATABASE, VaultwardenError, "vaultwarden")
+                mounted.remove_journal_files(target)
+                for info in files:
                     self._write(zf, info, info.filename)
-                    written += 1
         logger.info("vaultwarden: restored the database and %d other files into %s - start Vaultwarden to load them",
-                    written, self.data_dir)
+                    len(files), self.data_dir)
         if kept_config:
             logger.info("vaultwarden: left %s as it was: the backup's names other places for Vaultwarden's data than "
                         "its own does", CONFIG)
@@ -710,6 +710,9 @@ class VaultwardenApp(postgres.AppDatabase):
                 raise VaultwardenError(
                     f"vaultwarden: Backuparr can't write {blocked} - mount the data folder read-write to restore, "
                     "and run Vaultwarden as Backuparr's user (it runs as root by default)")
+            with zipfile.ZipFile(own) as zf:
+                mounted.require_room([(self.data_dir, {name: zf.getinfo(name).file_size for name in names})], VaultwardenError,
+                                     "vaultwarden")
             chosen["names"] = names
 
         def restore_files(own):

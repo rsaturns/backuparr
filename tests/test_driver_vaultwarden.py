@@ -497,3 +497,24 @@ def test_a_sqlite_restore_refuses_a_vaultwarden_that_may_run(app, server, folder
     with pytest.raises(VaultwardenError, match="gave no clear answer in 3 tries"):
         app.restore_from_file(archive)
     assert (folder / "db.sqlite3").read_bytes() == before
+
+
+def test_a_restore_the_disk_fills_up_under_says_to_restore_again(app, server, folder, tmp_path, disk_fills_up):
+    archive = make_backup(app, tmp_path)
+    stop(server)
+    disk_fills_up()
+    with pytest.raises(VaultwardenError) as caught:
+        app.restore_from_file(archive)
+    assert str(caught.value) == ("vaultwarden: the restore stopped partway (No space left on device) - restore again before "
+                                 "starting Vaultwarden")
+
+
+def test_a_restore_without_room_changes_nothing(app, server, folder, tmp_path, no_room):
+    archive = make_backup(app, tmp_path)
+    make_db(folder / "db.sqlite3", users=("added later",)).close()
+    os.remove(folder / "attachments/cipher-1/file-1")
+    stop(server)
+    no_room()
+    with pytest.raises(VaultwardenError, match="so nothing was restored - free some space first"):
+        app.restore_from_file(archive)
+    assert users(folder / "db.sqlite3") == ["added later"]

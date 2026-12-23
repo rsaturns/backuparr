@@ -273,9 +273,12 @@ class LazyLibrarianApp:
             if problems:
                 raise LazyLibrarianError(
                     f"lazylibrarian: the backup's database failed SQLite's check ({'; '.join(problems[:3])})")
+            mounted.require_room([(self.data_dir, {name: os.path.getsize(os.path.join(work, name)) for name in names})],
+                                 LazyLibrarianError, "lazylibrarian")
             self._check_stopped()
-            for name in names:
-                mounted.copy_in_place(os.path.join(work, name), self.data_dir, name, LazyLibrarianError, "lazylibrarian")
-        mounted.remove_journal_files(self._path(DATABASE))
+            with mounted.writing(LazyLibrarianError, "lazylibrarian", "LazyLibrarian"):
+                for name in names:
+                    mounted.copy_in_place(os.path.join(work, name), self.data_dir, name, LazyLibrarianError, "lazylibrarian")
+                mounted.remove_journal_files(self._path(DATABASE))
         logger.info("lazylibrarian: restored %s into %s - start LazyLibrarian to load them",
                     ", ".join(names), self.data_dir)
