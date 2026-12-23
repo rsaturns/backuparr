@@ -5,7 +5,7 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [3.0.6] - 2026-12-22
 
-- Security: the forgot-password reset and first-run setup, which work without a login, now only answer at an address Backuparr knows: an IP address, a local name (`backuparr`, `tower.lan`) or a name listed in the new `BACKUPARR_ALLOWED_HOSTS`. Signing in and everything after it work at any address, as before. See https://docs.backuparr.com/security/#addresses-backuparr-knows
+- Security: the forgot-password reset and first-run setup, which work without a login, now only answer at an address Backuparr knows: an IP address, a local name (`backuparr`, `tower.lan`) or a name listed in the new `BACKUPARR_ALLOWED_HOSTS`. Signing in and everything after it work at any address, as before. See https://docs.backuparr.com/security/#addresses-backuparr-knows Thanks to Adam Palmer (@adam-palmer1) of CWA Security, https://cwasec.com, for the report.
 - Action needed with `BACKUPARR_DISABLE_AUTH`: the whole web UI and API now follow the same rule, so set `BACKUPARR_ALLOWED_HOSTS` to the domain name your proxy serves Backuparr at, or it answers 403. Home Assistant's status isn't affected.
 
 ## [3.0.5] - 2026-12-22
