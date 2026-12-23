@@ -16,8 +16,8 @@ matching checksum, are restored (require_recorded).
 
 An app in RECORDED_ONLY (Dispatcharr, #292; Mealie, #287; Stirling-PDF, #285;
 Portainer, #283; TrueNAS, #293; AdGuard Home, #294; Technitium, #288;
-Audiobookshelf, #284; Navidrome, #290) has every backup checked the same way, whatever it
-holds: only one recorded when it was made, with the app's version and a
+Audiobookshelf, #284; Navidrome, #290; Jellystat, #291) has every backup
+checked the same way, whatever it holds: only one recorded when it was made, with the app's version and a
 matching checksum, is restored.
 
 An app whose driver has check_restore_target() (Seerr, Vaultwarden, Navidrome) also
@@ -50,7 +50,7 @@ STOPPED_FOR_RESTORE_FILES = {"adguardhome": re.compile(adguardhome.FOLDER_FILES)
 # backup from a newer one, and without the record that can't be checked.
 # A backup made before an app joins goes back by hand, in the app.
 RECORDED_ONLY = {"dispatcharr", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome", "technitium",
-                 "audiobookshelf", "navidrome"}
+                 "audiobookshelf", "navidrome", "jellystat"}
 
 
 def recorded_only(app):
