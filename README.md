@@ -53,7 +53,7 @@ Servarr apps, Bazarr, Seerr and Vaultwarden are included. See the
 backups and credentials are kept safe:
 [Security principles](https://docs.backuparr.com/security-principles/).
 
-**Where backups go:** <kbd><img src="webui/static/icons/local.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Local&nbsp;Storage</kbd> <kbd><img src="webui/static/icons/google-drive.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Google&nbsp;Drive</kbd> <kbd><img src="webui/static/icons/microsoft-onedrive.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;OneDrive</kbd> <kbd><img src="webui/static/icons/dropbox.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Dropbox</kbd> <kbd><img src="webui/static/icons/cloud-storage.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;S3-compatible&nbsp;Cloud&nbsp;Storage</kbd>
+**Where backups go:** <kbd><img src="webui/static/icons/local.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Local&nbsp;Storage</kbd> <kbd><img src="webui/static/icons/google-drive.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Google&nbsp;Drive</kbd> <kbd><img src="webui/static/icons/microsoft-onedrive.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;OneDrive</kbd> <kbd><img src="webui/static/icons/dropbox.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Dropbox</kbd> <kbd><img src="webui/static/icons/proton-drive.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;Proton&nbsp;Drive</kbd> <kbd><img src="webui/static/icons/cloud-storage.svg" alt="" width="20" height="20" align="absmiddle">&nbsp;S3-compatible&nbsp;Cloud&nbsp;Storage</kbd>
 
 ## Screenshots
 
@@ -82,7 +82,7 @@ in the web UI, not env vars.
     </td>
     <td width="50%" valign="top">
       <b>Every destination at once</b><br>
-      Local Storage, Google Drive, OneDrive, Dropbox and S3-compatible Cloud Storage, set up in the web UI with retention set once or per destination.
+      Local Storage, Google Drive, OneDrive, Dropbox, Proton Drive and S3-compatible Cloud Storage, set up in the web UI with retention set once or per destination.
     </td>
   </tr>
   <tr>
@@ -223,7 +223,7 @@ After that:
 | **[Features](https://docs.backuparr.com/features/)** | Everything Backuparr does, in one list |
 | **[Getting started](https://docs.backuparr.com/getting-started/)** | Docker, Unraid, building from source, the first run and updating |
 | **[Apps](https://docs.backuparr.com/apps/)** | How each app is backed up and restored |
-| **[Destinations](https://docs.backuparr.com/destinations/)** | Local Storage, Google Drive, OneDrive, Dropbox and S3-compatible Cloud Storage |
+| **[Destinations](https://docs.backuparr.com/destinations/)** | Local Storage, Google Drive, OneDrive, Dropbox, Proton Drive and S3-compatible Cloud Storage |
 | **[Settings](https://docs.backuparr.com/settings/)** | Prowlarr discovery, multiple instances of an app, reverse-proxy headers |
 | **[Backups and history](https://docs.backuparr.com/backups/)** | Schedule, retention, run logs, History |
 | **[Restoring](https://docs.backuparr.com/restoring/)** | Apps, the version check, and Backuparr itself |

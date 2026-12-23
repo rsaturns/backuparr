@@ -144,7 +144,8 @@ them too.
 ## Restoring Backuparr itself
 
 Backuparr's own backup brings back its settings, destinations, cloud
-connections and login. It's `backuparr/backuparr_<date>_<time>.enc` on each
+connections and login. Only [Proton Drive](destinations.md#proton-drive) has to
+be connected again. It's `backuparr/backuparr_<date>_<time>.enc` on each
 destination, and you can also download it from History.
 
 {: .important }

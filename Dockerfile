@@ -1,3 +1,47 @@
+# Proton's own Drive CLI (#299), built from its unmodified source: only a
+# build of our own names Backuparr in its requests, as Proton asks of every
+# other app, and only Proton's carries the key that sends crash reports.
+# Checked by the commit's hash, never by its tag: Proton has moved the tag
+# (December 2026). PROTON_SDK_VERSION is the SDK version Proton's own build of
+# that release reports. scripts/security_scan.py says when a newer one is out;
+# scripts/proton_cli_check.py checks in CI that it still works with ours.
+# This stage always runs on the builder's own architecture and compiles for the
+# image's, with that architecture's Bun from the same pinned image.
+FROM oven/bun:1.4.2-alpine@sha256:d888c0ae6c86d7866ff10c5aafdd9077b36aee6455b33dd270fb93c0dd5cef6f AS bun-runtime
+FROM --platform=$BUILDPLATFORM oven/bun:1.4.2-alpine@sha256:d888c0ae6c86d7866ff10c5aafdd9077b36aee6455b33dd270fb93c0dd5cef6f AS proton-drive
+ARG PROTON_CLI_VERSION=0.9.0
+ARG PROTON_CLI_COMMIT=df581d96a1eae92afdf088e684f5244fab6da75d
+ARG PROTON_SDK_VERSION=0.22.2
+RUN apk add --no-cache git nodejs npm
+WORKDIR /src
+RUN git init -q . \
+    && git fetch -q --depth 1 https://github.com/ProtonDriveApps/sdk.git "$PROTON_CLI_COMMIT" \
+    && test "$(git rev-parse FETCH_HEAD)" = "$PROTON_CLI_COMMIT" \
+    && git checkout -q FETCH_HEAD
+# Every package as Proton's lockfiles pin it, with its hash; none runs a script.
+RUN for d in client/js incubating/account/js cli; do \
+        (cd "$d" && bun install --frozen-lockfile --ignore-scripts) || exit 1; done
+COPY --from=bun-runtime /usr/local/bin/bun /bun-runtime
+COPY VERSION /VERSION
+ARG TARGETARCH
+# Without the network: what goes in is what was checked above. Bun downloads
+# another architecture's runtime unless it finds it in its cache.
+# The version is one of the forms Proton takes: 3.5.0-stable, 3.5.0-beta.
+RUN --network=none set -eu; \
+    case "$TARGETARCH" in \
+        amd64) target=bun-linux-x64-musl; runtime=$target ;; \
+        arm64) target=bun-linux-arm64-musl; runtime=bun-linux-aarch64-musl ;; \
+        *) echo "no Bun for $TARGETARCH"; exit 1 ;; \
+    esac; \
+    version="$(cat /VERSION)"; \
+    case "$version" in *-*) channel=beta ;; *) channel=stable ;; esac; \
+    (cd client/js && npm run build); \
+    cd cli; \
+    cache="$(bun pm cache)"; \
+    install -D -m 755 /bun-runtime "${cache:?}/$runtime-v$(bun --version)"; \
+    CLI_APP_VERSION_NAME=external-drive-backuparr CLI_VERSION="${version%%-*}-$channel" \
+        JS_VERSION="$PROTON_SDK_VERSION" CLI_OUTPUT_DIR=/out bun run build "$target"
+
 # Pinned by digest so every build uses the base image CI tested (and
 # scripts/test_in_image.sh runs the tests in). Dependabot opens a PR when
 # python:3.15-alpine moves, so Alpine and Python fixes arrive as tested PRs.
@@ -41,6 +85,9 @@ COPY requirements.txt /app/
 # vendored copies of urllib3, msgpack and setuptools that scanners flag.
 RUN pip install --no-cache-dir --require-hashes -r requirements.txt \
     && pip uninstall -y pip
+
+COPY --from=proton-drive /out/proton-drive /usr/local/bin/proton-drive
+COPY --from=proton-drive /src/LICENSE.md /usr/local/share/licenses/proton-drive/LICENSE.md
 
 # The license travels with the image (/app/LICENSE).
 COPY *.py entrypoint.sh VERSION LICENSE /app/

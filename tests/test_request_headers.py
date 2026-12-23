@@ -21,6 +21,7 @@ from apps.seerr import SeerrError
 from apps.nzbget import NzbgetError
 from apps.plex import PlexError
 from apps.http_headers import REFUSAL_HINT, RequestHeadersError, configure_app_headers, validate_request_headers
+from destinations import rclone_util
 
 
 SECRET = "Basic c2VydmljZTpmaXh0dXJlLXBhc3N3b3Jk"
@@ -440,7 +441,7 @@ def test_scheduled_backup_and_web_restore_send_headers_at_every_phase(authed_cli
             Path(dst).write_bytes(zip_bytes)
         else:
             uploaded.append(dst)
-    monkeypatch.setattr(backup.rclone_util, "copyto", copyto)
+    monkeypatch.setattr(rclone_util, "copyto", copyto)
     monkeypatch.setattr(backup, "apply_retention", lambda *a, **kw: None)
     monkeypatch.setattr(backup.destination_util, "remote_root", lambda *a: "/dest")
     cfg = config_store.load_config()

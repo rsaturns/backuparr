@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs the test suite in the image the Dockerfile builds on (its FROM line,
-# digest included), as an ordinary user, so the tests see the Python and
+# Runs the test suite in the image the Dockerfile builds on (its last FROM
+# line, digest included: those before it only build Proton's CLI), as an ordinary user, so the tests see the Python and
 # musl the app ships with and no second Python version has to be kept in
 # step with the Dockerfile. CI and the release workflow both use it.
 # Arguments go to pytest:
@@ -9,7 +9,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BASE="$(sed -n 's/^FROM[[:space:]]\{1,\}\([^[:space:]]\{1,\}\).*/\1/p' "$ROOT/Dockerfile" | head -n 1)"
+BASE="$(sed -n 's/^FROM[[:space:]]\{1,\}\([^[:space:]]\{1,\}\).*/\1/p' "$ROOT/Dockerfile" | tail -n 1)"
 [ -n "$BASE" ] || { echo "test_in_image.sh: no FROM line in the Dockerfile" >&2; exit 1; }
 TAG="backuparr-tests:$$"
 trap 'docker rmi -f "$TAG" >/dev/null 2>&1 || true' EXIT

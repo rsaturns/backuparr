@@ -52,8 +52,9 @@ counted from when the run started, separately on each destination.
   `<app>/<app>_<date>_<time>.<ext>`, the app's own file type, with `.enc`
   added when [encrypted](security.md#encrypted-backups). So a destination
   folder can hold other files.
-- **On Google Drive and OneDrive, deleting is permanent:** backups don't go to
-  the trash or recycle bin, which would still count against your storage.
+- **On Google Drive, OneDrive and Proton Drive, deleting is permanent:**
+  backups don't stay in the trash or recycle bin, which would still count
+  against your storage.
 
 **One destination's own retention:** to keep backups longer or shorter on one
 destination, set **Retention (days)** on its card under Settings >
@@ -147,7 +148,7 @@ free space, shown as "only ... free" when it isn't enough.
 
 - **On Google Drive, OneDrive and Dropbox,** the free space is the whole
   account's.
-- **For S3-compatible Cloud Storage,** free space is unknown.
+- **For Proton Drive and S3-compatible Cloud Storage,** free space is unknown.
 
 Under each retention field in Settings, a line says how many backups of each
 app it keeps and the room they need. It changes as you change the retention,

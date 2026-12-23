@@ -18,7 +18,7 @@ from cryptography.fernet import Fernet
 
 from backups import app_copies, manifest, runlog, self_backup
 from core import atomic_file, auth_store, config_store, secrets_crypto, tls
-from destinations import destination_util, rclone_util
+from destinations import destination_util, proton_cli, rclone_util
 from apps.base import AppError
 from webui.version import VERSION
 
@@ -169,6 +169,9 @@ def apply(members, key):
     except rclone_util.RcloneError as exc:
         warnings.append(f"The cloud connections couldn't all be restored ({exc.detail}); "
                         "the next backup sets them up again from the restored settings.")
+    proton = (restored.get("destinations") or {}).get("proton")
+    if isinstance(proton, dict) and proton.get("enabled") and not proton_cli.connected():
+        warnings.append("Proton Drive's sign-in isn't part of the backup: connect it again in Settings.")
     key_pem, cert_pem = (members.get(name) for name in tls.BACKUP_NAMES)
     if key_pem and cert_pem:
         tls.restore_files(key_pem, cert_pem)

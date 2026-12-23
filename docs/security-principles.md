@@ -24,8 +24,8 @@ attacker's side.
 ## The principles
 
 - **Your data stays yours.** Backups go only to the destinations you enable:
-  a folder you mount, or your own Google Drive, OneDrive, Dropbox or
-  S3-compatible bucket. There's no Backuparr account, cloud service or telemetry.
+  a folder you mount, or your own Google Drive, OneDrive, Dropbox, Proton
+  Drive or S3-compatible bucket. There's no Backuparr account, cloud service or telemetry.
 - **Encrypted before it leaves.** Backups are encrypted with a key only your
   install holds, so a destination stores files it can't read.
 - **Secure by default.** The safe setting is the one you get without asking:
@@ -54,6 +54,10 @@ this:
   [Encryption at rest](security.md#encryption-at-rest).
 - **rclone's settings** (`rclone.conf`, the cloud tokens and Cloud Storage's
   keys) are encrypted with rclone's own config encryption.
+- **Proton Drive's session** can open the whole Proton account, as Proton has
+  no narrower sign-in. It's encrypted with your install's key, in a private
+  folder of its own, and left out of Backuparr's own backup. See
+  [What Backuparr can reach](destinations.md#what-backuparr-can-reach).
 - **Files are private.** Backuparr drops from root to your `PUID` before it
   starts, and its files are readable by that user only.
 - **The key is shown once.** After setup Backuparr shows your encryption key
@@ -188,7 +192,7 @@ lists each one and why.
 | The test suite (over 2,000 tests, in the same Alpine image the app ships in, with a linter) and a smoke test of the built image, on both amd64 and arm64 | Every change, before it's merged | Stops the merge |
 | GitHub's CodeQL security analysis | Every change, before it's merged | One of high or critical severity stops the merge until it's fixed, or dismissed with the reason it can't be exploited |
 | Dependency review | Every change | A package with a known vulnerability, or under an unexpected license, fails its review |
-| A [Trivy](https://trivy.dev/) scan of the image, for known vulnerabilities in its system packages, its Python packages and rclone | Every change, again before each release, and every week after | A critical or high one with a fix out fails the build, so it's fixed before anything is merged or released. The weekly scan catches one found after a release. |
+| A [Trivy](https://trivy.dev/) scan of the image, for known vulnerabilities in its system packages, its Python packages and rclone | Every change, again before each release, and every week after | A critical or high one with a fix out fails the build, so it's fixed before anything is merged or released. The weekly scan catches one found after a release. It can't look inside Proton's CLI, one compiled file: a weekly check says when Proton has a newer one. |
 
 - **Open source** under the [AGPLv3](https://github.com/rsaturns/backuparr/blob/main/LICENSE):
   anyone can read what Backuparr does with their data.

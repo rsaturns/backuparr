@@ -158,7 +158,7 @@ function destLabel(destId) {
 }
 
 // Short labels for the small icon row - destLabel()'s full names are too long there.
-const SHORT_DEST_LABEL = { local: "Local", gdrive: "Google Drive", onedrive: "OneDrive", dropbox: "Dropbox", s3: "Cloud Storage" };
+const SHORT_DEST_LABEL = { local: "Local", gdrive: "Google Drive", onedrive: "OneDrive", dropbox: "Dropbox", proton: "Proton Drive", s3: "Cloud Storage" };
 
 function enabledDestinationIds(cfg) {
   // Order from DESTINATION_META, not Object.keys - jsonify() sorts keys
@@ -318,7 +318,7 @@ function storageDetails(id, d, details, separator) {
   details.append(separator, used);
   apiFetch(`/api/storage/${id}/space`).then((space) => {
     if (space.free == null) {
-      if (id === "s3") details.append(" · ", "Free space unknown");
+      if (id === "s3" || id === "proton") details.append(" · ", "Free space unknown");
       return;
     }
     // Backuparr's own backups are already in "used", so they have
@@ -1962,6 +1962,7 @@ function fillDestCard(destId, cfg) {
   if (body) body.classList.toggle("hidden", !cfg.enabled);
   if (destId === "gdrive") updateGdriveUI(cfg);
   if (TOKEN_DESTS[destId]) updateTokenDestUI(destId, cfg);
+  if (destId === "proton") updateProtonUI(cfg);
   if (destId === "s3") {
     S3_SAVED_CONNECTION = cfg.has_secret_access_key ? cfg : null;
     updateS3Provider(card);
@@ -2971,6 +2972,160 @@ async function disconnectTokenDest(destId) {
   }
 }
 
+// ------------------------------------------------------- Proton Drive ----
+// The user signs in on Proton's own page, in a window of its own, while the
+// server waits (destinations/proton_sign_in.py). This asks how it's going until
+// it ends. The link to that page is a button too: for a window the browser
+// blocked or the user closed, and to open it on another device.
+const PROTON_SESSION = 'Proton Drive Generic Client';
+const PROTON_POLL_MS = 3000;
+let PROTON_CFG = {};
+let PROTON_TIMER = null;
+let PROTON_WINDOW = false; // whether this sign-in's page opened in a window
+
+function showProtonState({ connected = false, url = null, busy = false, open = false, text }) {
+  const show = (id, on) => document.getElementById(id).classList.toggle("hidden", !on);
+  const card = destCard("proton");
+  const waiting = busy || !!url;
+  // Switched off, but there's something to read here: a sign-in started
+  // before this page was loaded, or what's left to do after disconnecting.
+  if (waiting || open) card.querySelector(".app-card-body").classList.remove("hidden");
+  card.querySelector(".test-dest-btn").classList.toggle("hidden", waiting);
+  const result = card.querySelector(".test-result");
+  result.textContent = "";
+  result.className = "test-result";
+  show("proton-connect-btn", !connected && !waiting);
+  show("proton-sign-in-link", !!url);
+  show("proton-cancel-btn", !!url);
+  show("proton-disconnect-btn", connected);
+  show("proton-notice", !connected);
+  const link = document.getElementById("proton-sign-in-link");
+  if (url) link.href = url;
+  else link.removeAttribute("href");
+  // The way in when there's no window, and only a way back to it when there is.
+  link.classList.toggle("btn-primary", !PROTON_WINDOW);
+  link.classList.toggle("btn-ghost", PROTON_WINDOW);
+  link.textContent = PROTON_WINDOW ? "Open it again" : "Open sign-in page";
+  document.getElementById("proton-status").textContent = text;
+}
+
+function updateProtonUI(cfg) {
+  PROTON_CFG = cfg;
+  if (cfg.connected) {
+    stopProtonPoll();
+    const since = cfg.signed_in_at ? ` since ${fmtTime(cfg.signed_in_at)}` : "";
+    showProtonState({
+      connected: true,
+      text: `Connected${since} - backing up to the Backuparr folder in your Proton Drive. Proton lists this session as "${PROTON_SESSION}".`,
+    });
+    return;
+  }
+  if (PROTON_TIMER !== null) return; // a sign-in is going on: it says so itself
+  showProtonState({ text: cfg.enabled ? "Not connected any more - connect again to go on backing up here." : "Not connected yet." });
+  // One started before this page was loaded.
+  apiFetch("/api/destinations/proton/connect").then((status) => {
+    if (status.state === "waiting" && PROTON_TIMER === null) protonSignInStatus(status);
+  }).catch(() => {});
+}
+
+function stopProtonPoll() {
+  clearTimeout(PROTON_TIMER);
+  PROTON_TIMER = null;
+}
+
+async function protonSignInStatus(status) {
+  if (status.state === "waiting") {
+    showProtonState({
+      url: status.url, busy: true,
+      text: PROTON_WINDOW ? "Sign in to Proton in the new window, within 10 minutes. This page updates by itself."
+        : "Open Proton's sign-in page and sign in, within 10 minutes. This page updates by itself.",
+    });
+    PROTON_TIMER = setTimeout(async () => {
+      let next = status;
+      try {
+        next = await apiFetch("/api/destinations/proton/connect");
+      } catch (e) { /* asked again */ }
+      if (PROTON_TIMER !== null) protonSignInStatus(next);
+    }, PROTON_POLL_MS);
+    return;
+  }
+  stopProtonPoll();
+  PROTON_WINDOW = false;
+  if (status.state === "connected") {
+    toast("Proton Drive connected", "ok");
+    await refreshProtonCard();
+  } else {
+    showProtonState({ text: "Not connected yet." });
+    if (status.state === "failed") toast(`Could not connect: ${clause(status.error)}`, "fail");
+  }
+}
+
+// Only its own section, as it's connected now: loadConfig() would drop
+// whatever else was typed while the user signed in.
+async function refreshProtonCard() {
+  const cfg = (await apiFetch("/api/config")).destinations.proton;
+  const card = destCard("proton");
+  card.querySelector(".d-enabled").checked = cfg.enabled;
+  card.querySelector(".app-card-body").classList.toggle("hidden", !cfg.enabled);
+  if (SETTINGS_SNAPSHOT !== null) {
+    const saved = JSON.parse(SETTINGS_SNAPSHOT);
+    saved.destinations.proton.enabled = cfg.enabled;
+    SETTINGS_SNAPSHOT = JSON.stringify(saved);
+  }
+  updateProtonUI(cfg);
+  updateStorageHints();
+}
+
+async function connectProton() {
+  // Opened by the click itself, empty, as a browser blocks one that's opened
+  // later. Null when it's blocked all the same.
+  const page = window.open("", "_blank", "popup,width=560,height=760");
+  if (page) page.document.body.textContent = "Opening Proton's sign-in page...";
+  showProtonState({ busy: true, text: "Asking Proton for a sign-in page..." });
+  try {
+    const status = await apiFetch("/api/destinations/proton/connect", { method: "POST" });
+    PROTON_WINDOW = !!page && !!status.url;
+    if (PROTON_WINDOW) {
+      // Proton's page gets no hold on this one. Nor has this one on it, so
+      // it's the user's to close.
+      page.opener = null;
+      page.location.replace(status.url);
+    } else if (page) {
+      page.close();
+    }
+    await protonSignInStatus(status);
+  } catch (e) {
+    if (page) page.close();
+    showProtonState({ text: "Not connected yet." });
+    toast(`Could not connect: ${clause(e.message)}`, "fail");
+  }
+}
+
+async function cancelProtonSignIn() {
+  stopProtonPoll();
+  PROTON_WINDOW = false;
+  showProtonState({ text: "Not connected yet." });
+  try {
+    await apiFetch("/api/destinations/proton/connect/cancel", { method: "POST" });
+  } catch (e) { /* it ends by itself within 10 minutes */ }
+}
+
+async function disconnectProton() {
+  if (!confirm("Disconnect Proton Drive? Existing backups already there are left untouched.")) return;
+  const since = PROTON_CFG.signed_in_at ? ` (signed in ${fmtTime(PROTON_CFG.signed_in_at)})` : "";
+  try {
+    await apiFetch("/api/destinations/proton/disconnect", { method: "POST" });
+    toast("Proton Drive disconnected", "ok");
+    await refreshProtonCard();
+    showProtonState({
+      open: true,
+      text: `Disconnected. Now revoke "${PROTON_SESSION}"${since} in your Proton account, under Security and privacy > Session management.`,
+    });
+  } catch (e) {
+    toast(`Could not disconnect: ${clause(e.message)}`, "fail");
+  }
+}
+
 // ------------------------------------------------------------ setup guide ----
 function openSetupGuide(destId) {
   const meta = DESTINATION_META.find((m) => m.id === destId);
@@ -3224,6 +3379,10 @@ function initSettingsEvents() {
   if (gdriveFolderBtn) gdriveFolderBtn.addEventListener("click", openGooglePicker);
   const gdriveDisconnectBtn = document.getElementById("gdrive-disconnect-btn");
   if (gdriveDisconnectBtn) gdriveDisconnectBtn.addEventListener("click", disconnectGdrive);
+
+  document.getElementById("proton-connect-btn").addEventListener("click", connectProton);
+  document.getElementById("proton-cancel-btn").addEventListener("click", cancelProtonSignIn);
+  document.getElementById("proton-disconnect-btn").addEventListener("click", disconnectProton);
 
   Object.keys(TOKEN_DESTS).forEach((destId) => {
     const connectBtn = document.getElementById(`${destId}-connect-btn`);

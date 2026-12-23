@@ -17,6 +17,7 @@ adds a way in, such as a new app, destination or API route.
 |---|---|---|
 | Your apps' API keys and logins | `config.json`, encrypted | Control of every app Backuparr backs up |
 | Cloud tokens | `rclone.conf`, encrypted | Your backups in the cloud, and for OneDrive and Dropbox more of the account |
+| Proton Drive's session | The `proton-drive` folder beside `config.json`, encrypted | The whole Proton account: it holds the password that unlocks the account's encryption keys, and Proton has no sign-in limited to Drive or to one folder |
 | Cloud Storage access keys | `config.json` and `rclone.conf`, encrypted | Read and write access to the bucket, subject to the key's permissions |
 | The encryption key | `secrets.key`, or `BACKUPARR_SECRETS_KEY` | Opens the stored credentials and every encrypted backup |
 | Backups | Your destinations | A full copy of each app: password vaults, firewall configs, your smart home, and the keys and logins apps such as Bookshelf keep for their indexers and download clients, or Dispatcharr for its M3U and EPG sources, GitLab's secrets file and SSH host keys, the resumes, job applications and contacts of Reactive Resume accounts, Mealie's signing key and API tokens, Stirling-PDF's API keys and login signing keys, Portainer's registry and Git logins, private keys and environments' TLS keys, TrueNAS's secret seed, dataset keys and SSH keys, Technitium's API tokens, TSIG keys and DNSSEC keys, the secret that signs Audiobookshelf's logins and API keys, Jellystat's accounts' password hashes with who watched what and from which IP address, and Navidrome's users' passwords, with the key that opens them when it's in its `navidrome.toml` |
@@ -89,6 +90,7 @@ Each table's last column is the risk that's left, if any.
 | Threat | What stops it | What's left |
 |---|---|---|
 | Reading backups where they're stored | Each backup is encrypted with AES-256-GCM, with a key derived from your encryption key and a salt of its own; a changed or cut file fails to decrypt. Apps whose backups hold secrets are always encrypted. Google Drive access is limited to files Backuparr made or you picked. | OneDrive and Dropbox connect through rclone's built-in apps, whose tokens reach more than Backuparr's folder, so treat those tokens like a password. A backup you turn encryption off for, or download, is readable. |
+| Misusing Proton Drive's session | It's encrypted with your encryption key, never leaves the server, not even in Backuparr's own backup, and only Proton's CLI gets it. You sign in on Proton's page, so Backuparr never has your password or 2FA code. | It opens the whole account, so someone who has both it and the encryption key can use it until you revoke it at Proton. Proton's **Confirm sign in** page doesn't name Backuparr, so confirm only a sign-in you just started. |
 | A forged backup of Backuparr itself | Restoring one needs your install's encryption key, and a backup from a newer Backuparr is refused. | - |
 | Losing the key | It's shown once, until you confirm you've saved it. | Without it no one can open your backups, Backuparr included. |
 
@@ -104,7 +106,7 @@ Each table's last column is the risk that's left, if any.
 
 | Threat | What stops it | What's left |
 |---|---|---|
-| A compromised dependency, Action or base image | Every Python package is pinned with its hash and the base image by its digest; a new version waits a week before it's proposed; Actions are pinned to commits. Every change runs the tests, CodeQL and a Trivy scan, and high or critical findings block it. Releases are built from scratch, the job that holds the registry credentials runs only after those checks, and each image carries signed provenance and an SBOM. See [How the code is checked](security-principles.md#how-the-code-is-checked). | - |
+| A compromised dependency, Action or base image | Every Python package is pinned with its hash and the base image by its digest; Proton's CLI is built from its source at a pinned commit, with its packages pinned by hash; a new version waits a week before it's proposed; Actions are pinned to commits. Every change runs the tests, CodeQL and a Trivy scan, and high or critical findings block it. Releases are built from scratch, the job that holds the registry credentials runs only after those checks, and each image carries signed provenance and an SBOM. See [How the code is checked](security-principles.md#how-the-code-is-checked). | The scan can't look inside Proton's CLI, which is compiled into one file with its packages. A weekly check says when Proton has a newer one. |
 
 ## Not covered
 

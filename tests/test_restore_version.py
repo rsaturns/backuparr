@@ -239,7 +239,7 @@ def restores(inline, authed_client, monkeypatch, tmp_path, installed, caplog):
     calls = []
     work = tmp_path / "work"
 
-    def fetch(root, app, filename=None):
+    def fetch(root, app, filename=None, wait=None):
         work.mkdir(exist_ok=True)
         path = work / filename
         path.write_bytes(DOWNLOAD)
@@ -247,7 +247,7 @@ def restores(inline, authed_client, monkeypatch, tmp_path, installed, caplog):
         return str(work), str(path), filename
 
     monkeypatch.setattr(restore_actions, "fetch_backup", fetch)
-    monkeypatch.setattr(restore_actions, "list_backups", lambda root, app: [f"{app}_2.zip"])
+    monkeypatch.setattr(restore_actions, "list_backups", lambda root, app, wait=None: [f"{app}_2.zip"])
     monkeypatch.setattr(restore_actions, "restore_app", lambda app, *a, **kw: calls.append(("restore", app)) or {})
     apps = {name: {"enabled": True, "url": f"http://{name}:1", "api_key": f"{name}-key"} for name in ("radarr", "sabnzbd")}
     apps["plex"] = {"enabled": True, "url": "http://plex:1", "api_key": "plex-key", "data_dir": "/mnt/plex"}

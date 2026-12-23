@@ -6,11 +6,12 @@ nav_order: 14
 # Architecture
 
 Backuparr is one container. It reaches each app the way the app itself
-offers a backup, and sends the result through [rclone](https://rclone.org/)
-to the destinations you enable.
+offers a backup, and sends the result to the destinations you enable, through
+[rclone](https://rclone.org/) or, for Proton Drive, Proton's own command-line
+app.
 
-![Apps grouped by category feed Backuparr, which uploads backups through rclone to Local Storage, Google Drive, Microsoft OneDrive, Dropbox and Cloud Storage. Cloud Storage supports AWS S3, Backblaze B2, Cloudflare R2, Wasabi, MinIO and other S3-compatible buckets.]({{ '/architecture-diagram.png' | relative_url }}){: .light-only loading="lazy" width="1200" height="1110" }
-![Apps grouped by category feed Backuparr, which uploads backups through rclone to Local Storage, Google Drive, Microsoft OneDrive, Dropbox and Cloud Storage. Cloud Storage supports AWS S3, Backblaze B2, Cloudflare R2, Wasabi, MinIO and other S3-compatible buckets.]({{ '/architecture-diagram-dark.png' | relative_url }}){: .dark-only loading="lazy" width="1200" height="1110" }
+![Apps grouped by category feed Backuparr, which uploads backups to Local Storage, Google Drive, Microsoft OneDrive, Dropbox, Proton Drive and Cloud Storage. Cloud Storage supports AWS S3, Backblaze B2, Cloudflare R2, Wasabi, MinIO and other S3-compatible buckets.]({{ '/architecture-diagram.png' | relative_url }}){: .light-only loading="lazy" width="1200" height="1110" }
+![Apps grouped by category feed Backuparr, which uploads backups to Local Storage, Google Drive, Microsoft OneDrive, Dropbox, Proton Drive and Cloud Storage. Cloud Storage supports AWS S3, Backblaze B2, Cloudflare R2, Wasabi, MinIO and other S3-compatible buckets.]({{ '/architecture-diagram-dark.png' | relative_url }}){: .dark-only loading="lazy" width="1200" height="1110" }
 
 ## How a backup runs
 
@@ -25,7 +26,7 @@ enabled app in turn:
    [The check before upload](backups.md#the-check-before-upload).
 3. **Encrypts it** with your [encryption key](security.md#encrypted-backups),
    unless you turned that off for the app.
-4. **Uploads it** with rclone to every destination you enabled, as
+4. **Uploads it** to every destination you enabled, as
    `<app>/<app>_<date>_<time>.<ext>`, and adds it to the
    [backup record](backups.md#the-backup-record): its version, size and
    checksum.

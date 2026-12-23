@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from flask import after_this_request, Blueprint, jsonify, send_file
 
 from backups import archive_check, archive_crypto, manifest, runlog
-from destinations import destination_util, rclone_util
+from destinations import destination_util, storage
 from backups import restore_actions as ra
 from backups import restore_version as rv
 from backups import storage_estimate
@@ -100,8 +100,8 @@ def api_history(dest_id):
     # a backup the startup backfill hasn't reached yet.
     history = {name: [] for name in instance_ids(cfg)}
     try:
-        entries = destination_util.list_backups(root)
-    except rclone_util.RcloneError as exc:
+        entries = destination_util.list_backups(root, wait=storage.PAGE_WAIT, fresh=False)
+    except storage.StorageError as exc:
         return jsonify({"error": humanize_error(exc)}), 502
     recorded = manifest.backups()
     for entry in entries:
@@ -186,8 +186,8 @@ def _destination_space(dest_id, root):
         cached = _space.get(dest_id)
         if cached is None or cached[0] != root or time.monotonic() - cached[1] >= _SPACE_TTL:
             try:
-                answer = rclone_util.about(root)
-            except rclone_util.RcloneError as exc:
+                answer = storage.about(root)
+            except storage.StorageError as exc:
                 answer = {"error": humanize_error(exc)}
             cached = _space[dest_id] = (root, time.monotonic(), answer)
         return cached[2]
@@ -201,7 +201,7 @@ def api_storage_space(dest_id):
     root, error = _destination_root_or_error(cfg, dest_id)
     if error:
         return error
-    if dest_id == "s3":
+    if dest_id in ("s3", "proton"):
         return jsonify({"total": None, "free": None})
     space = _destination_space(dest_id, root)
     return jsonify(space), 502 if "error" in space else 200
@@ -230,8 +230,8 @@ def api_history_delete(dest_id, app_name, filename):
         return error
 
     try:
-        rclone_util.delete_file(f"{root}/{app_name}/{filename}")
-    except rclone_util.RcloneError as exc:
+        storage.delete_file(f"{root}/{app_name}/{filename}", wait=storage.PAGE_WAIT)
+    except storage.StorageError as exc:
         return jsonify({"error": humanize_error(exc)}), 500
     manifest.remove(app_name, filename, dest_id)
     if manifest.get(app_name, filename) is None:
@@ -264,7 +264,7 @@ class _NotThere(Exception):
     (response body, status)."""
 
 
-def _plain_copy(dest_id, root, app_name, filename, tmp_dir):
+def _plain_copy(dest_id, root, app_name, filename, tmp_dir, wait=None):
     """(path, name) of one backup ready to hand to the browser: the file
     where it is on Local storage, else a copy in tmp_dir; for an app's
     encrypted backup its decrypted copy in tmp_dir under the plain name.
@@ -278,8 +278,8 @@ def _plain_copy(dest_id, root, app_name, filename, tmp_dir):
     else:
         path = os.path.join(tmp_dir, filename)
         try:
-            rclone_util.copyto(f"{root}/{app_name}/{filename}", path)
-        except rclone_util.RcloneError as exc:
+            storage.copyto(f"{root}/{app_name}/{filename}", path, wait=storage.PAGE_WAIT if wait is None else wait)
+        except storage.StorageError as exc:
             raise _NotThere({"error": humanize_error(exc)}, 500) from None
     if not _decrypts_on_download(app_name, filename):
         return path, filename
@@ -371,12 +371,12 @@ def api_history_bulk_delete(dest_id):
     if error:
         return error
     deleted, failed = [], []
-    for app_name, filename in backups:
-        try:
-            # Already gone (retention, or another browser) is what was wanted.
-            rclone_util.delete_if_there(f"{root}/{app_name}/{filename}")
-        except rclone_util.RcloneError as exc:
-            failed.append({"app": app_name, "file": filename, "error": humanize_error(exc)})
+    paths = {f"{root}/{app_name}/{filename}": (app_name, filename) for app_name, filename in backups}
+    # Already gone (retention, or another browser) is what was wanted.
+    for path, error in storage.delete_files(list(paths), missing_ok=True, wait=storage.PAGE_WAIT):
+        app_name, filename = paths[path]
+        if error:
+            failed.append({"app": app_name, "file": filename, "error": humanize_error(error)})
             continue
         manifest.remove(app_name, filename, dest_id)
         if manifest.get(app_name, filename) is None:
@@ -430,7 +430,7 @@ def _build_download(job_id, dest_id, root, backups):
         # Stored, not deflated: the archives are compressed already.
         with zipfile.ZipFile(bundle, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as z:
             for done, (app_name, filename) in enumerate(backups, 1):
-                path, name = _plain_copy(dest_id, root, app_name, filename, tmp_dir)
+                path, name = _plain_copy(dest_id, root, app_name, filename, tmp_dir, wait=storage.RUN_WAIT)
                 z.write(path, f"{app_name}/{name}")
                 if path.startswith(tmp_dir):
                     os.remove(path)
@@ -671,7 +671,7 @@ def api_restore_backups(dest_id, app_name):
     if error:
         return error
     try:
-        files = ra.list_backups(root, app_name)
+        files = ra.list_backups(root, app_name, wait=storage.PAGE_WAIT)
     except Exception as exc:
         return jsonify({"error": humanize_error(exc)}), 500
     # Each backup's recorded app version: a manual restore's panel names it,
@@ -691,7 +691,7 @@ def api_restore_sabnzbd_preview(dest_id):
         return error
     tmp_dir = None
     try:
-        tmp_dir, local_zip, filename = ra.fetch_backup(root, "sabnzbd", data.get("file"))
+        tmp_dir, local_zip, filename = ra.fetch_backup(root, "sabnzbd", data.get("file"), wait=storage.PAGE_WAIT)
         config = ra.load_sabnzbd_config(tmp_dir, ra.decrypted(tmp_dir, local_zip, _key(data)))
         servers = ra.sabnzbd_server_summary(config)
         return jsonify({"file": filename, "servers": servers})

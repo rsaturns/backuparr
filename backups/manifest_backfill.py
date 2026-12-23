@@ -38,7 +38,7 @@ import zipfile
 import zlib
 
 from backups import archive_crypto, manifest
-from destinations import destination_util, rclone_util
+from destinations import destination_util, storage
 from apps import adguardhome, audiobookshelf, bitwarden, homeassistant, portainer, postgres, synology, unifi, unraid
 from apps.base import AppError
 from core.config_store import enabled_destinations, has_metadata_option, instance_type, load_config
@@ -267,7 +267,7 @@ def _examine(dest_id, root, app, name, tmp_dir):
         local = os.path.join(root, app, name)
     else:
         local = os.path.join(tmp_dir, name)
-        rclone_util.copyto(f"{root}/{app}/{name}", local)
+        storage.copyto(f"{root}/{app}/{name}", local)
     try:
         sha256 = manifest.file_sha256(local)
         encrypted = archive_crypto.is_encrypted(local)
@@ -318,7 +318,7 @@ def backfill_destination(dest_id, root, expected_generation, should_stop=None, s
             else:
                 try:
                     version, metadata, sha256, encrypted = _examine(dest_id, root, app, name, tmp_dir)
-                except (OSError, rclone_util.RcloneError) as exc:
+                except (OSError, storage.StorageError) as exc:
                     # Gone since the listing, or unreachable: tried again next start.
                     log.warning("manifest: skipped %s/%s on %s: %s", app, name, dest_id,
                                 getattr(exc, "detail", None) or getattr(exc, "strerror", None) or type(exc).__name__)
@@ -352,7 +352,7 @@ def backfill(cfg=None, should_stop=None, should_pause=None):
             try:
                 root = destination_util.remote_root(dest_id, cfg["destinations"][dest_id]).rstrip("/")
                 added = backfill_destination(dest_id, root, expected_generation, should_stop, should_pause)
-            except (destination_util.DestinationError, rclone_util.RcloneError) as exc:
+            except (destination_util.DestinationError, storage.StorageError) as exc:
                 log.warning("manifest: couldn't check the backups on %s: %s", dest_id, exc.detail)
                 continue
             if added is None:

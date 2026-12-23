@@ -13,6 +13,7 @@ import pytest
 from apps import postgres, seerr
 from apps.seerr import SeerrError
 from backups import archive_check, backup, manifest_backfill, restore_actions, restore_version
+from destinations import rclone_util
 import test_driver_seerr
 from test_driver_seerr import CLIENT_ID, KEY, OWNER, settings, stop_seerr
 
@@ -549,7 +550,7 @@ def test_a_postgresql_backup_takes_its_version_from_the_archive(monkeypatch, app
     monkeypatch.setattr(backup.destination_util, "sync", lambda cfg: None)
     monkeypatch.setattr(backup.destination_util, "remote_root", lambda dest_id, cfg: "/dest")
     monkeypatch.setattr(backup, "build_app", lambda name, cfg: Fake())
-    monkeypatch.setattr(backup.rclone_util, "copyto", lambda src, dst: uploaded.append(dst))
+    monkeypatch.setattr(rclone_util, "copyto", lambda src, dst: uploaded.append(dst))
     monkeypatch.setattr(backup, "apply_retention", lambda *args, **kwargs: None)
     monkeypatch.setattr(backup.manifest, "record", lambda name, file, dests, **values: recorded.update(values))
     ok, failed = backup.run_backup({"apps": {app: {}}, "destinations": {"local": {}}})

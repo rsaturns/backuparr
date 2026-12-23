@@ -187,7 +187,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check rclone, Trivy and the Dependabot branches
+      - name: Check rclone, Proton's CLI, Trivy and the Dependabot branches
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I scripts/security_scan.py freshness

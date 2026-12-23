@@ -13,7 +13,7 @@ from flask import Blueprint, current_app, jsonify, redirect, render_template, re
 
 from backups import app_copies, manifest, runlog, self_restore
 from core import atomic_file, auth_store, config_store, secrets_crypto, session_store
-from destinations import destination_util
+from destinations import destination_util, proton_cli, proton_drive, proton_sign_in
 from core.config_store import CONFIG_PATH, load_config
 from webui import hosts
 from webui.body import json_object
@@ -434,6 +434,11 @@ def _reset():
             log.warning("reset: couldn't remove the local backups in %s (%s) - delete them by hand if needed",
                         local_backup_dir, exc.strerror or type(exc).__name__)
 
+    # Proton Drive's session, while there are still settings: a sign-in that
+    # finished after they're deleted would write new ones.
+    proton_sign_in.cancel()
+    proton_cli.forget_now()
+    proton_drive.forget_listing()
     rclone_conf_path = os.environ.get("RCLONE_CONFIG", "/config/backuparr/rclone.conf")
     rclone_pass_path = os.environ.get("RCLONE_CONFIG_PASS_FILE", "/config/backuparr/rclone.pass")
     # secret_key too, so it invalidates any other already-logged-in session.

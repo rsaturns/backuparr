@@ -66,10 +66,10 @@ def test_image_plan_gates_the_newest_release_only():
     ]
 
 
-def _files(rclone="1.76.0", trivy="v0.76.2"):
+def _files(rclone="1.76.0", trivy="v0.76.2", proton="0.9.0"):
     step = TRIVY_STEP.replace("v0.76.2", trivy)
     return {"release-3.0.0": {
-        "Dockerfile": f"FROM x\nARG RCLONE_VERSION={rclone}\n",
+        "Dockerfile": f"FROM x\nARG PROTON_CLI_VERSION={proton}\nARG RCLONE_VERSION={rclone}\n",
         ".github/workflows/ci.yml": step,
     }}
 
@@ -77,29 +77,35 @@ def _files(rclone="1.76.0", trivy="v0.76.2"):
 def test_freshness_passes_when_everything_is_current():
     errors, warnings = security_scan.freshness(
         ["release-3.0.0"], ["main", "release-3.0.0"],
-        'target-branch: "release-3.0.0"\n', _files(), "1.76.0", "0.76.2")
+        'target-branch: "release-3.0.0"\n', _files(), "1.76.0", "0.76.2", "0.9.0")
     assert errors == [] and warnings == []
 
 
-def test_freshness_flags_an_older_rclone_and_trivy():
+def test_the_newest_proton_cli_is_among_the_sdks_tags():
+    refs = [{"ref": f"refs/tags/cli/v{v}"} for v in ("0.4.6", "0.10.0", "0.9.0", "0.11.0-beta")]
+    assert security_scan.latest_proton_cli(refs) == "0.10.0"
+
+
+def test_freshness_flags_an_older_rclone_trivy_and_proton_cli():
     errors, _ = security_scan.freshness(
         ["release-3.0.0"], ["main", "release-3.0.0"],
-        'target-branch: "release-3.0.0"\n', _files("1.76.0", "v0.76.2"), "1.77.0", "0.77.1")
+        'target-branch: "release-3.0.0"\n', _files("1.76.0", "v0.76.2"), "1.77.0", "0.77.1", "0.10.0")
     assert any("rclone 1.76.0; 1.77.0 is out" in e for e in errors)
     assert any(".github/workflows/ci.yml pins Trivy 0.76.2; 0.77.1 is out" in e for e in errors)
+    assert any("Proton's Drive CLI 0.9.0; 0.10.0 is out" in e for e in errors)
 
 
 def test_freshness_fails_on_a_target_branch_that_no_longer_exists():
     # 3.0.0 final: release-3.0.0 is merged and deleted, dependabot.yml
     # still points at it.
     errors, _ = security_scan.freshness(
-        [], ["main"], 'target-branch: "release-3.0.0"\n', {}, "1.76.0", "0.76.2")
+        [], ["main"], 'target-branch: "release-3.0.0"\n', {}, "1.76.0", "0.76.2", "0.9.0")
     assert len(errors) == 1 and "release-3.0.0, which no longer exists" in errors[0]
 
 
 def test_freshness_warns_about_a_release_branch_nothing_watches():
     errors, warnings = security_scan.freshness(
-        ["release-3.0.1"], ["main", "release-3.0.1"], "version: 2\n", {}, "1.76.0", "0.76.2")
+        ["release-3.0.1"], ["main", "release-3.0.1"], "version: 2\n", {}, "1.76.0", "0.76.2", "0.9.0")
     assert errors == []
     assert len(warnings) == 1 and "release-3.0.1" in warnings[0]
 

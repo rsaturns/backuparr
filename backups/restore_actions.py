@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from backups import archive_check, archive_crypto
-from destinations import rclone_util
+from destinations import storage
 from apps import postgres
 from apps.base import AppError
 from apps.bazarr import BACK_UP_S as BAZARR_BACK_UP_S
@@ -39,30 +39,31 @@ UPLOAD_RESTORE_APPS = {"radarr", "sonarr", "lidarr", "whisparr", "prowlarr"}
 SAFE_FILENAME = re.compile(r"^(?!\.)[A-Za-z0-9._-]+\Z")  # no leading dot: "." and ".." are directories
 
 
-def list_backups(rclone_remote, app_name):
+def list_backups(rclone_remote, app_name, wait=storage.RUN_WAIT):
     """Backuparr's archives in app_name's folder, oldest first: never a
-    subfolder or another file kept there."""
+    subfolder or another file kept there. wait as in storage, here and below:
+    a page gives PAGE_WAIT."""
     remote_dir = f"{rclone_remote.rstrip('/')}/{app_name}/"
-    return sorted(name for name in rclone_util.lsf(remote_dir) if is_backup_name(app_name, name))
+    return sorted(name for name in storage.lsf(remote_dir, wait) if is_backup_name(app_name, name))
 
 
-def latest_backup(rclone_remote, app_name):
-    files = list_backups(rclone_remote, app_name)
+def latest_backup(rclone_remote, app_name, wait=storage.RUN_WAIT):
+    files = list_backups(rclone_remote, app_name, wait)
     if not files:
         raise FileNotFoundError(f"no backups of {app_name} on this destination")
     return files[-1]
 
 
-def fetch_backup(rclone_remote, app_name, filename=None):
+def fetch_backup(rclone_remote, app_name, filename=None, wait=storage.RUN_WAIT):
     remote_dir = f"{rclone_remote.rstrip('/')}/{app_name}/"
     if not filename:
-        filename = latest_backup(rclone_remote, app_name)
+        filename = latest_backup(rclone_remote, app_name, wait)
     elif not SAFE_FILENAME.match(filename):
         raise ValueError(f"invalid backup filename: {filename!r}")
 
     tmp_dir = tempfile.mkdtemp(prefix=f"arrrestore-{app_name}-")
     local_zip = os.path.join(tmp_dir, filename)
-    rclone_util.copyto(f"{remote_dir}{filename}", local_zip)
+    storage.copyto(f"{remote_dir}{filename}", local_zip, wait)
     return tmp_dir, local_zip, filename
 
 

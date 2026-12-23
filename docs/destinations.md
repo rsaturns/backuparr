@@ -16,6 +16,7 @@ and each card can keep backups for its own number of days - see
 | [Google Drive](#google-drive) | Your own Google OAuth app, made with the card's **Setup guide** | The folder you choose |
 | [OneDrive](#onedrive) | `rclone authorize onedrive` on any computer with a browser | `Apps/Backuparr` |
 | [Dropbox](#dropbox) | `rclone authorize dropbox` on any computer with a browser | `Backuparr` |
+| [Proton Drive](#proton-drive) | A sign-in on Proton's own page | `Backuparr` in **My files** |
 | [Cloud Storage](#cloud-storage) | A bucket and an access key on an S3-compatible service | The bucket, under a path prefix (`Backuparr` if left blank) |
 
 ## Local Storage
@@ -101,6 +102,73 @@ Uses rclone's built-in Dropbox app - no developer account.
    machine --->" into the Dropbox card and click **Connect Dropbox**.
 
 Backups go to a `Backuparr` folder.
+
+## Proton Drive
+
+Uses [Proton's own command-line app](https://github.com/ProtonDriveApps/sdk/tree/main/cli),
+which is part of Backuparr's image. You sign in on Proton's page, so Backuparr
+never sees your password.
+
+{: .note }
+Backuparr is a third-party application not officially supported by Proton.
+
+1. In **Settings**, turn on **Proton Drive** and click **Connect Proton Drive**.
+2. Proton's sign-in page opens in a new window. If your browser blocks it,
+   click **Open sign-in page**. You have 10 minutes, and the link also works on
+   another device.
+3. Sign in to Proton, with your 2FA code if you use one.
+4. On **Confirm sign in**, click **Confirm**. Proton calls Backuparr **Proton
+   Drive (third-party app)** and shows an IP address and a country. Only confirm
+   right after you started the sign-in yourself.
+5. Once Proton says you've signed in, close its window. Backuparr says
+   **Connected** within a few seconds. Click **Test** to check that it can reach
+   your files.
+
+Backups go to a `Backuparr` folder in **My files**.
+
+### What Backuparr can reach
+
+Proton has no sign-in limited to one folder. The session Backuparr keeps
+belongs to your whole Proton account, and holds a password that unlocks the
+account's encryption keys. Someone with it could read your files and more.
+
+- **It's encrypted** with your install's
+  [encryption key](security.md#encryption-at-rest), in Backuparr's own folder.
+- **It isn't in [Backuparr's own backup](security.md#backuparrs-own-backup).**
+  After restoring Backuparr on a new server, connect Proton Drive again.
+- **Your backups** are encrypted by Backuparr as on any other destination, and
+  then by Proton.
+
+### Disconnecting
+
+**Disconnect** deletes the session from Backuparr, but only you can end it at
+Proton. In your Proton account, open **Security and privacy > Session
+management** and revoke **Proton Drive Generic Client**. If there's more than
+one, Settings shows when Backuparr signed in.
+
+### Good to know
+
+- **Proton's terms:** automated access is allowed "provided that the resulting
+  traffic remains indistinguishable from the standard client behavior of human
+  users" ([section 2](https://proton.me/legal/terms)). Proton says its app is
+  for scripting backups, but it can still limit or suspend an account.
+- **Signing in again:** Proton ends a session that hasn't been used for
+  [60 days](https://proton.me/support/log-out-all-other-sessions), or when you
+  revoke it. Runs then fail for Proton Drive and say to connect again.
+- **Deleted backups** go through Proton's trash and are then deleted from it,
+  as files there still use your storage. Backuparr never empties the trash or
+  deletes anything else in it. If another file there has the same name, the
+  backup stays in the trash, the log says so, and the next delete tries again.
+- **One transfer at a time:** while a large backup uploads, a download from
+  History waits up to 30 seconds, then says that Proton Drive is busy.
+- **History and the Overview** can show a list up to 10 minutes old. Uploads
+  and deletes Backuparr makes itself show right away.
+- **Large backups take a while:** Proton encrypts files on your server before
+  sending them, so the speed also depends on its processor.
+- **No bandwidth cap or free space:** `RCLONE_BWLIMIT` doesn't apply, and
+  Proton's app can't say how much space is free.
+- **Your server's clock** has to be right. When it's ahead, Proton refuses
+  uploads with "Could not verify the nodeKey".
 
 ## Cloud Storage
 

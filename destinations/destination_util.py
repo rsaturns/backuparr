@@ -10,7 +10,9 @@ import threading
 import time
 
 from core import atomic_file, config_store, file_cache
-from destinations import dropbox_oauth, gdrive_oauth, onedrive_oauth, rclone_util, s3_storage
+from destinations import (
+    dropbox_oauth, gdrive_oauth, onedrive_oauth, proton_cli, proton_drive, rclone_util, s3_storage, storage,
+)
 from core.config_store import APP_NAMES, DEFAULT_LOCAL_DIR, MULTI_INSTANCE_APPS, instance_type
 
 
@@ -19,7 +21,7 @@ log = logging.getLogger("backuparr")
 
 class DestinationError(RuntimeError):
     """Its message is written for the user. .detail is that message, as an
-    rclone_util.RcloneError's is its cause, so either reports the same way."""
+    StorageError's is its cause, so either reports the same way."""
 
     @property
     def detail(self):
@@ -49,11 +51,16 @@ def backup_folder_pattern():
     return f"/{{{','.join(names)}}}/**"
 
 
-def list_backups(root):
+def list_backups(root, wait=storage.RUN_WAIT, fresh=True):
     """Everything in Backuparr's folders at a destination's root, as rclone
     lsjson entries ("Path": "<folder>/<name>"). Nothing else there is
     opened: the root of a disk can hold folders Backuparr can't read, such
-    as ext4's lost+found, and listing one fails the whole listing."""
+    as ext4's lost+found, and listing one fails the whole listing.
+
+    fresh=False: a page can do with Proton Drive's last listing, a few
+    minutes old at most (proton_drive.LISTING_KEPT). wait as in storage."""
+    if proton_drive.is_path(root):
+        return proton_drive.list_backups(is_backup_folder, wait, fresh)
     return rclone_util.lsjson(root, recursive=True, include=[backup_folder_pattern()])
 
 
@@ -165,9 +172,13 @@ _REMOTE_ERRORS = (gdrive_oauth.GDriveOAuthError, onedrive_oauth.OneDriveOAuthErr
 
 
 def remote_root(dest_id, dest_cfg):
-    """The rclone path to pass to rclone_util for this destination."""
+    """The path to pass to storage for this destination."""
     if dest_id == "local":
         return local_root(dest_cfg)
+    if dest_id == "proton":
+        if not proton_cli.connected():
+            raise DestinationError(proton_cli.NOT_CONNECTED)
+        return proton_drive.ROOT
     if dest_id not in REMOTES:
         raise DestinationError(f"unknown or unsupported destination: {dest_id}")
     try:

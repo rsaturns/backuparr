@@ -1,8 +1,8 @@
 """One backup run: for each enabled app or instance, its own backup is
 made, checked to be whole (archive_check), encrypted with the install's key
 when it's on for that app (archive_crypto) and checked to decrypt back,
-then uploaded to every enabled destination - Local storage, and Google
-Drive, OneDrive and Dropbox, each through its own rclone remote. Each
+then uploaded to every enabled destination (destinations/storage.py): Local
+storage and the clouds through rclone, Proton Drive through Proton's CLI. Each
 upload is recorded in the backup record (manifest) and each app's run in
 its run log (runlog); retention then deletes each destination's old
 backups, and a full run ends with Backuparr's own backup (self_backup).
@@ -32,7 +32,7 @@ from urllib.parse import parse_qs, urlparse
 import requests
 
 from backups import app_copies, archive_check, archive_crypto, manifest, manifest_backfill, runlog, self_backup
-from destinations import destination_util, rclone_util
+from destinations import destination_util, storage
 from apps.adguardhome import AdGuardHomeApp
 from apps.audiobookshelf import AudiobookshelfApp
 from apps.base import AppError, where
@@ -174,7 +174,7 @@ def describe_failure(exc, url=None):
     at = where(url)
     if isinstance(exc, (requests.exceptions.MissingSchema, requests.exceptions.InvalidSchema, requests.exceptions.InvalidURL)):
         return "that doesn't look like a valid URL - it should start with http:// or https://"
-    if isinstance(exc, rclone_util.RcloneError):
+    if isinstance(exc, storage.StorageError):
         return exc.detail
     if isinstance(exc, _CLEAN_MESSAGE_ERRORS):
         return str(exc)
@@ -412,7 +412,7 @@ def apply_retention(root, retention_days, now=None, only=None, dest_id=None):
     try:
         destination_util.wait_for_storage(dest_id, root)
         entries = destination_util.list_backups(root)
-    except (rclone_util.RcloneError, destination_util.DestinationError) as exc:
+    except (storage.StorageError, destination_util.DestinationError) as exc:
         log.warning("retention: couldn't list %s, nothing removed: %s", root, exc.detail)
         return
     per_app = {}
@@ -427,7 +427,7 @@ def apply_retention(root, retention_days, now=None, only=None, dest_id=None):
         per_app.setdefault(app, []).append(name)
     if dest_id is not None:
         manifest.reconcile(dest_id, present)
-    removed = []
+    expired = {}  # its path: (app, name)
     for app, names in per_app.items():
         names.sort()  # The timestamp makes name order oldest-first.
         for name in names[:-1]:
@@ -437,12 +437,14 @@ def apply_retention(root, retention_days, now=None, only=None, dest_id=None):
                 continue  # Not a real date, so not a name Backuparr wrote.
             if stamp >= cutoff:
                 break
-            try:
-                rclone_util.delete_file(f"{root}/{app}/{name}")
-                log.info("retention: removed %s/%s", app, name)
-                removed.append((app, name))
-            except rclone_util.RcloneError as exc:
-                log.warning("retention: couldn't remove %s/%s: %s", app, name, exc.detail)
+            expired[f"{root}/{app}/{name}"] = (app, name)
+    removed = []
+    for path, error in storage.delete_files(list(expired)):
+        if error:
+            log.warning("retention: couldn't remove %s/%s: %s", *expired[path], error.detail)
+        else:
+            log.info("retention: removed %s/%s", *expired[path])
+            removed.append(expired[path])
     if dest_id is not None and removed:
         # One write for all of them (#231); a run stopped before it leaves
         # entries the next listing's reconcile() drops.
@@ -648,11 +650,11 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
                     log.info("%s: uploading to %s...", name, dest_id)
                     try:
                         destination_util.wait_for_storage(dest_id, root)
-                        rclone_util.copyto(archive_path, remote_dest)
+                        storage.copyto(archive_path, remote_dest)
                         log.info("%s: uploaded -> %s (%d bytes)", name, remote_dest, size)
                         uploaded.append(dest_id)
                         run["destinations"][dest_id] = {"ok": True, "error": None}
-                    except (rclone_util.RcloneError, destination_util.DestinationError) as exc:
+                    except (storage.StorageError, destination_util.DestinationError) as exc:
                         detail = exc.detail
                         log.error("%s: upload to %s failed: %s", name, dest_id, detail)
                         dest_failures.append(f"{dest_id}: {detail}")

@@ -19,7 +19,9 @@ recognised but no longer open: restore them with 2.5.7 (#162). It holds:
   (never your own certificate's files from BACKUPARR_TLS_CERT/_KEY)
 
 Left out: the secrets key itself (it unlocks the archive), the session key
-(a restore signs everyone out) and rclone.pass (not needed).
+(a restore signs everyone out), rclone.pass (not needed) and Proton Drive's
+session (#299): it opens the whole account, and Proton changes its token as
+it's used, so a copy would soon stop working or end the original's.
 
 Saved as backuparr/backuparr_<timestamp>.enc on every destination, at the
 end of each full run, so the manifest and run logs include that run."""
@@ -33,7 +35,7 @@ from datetime import datetime, timezone
 
 from backups import app_copies, archive_crypto, manifest, runlog
 from core import auth_store, config_store, tls
-from destinations import destination_util, rclone_util, s3_storage
+from destinations import destination_util, rclone_util, s3_storage, storage
 from apps.base import AppError
 from webui.version import VERSION
 
@@ -160,11 +162,11 @@ def _run(dest_roots, timestamp, record):
         for dest_id, root in dest_roots.items():
             try:
                 destination_util.wait_for_storage(dest_id, root)
-                rclone_util.copyto(path, f"{root}/{FOLDER}/{name}")
+                storage.copyto(path, f"{root}/{FOLDER}/{name}")
                 log.info("backuparr: uploaded its own backup to %s (%d bytes)", dest_id, len(data))
                 uploaded.append(dest_id)
                 record["destinations"][dest_id] = {"ok": True, "error": None}
-            except (rclone_util.RcloneError, destination_util.DestinationError) as exc:
+            except (storage.StorageError, destination_util.DestinationError) as exc:
                 detail = exc.detail
                 log.error("backuparr: upload of its own backup to %s failed: %s", dest_id, detail)
                 failures.append(f"{dest_id}: {detail}")
