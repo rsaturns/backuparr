@@ -13,6 +13,7 @@ import pytest
 from adguardhome_backup import api_backup as adguardhome_api_backup, folder_backup as adguardhome_folder_backup
 from audiobookshelf_backup import make_backup as audiobookshelf_backup
 from ha_backup import make_ha_backup
+from jellystat_backup import make_backup as jellystat_backup
 from navidrome_backup import make_backup as navidrome_backup
 from gitlab_backup import backuparr_zip
 from reactiveresume_export import backuparr_zip as reactiveresume_zip
@@ -132,6 +133,8 @@ def sound_archives(tmp_path):
         "audiobookshelf-family": audiobookshelf_backup(tmp_path / "audiobookshelf.zip"),
         # Backuparr's zip of Navidrome's data folder (#290).
         "navidrome": navidrome_backup(tmp_path / "navidrome.zip"),
+        # Jellystat's own SQLite file, as it makes it (#291).
+        "jellystat-family": jellystat_backup(tmp_path / "jellystat.bac"),
     }
 
 
