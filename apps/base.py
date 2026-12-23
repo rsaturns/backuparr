@@ -1,4 +1,5 @@
 """What the app drivers share."""
+import errno
 import logging
 import lzma
 import tarfile
@@ -28,6 +29,16 @@ DAMAGED_ARCHIVE = (zipfile.BadZipFile, tarfile.TarError, EOFError, zlib.error, l
 # A name or a method in a damaged zip can be one Python can't read either. Only
 # for code that reads an archive: elsewhere these two say something else.
 UNREADABLE_ARCHIVE = (*DAMAGED_ARCHIVE, UnicodeDecodeError, NotImplementedError)
+
+# The errors of a disk that can't take a file, in words.
+_PERMISSION_DENIED = "permission denied - Backuparr runs as PUID:PGID, so that folder must be writable by it"
+DISK_ERRORS = {
+    errno.ENOSPC: "no space left on the device",
+    errno.EDQUOT: "disk quota exceeded",
+    errno.EROFS: "the filesystem is read-only",
+    errno.EACCES: _PERMISSION_DENIED,
+    errno.EPERM: _PERMISSION_DENIED,
+}
 
 
 class AppError(RuntimeError):

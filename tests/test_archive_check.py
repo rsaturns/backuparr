@@ -27,6 +27,7 @@ from truenas_backup import make_backup as truenas_backup
 from unifi_backup import make_unf, make_unifi
 
 from backups import archive_check, backup, manifest
+from core.config_store import instance_type
 from destinations import destination_util, rclone_util
 
 pytestmark = pytest.mark.archive_check
@@ -262,6 +263,25 @@ def test_any_apps_damaged_backup_is_said_to_be_damaged(tmp_path):
             archive_check.check(app, path)
         Path(path).write_bytes(whole)
     assert refused > 300  # of 440
+
+
+def test_a_full_disk_is_never_called_a_damaged_backup(tmp_path, monkeypatch):
+    """The check copies databases out of the backup: without room for that,
+    the backup itself can be fine."""
+    def full_disk(_source, _target, *_args):
+        with open("/dev/full", "wb") as disk:
+            disk.write(b"x")
+
+    archives = sound_archives(tmp_path)
+    monkeypatch.setattr(archive_check.shutil, "copyfileobj", full_disk)
+    said = {}
+    for app, path in archives.items():
+        try:
+            archive_check.check(app, path)
+        except (OSError, archive_check.ArchiveCheckError) as exc:
+            said[instance_type(app)] = backup.describe_failure(exc)
+    assert set(said) >= {"radarr", "truenas", "synology", "homeassistant", "dispatcharr", "navidrome"}
+    assert set(said.values()) == {"no space left on the device"}
 
 
 def test_a_file_whose_contents_are_damaged_fails(tmp_path):

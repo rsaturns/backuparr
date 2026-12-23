@@ -15,7 +15,6 @@ Navidrome and Bitwarden have no backup API, so their files are read from their m
 folders, as are the backups GitLab makes itself; and Plex's settings and server identity come from its mounted data
 folder. Settings come from config_store, not environment variables.
 """
-import errno
 import json
 import logging
 import logging.handlers
@@ -35,7 +34,7 @@ from backups import app_copies, archive_check, archive_crypto, manifest, manifes
 from destinations import destination_util, storage
 from apps.adguardhome import AdGuardHomeApp
 from apps.audiobookshelf import AudiobookshelfApp
-from apps.base import AppError, DAMAGED_ARCHIVE, url_host, where
+from apps.base import AppError, DAMAGED_ARCHIVE, DISK_ERRORS, url_host, where
 from apps.bazarr import BazarrApp
 from apps.bookshelf import BookshelfApp
 from apps.emby import EmbyApp
@@ -163,16 +162,6 @@ def _http_status_message(status, where):
     return f"{where} answered HTTP {status}"
 
 
-_PERMISSION_DENIED = "permission denied - Backuparr runs as PUID:PGID, so that folder must be writable by it"
-_DISK_ERRORS = {
-    errno.ENOSPC: "no space left on the device",
-    errno.EDQUOT: "disk quota exceeded",
-    errno.EROFS: "the filesystem is read-only",
-    errno.EACCES: _PERMISSION_DENIED,
-    errno.EPERM: _PERMISSION_DENIED,
-}
-
-
 def describe_failure(exc, url=None):
     """One readable, secret-free line for an operational failure the user
     can act on (unreachable app, wrong key, full disk, ...), or None for
@@ -205,9 +194,9 @@ def describe_failure(exc, url=None):
         return "the backup file isn't a valid zip - it may be corrupt or incomplete"
     if isinstance(exc, DAMAGED_ARCHIVE):
         return "the backup file can't be read - it may be corrupt or incomplete"
-    if isinstance(exc, OSError) and exc.errno in _DISK_ERRORS:
+    if isinstance(exc, OSError) and exc.errno in DISK_ERRORS:
         path = f" ({exc.filename})" if exc.filename else ""
-        return f"{_DISK_ERRORS[exc.errno]}{path}"
+        return f"{DISK_ERRORS[exc.errno]}{path}"
     if isinstance(exc, FileNotFoundError):
         return str(exc)
     return None

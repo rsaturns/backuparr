@@ -28,7 +28,7 @@ import zipfile
 
 from apps import (adguardhome, bitwarden, dispatcharr, gitlab, homeassistant, immich, jellystat, mealie, navidrome, opnsense, pfsense, portainer, postgres,
                   qnap, reactiveresume, stirlingpdf, synology, technitium, truenas, unifi, unraid)
-from apps.base import AppError, UNREADABLE_ARCHIVE
+from apps.base import AppError, DISK_ERRORS, UNREADABLE_ARCHIVE
 from apps.sqlite_snapshot import quick_check
 from apps.tdarr import COLLECTIONS as TDARR_COLLECTIONS
 from core.config_store import instance_type
@@ -326,6 +326,17 @@ def _check_postgres(app_type, path):
             shutil.rmtree(work_dir, ignore_errors=True)
 
 
+def _disk_error(exc):
+    """The disk's own error under a failed check, or None: a full one leaves
+    no room for the copies the check makes, and the backup can be fine. Some
+    drivers have called it damaged by then."""
+    while exc is not None:
+        if isinstance(exc, OSError) and exc.errno in DISK_ERRORS:
+            return exc
+        exc = exc.__context__
+    return None
+
+
 def _check(app_type, path, required=None):
     """required: what the archive must hold, if not the app's own list."""
     if required is None and holds_postgresql(path):
@@ -334,9 +345,12 @@ def _check(app_type, path, required=None):
     if required is None and app_type in _SINGLE_FILE:
         try:
             _SINGLE_FILE[app_type](path)
-        except AppError as exc:
-            raise ArchiveCheckError(str(exc).partition(": ")[2] or str(exc)) from None
-        except _UNREADABLE as exc:
+        except (AppError, *_UNREADABLE) as exc:
+            disk = _disk_error(exc)
+            if disk is not None:
+                raise disk from None
+            if isinstance(exc, AppError):
+                raise ArchiveCheckError(str(exc).partition(": ")[2] or str(exc)) from None
             raise ArchiveCheckError(f"it's damaged ({exc or type(exc).__name__})") from None
         return
     try:
