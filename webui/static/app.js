@@ -1105,6 +1105,12 @@ function setAppCardExpanded(card, expanded) {
   if (body) body.classList.toggle("hidden", !expanded && !card.dataset.discovered);
 }
 
+// A second Radarr can be added once one is switched on for backup.
+function updateInstanceAdd(type) {
+  document.querySelector(`.instance-add[data-instance-of="${type}"]`)?.classList
+    .toggle("app-off", !instanceCards(type).some((card) => card.querySelector(".f-enabled").checked));
+}
+
 function fillAppCard(appId, cfg) {
   if (appId === "plex" && PLEX_LOGIN) stopPlexLogin("Plex settings reloaded. Sign in again to get a token.");
   const card = appCard(appId);
@@ -1135,6 +1141,7 @@ function fillAppCard(appId, cfg) {
     updateInstanceCardLabel(card);
   }
   setAppCardExpanded(card, !!cfg.enabled);
+  updateInstanceAdd(instanceType(appId));
   if (appId === "prowlarr") updateDiscoveryButton();
 }
 
@@ -1391,6 +1398,7 @@ function removeInstanceCard(card) {
   if (INSTANCE_NAMES.has(appId)) REMOVED_INSTANCES.add(appId);
   APP_DISCOVERY_UPDATES.delete(appId);
   card.remove();
+  updateInstanceAdd(instanceType(appId));
   refreshHeaderScopes();
   scheduleStorageHints();
   toast(`${label} removed - save settings to apply. Its backups are kept.`, "ok");
@@ -3320,7 +3328,10 @@ function bindAppCard(card) {
   card.querySelector(".test-btn")?.addEventListener("click", () => testApp(card.dataset.app));
   card.querySelectorAll("select.f-extra").forEach((select) => select.addEventListener("change", () => showInstallOptions(card)));
   card.querySelector(".f-extra[data-reveals-database]")?.addEventListener("change", () => applyDatabaseSwitch(card));
-  card.querySelector(".f-enabled").addEventListener("change", (event) => setAppCardExpanded(card, event.target.checked));
+  card.querySelector(".f-enabled").addEventListener("change", (event) => {
+    setAppCardExpanded(card, event.target.checked);
+    updateInstanceAdd(instanceType(card.dataset.app));
+  });
   card.querySelector(".f-name")?.addEventListener("input", () => {
     updateInstanceCardLabel(card);
     relabelHeaderScopes(card.dataset.app, card.querySelector("h3").textContent);

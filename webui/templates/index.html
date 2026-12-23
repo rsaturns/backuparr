@@ -247,8 +247,9 @@
                 </div>
               </div>
               {% if m.multi_instance %}
-              {# Extra instances' cards (app.js copies this app's card) go above this row. #}
-              <div class="instance-add" data-instance-of="{{ m.id }}">
+              {# Extra instances' cards (app.js copies this app's card) go above this row.
+                 app-off hides Add another until one of the app's cards is on. #}
+              <div class="instance-add app-off" data-instance-of="{{ m.id }}">
                 <div class="instance-discovered hidden"></div>
                 <button type="button" class="btn btn-ghost btn-sm instance-add-btn">Add another {{ m.label }}</button>
                 <form class="instance-add-form hidden">

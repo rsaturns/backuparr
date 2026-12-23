@@ -572,6 +572,9 @@ optgroup { font-weight: 700; font-style: normal; }
 /* Extra Radarr/Sonarr instances sit indented under their app's card. */
 .instance-card { margin-left: 16px; }
 .instance-add { display: grid; gap: 8px; justify-items: start; margin: -4px 0 12px 16px; }
+/* While none of the app's cards is on, only what Prowlarr found shows here. */
+.instance-add.app-off:not(:has(.instance-discovered:not(.hidden))) { display: none; }
+.app-off .instance-add-btn, .app-off .instance-add-form { display: none; }
 .instance-add-form { width: 100%; }
 .instance-add-form .field { margin-bottom: 8px; }
 .instance-discovered { display: grid; gap: 6px; width: 100%; font-size: 14px; }
