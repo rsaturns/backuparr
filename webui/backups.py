@@ -794,13 +794,20 @@ def _restore_certificate(app_name, data, saved, app_cfg):
     """For an app whose backup brings back its own certificate (#283): the
     new install's certificate the Restore tab trusted, for this restore only
     (never saved), and the card's own, which the restored app presents
-    afterwards. Returns an error response, or None."""
+    afterwards. The card's key never goes over the first: this restore gives
+    its own. Returns an error response, or None."""
     cert = data.get("restore_cert")
     if not (app_meta(app_name) or {}).get("restore_trusts_certificate"):
         return (jsonify({"error": f"{app_name}: a certificate is trusted on its card, not for one restore"}), 400) \
             if cert else None
     if cert and not (isinstance(cert, dict) and cert_pin.valid_trusted_cert(cert)):
         return jsonify({"error": "restore_cert isn't a certificate Backuparr can trust"}), 400
+    another = cert and cert["sha256"] != (saved.get("trusted_cert") or {}).get("sha256")
+    if another and not (data.get("override") or {}).get("api_key") and not app_meta(app_name).get("restore_without_key"):
+        return jsonify({"error": branded(f"{app_name}: enter that install's API key under Restore to a different target - the "
+                                         "one in Settings is never sent over a certificate trusted for one restore only", saved)}), 400
+    if another:  # nor the Service Authentication headers
+        app_cfg["request_headers"] = []
     app_cfg["card_trusted_cert"] = saved.get("trusted_cert") or None
     if cert:
         app_cfg["trusted_cert"] = cert

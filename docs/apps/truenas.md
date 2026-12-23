@@ -134,9 +134,14 @@ Good to know:
 For another TrueNAS, or a new install at the same address, tick **Restore to
 a different target** on the Restore tab and enter its address, a key of a Full
 Admin account on it, and that account's username. The card's key only goes
-to its own address. If that TrueNAS's certificate isn't the one the card
-trusts, the check shows it: check it and click **Trust**. It's trusted for
-this restore only, and never saved.
+to its own address.
+
+If that TrueNAS's certificate isn't the one the card trusts, the check shows
+it: check it and click **Trust**. It's trusted for this restore only, and
+never saved. The card's own key and the
+[service authentication headers](../settings.md#service-authentication-headers)
+aren't sent over it, so this restore needs that TrueNAS's key at the card's
+address too.
 
 After the restore, that TrueNAS has the backup's configuration and keys, so
 the one-off key is gone. At another address Backuparr doesn't sign in again.

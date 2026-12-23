@@ -145,11 +145,15 @@ Good to know:
 ### Restore to a different target
 
 For another server, or a new install, enter its URL with an administrator's
-token made on that server. A self-signed certificate there is shown by the
-check: check it and click **Trust**, for this restore only. The card's token
-only goes to its own URL, so it isn't checked after the restore. For a new
-install at the card's own URL, trust its certificate on the card afterwards:
-until then Backuparr doesn't send the card's token.
+token made on that server. The card's token only goes to its own URL, so it
+isn't checked after the restore.
+
+A self-signed certificate there is shown by the check: check it and click
+**Trust**, for this restore only. The
+[service authentication headers](../settings.md#service-authentication-headers)
+aren't sent over it. For a new install at the card's own URL, trust its
+certificate on the card afterwards: until then Backuparr doesn't send the
+card's token.
 
 ### Clusters
 

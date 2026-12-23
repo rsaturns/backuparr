@@ -112,7 +112,8 @@ For apps behind an authenticating reverse proxy, add headers under **Settings
 
 - **Where they go:** with every request to the apps - tests, discovery,
   backups and restores - but never to cloud destinations, OAuth providers or
-  notification webhooks.
+  notification webhooks, nor over a certificate you trust for one restore only
+  (Portainer, Technitium DNS Server and TrueNAS).
 - **Values** are encrypted like API keys.
 - **Which apps:** a header goes to **all apps** unless you open **Apps** under
   it and pick some. One header name can be used on several rows, as long as no
