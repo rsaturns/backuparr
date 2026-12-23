@@ -1390,11 +1390,11 @@ DESTINATION_META = [
                     "link": None,
                 },
                 {
-                    "text": "Approve the access request. It doesn't name Backuparr, so only approve one you've just started here.",
+                    "text": "On Confirm sign in, click Confirm. Proton calls Backuparr \"Proton Drive (third-party app)\", so only confirm a sign-in you've just started here.",
                     "link": None,
                 },
                 {
-                    "text": "Come back to this page: it says Connected within a few seconds.",
+                    "text": "Close Proton's window. This page says Connected within a few seconds.",
                     "link": None,
                 },
             ],

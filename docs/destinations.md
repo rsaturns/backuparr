@@ -117,10 +117,12 @@ Backuparr is a third-party application not officially supported by Proton.
    click **Open sign-in page**. You have 10 minutes, and the link also works on
    another device.
 3. Sign in to Proton, with your 2FA code if you use one.
-4. Approve the access request. It shows an IP address and a location, but not
-   Backuparr's name, so only approve one right after you started it yourself.
-5. Go back to Backuparr. It says **Connected** within a few seconds. Click
-   **Test** to check that it can reach your files.
+4. On **Confirm sign in**, click **Confirm**. Proton calls Backuparr **Proton
+   Drive (third-party app)** and shows an IP address and a country. Only confirm
+   right after you started the sign-in yourself.
+5. Once Proton says you've signed in, close its window. Backuparr says
+   **Connected** within a few seconds. Click **Test** to check that it can reach
+   your files.
 
 Backups go to a `Backuparr` folder in **My files**.
 
