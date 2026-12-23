@@ -302,9 +302,10 @@ def test_a_backup_cut_off_may_still_finish(server, tmp_path, error):
     assert driver.late_copy == {"before": [OWN]}
 
 
-def test_a_proxy_giving_up_may_still_finish(server, tmp_path):
-    server.backup_status = 504
-    with pytest.raises(StirlingPdfError, match=r"gave up waiting \(HTTP 504\), so it may still be making the backup"):
+@pytest.mark.parametrize("status", [504, 524])
+def test_a_proxy_giving_up_may_still_finish(server, tmp_path, status):
+    server.backup_status = status
+    with pytest.raises(StirlingPdfError, match=rf"gave up waiting \(HTTP {status}\), so it may still be making the backup"):
         app().backup(str(tmp_path))
 
 

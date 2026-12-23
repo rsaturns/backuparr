@@ -309,7 +309,8 @@ def test_an_answer_without_a_new_backup_fails_the_run(server, tmp_path):
 
 @pytest.mark.parametrize("answer, cause", [
     (DROP, "the connection to Audiobookshelf dropped"), ((504, "<html>"), "gave up waiting (HTTP 504)"),
-    ((502, ""), "gave up waiting (HTTP 502)")])
+    ((502, ""), "gave up waiting (HTTP 502)"), ((520, ""), "gave up waiting (HTTP 520)"),
+    ((524, "<html>"), "gave up waiting (HTTP 524)")])
 def test_a_backup_cut_off_is_looked_for_by_the_next_run(server, tmp_path, answer, cause):
     server.create_answer = answer
     driver = app(server)

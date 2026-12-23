@@ -361,7 +361,7 @@ def test_a_failed_backup_names_the_file_it_left(server, tmp_path):
         app().backup(str(tmp_path))
 
 
-@pytest.mark.parametrize("cut", ["timeout", 504])
+@pytest.mark.parametrize("cut", ["timeout", 504, 524])
 def test_a_backup_cut_off_says_mealie_may_still_be_making_it(server, tmp_path, monkeypatch, cut):
     if cut == "timeout":
         real = requests.adapters.HTTPAdapter.send
@@ -372,10 +372,10 @@ def test_a_backup_cut_off_says_mealie_may_still_be_making_it(server, tmp_path, m
             return real(adapter, request, **kwargs)
         monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
     else:
-        server.backup_status = 504
+        server.backup_status = cut
     driver = app()
     said = "Mealie didn't answer within 30 minutes" if cut == "timeout" else \
-        "a proxy in front of Mealie gave up waiting (HTTP 504)"
+        f"a proxy in front of Mealie gave up waiting (HTTP {cut})"
     with pytest.raises(MealieError, match=re.escape(f"{said}, so it may still be making the backup: check Mealie's "
                                                     "Backups page for a leftover file")):
         driver.backup(str(tmp_path))
@@ -547,7 +547,7 @@ def test_a_failed_restore_names_the_safety_backup_and_the_upload(server, tmp_pat
     assert {server.restored[0], "mealie_v3.33.0_2026.12.12.20.00.00.zip"} <= set(server.files)
 
 
-@pytest.mark.parametrize("cut", ["timeout", 502])
+@pytest.mark.parametrize("cut", ["timeout", 502, 524])
 def test_a_restore_cut_off_says_not_to_restart_or_try_again(server, tmp_path, monkeypatch, cut):
     if cut == "timeout":
         real = requests.adapters.HTTPAdapter.send
@@ -558,9 +558,9 @@ def test_a_restore_cut_off_says_not_to_restart_or_try_again(server, tmp_path, mo
             return real(adapter, request, **kwargs)
         monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
     else:
-        server.restore_status = 502
+        server.restore_status = cut
     said = "the connection to Mealie dropped" if cut == "timeout" else \
-        "a proxy in front of Mealie gave up waiting (HTTP 502)"
+        f"a proxy in front of Mealie gave up waiting (HTTP {cut})"
     with pytest.raises(MealieError, match=re.escape(f"{said}, so it may still be restoring: don't restart Mealie or try "
                                                     "again until its log shows the restore has ended")):
         restore(server, tmp_path)

@@ -305,8 +305,9 @@ def test_a_file_deleted_while_the_folder_is_listed_doesnt_fail_the_backup(app, s
     assert os.path.isfile(app.backup(str(tmp_path / "work")))
 
 
-def test_a_proxy_that_stops_waiting_leaves_a_late_backup(app, server, folder, tmp_path):
-    server.routes["POST /Backup/Create"] = (504, {})
+@pytest.mark.parametrize("status", [504, 524])
+def test_a_proxy_that_stops_waiting_leaves_a_late_backup(app, server, folder, tmp_path, status):
+    server.routes["POST /Backup/Create"] = (status, {})
     with pytest.raises(requests.HTTPError):
         app.backup(str(tmp_path / "work"))
     assert app.late_copy == {"before": []}

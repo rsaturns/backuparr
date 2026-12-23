@@ -52,7 +52,7 @@ from urllib.parse import quote, urlsplit
 import requests
 
 from apps import cert_pin, postgres
-from apps.base import AppError, listed, note_copy, note_late, reached_app
+from apps.base import PROXY_GAVE_UP, AppError, listed, note_copy, note_late, reached_app
 from apps.multipart import MultipartFile
 from apps.servarr import SameHostSession
 
@@ -73,8 +73,6 @@ _UPLOAD_TIMEOUT_S = 30 * 60
 # Mealie's MAX_UPLOAD_SIZE_MB unless it's set (3.31.0 and newer): a larger
 # upload, a backup's too, gets HTTP 413.
 _DEFAULT_UPLOAD_LIMIT = 1024 * 1024 * 1024
-# A proxy's answers when it gave up waiting for Mealie, which may go on.
-_CUT_OFF = (502, 503, 504)
 # Tables every Mealie has.
 _TABLES = {"alembic_version", "users", "groups", "households", "recipes", "long_live_tokens"}
 # The data folders Mealie makes at every start (core/settings/directories.py).
@@ -99,7 +97,7 @@ def _cut_off(exc=None, status=None):
     """What cut a request off while Mealie may still act on it, or None
     when it never reached Mealie: no answer within the wait, a dropped
     connection, or a proxy that gave up waiting (502, 503 or 504)."""
-    if status in _CUT_OFF:
+    if status in PROXY_GAVE_UP:
         return f"a proxy in front of Mealie gave up waiting (HTTP {status})"
     if isinstance(exc, requests.ReadTimeout):
         return "Mealie didn't answer within 30 minutes"
@@ -462,7 +460,7 @@ class MealieApp(postgres.AppDatabase):
             if cause:
                 raise late(cause) from None
             raise
-        if res.status_code in _CUT_OFF:
+        if res.status_code in PROXY_GAVE_UP:
             raise late(_cut_off(status=res.status_code))
         refused = self._refused(res)
         if refused:
@@ -556,7 +554,7 @@ class MealieApp(postgres.AppDatabase):
             body.close()
         if res.status_code == 413:
             raise MealieError(f"mealie: {too_large}")
-        if res.status_code in _CUT_OFF:
+        if res.status_code in PROXY_GAVE_UP:
             raise MealieError(f"mealie: {_cut_off(status=res.status_code)} during the upload, so {late}")
         refused = self._refused(res)
         if refused:
@@ -597,7 +595,7 @@ class MealieApp(postgres.AppDatabase):
                 raise late(cause) from None
             raise MealieError(f"mealie: couldn't ask Mealie to restore {name} ({type(exc).__name__}), so nothing was "
                               f"restored: delete it and {safety} on {_BACKUPS_PAGE}") from None
-        if res.status_code in _CUT_OFF:
+        if res.status_code in PROXY_GAVE_UP:
             raise late(_cut_off(status=res.status_code))
         if not res.ok:
             cause = (f" If it says a folder is missing, create {_named(folders)} in Mealie's data folder and restore "

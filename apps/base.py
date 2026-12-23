@@ -10,6 +10,11 @@ logger = logging.getLogger(f"backuparr.{__name__}")
 _PROGRESS_EVERY = 10  # seconds between "still waiting" log lines
 _MIB = 1024 * 1024
 
+# What a proxy in front of an app answers when it stopped waiting for it, or
+# the app's connection dropped: the app may go on with what it was asked.
+# 520 and 524 are Cloudflare's own (it waits about 100 seconds).
+PROXY_GAVE_UP = (502, 503, 504, 520, 524)
+
 
 class AppError(RuntimeError):
     """A driver failure whose message was written for the user: it starts

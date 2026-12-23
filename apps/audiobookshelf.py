@@ -42,7 +42,7 @@ import zlib
 import requests
 
 from apps import cert_pin
-from apps.base import AppError, listed, note_copy, note_late, reached_app, save_stream
+from apps.base import PROXY_GAVE_UP, AppError, listed, note_copy, note_late, reached_app, save_stream
 from apps.multipart import MultipartFile
 from apps.servarr import SameHostSession
 
@@ -56,8 +56,6 @@ _CREATED = re.compile(r"\d{1,16}")
 _MAX_DETAILS = 1024 * 1024  # Audiobookshelf refuses a larger one too
 # Each wait (#284): Audiobookshelf answers once its backup or restore is done.
 _WAIT_S = 60 * 60
-# A proxy's answers when it gave up waiting for Audiobookshelf, which may go on.
-_CUT_OFF = (502, 503, 504)
 # What apply answers when it stopped before replacing the database.
 _NOT_APPLIED = ("Invalid backup file", "Failed to extract sqlite db", "Failed to overwrite sqlite db")
 _BACKUPS_PAGE = "Settings > Backups in Audiobookshelf"
@@ -77,7 +75,7 @@ def _refusal(message):
 def _cut_off(exc=None, status=None):
     """What cut a request off while Audiobookshelf may still act on it, or
     None when it never got there."""
-    if status in _CUT_OFF:
+    if status in PROXY_GAVE_UP:
         return f"a proxy in front of Audiobookshelf gave up waiting (HTTP {status})"
     if isinstance(exc, requests.ReadTimeout):
         return f"Audiobookshelf didn't answer within {_WAIT_S // 60} minutes"
@@ -241,7 +239,7 @@ class AudiobookshelfApp:
             if cause:
                 raise cut_off(cause) from None
             raise
-        if res.status_code in _CUT_OFF:
+        if res.status_code in PROXY_GAVE_UP:
             raise cut_off(_cut_off(status=res.status_code))
         refused = self._refused(res)
         if refused:
@@ -342,7 +340,7 @@ class AudiobookshelfApp:
                                       "nothing was restored") from None
         if res.status_code == 200 and res.text.strip() == "OK":
             return
-        if res.status_code in _CUT_OFF:
+        if res.status_code in PROXY_GAVE_UP:
             raise unsure(_cut_off(status=res.status_code))
         refused = self._refused(res)
         if refused:

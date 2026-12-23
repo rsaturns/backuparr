@@ -52,7 +52,7 @@ from urllib.parse import quote
 import requests
 
 from apps import cert_pin
-from apps.base import AppError, listed, note_copy, note_late, reached_app
+from apps.base import PROXY_GAVE_UP, AppError, listed, note_copy, note_late, reached_app
 from apps.multipart import MultipartFile
 from apps.servarr import SameHostSession
 
@@ -72,8 +72,6 @@ _USERS_ROW = 'INSERT INTO "PUBLIC"."USERS"('
 _BACKUP_TIMEOUT_S = 30 * 60
 _IMPORT_TIMEOUT_S = 30 * 60
 _DOWNLOAD_TIMEOUT_S = 30 * 60
-# A proxy's answers when it gave up waiting for Stirling-PDF, which may go on.
-_CUT_OFF = (502, 503, 504)
 # Its import's answer when the script was refused before it ran.
 _REFUSED = re.compile(r"SQL script contains|Backup verification failed|Failed to validate SQL script")
 _KEY_WHERE = "an admin's API key, from Settings > Preferences > API Keys"
@@ -113,7 +111,7 @@ def _refusal(message):
 def _cut_off(exc=None, status=None):
     """What cut a request off while Stirling-PDF may still act on it, or
     None when it never reached Stirling-PDF."""
-    if status in _CUT_OFF:
+    if status in PROXY_GAVE_UP:
         return f"a proxy in front of Stirling-PDF gave up waiting (HTTP {status})"
     if isinstance(exc, requests.ReadTimeout):
         return "Stirling-PDF didn't answer within 30 minutes"
@@ -465,7 +463,7 @@ class StirlingPdfApp:
             if cause:
                 raise cut_off(cause) from None
             raise
-        if res.status_code in _CUT_OFF:
+        if res.status_code in PROXY_GAVE_UP:
             raise cut_off(_cut_off(status=res.status_code))
         refused = self._refused(res)
         if refused:
@@ -562,7 +560,7 @@ class StirlingPdfApp:
             raise unchanged(f"couldn't send the backup to Stirling-PDF ({type(exc).__name__})") from None
         finally:
             body.close()
-        if res.status_code in _CUT_OFF:
+        if res.status_code in PROXY_GAVE_UP:
             raise unsure(f"{_cut_off(status=res.status_code)}, so it may still be importing the backup: check its log")
         refused = self._refused(res)
         if refused:

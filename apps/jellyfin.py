@@ -42,7 +42,7 @@ import stat
 import requests
 
 from apps import mounted
-from apps.base import AppError, note_copy, note_late, poll_until, reached_app
+from apps.base import PROXY_GAVE_UP, AppError, note_copy, note_late, poll_until, reached_app
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
@@ -51,8 +51,6 @@ BACKUP_OPTIONS = {"Database": True, "Metadata": False, "Trickplay": False, "Subt
 METADATA_RESTORE_FIXED = (10, 11, 7)
 
 _SAFE_NAME = re.compile(r"^(?!\.)[A-Za-z0-9._-]+\Z")
-# A reverse proxy's answers when it stops waiting for the app.
-_GATEWAY_GAVE_UP = (502, 503, 504)
 
 
 class JellyfinError(AppError):
@@ -181,7 +179,7 @@ class JellyfinApp:
             if before is not None and reached_app(exc):  # Jellyfin got it: it may still make the backup
                 note_late(self, "jellyfin", before=before)
             raise
-        if res.status_code in _GATEWAY_GAVE_UP and before is not None:
+        if res.status_code in PROXY_GAVE_UP and before is not None:
             note_late(self, "jellyfin", before=before)  # a proxy stopped waiting; Jellyfin may not have
         if res.status_code == 404:
             raise JellyfinError("jellyfin: this server has no backup API - Jellyfin 10.11 or newer is needed")
