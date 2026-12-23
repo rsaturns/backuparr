@@ -373,32 +373,66 @@ def _is_gotify_url(url):
     return parsed.path.rstrip("/").endswith("/message") and "token" in parse_qs(parsed.query)
 
 
+def _characters(text):
+    """How long Discord and Telegram find a text: an emoji can count twice."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _bytes(text):
+    return len(text.encode("utf-8"))
+
+
+def _fit(message, limit, size):
+    """message cut to what a service takes: whole lines, then how many are
+    missing. A line that would take over half of it is cut itself."""
+    if size(message) <= limit:
+        return message
+    lines = [line if size(line) <= limit // 2 else _cut(line, limit // 2, size) for line in message.split("\n")]
+    for shown in range(len(lines), 0, -1):
+        more = [f"...and {len(lines) - shown} more - see Run & Status"] if shown < len(lines) else []
+        text = "\n".join([*lines[:shown], *more])
+        if size(text) <= limit:
+            break
+    return text
+
+
+def _cut(line, limit, size):
+    while size(line) > limit - 3:
+        line = line[:-max(1, (size(line) - limit) // 4)]
+    return line + "..."
+
+
 def notify(notify_url, message, raise_on_error=False):
     if not notify_url:
         return
+    # A file name that isn't UTF-8 can be in an error's text.
+    message = message.encode("utf-8", "replace").decode("utf-8")
     try:
         if _DISCORD_WEBHOOK_RE.search(notify_url):
-            res = requests.post(notify_url, json={"content": message[:2000]}, timeout=10)  # 2000 = Discord's limit
-        elif _SLACK_WEBHOOK_RE.search(notify_url) or _TELEGRAM_RE.search(notify_url):
-            # Telegram's chat_id stays in notify_url's own query string.
+            res = requests.post(notify_url, json={"content": _fit(message, 2000, _characters)}, timeout=10)
+        elif _TELEGRAM_RE.search(notify_url):
+            # Its chat_id stays in notify_url's own query string.
+            res = requests.post(notify_url, json={"text": _fit(message, 4096, _characters)}, timeout=10)
+        elif _SLACK_WEBHOOK_RE.search(notify_url):
             res = requests.post(notify_url, json={"text": message}, timeout=10)
         elif _is_gotify_url(notify_url):
             res = requests.post(notify_url, json={"title": "Backuparr", "message": message}, timeout=10)
-        else:
-            res = requests.post(notify_url, data=message.encode("utf-8"), timeout=10)
+        else:  # ntfy makes a file of a longer one, and any URL can be an ntfy
+            res = requests.post(notify_url, data=_fit(message, 4096, _bytes).encode("utf-8"), timeout=10)
         res.raise_for_status()
-    except requests.RequestException:
+    except (requests.RequestException, ValueError):  # a ValueError: a host name with an empty or too long part
         if raise_on_error:
             raise
         log.warning("notify: failed to reach NOTIFY_URL")
 
 
 def format_run_message(ok, failed):
-    """One line per app (✅/❌), with a header reflecting overall status."""
+    """One line per app (✅/❌), with a header reflecting overall status. What
+    failed comes first: a service that takes no more cuts the end."""
     header = "🎉 Backuparr completed successfully" if not failed else "⚠️ Backuparr completed with errors"
     lines = [header, ""]
-    lines += [f"✅ {name}" for name in ok]
     lines += [f"❌ {item}" for item in failed]
+    lines += [f"✅ {name}" for name in ok]
     return "\n".join(lines)
 
 
