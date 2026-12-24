@@ -41,7 +41,7 @@ in, it needs its login on the card or **Disabled for Local Addresses** - see
 | [Plex](plex.md) | Its database over the API, its settings from its mounted folder | From the web UI, while it's stopped |
 | [Jellyfin](jellyfin.md) (10.11+) | Its own backup, from its mounted folder | From the web UI |
 | [Emby](emby.md) | Its databases and settings, from its mounted folder | From the web UI, while it's stopped |
-| [Tautulli](tautulli.md) | Its database and config, over the API | The config from the web UI, the database by hand |
+| [Tautulli](tautulli.md) | Its database and config, over the API | From the web UI |
 | [Seerr](seerr.md) | Its database and settings, from its mounted folder | From the web UI, while it's stopped |
 | [Immich](immich.md) (2.5.0+) | Its database, not photos, over the API | From the web UI |
 | [Dispatcharr](dispatcharr.md) (0.20.0+) | Its own backup over the API, and its files from its mounted Data folder (optional) | From the web UI |

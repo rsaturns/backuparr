@@ -4768,7 +4768,7 @@ async function doRestore() {
   document.querySelectorAll("#r-extra .r-restore-field").forEach((input) => {
     if (input.type === "checkbox") {
       if (input.checked) fields[input.dataset.field] = true;
-    } else if (input.value.trim()) fields[input.dataset.field] = input.value.trim();
+    } else if (input.value.trim()) fields[input.dataset.field] = input.type === "password" ? input.value : input.value.trim();
   });
   if (Object.keys(fields).length) payload.restore_fields = fields;
   if (appId === "bazarr") {
@@ -4837,17 +4837,10 @@ function renderRestoreState(state) {
         resultEl.textContent =
           `Restored ${s.servers_restored.length} server(s), ${s.misc_keys_restored.length} setting(s).` +
           (s.servers_missing_password.length ? ` No password set for: ${s.servers_missing_password.join(", ")}.` : "");
-      } else if (s && (s.database || s.database_skipped || s.config)) {
-        const parts = [];
-        if (s.database) parts.push("database restored");
-        if (s.database_skipped) parts.push(`database not restored (${s.database_skipped})`);
-        if (s.config && !s.config_staged) parts.push("config restored");
-        resultEl.textContent = parts.length ? parts.join(", ") + "." : "";
-        if (s.config_staged) resultEl.textContent += `${parts.length ? " " : ""}Config not applied yet: ${s.config_staged}`;
       } else {
         resultEl.textContent = sentence(state.message || "Restore complete.");
       }
-      resultEl.className = `save-result ${(s && s.config_staged) || state.warning ? "warn" : "ok"}`;
+      resultEl.className = `save-result ${state.warning ? "warn" : "ok"}`;
     }
   }
 }
@@ -4886,11 +4879,12 @@ function initRestoreEvents() {
   // replaces the card's, which it refused. A passed check isn't redone, as
   // that would clear what's typed below it (SABnzbd's passwords); the restore
   // checks the version again against the target it's sent.
-  // An app restored only with its own key (#288) is always checked again: its
-  // key and URL are given together, and what's asked (the cluster tick) is
-  // that target's.
+  // An app restored only with its own key (#288), or one that can ask for
+  // more (Technitium's cluster tick, Tautulli's login), is always checked
+  // again: what's asked is that target's.
   document.getElementById("r-override").addEventListener("change", () => {
-    if (appMeta(document.getElementById("r-app").value)?.restore_needs_own_key
+    const meta = appMeta(document.getElementById("r-app").value);
+    if (meta?.restore_needs_own_key || (meta?.restore_fields || []).some((f) => f.asked)
       || !document.querySelector("#r-extra .restore-version.ok, #r-extra .restore-version.warn")) renderRestoreExtra();
   });
   document.getElementById("restore-btn").addEventListener("click", doRestore);

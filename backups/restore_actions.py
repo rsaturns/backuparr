@@ -492,7 +492,7 @@ def _portainer(app, tmp_dir, local_file, options):
     # restore_fields: what the Restore tab asked for, for this restore only;
     # card_trusted_cert: the card's certificate, which the restored data
     # brings back (webui.backups._restore_certificate).
-    result = app.restore_from_file(local_file, setup_token=(options.get("restore_fields") or {}).get("setup_token"),
+    result = app.restore_from_file(local_file, setup_token=((options.get("restore_fields") or {}).get("setup_token") or "").strip() or None,
                                    card_key=options.get("card_key"),
                                    card_cert=(options.get("app_cfg") or {}).get("card_trusted_cert"))
     return {**result, "attention": not result["back"] or result["certificate"] in ("untrusted", "kept")
@@ -703,7 +703,23 @@ def _bookshelf_done(result):
 
 
 def _tautulli(app, tmp_dir, local_zip, options):
-    return {"summary": _extracted(app, tmp_dir, local_zip, options)}
+    # restore_fields: Tautulli's own login, for this restore only.
+    fields = options.get("restore_fields") or {}
+    result = app.restore(extract_zip(local_zip, os.path.join(tmp_dir, "extracted")), fields.get("username"), fields.get("password"))
+    key_lost = options.get("card_key") not in (None, app.api_key)
+    return {**result, "key_lost": key_lost, "attention": key_lost or result.get("database") is False}
+
+
+def _tautulli_done(result):
+    if result.get("database") is False:
+        done = f"{{name}} config restored, but not the database: {result['by_hand']}. Import tautulli.db by hand in Tautulli"
+    else:
+        did = [text for key, text in (("config", "restarted with the backup's config"), ("database", "imported the database"))
+               if result.get(key)]
+        done = f"{{name}} restore complete, Tautulli {' and '.join(did)}"
+    if result.get("key_lost"):
+        done += ". It has the backup's API key now: enter that in Settings"
+    return done
 
 
 def _sabnzbd(app, tmp_dir, local_zip, options):
@@ -750,9 +766,7 @@ RESTORES = {
     "nzbget": Restore("restoring nzbget settings", _nzbget, lambda result: (
         "nzbget restore complete, NZBGet is reloading to apply it" if result.get("reloaded")
         else "nzbget settings restored, but NZBGet didn't confirm the reload - restart NZBGet to apply them")),
-    "tautulli": Restore("restoring tautulli", _tautulli, lambda result: (
-        "tautulli config staged, finish it in Tautulli" if (result.get("summary") or {}).get("config_staged")
-        else "tautulli restore uploaded")),
+    "tautulli": Restore("restoring tautulli", _tautulli, _tautulli_done),
     "sabnzbd": Restore("restoring sabnzbd config", _sabnzbd, "sabnzbd restore complete"),
     "pihole": Restore("importing the backup into {name} with Teleporter", _pihole, _pihole_done),
     "immich": Restore("restoring {name}'s database, Immich is in maintenance mode", _immich, _immich_done),

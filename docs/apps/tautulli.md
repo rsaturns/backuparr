@@ -31,14 +31,33 @@ plain text: rotate the key if a destination is ever compromised.
 
 ## Restoring
 
-A restore uploads the config, then asks Tautulli to apply it:
+A restore replaces Tautulli's settings, then its history and users. Tautulli
+backs up its own first.
 
-| Tautulli's login | What happens |
+1. On the **Restore** tab, pick the backup.
+2. If it asks for Tautulli's username and password, enter them. Before 2.19.2,
+   only Tautulli's web UI can apply a config, so Backuparr signs in there for
+   this restore. The login is never saved.
+3. Click **Restore**. Tautulli applies the config and restarts, then imports
+   the database. Backuparr waits until that's done.
+
+{: .note }
+Since 2.19.0, Tautulli sets a login itself when there is none. It's in
+Tautulli's log until you change it in **Settings > Web Interface**. On 2.19.0
+and 2.19.1, a restore needs **Allow Tautulli Login** on there.
+
+| After the restore | |
 |---|---|
-| None set up | The config applies and Tautulli restarts. |
-| Enabled | The config is only staged. Log in to Tautulli and open `<your Tautulli URL>/restart_import_config` (the Restore tab shows it). If Tautulli restarts first, the staged config is lost: restore again. |
+| Tautulli's login, port and HTTPS settings | Stay as they are: a config import leaves them alone |
+| The API key | The backup's, unless Tautulli gets its key from `TAUTULLI_API_KEY`. If it isn't the one on Tautulli's card any more, Backuparr says so: enter it there |
+| Plex's token | Tautulli keeps its own: the backup has none |
 
-**The database can't be restored over the API** (an upstream Tautulli bug).
-Import `tautulli.db` by hand in Tautulli's **Settings > Import & Backup >
-Import Database**, as Tautulli's FAQ describes for
+If Tautulli stops while it imports the database, that can be incomplete, and
+Backuparr says so: restore again. Tautulli's copy from just before is in its
+**Backup Directory** (**Settings > Import & Backups**).
+
+**The config only:** Tautulli before 2.19.0 can't import a database over its
+API, and no version takes an upload over 1 GB. Backuparr then restores the
+config and says so. Import `tautulli.db` by hand in Tautulli's **Settings >
+Import & Backups > Import Database**, as Tautulli's FAQ describes for
 [moving or reinstalling Tautulli](https://docs.tautulli.com/support/frequently-asked-questions#general-q11).

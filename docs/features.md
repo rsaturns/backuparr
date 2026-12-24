@@ -118,9 +118,8 @@ See [Backups and history](backups.md).
 - **From the web UI,** with live progress and a log.
 - **Apps restored by hand** - Profilarr, OPNsense, pfSense, UniFi,
   Bitwarden, GitLab, Reactive Resume, Unraid, Synology DSM and QNAP QuTS
-  hero - get the download (decrypted), the version the backup is from and the steps on the
-  Restore tab instead. Tautulli's database is
-  imported by hand.
+  hero - get the download (decrypted), the version the backup is from and the
+  steps on the Restore tab instead.
 - **The exact app version:** a backup is only restored onto the version it
   came from. When the versions differ, the message names the version to
   install.
