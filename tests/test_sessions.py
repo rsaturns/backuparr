@@ -54,8 +54,12 @@ def test_a_password_change_ends_every_other_session(authed_client, isolated_webu
     assert authed_client.get("/api/config").status_code == 200
 
 
-def test_sessions_last_across_a_restart(authed_client, isolated_webui):
-    session_store.forget()  # a restart: the list comes back from the file
+def restart(monkeypatch):
+    monkeypatch.setattr(session_store, "_sessions", None)  # the list comes back from the file
+
+
+def test_sessions_last_across_a_restart(authed_client, isolated_webui, monkeypatch):
+    restart(monkeypatch)
     assert authed_client.get("/api/config").status_code == 200
 
 
@@ -98,10 +102,23 @@ def test_reset_removes_the_list(authed_client, isolated_webui):
     assert not os.path.exists(session_store.SESSIONS_PATH)
 
 
-def test_an_unreadable_list_signs_everyone_out(authed_client):
+def test_a_reset_signs_everyone_out_though_the_list_cant_be_deleted(authed_client, isolated_webui, monkeypatch):
+    other, remove = signed_in(isolated_webui), os.remove
+
+    def busy(path, *args, **kwargs):
+        if path == session_store.SESSIONS_PATH:
+            raise OSError(errno.EBUSY, "Device or resource busy", path)
+        return remove(path, *args, **kwargs)
+    monkeypatch.setattr(os, "remove", busy)
+    assert authed_client.post("/api/reset", json={"confirm": isolated_webui.auth.RESET_CONFIRM_PHRASE}).status_code == 200
+    assert isolated_webui.app.test_client().post("/api/setup", json=LOGIN).status_code == 200
+    assert other.get("/api/config").status_code == 401
+
+
+def test_an_unreadable_list_signs_everyone_out(authed_client, monkeypatch):
     with open(session_store.SESSIONS_PATH, "w") as f:
         f.write("{not json")
-    session_store.forget()
+    restart(monkeypatch)
     assert authed_client.get("/api/config").status_code == 401
 
 
@@ -135,11 +152,11 @@ def test_a_session_open_for_days_keeps_working_on_a_full_disk(monkeypatch, full_
 
 
 @pytest.mark.parametrize("end", [lambda sid: session_store.end(sid), lambda sid: session_store.end_all()])
-def test_a_session_ended_on_a_full_disk_is_still_ended_after_a_restart(full_disk, end):
+def test_a_session_ended_on_a_full_disk_is_still_ended_after_a_restart(full_disk, end, monkeypatch):
     sid = session_store.start()
     full_disk()
     end(sid)
-    session_store.forget()  # the restart: read from the file again
+    restart(monkeypatch)
     assert not session_store.valid(sid)
 
 

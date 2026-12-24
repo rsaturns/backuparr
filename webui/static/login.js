@@ -41,8 +41,9 @@ function resetModalOpen() {
 }
 
 function showResetStep(step) {
-  document.getElementById("reset-step-warning").classList.toggle("hidden", step !== "warning");
-  document.getElementById("reset-step-confirm").classList.toggle("hidden", step !== "confirm");
+  ["warning", "confirm", "done"].forEach((name) => {
+    document.getElementById(`reset-step-${name}`).classList.toggle("hidden", name !== step);
+  });
 }
 
 function openResetModal() {
@@ -51,6 +52,10 @@ function openResetModal() {
 }
 
 function closeResetModal() {
+  if (!document.getElementById("reset-step-done").classList.contains("hidden")) {
+    window.location.href = "/setup"; // there's no login to go back to
+    return;
+  }
   document.getElementById("reset-modal").classList.add("hidden");
   const input = document.getElementById("reset-confirm-input");
   input.value = "";
@@ -80,7 +85,15 @@ async function submitReset() {
     });
     const body = await res.json().catch(() => null);
     if (!res.ok) throw new Error((body && body.error) || `HTTP ${res.status}`);
-    window.location.href = "/setup";
+    const warnings = (body && body.warnings) || [];
+    if (!warnings.length) {
+      window.location.href = "/setup";
+      return;
+    }
+    renderWarnings(document.getElementById("reset-warnings"), warnings);
+    showResetStep("done");
+    document.getElementById("reset-modal").classList.remove("hidden"); // it can have been closed meanwhile
+    document.getElementById("reset-done-link").focus();
   } catch (e) {
     resultEl.textContent = sentence(e.message);
     resultEl.className = "save-result fail";

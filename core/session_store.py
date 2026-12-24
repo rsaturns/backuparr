@@ -116,8 +116,13 @@ def end_all():
         _save(ended=True)
 
 
-def forget():
-    """Reset deleted the file: start again from it, not from memory."""
+def clear():
+    """Reset: the list goes with the rest of Backuparr's config. Everyone is
+    signed out, also when the file can't be deleted."""
     global _sessions
     with _lock:
-        _sessions = None
+        _sessions = {}
+        try:
+            os.remove(SESSIONS_PATH)
+        except FileNotFoundError:
+            pass

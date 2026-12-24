@@ -144,39 +144,42 @@ def reset_config():
     the way it finds it, so with none there, the next destination connected
     would be stored in plain text until a restart. The next start has to find
     the same password: one in RCLONE_CONFIG_PASS, or in a file that can't be
-    changed (a Docker secret), is used again. An error here is logged: it
-    mustn't stop a reset halfway."""
+    changed (a Docker secret), is used again. Returns what it couldn't do, or
+    None: an error mustn't stop a reset halfway."""
+    path = os.environ.get("RCLONE_CONFIG", "/config/backuparr/rclone.conf")
     password = os.environ.get("RCLONE_CONFIG_PASS")
     password_file = os.environ.get("BACKUPARR_RCLONE_PASS_FILE")  # set by the entrypoint when it's from there
-    if not _deleted(os.environ.get("RCLONE_CONFIG", "/config/backuparr/rclone.conf")):
-        return  # it still needs its password
+    problem = _delete(path)
+    if problem:  # it still needs its password
+        return f"delete {path} ({problem}), which can hold your cloud destinations' logins - delete it by hand"
     if password_file:
-        password = _new_password(password_file, password)
-    else:  # one that isn't used any more
-        _deleted(os.environ.get("RCLONE_CONFIG_PASS_FILE", "/config/backuparr/rclone.pass"))
-    if not password:
-        return
-    try:
-        _run(["config", "encryption", "set"], redact=(password,), typed=f"{password}\n{password}\n")
-    except (OSError, RcloneError) as exc:
-        _not_started_over(getattr(exc, "detail", None) or getattr(exc, "strerror", None) or type(exc).__name__)
+        password, problem = _new_password(password_file, password)
+    else:  # one that isn't used any more, so it may stay
+        _delete(os.environ.get("RCLONE_CONFIG_PASS_FILE", "/config/backuparr/rclone.pass"))
+    if password:
+        try:
+            _run(["config", "encryption", "set"], redact=(password,), typed=f"{password}\n{password}\n")
+        except (OSError, RcloneError) as exc:
+            problem = getattr(exc, "detail", None) or getattr(exc, "strerror", None) or type(exc).__name__
+    return problem and f"make a new rclone.conf ({problem}): restart Backuparr before connecting a cloud destination"
 
 
-def _deleted(path):
+def _delete(path):
+    """Why it couldn't be deleted, or None."""
     try:
         os.remove(path)
     except FileNotFoundError:
         pass
     except OSError as exc:
-        log.warning("reset: couldn't delete %s (%s) - delete it by hand if needed", path, exc.strerror or type(exc).__name__)
-        return False
-    return True
+        return exc.strerror or type(exc).__name__
+    return None
 
 
 def _new_password(path, current):
-    """Saves a new password at path, then returns the one the next start will
-    find there: still the old one if the file can't be changed, None if it's
-    gone. A file only root can read, as the entrypoint does, holds current."""
+    """Saves a new password at path, then returns (the one the next start will
+    find there, None): still the old one if the file can't be changed. With
+    none there, (None, why). A file only root can read, as the entrypoint
+    does, holds current."""
     problem = None
     try:
         atomic_file.write_private(path, base64.b64encode(secrets.token_bytes(32)).decode("ascii") + "\n")
@@ -190,16 +193,11 @@ def _new_password(path, current):
     except (OSError, ValueError):
         password = current
     if not password:
-        _not_started_over(f"no password could be saved in {path}: {problem}")
-        return None
+        return None, f"no password could be saved in {path}: {problem}"
     if problem:
         log.info("reset: rclone.conf keeps the password in %s, which can't be changed (%s)", path, problem)
     os.environ["RCLONE_CONFIG_PASS"] = password
-    return password
-
-
-def _not_started_over(reason):
-    log.warning("reset: couldn't make a new rclone.conf (%s): restart Backuparr before connecting a cloud destination", reason)
+    return password, None
 
 
 def config_dump():

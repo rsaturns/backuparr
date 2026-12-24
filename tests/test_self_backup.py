@@ -301,7 +301,8 @@ def test_reset_with_a_broken_config_still_resets_and_says_why_backups_stay(authe
         f.write("{broken")
     response = authed_client.post("/api/reset", json={"confirm": isolated_webui.auth.RESET_CONFIRM_PHRASE})
     assert response.status_code == 200 and not os.path.exists(config_store.CONFIG_PATH)
-    assert "couldn't find the Local storage folder" in caplog.text and "isn't valid JSON" in caplog.text
+    [left] = response.get_json()["warnings"]
+    assert left.startswith("couldn't find the Local storage folder") and "isn't valid JSON" in left and left in caplog.text
 
 
 # ------------------------------------------------------------ key prompt ----

@@ -65,7 +65,7 @@ async function submitRestore() {
   try {
     const warnings = await restoreBackuparr("/api/setup/restore", document.getElementById("sr-file").files[0],
       document.getElementById("sr-key").value);
-    renderRestoreWarnings(document.getElementById("sr-warnings"), warnings);
+    renderWarnings(document.getElementById("sr-warnings"), warnings);
     showStep("restored-step");
   } catch (e) {
     resultEl.textContent = sentence(e.message);

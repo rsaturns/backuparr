@@ -133,6 +133,8 @@ Good to know:
   you set `BACKUPARR_SECRETS_KEY`.
 - **While a backup or restore is running,** the reset waits: try again when it
   finishes.
+- **What the reset can't delete,** such as backups in a folder that's
+  read-only, it names once it's done: delete that by hand.
 - **The reset works without logging in,** gated only by a confirmation phrase
   that's public in this repo. Other websites can't trigger it (or any other
   change): Backuparr only accepts changes sent as JSON from its own page, and

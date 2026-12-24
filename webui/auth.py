@@ -413,7 +413,16 @@ RESET_CONFIRM_PHRASE = "i-want-to-reset-and-delete-files"
 
 def _reset():
     """Deletes Backuparr's settings, login, keys, records and Local storage
-    backups. Call it holding RUN_LOCK."""
+    backups. Call it holding RUN_LOCK. Raises OSError when the settings or the
+    login can't be deleted: the login page is then still there, to try again.
+    After those it goes on to the end. Returns what it couldn't do, for the
+    page to say: the user has to, and nobody reads the log after a reset."""
+    left = []
+
+    def couldnt(problem):
+        log.warning("reset: couldn't %s", problem)
+        left.append(f"couldn't {problem}")
+
     # Resolve the local backup dir before config.json (which may record a
     # custom path) is deleted.
     local_backup_dir = None
@@ -422,8 +431,7 @@ def _reset():
         local_backup_dir = destination_util.local_root(cfg["destinations"]["local"])
     except Exception as exc:  # reset still goes ahead: it's how a lost password is recovered
         why = str(exc) if isinstance(exc, (config_store.ConfigError, secrets_crypto.SecretsKeyError, OSError)) else type(exc).__name__
-        log.warning("reset: couldn't find the Local storage folder (%s), so its backups stay - "
-                    "delete them by hand if needed", why)
+        couldnt(f"find the Local storage folder ({why}), so its backups stay - delete them by hand if needed")
 
     if local_backup_dir and os.path.isdir(local_backup_dir):
         # Only Backuparr's own archives: the folder may hold other files.
@@ -434,29 +442,40 @@ def _reset():
             folders = [name for name in os.listdir(local_backup_dir) if destination_util.is_backup_folder(name)]
             destination_util.remove_local_backups(local_backup_dir, folders)
         except OSError as exc:
-            log.warning("reset: couldn't remove the local backups in %s (%s) - delete them by hand if needed",
-                        local_backup_dir, exc.strerror or type(exc).__name__)
+            couldnt(f"remove the local backups in {local_backup_dir} ({exc.strerror or type(exc).__name__}) - delete them by hand if needed")
 
     # Proton Drive's session, while there are still settings: a sign-in that
     # finished after they're deleted would write new ones.
     proton_sign_in.cancel()
     proton_cli.forget_now()
+    if os.path.exists(proton_cli.folder()):
+        couldnt(f"delete {proton_cli.folder()}, which holds Proton Drive's session - delete it by hand")
     proton_drive.forget_listing()
-    # secret_key too, so it invalidates any other already-logged-in session.
-    for path in (CONFIG_PATH, auth_store.AUTH_PATH, SECRET_KEY_PATH, secrets_crypto.KEY_PATH, session_store.SESSIONS_PATH):
+    for path in (CONFIG_PATH, auth_store.AUTH_PATH):
         try:
             os.remove(path)
         except FileNotFoundError:
             pass
-    # In memory too, at once: from here another tab can set Backuparr up,
-    # and what that saves has to be with the new key.
+    # secret_key too, so it invalidates any other already-logged-in session.
+    # Each of these paths is a setting: the key can be a Docker secret, say,
+    # which can't be deleted.
+    for path, clear in ((SECRET_KEY_PATH, None), (secrets_crypto.KEY_PATH, None), (session_store.SESSIONS_PATH, session_store.clear),
+                        (manifest.path(), manifest.clear), (runlog.path(), runlog.clear), (app_copies.path(), app_copies.clear)):
+        try:
+            clear() if clear else os.remove(path)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            then = ", so the encryption key stays the same" if path == secrets_crypto.KEY_PATH else " - delete it by hand"
+            couldnt(f"delete {path} ({exc.strerror or type(exc).__name__}){then}")
+    # In memory too, before anything slow: another tab can set Backuparr up by
+    # now, and what that saves has to be with the new key.
     secrets_crypto.forget_key()
     config_store.forget_secrets_key_acknowledged()
-    session_store.forget()
-    manifest.clear()
-    runlog.clear()
-    app_copies.clear()
-    rclone_util.reset_config()  # last: rclone can take minutes
+    problem = rclone_util.reset_config()  # last: rclone can take minutes
+    if problem:
+        couldnt(problem)
+    return left
 
 
 @bp.post("/api/reset")
@@ -472,7 +491,7 @@ def api_reset():
     with runs.RUN_LOCK:  # and none starts until the reset is done
         if runs.busy():
             return jsonify({"error": "A backup or restore is running - reset when it finishes"}), 409
-        _reset()
+        left = _reset()
         runs.RUN_STATE["problems"] = []  # of the install that was, in Home Assistant's status
     session.clear()
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, "warnings": left})
