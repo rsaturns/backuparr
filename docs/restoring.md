@@ -116,7 +116,7 @@ Every restore also checks the file itself:
 | Tdarr | Wipes each database collection before refilling it; you're asked to confirm. |
 | SABnzbd | Asks for each Usenet server's password. Leave any blank and set it in SABnzbd later. See the [SABnzbd note](apps/sabnzbd.md). |
 | NZBGet | NZBGet reloads. See the [NZBGet note](apps/nzbget.md). |
-| Tautulli | The config only. See the [Tautulli note](apps/tautulli.md). |
+| Tautulli | Tautulli restarts with the config, then imports the database, which Backuparr waits for; before 2.19.0, the config only. Before 2.19.2, it asks for Tautulli's own login, for that restore only. See the [Tautulli note](apps/tautulli.md#restoring). |
 | Jellyfin | Jellyfin restarts. Read the [Jellyfin note](apps/jellyfin.md) before restoring onto a new install. |
 | Immich | Immich restores in maintenance mode and restarts, also onto a new install. See the [Immich note](apps/immich.md). |
 | Dispatcharr | Dispatcharr keeps running and makes a backup of its own first. With a Data folder, its files are written back afterwards. See the [Dispatcharr note](apps/dispatcharr.md#restoring). |

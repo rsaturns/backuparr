@@ -7,6 +7,7 @@ import io
 import json
 import logging
 import re
+from types import SimpleNamespace
 
 import pytest
 import requests
@@ -663,6 +664,14 @@ def test_restore_to_a_different_target_needs_no_token(authed_client, monkeypatch
     assert cfg["url"] == "https://new-portainer:9443" and not cfg["api_key"] and not cfg["backup_password"]
     # The run gets the setup token as checked here.
     assert seen["data"]["restore_fields"] == {"setup_token": SETUP}
+
+
+def test_a_setup_token_pasted_with_spaces_works():
+    seen = []
+    app = SimpleNamespace(restore_from_file=lambda path, setup_token, **kwargs: seen.append(setup_token) or {"back": True, "key_ok": True, "certificate": None})
+    for typed in (f" {SETUP} ", None):
+        restore_actions.RESTORES["portainer"].run(app, "", "b.tar.gz", {"restore_fields": {"setup_token": typed} if typed else {}, "app_cfg": {}})
+    assert seen == [SETUP, None]
 
 
 def test_restore_fields_are_only_the_apps_own(authed_client, monkeypatch):

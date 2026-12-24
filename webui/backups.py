@@ -836,8 +836,9 @@ def _restore_fields(app_name, data):
             problem = text_error(value, name)
         if problem:
             return None, (jsonify({"error": f"{app_name}: {problem}"}), 400)
-    return {name: value if isinstance(value, bool) else value.strip() for name, value in given.items()
-            if value is True or (isinstance(value, str) and value.strip())}, None
+    # A password can start or end with a space.
+    return {name: value if isinstance(value, bool) or fields[name].get("type") == "password" else value.strip()
+            for name, value in given.items() if value is True or (isinstance(value, str) and value.strip())}, None
 
 
 def _saved_secrets(app_name):

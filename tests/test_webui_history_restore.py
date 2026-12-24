@@ -473,21 +473,18 @@ def test_emby_restore_needs_its_data_folder(restore, authed_client):
     assert restore["calls"][-1][2]["data_dir"] == "/mnt/other"
 
 
-def test_tautulli_and_sabnzbd_restores_return_their_summary(restore, authed_client):
-    restore["results"] = {"tautulli": {"summary": {"config": "started"}}, "sabnzbd": {"summary": {"servers_restored": ["news"]}}}
-    start(authed_client, "tautulli")
-    assert result(authed_client)["summary"] == {"config": "started"} and result(authed_client)["message"] == "Tautulli restore uploaded"
+def test_a_sabnzbd_restore_returns_its_summary(restore, authed_client):
+    restore["results"] = {"sabnzbd": {"summary": {"servers_restored": ["news"]}}}
     start(authed_client, "sabnzbd", passwords={"news": "pw"})
     assert result(authed_client)["summary"] == {"servers_restored": ["news"]} and result(authed_client)["message"] == "SABnzbd restore complete"
 
 
-def test_a_staged_tautulli_config_is_reported_as_needing_a_step(restore, authed_client):
-    staged = "Tautulli has a login set up, so Backuparr can't start the import. The config is staged. To apply it, log in to Tautulli if asked, then open http://tautulli:1/restart_import_config"
-    restore["results"] = {"tautulli": {"summary": {"config": "staged", "config_staged": staged}}}
+def test_what_tautulli_couldnt_restore_is_a_warning(restore, authed_client):
+    restore["results"] = {"tautulli": {"config": True, "database": False, "by_hand": "Tautulli takes no upload over 1 GB", "attention": True}}
     start(authed_client, "tautulli")
     state = result(authed_client)
-    assert state["ok"] is True and state["summary"]["config_staged"] == staged
-    assert state["message"] == "Tautulli config staged, finish it in Tautulli"
+    assert state["ok"] is True and state["warning"] is True
+    assert state["message"] == "Tautulli config restored, but not the database: Tautulli takes no upload over 1 GB. Import tautulli.db by hand in Tautulli"
 
 
 def test_sabnzbd_passwords_come_from_the_request_and_blank_means_skip(restore, authed_client):

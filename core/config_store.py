@@ -268,7 +268,23 @@ APP_META = [
         ],
         "restore_warning": {"lead": "Replaces NZBGet's settings", "text": "with the backup's - news servers and their passwords, categories, paths, extension settings, and the username and password. NZBGet reloads to apply them; the queue and history are kept. If the backup's username or password differ from the ones in Settings, update them there afterwards."},
     },
-    {"id": "tautulli", "label": "Tautulli", "icon": "tautulli.svg", "key_required": True, "url_placeholder": "http://tautulli:8181", "extra_fields": []},
+    {
+        "id": "tautulli",
+        "label": "Tautulli",
+        "icon": "tautulli.svg",
+        "key_required": True,
+        "url_placeholder": "http://tautulli:8181",
+        "extra_fields": [],
+        # Asked for before 2.19.2, when it has a login: only its web UI can
+        # apply a config then.
+        "restore_fields": [
+            {"name": "username", "label": "Tautulli username", "type": "text", "asked": True,
+             "help": "Tautulli's own login, never saved"},
+            {"name": "password", "label": "Tautulli password", "type": "password", "asked": True,
+             "help": "Tautulli's own login, never saved"},
+        ],
+        "restore_warning": {"lead": "Replaces Tautulli's history, users and settings", "text": "with the backup's, its API key included, and Tautulli restarts. Its login stays as it is."},
+    },
     {
         "id": "jellyfin",
         "label": "Jellyfin",
