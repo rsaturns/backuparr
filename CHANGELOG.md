@@ -67,6 +67,7 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The Restore tab can be opened again once the app is stopped for the restore: it keeps the version check made while the app ran.
 - Restores to Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Tautulli and Pi-hole read the backup from disk while it's sent, instead of holding it in memory whole.
 - Tautulli: a redirect to another host is refused, as for the other apps. If yours redirects, enter its final address.
+- Tautulli: a restore brings back the settings again, and the database too from Tautulli 2.19.0 on. For a Tautulli before 2.19.2 with a login, the Restore tab asks for it and never saves it, as only Tautulli's web UI can apply a config there. Until now, the config stayed waiting in Tautulli with a link that no longer works, and a restore with a large database could look failed though it had worked. See https://docs.backuparr.com/apps/tautulli/#restoring.
 - History, the Restore tab and the Overview ignore an answer from a slow destination that comes after you've picked another. Before, History could show one destination's backups under another's name, and delete there.
 - The Overview shows the newest backup as the latest when your destinations give times in different time zones.
 - Settings: connecting or disconnecting Google Drive, OneDrive or Dropbox, or choosing Google Drive's folder, keeps what you typed and haven't saved yet.
