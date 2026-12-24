@@ -9,6 +9,7 @@ point anywhere Backuparr's user can write, Backuparr's own files included
 write_in_place() opens each folder on the way, and the file, without
 following a link, so one swapped in after that check is refused too. The
 mounted folder itself is the admin's setting, so it may be a link."""
+import contextlib
 import errno
 import fcntl
 import logging
@@ -18,6 +19,8 @@ import sqlite3
 import stat
 import time
 import zipfile
+
+from apps.base import UNREADABLE_ARCHIVE
 
 # Under "backuparr", like every driver, so its lines reach backup.log and the run log.
 logger = logging.getLogger(f"backuparr.{__name__}")
@@ -442,6 +445,84 @@ def check_writable(members, root, error, app, label):
                 f"{app}: can't write {info.filename} in {root} - run Backuparr with "
                 f"{label}'s PUID:PGID, or give it write access to {label}'s files"
             )
+
+
+# Filesystems on which a file takes its size. Others can compress it (ZFS,
+# Btrfs), or don't say (a network share, Unraid's /mnt/user).
+_FULL_SIZE = {"ext2", "ext3", "ext4", "xfs", "jfs", "reiserfs", "nilfs2", "tmpfs", "vfat", "exfat"}
+
+
+def require_room(places, error, app):
+    """Raises error, before anything is written, when a disk hasn't room for
+    the files a restore writes there. places: [(the app's folder, {name:
+    bytes})], folders and files in the order they're written, as a file
+    that's there already is emptied first and makes room for its new version.
+    Each file counts on the disk it's written to: two folders can be on one,
+    and another can be mounted inside a folder. A disk that can't say what it
+    has free, or that can compress the files (_FULL_SIZE), is left to the
+    writes themselves (writing())."""
+    from apps import sqlite_snapshot  # here: it imports this module
+    disks, known = {}, {}  # {device: [a folder on it, what its files need so far, and at most]}
+    for root, sizes in places:
+        root = os.path.normpath(root)
+        for name, size in sizes.items():
+            path = os.path.join(root, *name.split("/"))
+            device, folder = _disk_of(os.path.dirname(path), root, known)
+            try:
+                old = os.lstat(path)
+            except OSError:
+                pass  # a new file
+            else:
+                size -= old.st_size
+                if old.st_dev != device:
+                    device, folder = old.st_dev, path  # mounted on its own
+            disk = disks.setdefault(device, [folder, 0, 0])
+            disk[1] += size
+            disk[2] = max(disk[2], disk[1])
+    for folder, _now, most in disks.values():
+        try:
+            disk = os.statvfs(folder)
+        except OSError:
+            continue
+        # Some of a disk can be kept for root, as 5% of an ext4 one is.
+        free = (disk.f_bavail if os.geteuid() else disk.f_bfree) * disk.f_frsize
+        if disk.f_blocks and most > free:
+            short = f"{app}: the restore needs {-(-most // 1_000_000)} MB of free space in {folder}, which has {free // 1_000_000} MB"
+            if sqlite_snapshot.filesystem_type(folder) in _FULL_SIZE:
+                raise error(f"{short}, so nothing was restored - free some space first")
+            logger.warning("%s: it's tried all the same, as that disk may compress the files", short)
+
+
+def _disk_of(folder, root, known):
+    """(its device, the highest folder on that disk from root down) for
+    folder, or for the nearest one above it that's there: a restore makes the
+    others in it. known keeps them, as metadata is many small files."""
+    if folder not in known:
+        above = None if folder in (root, os.path.dirname(folder)) else _disk_of(os.path.dirname(folder), root, known)
+        try:
+            device = os.stat(folder).st_dev
+        except OSError:
+            known[folder] = above or (None, folder)
+        else:
+            known[folder] = above if above and above[0] == device else (device, folder)
+    return known[folder]
+
+
+@contextlib.contextmanager
+def writing(error, app, label):
+    """Around a restore's writes into the stopped app's folder. A file is
+    emptied before it's filled, and one follows another, so an error among
+    them leaves the app with part of the backup: it says so, and what to
+    do."""
+    try:
+        yield
+    except (error, OSError, *UNREADABLE_ARCHIVE) as exc:
+        reason = "the backup is damaged"
+        if isinstance(exc, error):
+            reason = str(exc).removeprefix(f"{app}: ")
+        elif isinstance(exc, OSError):
+            reason = exc.strerror or type(exc).__name__
+        raise error(f"{app}: the restore stopped partway ({reason}) - restore again before starting {label}") from exc
 
 
 def write_files(zf, members, root, error, app):

@@ -38,9 +38,14 @@ import requests
 
 from apps import mounted, sqlite_snapshot
 from apps.base import PROXY_GAVE_UP, AppError, note_copy, note_late, reached_app, where
-from apps.servarr import SameHostSession, UnsafeRedirectError
+from apps.servarr import SameHostSession, UnsafeRedirectError, stopped
 
 logger = logging.getLogger(f"backuparr.{__name__}")
+
+# How often a restore asks LazyLibrarian again when the request times out: a
+# busy or hung one still runs.
+_STATUS_TRIES = 3
+_STATUS_TIMEOUT_S = 5
 
 DATABASE = "lazylibrarian.db"
 CONFIG = "config.ini"
@@ -237,14 +242,15 @@ class LazyLibrarianApp:
         os.remove(self._copy_path(copy["name"]))
 
     def _check_stopped(self):
-        try:
-            self._call("getVersion", timeout=5)
-            running = True
-        except (requests.RequestException, LazyLibrarianError):
-            running = False
-        if running:
+        """Refuses a restore unless LazyLibrarian is stopped: a busy one that
+        times out still runs. /api answers without the key too."""
+        state = stopped(self.session, f"{self.url}/api", _STATUS_TRIES, _STATUS_TIMEOUT_S)
+        if state is None:
+            raise LazyLibrarianError(f"lazylibrarian: LazyLibrarian gave no clear answer in {_STATUS_TRIES} tries, so "
+                                     "Backuparr can't tell it's stopped: stop it, then restore again")
+        if not state:
             raise LazyLibrarianError("lazylibrarian: stop LazyLibrarian before restoring - it's still answering at " + where(self.url))
-        mounted.claim_database(self._path(DATABASE), LazyLibrarianError, "lazylibrarian", "LazyLibrarian")
+        sqlite_snapshot.claim_to_replace(self.data_dir, DATABASE, LazyLibrarianError, "lazylibrarian", "LazyLibrarian")
 
     def restore_from_file(self, local_path):
         """Writes the backup's files over LazyLibrarian's while it's stopped.
@@ -273,9 +279,12 @@ class LazyLibrarianApp:
             if problems:
                 raise LazyLibrarianError(
                     f"lazylibrarian: the backup's database failed SQLite's check ({'; '.join(problems[:3])})")
+            mounted.require_room([(self.data_dir, {name: os.path.getsize(os.path.join(work, name)) for name in names})],
+                                 LazyLibrarianError, "lazylibrarian")
             self._check_stopped()
-            for name in names:
-                mounted.copy_in_place(os.path.join(work, name), self.data_dir, name, LazyLibrarianError, "lazylibrarian")
-        mounted.remove_journal_files(self._path(DATABASE))
+            with mounted.writing(LazyLibrarianError, "lazylibrarian", "LazyLibrarian"):
+                for name in names:
+                    mounted.copy_in_place(os.path.join(work, name), self.data_dir, name, LazyLibrarianError, "lazylibrarian")
+                mounted.remove_journal_files(self._path(DATABASE))
         logger.info("lazylibrarian: restored %s into %s - start LazyLibrarian to load them",
                     ", ".join(names), self.data_dir)

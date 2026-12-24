@@ -712,6 +712,12 @@ def test_a_storage_database_loses_a_stale_log_but_keeps_the_backups(server, data
     assert not (data / "plugins/lyrics/storage/own.db-journal").exists()
 
 
+def test_a_restore_that_stopped_partway_can_be_done_again(server, data, tmp_path, restored_again):
+    stop(server)
+    backup = make_backup(tmp_path / "b.zip")
+    assert "navidrome.db" in restored_again(lambda: restore(data, backup, tmp_path), data)
+
+
 @pytest.mark.parametrize("error, reason", [
     (OSError(28, "No space left on device"), "No space left on device"),
     (NavidromeError("navidrome: plugins/lyrics.ndp in /x is a link"), "plugins/lyrics.ndp in /x is a link")])
@@ -773,3 +779,13 @@ def test_the_open_database_helper_is_what_a_running_navidrome_does(tmp_path):
     assert (tmp_path / "navidrome.db-wal").exists()
     db.close()
     assert not (tmp_path / "navidrome.db-wal").exists()
+
+
+def test_a_restore_without_room_changes_nothing(server, data, tmp_path, no_room):
+    stop(server)
+    before = rows(data / "navidrome.db")
+    backup = make_backup(tmp_path / "b.zip", {"artwork/radio/new.jpg": b"x" * 10_000})
+    no_room()
+    with pytest.raises(NavidromeError, match="so nothing was restored - free some space first"):
+        restore(data, backup, tmp_path)
+    assert rows(data / "navidrome.db") == before and not (data / "artwork/radio/new.jpg").exists()

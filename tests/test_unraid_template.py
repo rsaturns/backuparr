@@ -6,6 +6,7 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from backups import backup
+from core import config_store
 from scripts import sync_unraid_template as sync
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -76,6 +77,13 @@ def test_ca_profile_lists_cloud_storage(template):
     assert profile.tag == "CommunityApplications"
     assert "S3-compatible Cloud Storage" in profile.findtext("Profile")
     assert "S3-compatible Cloud Storage" in template.findtext("Overview")
+    assert "Proton Drive" in profile.findtext("Profile") and "Proton Drive" in template.findtext("Overview")
+
+
+def test_the_compose_file_names_every_app_whose_postgresql_database_is_backed_up():
+    with open("docker-compose.yml", encoding="utf-8") as f:
+        note = f.read().split("the private network of a PostgreSQL database", 1)[1].split("networks:", 1)[0]
+    assert [m["label"] for m in config_store.APP_META if m.get("postgres") and m["label"] not in note] == []
 
 
 @pytest.mark.parametrize("value, level", [

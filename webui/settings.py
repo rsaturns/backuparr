@@ -1,7 +1,9 @@
 """Settings: the config API, its validation, and the app and notification tests."""
 import logging
 import re
+from urllib.parse import urlsplit
 
+import requests
 from flask import Blueprint, jsonify, request
 
 from destinations import destination_util, proton_cli, s3_storage
@@ -153,8 +155,16 @@ _TEXT_SETTINGS = ("notify_url", "bazarr_backup_dir")
 _TEXT_APP_FIELDS = ("url", "api_key", "username", "password")
 
 
-def _web_url(value):
-    return value.startswith(("http://", "https://"))
+def _url_error(value):
+    """Why no request can be sent to value, or None."""
+    if not value.startswith(("http://", "https://")):
+        return "must start with http:// or https://"
+    try:
+        prepared = requests.Request("GET", value).prepare()
+        urlsplit(prepared.url).hostname.encode("idna")  # as urllib3 does to connect: no empty or too long part
+    except (requests.RequestException, ValueError):
+        return "isn't valid: check its host and port"
+    return None
 
 
 def _retention_error(value, label):
@@ -162,7 +172,7 @@ def _retention_error(value, label):
     try:
         if isinstance(value, bool) or int(value) < 1:
             return f"{label} must be a positive number"
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return f"{label} must be a number"
     return None
 
@@ -212,8 +222,8 @@ def _validate_config(data, cfg):
     # Checked when it changes, so one saved before this check doesn't stop
     # every other change being saved.
     notify_url = data.get("notify_url")
-    if notify_url and notify_url != cfg.get("notify_url") and not _web_url(notify_url):
-        return "The Notify URL must start with http:// or https://"
+    if notify_url and notify_url != cfg.get("notify_url") and _url_error(notify_url):
+        return f"The Notify URL {_url_error(notify_url)}"
     if "cron_schedule" in data:
         schedule = str(data["cron_schedule"])
         if len(schedule.split()) != 5:
@@ -229,9 +239,12 @@ def _validate_config(data, cfg):
         for field in _TEXT_APP_FIELDS:
             if field in app_data and text_error(app_data[field], field):
                 return f"{name}: {text_error(app_data[field], field)}"
-        # Every card comes with a save; only an enabled app's URL has to work.
-        if app_data.get("enabled") and app_data.get("url") and not _web_url(app_data["url"]):
-            return f"{name}: the URL must start with http:// or https://"
+        # Every card comes with a save; only an enabled app's URL has to work,
+        # and is checked when it changes, as the Notify URL.
+        saved = cfg["apps"].get(name) or {}
+        changed = app_data.get("url") != saved.get("url") or not saved.get("enabled")
+        if app_data.get("enabled") and app_data.get("url") and changed and _url_error(app_data["url"]):
+            return f"{name}: the URL {_url_error(app_data['url'])}"
         # TrueNAS revokes a key sent over plain HTTP (#293); its driver refuses one too.
         if (meta.get("https_only") and app_data.get("enabled") and app_data.get("url")
                 and not app_data["url"].lower().startswith("https://")):

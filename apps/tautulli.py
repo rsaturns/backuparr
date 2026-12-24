@@ -25,6 +25,8 @@ import os
 import requests
 
 from apps.base import AppError, save_stream
+from apps.multipart import MultipartFile
+from apps.servarr import SameHostSession, UnsafeRedirectError
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
@@ -41,7 +43,7 @@ class TautulliApp:
         self.url = url.rstrip("/")
         self.api_key = api_key
         self.timeout = timeout
-        self.session = requests.Session()
+        self.session = SameHostSession(self.url)
 
     def _api_url(self):
         return f"{self.url}/api/v2"
@@ -53,6 +55,8 @@ class TautulliApp:
         from a timeout) and without the chained original."""
         try:
             return self.session.request(method, url or self._api_url(), **kwargs)
+        except UnsafeRedirectError:
+            raise  # its own words, which hold no URL
         except requests.exceptions.RequestException as exc:
             raise type(exc)(f"tautulli: {type(exc).__name__} calling {cmd}") from None
 
@@ -108,10 +112,13 @@ class TautulliApp:
         return dest_dir
 
     def _import(self, cmd, field_name, file_path, extra):
-        with open(file_path, "rb") as f:
-            payload = {"apikey": self.api_key, "cmd": cmd}
-            files = {field_name: (os.path.basename(file_path), f, "application/octet-stream")}
-            res = self._send("POST", cmd, params=payload, data=extra, files=files, timeout=120)
+        # Streamed: tautulli.db can be gigabytes.
+        body = MultipartFile(file_path, field_name, os.path.basename(file_path), "application/octet-stream", fields=extra)
+        try:
+            res = self._send("POST", cmd, params={"apikey": self.api_key, "cmd": cmd}, data=body,
+                             headers={"Content-Type": body.content_type}, timeout=120)
+        finally:
+            body.close()
         if res.status_code == 401:
             raise TautulliError("tautulli: unauthorized - check the API key")
         # Tautulli's API wraps its own {"result": "error", "message": ...}

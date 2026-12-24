@@ -33,7 +33,7 @@ later.
 
 It adds a Backuparr device with:
 
-- an **All backups** problem sensor
+- an **All backups** problem sensor, on when any app's latest backup failed
 - a problem sensor for each app, and for Backuparr's own backup
 - a **Failed backups** count
 - the time of each app's last backup, switched off at first
@@ -69,7 +69,7 @@ Good to know:
 
 ```json
 {
-  "ok": false, "total": 17, "succeeded": 15, "failed": 1, "running": false, "version": "3.0.0",
+  "ok": false, "error": null, "total": 17, "succeeded": 15, "failed": 1, "running": false, "version": "3.0.0",
   "apps": {
     "radarr": {"name": "Radarr", "ok": true, "last_run": "2026-11-10T03:01:12+00:00",
                "last_success": "2026-11-10T03:01:12+00:00", "error": null},
@@ -84,9 +84,12 @@ Good to know:
 - An app's `ok` is its latest run, as on the Overview: `true`, `false`, or
   `null` before its first backup. A backup that failed on one destination
   counts as failed.
-- The top-level `ok` is `true` only when every one of them succeeded.
-- `error` is the short reason the Overview shows. It never holds a URL or a
-  key.
+- The top-level `ok` is `true` only when every one of them succeeded and the
+  last run itself had no problem. The `error` beside it names one, such as a
+  full disk or a destination that can't be used, until the next run of all
+  apps ends (one you cancel doesn't count) or Backuparr restarts.
+- An app's `error` is the short reason the Overview shows. It never holds a
+  URL or a key.
 - `last_run` and `last_success` are UTC times, or `null`.
 - `running` is `true` while a backup runs.
 
@@ -127,7 +130,7 @@ rest:
 ```
 {% endraw %}
 
-`binary_sensor.backuparr_backups` turns on when any backup failed, ready for a
-notification automation. It also turns on when Home Assistant can't read the
-status, for example after **New token** until the new token is in
-`secrets.yaml`.
+`binary_sensor.backuparr_backups` turns on when any backup failed or the last
+run had a problem, ready for a notification automation. It also turns on when
+Home Assistant can't read the status, for example after **New token** until
+the new token is in `secrets.yaml`.

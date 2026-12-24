@@ -15,7 +15,6 @@ Navidrome and Bitwarden have no backup API, so their files are read from their m
 folders, as are the backups GitLab makes itself; and Plex's settings and server identity come from its mounted data
 folder. Settings come from config_store, not environment variables.
 """
-import errno
 import json
 import logging
 import logging.handlers
@@ -35,7 +34,7 @@ from backups import app_copies, archive_check, archive_crypto, manifest, manifes
 from destinations import destination_util, storage
 from apps.adguardhome import AdGuardHomeApp
 from apps.audiobookshelf import AudiobookshelfApp
-from apps.base import AppError, where
+from apps.base import AppError, DAMAGED_ARCHIVE, DISK_ERRORS, url_host, where
 from apps.bazarr import BazarrApp
 from apps.bookshelf import BookshelfApp
 from apps.emby import EmbyApp
@@ -76,6 +75,7 @@ from apps.synology import SynologyApp
 from apps.truenas import TrueNASApp
 from apps.qnap import QnapApp
 from apps.unraid import UnraidApp
+from core.secrets_crypto import SecretsKeyError
 from core.config_store import (ConfigError, app_label, app_meta, enabled_apps, enabled_destinations, encrypts, instance_type, retention_days,
                                self_backup_on)
 from webui.version import VERSION
@@ -98,8 +98,13 @@ _LOG_FORMAT = "%(asctime)s %(levelname)s %(message)s"
 def configure_logging():
     """Logs to stdout at LOG_LEVEL, and Backuparr's own lines to LOG_FILE as
     well, so the web UI's status view can show past runs. Called once, at
-    startup."""
-    logging.basicConfig(level=_log_level(os.environ.get("LOG_LEVEL")), format=_LOG_FORMAT)
+    startup.
+
+    Only Backuparr's own lines go below INFO: at DEBUG, urllib3 logs the
+    address of each request, which can hold an app's API key."""
+    level = logging.getLevelNamesMapping()[_log_level(os.environ.get("LOG_LEVEL"))]
+    logging.basicConfig(level=max(level, logging.INFO), format=_LOG_FORMAT)
+    log.setLevel(level)
     try:
         os.makedirs(os.path.dirname(LOG_FILE), exist_ok=True)
         handler = logging.handlers.RotatingFileHandler(LOG_FILE, maxBytes=1_000_000, backupCount=3)
@@ -114,6 +119,7 @@ def configure_logging():
 _CLEAN_MESSAGE_ERRORS = (
     AppError,
     ConfigError,
+    SecretsKeyError,
     destination_util.DestinationError,
     RequestHeadersError,
     UnsafeRedirectError,
@@ -139,7 +145,7 @@ def is_dns_failure(exc):
 
 def dns_failure_message(url):
     """For a lookup that failed; names the host only (see apps.base.where)."""
-    host = urlparse(url or "").hostname
+    host = url_host(url)
     target = f"hostname '{host}'" if host else "the hostname in the URL"
     return f"couldn't resolve {target} - check the URL and that this container can look it up (same Docker network, or working DNS)"
 
@@ -154,16 +160,6 @@ def _http_status_message(status, where):
     if status >= 500:
         return f"{where} had an internal error (HTTP {status}) - check that app's own logs"
     return f"{where} answered HTTP {status}"
-
-
-_PERMISSION_DENIED = "permission denied - Backuparr runs as PUID:PGID, so that folder must be writable by it"
-_DISK_ERRORS = {
-    errno.ENOSPC: "no space left on the device",
-    errno.EDQUOT: "disk quota exceeded",
-    errno.EROFS: "the filesystem is read-only",
-    errno.EACCES: _PERMISSION_DENIED,
-    errno.EPERM: _PERMISSION_DENIED,
-}
 
 
 def describe_failure(exc, url=None):
@@ -196,9 +192,11 @@ def describe_failure(exc, url=None):
         return f"request to {at} failed ({type(exc).__name__})"
     if isinstance(exc, zipfile.BadZipFile):
         return "the backup file isn't a valid zip - it may be corrupt or incomplete"
-    if isinstance(exc, OSError) and exc.errno in _DISK_ERRORS:
+    if isinstance(exc, DAMAGED_ARCHIVE):
+        return "the backup file can't be read - it may be corrupt or incomplete"
+    if isinstance(exc, OSError) and exc.errno in DISK_ERRORS:
         path = f" ({exc.filename})" if exc.filename else ""
-        return f"{_DISK_ERRORS[exc.errno]}{path}"
+        return f"{DISK_ERRORS[exc.errno]}{path}"
     if isinstance(exc, FileNotFoundError):
         return str(exc)
     return None
@@ -233,6 +231,13 @@ def humanize_error(exc, url=None, app=None):
     Pass `app` when the result goes after an "<app>: " label. An app's id
     left at the start becomes its name, as the web UI shows it (#191)."""
     return branded(_without_app_prefix(describe_failure(exc, url) or str(exc), app))
+
+
+def run_problem(exc):
+    """The describe_failure() line for what stops a run, not one app's backup.
+    An error it doesn't know is only named: its own text could hold anything,
+    and this goes to the notification and Home Assistant. The log has it."""
+    return describe_failure(exc) or f"unexpected error ({getattr(exc, 'strerror', None) or type(exc).__name__}) - see Backuparr's log"
 
 
 def log_failure(logger, summary, exc, url=None, app=None, hint=""):
@@ -352,38 +357,75 @@ _SLACK_WEBHOOK_RE = re.compile(r"hooks\.slack\.com/services/")
 _TELEGRAM_RE = re.compile(r"api\.telegram\.org/bot")
 
 
-def _is_gotify_url(parsed):
+def _is_gotify_url(url):
     # Gotify is self-hosted, so match by shape: /message path + ?token=.
+    try:
+        parsed = urlparse(url)
+    except ValueError:  # not a URL: sending to it says so
+        return False
     return parsed.path.rstrip("/").endswith("/message") and "token" in parse_qs(parsed.query)
+
+
+def _characters(text):
+    """How long Discord and Telegram find a text: an emoji can count twice."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _bytes(text):
+    return len(text.encode("utf-8"))
+
+
+def _fit(message, limit, size):
+    """message cut to what a service takes: whole lines, then how many are
+    missing. A line that would take over half of it is cut itself."""
+    if size(message) <= limit:
+        return message
+    lines = [line if size(line) <= limit // 2 else _cut(line, limit // 2, size) for line in message.split("\n")]
+    for shown in range(len(lines), 0, -1):
+        more = [f"...and {len(lines) - shown} more - see Run & Status"] if shown < len(lines) else []
+        text = "\n".join([*lines[:shown], *more])
+        if size(text) <= limit:
+            break
+    return text
+
+
+def _cut(line, limit, size):
+    while size(line) > limit - 3:
+        line = line[:-max(1, (size(line) - limit) // 4)]
+    return line + "..."
 
 
 def notify(notify_url, message, raise_on_error=False):
     if not notify_url:
         return
-    parsed = urlparse(notify_url)
+    # A file name that isn't UTF-8 can be in an error's text.
+    message = message.encode("utf-8", "replace").decode("utf-8")
     try:
         if _DISCORD_WEBHOOK_RE.search(notify_url):
-            res = requests.post(notify_url, json={"content": message[:2000]}, timeout=10)  # 2000 = Discord's limit
-        elif _SLACK_WEBHOOK_RE.search(notify_url) or _TELEGRAM_RE.search(notify_url):
-            # Telegram's chat_id stays in notify_url's own query string.
+            res = requests.post(notify_url, json={"content": _fit(message, 2000, _characters)}, timeout=10)
+        elif _TELEGRAM_RE.search(notify_url):
+            # Its chat_id stays in notify_url's own query string.
+            res = requests.post(notify_url, json={"text": _fit(message, 4096, _characters)}, timeout=10)
+        elif _SLACK_WEBHOOK_RE.search(notify_url):
             res = requests.post(notify_url, json={"text": message}, timeout=10)
-        elif _is_gotify_url(parsed):
+        elif _is_gotify_url(notify_url):
             res = requests.post(notify_url, json={"title": "Backuparr", "message": message}, timeout=10)
-        else:
-            res = requests.post(notify_url, data=message.encode("utf-8"), timeout=10)
+        else:  # ntfy makes a file of a longer one, and any URL can be an ntfy
+            res = requests.post(notify_url, data=_fit(message, 4096, _bytes).encode("utf-8"), timeout=10)
         res.raise_for_status()
-    except requests.RequestException:
+    except (requests.RequestException, ValueError):  # a ValueError: a host name with an empty or too long part
         if raise_on_error:
             raise
         log.warning("notify: failed to reach NOTIFY_URL")
 
 
 def format_run_message(ok, failed):
-    """One line per app (✅/❌), with a header reflecting overall status."""
+    """One line per app (✅/❌), with a header reflecting overall status. What
+    failed comes first: a service that takes no more cuts the end."""
     header = "🎉 Backuparr completed successfully" if not failed else "⚠️ Backuparr completed with errors"
     lines = [header, ""]
-    lines += [f"✅ {name}" for name in ok]
     lines += [f"❌ {item}" for item in failed]
+    lines += [f"✅ {name}" for name in ok]
     return "\n".join(lines)
 
 
@@ -451,8 +493,17 @@ def apply_retention(root, retention_days, now=None, only=None, dest_id=None):
         manifest.remove_all(dest_id, removed)
 
 
+CANCELLED = "run cancelled"  # in a run's failed list
+
+
 class RunCancelled(Exception):
     pass
+
+
+def _restored_only_with_record(name):
+    """Whether an app is restored only from a backup recorded when it was made."""
+    from backups import restore_version  # here: it imports this module
+    return restore_version.recorded_only(name)
 
 
 def _utc_now():
@@ -569,10 +620,11 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
     ok = []
-    run_tmp = tempfile.mkdtemp(prefix="backuparr-run-")
+    run_tmp = None
     cancelled = False
 
     try:
+        run_tmp = tempfile.mkdtemp(prefix="backuparr-run-")
         for i, name in enumerate(apps, start=1):
             check_cancel()
             if on_progress:
@@ -637,6 +689,7 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
                 checked = True
                 uploaded = []
                 dest_failures = []
+                unrecorded = None  # why this backup can't be restored, though it's uploaded
                 stopped = False
                 for dest_id, root in dest_roots.items():
                     try:
@@ -668,19 +721,22 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
                     except OSError as exc:
                         # The backup itself is uploaded; only its record is missing.
                         log.warning("%s: couldn't write the backup record: %s", name, exc.strerror or type(exc).__name__)
-                    confirmed = True
-                    app_copies.confirmed(app, name, app_label(name, app_cfg), _made_copy(app),
-                                         lambda exc: humanize_error(exc, app_cfg.get("url"), app=name))
+                        if postgresql or _restored_only_with_record(name):
+                            unrecorded = f"uploaded, but the record its restore needs couldn't be saved: {humanize_error(exc)}"
+                    if not unrecorded:
+                        confirmed = True
+                        app_copies.confirmed(app, name, app_label(name, app_cfg), _made_copy(app),
+                                             lambda exc: humanize_error(exc, app_cfg.get("url"), app=name))
+                if dest_failures or unrecorded:
+                    run["error"] = "; ".join(filter(None, [dest_failures and f"failed on {'; '.join(dest_failures)}", unrecorded]))
+                    failed.append(f"{name}: {run['error']}")
                 if stopped:
                     raise RunCancelled()
-                if dest_failures:
-                    run["error"] = f"failed on {'; '.join(dest_failures)}"
-                    failed.append(f"{name}: {run['error']}")
-                else:
+                if not run["error"]:
                     run["ok"] = True
                     ok.append(name)
             except RunCancelled:
-                run["error"] = "the run was cancelled"
+                run["error"] = "; ".join(filter(None, ["the run was cancelled", run["error"]]))
                 raise
             except Exception as exc:
                 hint = refusal_hint(app, exc, cfg.get("request_headers"))
@@ -701,20 +757,28 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
     except RunCancelled:
         cancelled = True
         log.warning("backup run cancelled")
+    except Exception as exc:  # not one app's failure: the run can't go on
+        exc.run_results = (ok, failed)  # what was done before it still counts
+        raise
     finally:
-        shutil.rmtree(run_tmp, ignore_errors=True)
+        if run_tmp:
+            shutil.rmtree(run_tmp, ignore_errors=True)
 
     if cancelled:
-        failed.append("run cancelled")
+        failed.append(CANCELLED)
         return ok, failed
 
-    keep = {dest_id: retention_days(cfg, dest_id) for dest_id in dest_roots}
-    log.info("Applying retention: %s", ", ".join(f"{dest_id} {days}d" for dest_id, days in keep.items()))
-    since = retention_now(timestamp)
-    for dest_id, root in dest_roots.items():
-        apply_retention(root, keep[dest_id], now=since, only=only, dest_id=dest_id)
-    # A run's log stays while any destination still keeps its backup.
-    runlog.prune(max(keep.values()), now=since)
+    try:
+        keep = {dest_id: retention_days(cfg, dest_id) for dest_id in dest_roots}
+        log.info("Applying retention: %s", ", ".join(f"{dest_id} {days}d" for dest_id, days in keep.items()))
+        since = retention_now(timestamp)
+        for dest_id, root in dest_roots.items():
+            apply_retention(root, keep[dest_id], now=since, only=only, dest_id=dest_id)
+        # A run's log stays while any destination still keeps its backup.
+        runlog.prune(max(keep.values()), now=since)
+    except Exception as exc:  # the backups are made: Backuparr's own comes next all the same
+        log_failure(log, "old backups couldn't be removed", exc)
+        failed.append(f"old backups couldn't be removed: {run_problem(exc)}")
 
     # Last, so its manifest and run logs include this run. A single app's run
     # leaves Backuparr's backup as it was.

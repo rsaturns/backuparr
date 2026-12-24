@@ -74,7 +74,7 @@ except PermissionError:
     sys.exit(print("denied"))
 except OSError:
     sys.exit(print("none"))
-print(os.read(fd, 20).hex() if stat.S_ISREG(os.fstat(fd).st_mode) else "none")
+print(stat.S_ISREG(os.fstat(fd).st_mode) and os.read(fd, 20).hex() or "none")
 """
 # Local disk filesystems, where every process on this host sees a lock taken
 # on the same file (#301's reviews). On any other type it can't be told: a
@@ -197,6 +197,42 @@ def open_ro(src):
     if not os.path.exists(f"{src}-wal"):
         uri += "&immutable=1"
     return sqlite3.connect(uri, uri=True, timeout=30)
+
+
+def claim_to_replace(root, name, error, app, label):
+    """Sole use of the database at name in the app's folder at root, which a
+    restore is about to replace: refused while something has it open. A
+    damaged one can't be claimed (mounted.claim_database()), and is what a
+    restore is for, one that stopped partway included."""
+    path = os.path.join(root, *name.split("/"))
+    try:
+        mounted.claim_database(path, error, app, label)
+    except sqlite3.DatabaseError as exc:
+        if held_open(path):
+            raise error(f"{app}: stop {label} before restoring - {name} is in use") from None
+        logger.warning("%s: %s is damaged (%s) - replacing it with the backup's", app, name, exc)
+
+
+def unless_damaged(read, path):
+    """read(path) for a database a restore is about to replace, or None when
+    it's damaged or empty, as one that stopped partway leaves it. Any other
+    error is raised: the database can be another app's, or in use."""
+    try:
+        return read(path)
+    except sqlite3.OperationalError:
+        if _holds_tables(path):
+            raise
+    except sqlite3.DatabaseError:
+        pass
+    return None
+
+
+def _holds_tables(path):
+    db = open_ro(path)
+    try:
+        return db.execute("SELECT count(*) FROM sqlite_master").fetchone()[0] > 0
+    finally:
+        db.close()
 
 
 def _problems(db, check):

@@ -5,7 +5,7 @@ import pytest
 
 from core import auth_store, config_store, secrets_crypto
 from destinations import destination_util
-from conftest import load_webui
+from conftest import io_error_once, load_webui
 
 
 def _load_webui():
@@ -173,3 +173,13 @@ def test_only_a_few_password_checks_run_at_once(tmp_path, monkeypatch):
         thread.join(10)
     assert sorted(results) == [False] * 7 + [True]
     assert most[0] == auth_store.MAX_HASHING == 2
+
+
+def test_a_session_key_that_cant_be_read_for_a_moment_isnt_replaced(isolated_webui, monkeypatch):
+    # A new one would sign every browser out.
+    key = isolated_webui.auth._load_or_create_secret_key()
+    with monkeypatch.context() as patch:
+        io_error_once(patch, isolated_webui.auth.SECRET_KEY_PATH)
+        with pytest.raises(OSError):
+            isolated_webui.auth._load_or_create_secret_key()
+    assert isolated_webui.auth._load_or_create_secret_key() == key

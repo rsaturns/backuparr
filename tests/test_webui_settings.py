@@ -72,6 +72,7 @@ def test_google_drive_credentials_use_appropriate_input_types(authed_client, fie
     ({"retention_days": -3}, "positive"),
     ({"retention_days": "abc"}, "number"),
     ({"retention_days": None}, "number"),
+    ({"retention_days": float("inf")}, "number"),  # as JSON reads 1e400
     ({"cron_schedule": "* * *"}, "5 space-separated"),
     ({"cron_schedule": "61 * * * *"}, "not a valid"),
     ({"cron_schedule": "a b c d e"}, "not a valid"),
@@ -327,16 +328,25 @@ def test_local_destination_test_reports_an_unusable_path(authed_client, tmp_path
 
 
 def test_local_destination_test_explains_a_folder_it_cant_write(authed_client, tmp_path, monkeypatch):
-    real_open = open
-
-    def denied(path, *args, **kwargs):
-        if str(path).endswith(".backuparr-write-test"):
-            raise PermissionError(13, "Permission denied", str(path))
-        return real_open(path, *args, **kwargs)
-
-    monkeypatch.setattr("builtins.open", denied)
-    message = authed_client.post("/api/test-destination/local", json={"path": str(tmp_path)}).get_json()["message"]
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    folder.chmod(0o500)
+    try:
+        message = authed_client.post("/api/test-destination/local", json={"path": str(folder)}).get_json()["message"]
+    finally:
+        folder.chmod(0o700)
     assert message.startswith("permission denied - Backuparr runs as PUID:PGID") and "Errno" not in message
+
+
+def test_local_destination_test_never_writes_through_a_link_in_the_folder(authed_client, tmp_path):
+    # Others can write to a shared backups folder.
+    folder, elsewhere = tmp_path / "backups", tmp_path / "elsewhere"
+    folder.mkdir()
+    elsewhere.write_text("not Backuparr's")
+    (folder / ".backuparr-write-test").symlink_to(elsewhere)
+    assert authed_client.post("/api/test-destination/local", json={"path": str(folder)}).get_json()["ok"] is True
+    assert elsewhere.read_text() == "not Backuparr's"
+    assert sorted(p.name for p in folder.iterdir()) == [".backuparr-wake", ".backuparr-write-test"]  # nothing of the test's left
 
 
 def test_cloud_destinations_must_be_connected_first(authed_client):
@@ -472,10 +482,11 @@ def test_importing_the_web_app_has_no_side_effects(tmp_path, monkeypatch):
 def test_create_app_loads_the_session_key_and_starts_the_scheduler(isolated_webui, monkeypatch):
     calls = []
     monkeypatch.setattr(isolated_webui.backup, "configure_logging", lambda: calls.append("logging"))
+    monkeypatch.setattr(isolated_webui.temp_folder, "start", lambda: calls.append("temporary folder"))
     monkeypatch.setattr(isolated_webui.runs, "start_scheduler", lambda: calls.append("scheduler"))
     isolated_webui.app.secret_key = None
     assert isolated_webui.create_app() is isolated_webui.app
-    assert calls == ["logging", "scheduler"] and isolated_webui.app.secret_key == isolated_webui.auth._load_or_create_secret_key()
+    assert calls == ["logging", "temporary folder", "scheduler"] and isolated_webui.app.secret_key == isolated_webui.auth._load_or_create_secret_key()
 
 
 def ui_meta(client, **request):
@@ -547,6 +558,14 @@ def test_every_destination_card_has_a_retention_field(authed_client):
     ({"apps": {"radarr": {"api_key": {"k": 1}}}}, "radarr: api_key must be text"),
     ({"notify_url": "discord.com/api/webhooks/1/x"}, "must start with http:// or https://"),
     ({"apps": {"radarr": {"enabled": True, "url": "radarr:7878", "api_key": "k"}}}, "radarr: the URL must start with"),
+    # Addresses nothing can be sent to: no "]", a full-width colon, no such port, no host.
+    ({"apps": {"radarr": {"enabled": True, "url": "http://[fd00::10:7878", "api_key": "k"}}}, "radarr: the URL isn't valid: check"),
+    ({"apps": {"radarr": {"enabled": True, "url": "http://radarr\uff1a7878", "api_key": "k"}}}, "radarr: the URL isn't valid: check"),
+    ({"apps": {"radarr": {"enabled": True, "url": "http://radarr:78780", "api_key": "k"}}}, "radarr: the URL isn't valid: check"),
+    ({"notify_url": "https://"}, "The Notify URL isn't valid: check"),
+    # A name with an empty part, or one that's too long.
+    ({"apps": {"radarr": {"enabled": True, "url": "http://radarr..lan:7878", "api_key": "k"}}}, "radarr: the URL isn't valid: check"),
+    ({"notify_url": f"https://{'n' * 64}.example/backups"}, "The Notify URL isn't valid: check"),
     # TrueNAS revokes an API key sent over plain HTTP (#293).
     ({"apps": {"truenas": {"enabled": True, "url": "http://truenas.lan", "api_key": "k", "username": "u"}}},
      "truenas: the URL must start with https:// - TrueNAS revokes an API key sent over plain HTTP"),
@@ -562,6 +581,31 @@ def test_settings_fields_must_be_the_right_kind(authed_client, body, message):
     authed_client.post("/api/secrets-key/acknowledge", json={"confirm": True})
     response = authed_client.post("/api/config", json=body)
     assert response.status_code == 400 and message in response.get_json()["error"]
+
+
+@pytest.mark.parametrize("url", ["http://radarr:7878/base", "http://[fd00::10]:7878", "https://user:pa[ss@radarr.example",
+                                 "http://my_radarr:7878", "http://radarr", "http://radarr.lan.:7878", "http://b\u00fccher.example"])
+def test_a_url_a_request_can_be_sent_to_is_saved(authed_client, url):
+    from core import config_store
+    authed_client.post("/api/secrets-key/acknowledge", json={"confirm": True})
+    response = authed_client.post("/api/config", json={"apps": {"radarr": {"enabled": True, "url": url, "api_key": "k"}}})
+    assert response.status_code == 200 and config_store.load_config()["apps"]["radarr"]["url"] == url
+
+
+def test_an_enabled_apps_url_is_checked_when_it_or_its_switch_changes(authed_client):
+    from core import config_store
+    authed_client.post("/api/secrets-key/acknowledge", json={"confirm": True})
+    cfg = config_store.load_config()
+    bad = {"url": "http://[fd00::10:7878", "api_key": "k"}
+    cfg["apps"]["radarr"].update(bad, enabled=True)  # saved before the check existed
+    cfg["apps"]["sonarr"].update(bad)
+    config_store.save_config(cfg)
+
+    def save(app, **card):
+        return authed_client.post("/api/config", json={"retention_days": 9, "apps": {app: {**bad, "enabled": True, **card}}})
+    assert save("radarr").status_code == 200 and config_store.load_config()["retention_days"] == 9
+    for refused in (save("radarr", url="http://[fd00::11:7878"), save("sonarr")):
+        assert refused.status_code == 400 and "the URL isn't valid" in refused.get_json()["error"]
 
 
 def test_a_url_left_on_a_disabled_card_or_an_unchanged_notify_url_doesnt_stop_a_save(authed_client, isolated_webui):
@@ -615,3 +659,24 @@ def test_an_instance_cant_use_another_instances_folder_of_either_kind(authed_cli
 def test_switch_and_text_fields_can_be_shown_for_one_setting_only(authed_client, two_methods):
     page = authed_client.get("/").get_data(as_text=True)
     assert """<label class="field show-if hidden" data-show-if='[{"method": ["folders"]}]'>""" in page
+
+
+def test_a_destination_error_no_route_handles_is_an_answer_the_page_can_show(authed_client, isolated_webui, monkeypatch):
+    # The settings are saved by then: rclone.conf is what can't be read.
+    def unreadable(*args):
+        raise rclone_util.RcloneError("rclone config dump failed: rclone.conf is damaged", "rclone.conf is damaged")
+
+    monkeypatch.setattr(isolated_webui.settings.destination_util, "sync", unreadable)
+    response = authed_client.post("/api/config", json={"retention_days": 9})
+    assert response.status_code == 500 and response.get_json() == {"error": "rclone.conf is damaged"}
+
+
+@pytest.mark.key_prompt
+def test_a_secrets_key_that_isnt_one_is_said_on_the_page_and_in_the_log(isolated_webui, monkeypatch, caplog):
+    monkeypatch.setenv("BACKUPARR_SECRETS_KEY", "not-a-key")
+    isolated_webui.create_app()
+    assert "BACKUPARR_SECRETS_KEY isn't an encryption key" in caplog.text  # at startup
+    client = isolated_webui.app.test_client()
+    client.post("/api/setup", json={"username": "admin", "password": "test-password"})
+    response = client.get("/api/secrets-key")
+    assert response.status_code == 500 and "BACKUPARR_SECRETS_KEY isn't an encryption key" in response.get_json()["error"]

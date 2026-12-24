@@ -1,10 +1,16 @@
+import base64
 import json
+import logging
 import os
 import re
+import secrets
 import subprocess
 import time
 
+from core import atomic_file
 from destinations.errors import StorageError
+
+log = logging.getLogger("backuparr.rclone_util")
 
 
 class RcloneError(StorageError):
@@ -102,7 +108,8 @@ def hide_in_errors(name, secrets):
 TIMEOUT = 300
 
 
-def _run(args, redact=(), timeout=TIMEOUT, env_overrides=None):
+def _run(args, redact=(), timeout=TIMEOUT, env_overrides=None, typed=None):
+    """typed: what the command asks for on its standard input."""
     hidden = {*redact}
     for arg in args:
         hidden |= _remote_secrets.get(arg.partition(":")[0], set())
@@ -118,9 +125,9 @@ def _run(args, redact=(), timeout=TIMEOUT, env_overrides=None):
     if env_overrides is not None:
         env = {**(os.environ if env is None else env), **env_overrides}
     # stdin closed so an inherited TTY (e.g. manual docker exec) can't hang.
+    stdin = {"stdin": subprocess.DEVNULL} if typed is None else {"input": typed}
     try:
-        proc = subprocess.run(["rclone", *args], capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env,
-                              timeout=timeout)
+        proc = subprocess.run(["rclone", *args], capture_output=True, text=True, env=env, timeout=timeout, **stdin)
     except subprocess.TimeoutExpired:  # rclone has been stopped
         detail = f"the destination didn't answer within {timeout // 60} minutes - check its connection and try again"
         raise RcloneError(redacted(f"rclone {' '.join(args)} failed: {detail}"), detail) from None
@@ -129,6 +136,68 @@ def _run(args, redact=(), timeout=TIMEOUT, env_overrides=None):
         detail = redacted(f"{cleaned}{_hint(cleaned)}")
         raise RcloneError(redacted(f"rclone {' '.join(args)} failed: {detail}"), detail, proc.returncode)
     return proc.stdout
+
+
+def reset_config():
+    """For Reset: deletes rclone.conf and starts it over encrypted with a new
+    password, as the entrypoint does at a first start. rclone keeps a file
+    the way it finds it, so with none there, the next destination connected
+    would be stored in plain text until a restart. The next start has to find
+    the same password: one in RCLONE_CONFIG_PASS, or in a file that can't be
+    changed (a Docker secret), is used again. Returns what it couldn't do, or
+    None: an error mustn't stop a reset halfway."""
+    path = os.environ.get("RCLONE_CONFIG", "/config/backuparr/rclone.conf")
+    password = os.environ.get("RCLONE_CONFIG_PASS")
+    password_file = os.environ.get("BACKUPARR_RCLONE_PASS_FILE")  # set by the entrypoint when it's from there
+    problem = _delete(path)
+    if problem:  # it still needs its password
+        return f"delete {path} ({problem}), which can hold your cloud destinations' logins - delete it by hand"
+    if password_file:
+        password, problem = _new_password(password_file, password)
+    else:  # one that isn't used any more, so it may stay
+        _delete(os.environ.get("RCLONE_CONFIG_PASS_FILE", "/config/backuparr/rclone.pass"))
+    if password:
+        try:
+            _run(["config", "encryption", "set"], redact=(password,), typed=f"{password}\n{password}\n")
+        except (OSError, RcloneError) as exc:
+            problem = getattr(exc, "detail", None) or getattr(exc, "strerror", None) or type(exc).__name__
+    return problem and f"make a new rclone.conf ({problem}): restart Backuparr before connecting a cloud destination"
+
+
+def _delete(path):
+    """Why it couldn't be deleted, or None."""
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        return exc.strerror or type(exc).__name__
+    return None
+
+
+def _new_password(path, current):
+    """Saves a new password at path, then returns (the one the next start will
+    find there, None): still the old one if the file can't be changed. With
+    none there, (None, why). A file only root can read, as the entrypoint
+    does, holds current."""
+    problem = None
+    try:
+        atomic_file.write_private(path, base64.b64encode(secrets.token_bytes(32)).decode("ascii") + "\n")
+    except OSError as exc:
+        problem = exc.strerror or type(exc).__name__
+    try:
+        with open(path, encoding="utf-8") as f:
+            password = f.read().strip()
+    except FileNotFoundError:
+        password = None
+    except (OSError, ValueError):
+        password = current
+    if not password:
+        return None, f"no password could be saved in {path}: {problem}"
+    if problem:
+        log.info("reset: rclone.conf keeps the password in %s, which can't be changed (%s)", path, problem)
+    os.environ["RCLONE_CONFIG_PASS"] = password
+    return password, None
 
 
 def config_dump():

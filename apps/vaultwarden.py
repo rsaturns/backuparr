@@ -239,7 +239,9 @@ class VaultwardenApp(postgres.AppDatabase):
         login, and answers with a JSON string."""
         res = self.session.get(f"{self.url}/api/version", timeout=10)
         if res.status_code == 404:
-            raise VaultwardenError(f"vaultwarden: {where(self.url)} doesn't look like Vaultwarden (no /api/version) - check the URL")
+            error = VaultwardenError(f"vaultwarden: {where(self.url)} doesn't look like Vaultwarden (no /api/version) - check the URL")
+            error.status = 404
+            raise error
         res.raise_for_status()
         try:
             version = res.json()
@@ -573,7 +575,7 @@ class VaultwardenApp(postgres.AppDatabase):
 
     def _check_stopped(self):
         self._require_stopped()
-        mounted.claim_database(self._path(DATABASE), VaultwardenError, "vaultwarden", "Vaultwarden")
+        sqlite_snapshot.claim_to_replace(self.data_dir, DATABASE, VaultwardenError, "vaultwarden", "Vaultwarden")
 
     def _write(self, zf, info, relative):
         """Writes one member in place: an existing file keeps Vaultwarden's
@@ -619,20 +621,21 @@ class VaultwardenApp(postgres.AppDatabase):
                 backup_level = migration_level(restored)
             except sqlite3.Error as exc:
                 raise VaultwardenError(f"vaultwarden: the backup's database can't be read ({exc})") from exc
-            if backup_level > migration_level(target):
+            installed = sqlite_snapshot.unless_damaged(migration_level, target)
+            if installed is not None and backup_level > installed:
                 raise VaultwardenError("vaultwarden: this backup comes from a newer Vaultwarden than the one installed - "
                                        "update Vaultwarden first")
+            files = [i for i in members if i.filename not in (MANIFEST, DATABASE)]
+            mounted.require_room([(self.data_dir, {DATABASE: os.path.getsize(restored), **{i.filename: i.file_size for i in files}})],
+                                 VaultwardenError, "vaultwarden")
             self._check_stopped()
-            mounted.copy_in_place(restored, self.data_dir, DATABASE, VaultwardenError, "vaultwarden")
-        mounted.remove_journal_files(target)
-        written = 0
-        with zipfile.ZipFile(local_zip_path) as zf:
-            for info in members:
-                if info.filename not in (MANIFEST, DATABASE):
+            with mounted.writing(VaultwardenError, "vaultwarden", "Vaultwarden"), zipfile.ZipFile(local_zip_path) as zf:
+                mounted.copy_in_place(restored, self.data_dir, DATABASE, VaultwardenError, "vaultwarden")
+                mounted.remove_journal_files(target)
+                for info in files:
                     self._write(zf, info, info.filename)
-                    written += 1
         logger.info("vaultwarden: restored the database and %d other files into %s - start Vaultwarden to load them",
-                    written, self.data_dir)
+                    len(files), self.data_dir)
         if kept_config:
             logger.info("vaultwarden: left %s as it was: the backup's names other places for Vaultwarden's data than "
                         "its own does", CONFIG)
@@ -710,6 +713,9 @@ class VaultwardenApp(postgres.AppDatabase):
                 raise VaultwardenError(
                     f"vaultwarden: Backuparr can't write {blocked} - mount the data folder read-write to restore, "
                     "and run Vaultwarden as Backuparr's user (it runs as root by default)")
+            with zipfile.ZipFile(own) as zf:
+                mounted.require_room([(self.data_dir, {name: zf.getinfo(name).file_size for name in names})], VaultwardenError,
+                                     "vaultwarden")
             chosen["names"] = names
 
         def restore_files(own):

@@ -8,6 +8,7 @@ import os
 import sqlite3
 import tarfile
 import zipfile
+from pathlib import Path
 
 import pytest
 from adguardhome_backup import api_backup as adguardhome_api_backup, folder_backup as adguardhome_folder_backup
@@ -26,6 +27,7 @@ from truenas_backup import make_backup as truenas_backup
 from unifi_backup import make_unf, make_unifi
 
 from backups import archive_check, backup, manifest
+from core.config_store import instance_type
 from destinations import destination_util, rclone_util
 
 pytestmark = pytest.mark.archive_check
@@ -238,6 +240,48 @@ def test_older_bazarr_backups_with_config_ini_pass(tmp_path):
 def test_a_needed_json_file_that_does_not_parse_fails(tmp_path):
     with pytest.raises(archive_check.ArchiveCheckError, match="sabnzbd_config.json in it isn't valid JSON"):
         archive_check.check("sabnzbd", make_zip(tmp_path / "s.zip", {"sabnzbd_config.json": '{"config": '}))
+
+
+def test_any_apps_damaged_backup_is_said_to_be_damaged(tmp_path):
+    """Which error the libraries raise depends on the byte that's wrong: a
+    bad checksum, compressed data that makes no sense, an end that's missing.
+    The check refuses the backup in its own words for all of them, or the
+    byte didn't matter (a file's date, say)."""
+    refused = 0
+    for app, path in sound_archives(tmp_path).items():
+        whole = Path(path).read_bytes()
+        for at in range(5, 100, 9):
+            start = len(whole) * at // 100
+            Path(path).write_bytes(whole[:start] + bytes(b ^ 0xFF for b in whole[start:start + 24]) + whole[start + 24:])
+            try:
+                archive_check.check(app, path)
+            except archive_check.ArchiveCheckError as exc:
+                refused += 1
+                assert "Error -" not in str(exc).split("(")[0]
+        Path(path).write_bytes(whole[:len(whole) * 2 // 3])  # cut short
+        with pytest.raises(archive_check.ArchiveCheckError):
+            archive_check.check(app, path)
+        Path(path).write_bytes(whole)
+    assert refused > 300  # of 440
+
+
+def test_a_full_disk_is_never_called_a_damaged_backup(tmp_path, monkeypatch):
+    """The check copies databases out of the backup: without room for that,
+    the backup itself can be fine."""
+    def full_disk(_source, _target, *_args):
+        with open("/dev/full", "wb") as disk:
+            disk.write(b"x")
+
+    archives = sound_archives(tmp_path)
+    monkeypatch.setattr(archive_check.shutil, "copyfileobj", full_disk)
+    said = {}
+    for app, path in archives.items():
+        try:
+            archive_check.check(app, path)
+        except (OSError, archive_check.ArchiveCheckError) as exc:
+            said[instance_type(app)] = backup.describe_failure(exc)
+    assert set(said) >= {"radarr", "truenas", "synology", "homeassistant", "dispatcharr", "navidrome"}
+    assert set(said.values()) == {"no space left on the device"}
 
 
 def test_a_file_whose_contents_are_damaged_fails(tmp_path):

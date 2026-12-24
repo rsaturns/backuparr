@@ -86,7 +86,9 @@ the Portainer version they came from
    tab. Backuparr checks the version, and that Portainer isn't set up yet.
 3. If the new Portainer's certificate isn't the one the card trusts, the
    check shows it: check it and click **Trust**. It's trusted for this restore
-   only, and never saved.
+   only, and never saved. The
+   [service authentication headers](../settings.md#service-authentication-headers)
+   aren't sent over it.
 4. Enter the **Setup token** from the `setup_token=...` line in Portainer's log
    (`docker logs <container>`)
    ([Portainer's setup token](https://docs.portainer.io/faqs/installing/setup-token)).

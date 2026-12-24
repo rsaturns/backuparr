@@ -52,6 +52,36 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - On phones and small windows, the logo menu is under the footer instead of over the page's buttons, and the Save bar in Settings takes one row. Dates leave out the seconds, and every page has a main heading for screen readers.
 - Settings: Add another shows on an app only once it's switched on for backup.
 - The schedule's time box in Settings follows the dark theme. Before, it stayed white.
+- An app's URL that can't be read, such as an IPv6 address without its closing bracket, no longer stops the whole run: only that app fails, and Settings refuses such a URL.
+- A run that can't start or go on, as with a full disk, sends its notification, with what was backed up before it stopped. Before, nobody was told.
+- A run you cancel still names an upload that failed before that.
+- Home Assistant's status isn't OK when the last run itself had a problem, such as a full disk or a destination that can't be used, and a new error in it says which.
+- A backup that fails on a full disk shows on the Overview and in Home Assistant's status. Before, both kept the app's last result, as the new one couldn't be saved.
+- Notifications list what failed first. One too long for Discord or Telegram, or over 4,096 bytes for ntfy and other webhooks, is cut to fit and says how many lines are missing. Before, Telegram refused it.
+- A very large number of days for retention, such as 999999 to keep every backup, no longer stops each run.
+- Signing in works with a full disk, so old backups can be deleted from History.
+- Log out and changing the password say when signing out couldn't be saved, as on a read-only disk, and what to do. Before, Log out said nothing, and the password change said it had failed though the new one was in use.
+- Restoring Emby, Plex, Seerr, LazyLibrarian or Vaultwarden: a restore that an ext4 or XFS disk has no room for is refused before anything is written, and one that stops partway says to restore again before starting the app.
+- A damaged database no longer stops a restore over it in Seerr, Vaultwarden, Plex and LazyLibrarian.
+- Restoring LazyLibrarian: one that's too busy to answer is no longer taken for stopped.
+- The Restore tab can be opened again once the app is stopped for the restore: it keeps the version check made while the app ran.
+- Restores to Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Tautulli and Pi-hole read the backup from disk while it's sent, instead of holding it in memory whole.
+- Tautulli: a redirect to another host is refused, as for the other apps. If yours redirects, enter its final address.
+- History, the Restore tab and the Overview ignore an answer from a slow destination that comes after you've picked another. Before, History could show one destination's backups under another's name, and delete there.
+- The Overview shows the newest backup as the latest when your destinations give times in different time zones.
+- Settings: connecting or disconnecting Google Drive, OneDrive or Dropbox, or choosing Google Drive's folder, keeps what you typed and haven't saved yet.
+- The login page's reset: Enter on Cancel cancels. Before, with the phrase typed, it reset Backuparr.
+- Reset keeps rclone.conf encrypted for the cloud destinations you connect next. Before, it was encrypted again at the next restart.
+- Reset works when the encryption key or the password for rclone.conf is in a file it can't delete, such as a Docker secret. Before, it stopped halfway.
+- Reset names what it couldn't delete, such as backups in a read-only folder. Before, only the log did.
+- Files that a restart cuts off during a backup or restore are deleted from the container's temporary folder at the next start.
+- config.json and the encryption key are only made new when the file isn't there. Before, any error in reading them would do, such as a network share that drops out for a moment.
+- Requests at the same moment on a first start make one encryption key. Before, each could make its own, and what one had encrypted was lost.
+- LOG_LEVEL=DEBUG gives more detail on Backuparr's own work only, no longer on each request other libraries send.
+- An upload of Backuparr's own backup that stops arriving is ended after a minute, so you can try again.
+- One damaged backup no longer stops Backuparr from reading the versions of the others at startup.
+- A disk too full to check a backup is reported as that. Before, Synology DSM's and Home Assistant's backups were said to be damaged.
+- A BACKUPARR_SECRETS_KEY that isn't a key, or an rclone.conf that can't be read, is named in the web UI and the log. Before, it was an Internal Server Error.
 
 ## [3.0.6] - 2026-12-22
 

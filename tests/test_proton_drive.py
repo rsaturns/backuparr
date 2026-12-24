@@ -676,8 +676,17 @@ def test_a_reset_ends_a_sign_in_thats_finishing(client, config):
 
 def test_a_reset_forgets_the_session(client, config):
     sign_in()
-    assert client.post("/api/reset", json={"confirm": "i-want-to-reset-and-delete-files"}).status_code == 200
+    answer = client.post("/api/reset", json={"confirm": "i-want-to-reset-and-delete-files"})
+    assert answer.status_code == 200 and answer.get_json()["warnings"] == []
     assert not os.path.exists(proton_cli.folder())
+
+
+def test_a_reset_says_when_the_session_stays(client, config, monkeypatch):
+    sign_in()
+    monkeypatch.setattr(proton_cli.shutil, "rmtree", lambda *args, **kwargs: None)  # as a folder that can't be deleted
+    answer = client.post("/api/reset", json={"confirm": "i-want-to-reset-and-delete-files"})
+    assert answer.status_code == 200 and not os.path.exists(config_store.CONFIG_PATH)
+    assert answer.get_json()["warnings"] == [f"couldn't delete {proton_cli.folder()}, which holds Proton Drive's session - delete it by hand"]
 
 
 # --- Backuparr's own backup ------------------------------------------------

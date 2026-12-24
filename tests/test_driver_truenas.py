@@ -706,6 +706,38 @@ def test_a_restore_at_the_cards_address_checks_the_cards_key_and_account_after(a
     assert (seen["card_key"], cfg["card_username"], cfg["card_trusted_cert"]) == (KEY, USER, CARD_CERT)
 
 
+@pytest.mark.parametrize("path", ["/api/restore/local/truenas/check", "/api/restore/local/truenas"])
+@pytest.mark.parametrize("override", [None, {"url": URL, "api_key": "", "username": "truenas_admin"}])
+def test_the_cards_key_never_goes_over_a_certificate_trusted_for_one_restore(authed_client, monkeypatch, path, override):
+    # A new install doesn't know that key: sent there, it's only given away.
+    _save(authed_client)
+    seen = _started(monkeypatch)
+    monkeypatch.setattr(TrueNASApp, "_signed_in", lambda self: pytest.fail("signed in"))
+    answer = authed_client.post(path, json={"confirm": True, "file": "truenas_20261216_030000.tar.enc",
+                                            "restore_cert": NEW_CERT, "override": override})
+    assert answer.status_code == 400 and answer.get_json()["error"] == (
+        "TrueNAS: enter that install's API key under Restore to a different target - the one in Settings is never sent over "
+        "a certificate trusted for one restore only")
+    assert seen == {}
+
+
+@pytest.mark.parametrize("cert, kept", [(CARD_CERT, True), (NEW_CERT, False)])
+def test_service_authentication_never_goes_over_a_certificate_trusted_for_one_restore(isolated_webui, cert, kept):
+    headers = [{"name": "X-Proxy", "value": "secret"}]
+    app_cfg = {"request_headers": headers}
+    data = {"restore_cert": cert, "override": {"api_key": "one-off"}}
+    assert isolated_webui.backups._restore_certificate("truenas", data, {"trusted_cert": CARD_CERT}, app_cfg) is None
+    assert app_cfg["request_headers"] == (headers if kept else [])
+
+
+def test_the_cards_own_certificate_still_takes_the_cards_key(authed_client, monkeypatch):
+    _save(authed_client)
+    seen = _started(monkeypatch)
+    answer = authed_client.post("/api/restore/local/truenas", json={
+        "confirm": True, "file": "truenas_20261216_030000.tar.enc", "restore_cert": CARD_CERT})
+    assert answer.status_code == 200 and seen["app_cfg"]["api_key"] == KEY
+
+
 def test_a_restore_to_another_truenas_takes_nothing_of_the_cards_there(authed_client, monkeypatch):
     _save(authed_client)
     seen = _started(monkeypatch)

@@ -283,7 +283,9 @@ class NavidromeApp:
             config = None
         if not isinstance(config, dict):
             # Never the URL itself: it can hold a login (#290's review).
-            raise NavidromeError("navidrome: the URL doesn't look like Navidrome's - check it")
+            error = NavidromeError("navidrome: the URL doesn't look like Navidrome's - check it")
+            error.status = res.status_code
+            raise error
         text = config.get("version")
         if not isinstance(text, str) or not text:
             raise _refusal("navidrome: this Navidrome doesn't give its version - update it to 0.44.0 or newer")
@@ -509,18 +511,6 @@ class NavidromeApp:
 
     # Restore ----------------------------------------------------------------
 
-    def _claim(self, name):
-        """Sole use of the database at name, about to be replaced: refused
-        while something has it open. A damaged one can't be claimed, and is
-        what a restore is for."""
-        path = self._path(*name.split("/"))
-        try:
-            mounted.claim_database(path, NavidromeError, "navidrome", "Navidrome")
-        except sqlite3.DatabaseError as exc:
-            if sqlite_snapshot.held_open(path):
-                raise NavidromeError(f"navidrome: stop Navidrome before restoring - {name} is in use") from None
-            logger.warning("navidrome: %s is damaged (%s) - replacing it with the backup's", name, exc)
-
     def _remove_journals(self, name):
         """Removes the journals of a database just replaced, which would be
         replayed over it. A database copied as it is from a plugin's storage/
@@ -559,22 +549,18 @@ class NavidromeApp:
             replaced = [*sorted(names), *sorted(journals)]
             mounted.refuse_links(self.data_dir, replaced, NavidromeError, "navidrome")
             mounted.refuse_not_files(self.data_dir, replaced, NavidromeError, "navidrome")
+            mounted.require_room([(self.data_dir, {info.filename: info.file_size for info in members})], NavidromeError, "navidrome")
             self._require_stopped()
             for name in sorted(databases, key=lambda name: (name != DATABASE, name)):
                 if not _in_storage(name) and sqlite_snapshot.in_wal_mode(self.data_dir, name) is not None:
-                    self._claim(name)
+                    sqlite_snapshot.claim_to_replace(self.data_dir, name, NavidromeError, "navidrome", "Navidrome")
             # Navidrome's user, as it made navidrome.db.
             owner = os.stat(self._path(DATABASE))
-            try:
+            with mounted.writing(NavidromeError, "navidrome", "Navidrome"):
                 for info in members:
                     self._write(archive, info, owner)
                     if info.filename in databases:
                         self._remove_journals(info.filename)
-            except (OSError, NavidromeError) as exc:
-                reason = str(exc).partition(": ")[2] if isinstance(exc, NavidromeError) else \
-                    exc.strerror or type(exc).__name__
-                raise NavidromeError(f"navidrome: the restore stopped partway ({reason}) - restore again before starting "
-                                     "Navidrome") from exc
         elsewhere = [plugin for plugin in files_elsewhere(manifest)
                      if not os.path.isfile(self._path(PLUGINS, f"{os.path.basename(plugin)}{_PLUGIN_FILE}"))]
         logger.info("navidrome: restored the database and %d other files into %s", len(members) - 1, self.data_dir)

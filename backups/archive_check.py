@@ -28,7 +28,7 @@ import zipfile
 
 from apps import (adguardhome, bitwarden, dispatcharr, gitlab, homeassistant, immich, jellystat, mealie, navidrome, opnsense, pfsense, portainer, postgres,
                   qnap, reactiveresume, stirlingpdf, synology, technitium, truenas, unifi, unraid)
-from apps.base import AppError
+from apps.base import AppError, DISK_ERRORS, UNREADABLE_ARCHIVE
 from apps.sqlite_snapshot import quick_check
 from apps.tdarr import COLLECTIONS as TDARR_COLLECTIONS
 from core.config_store import instance_type
@@ -68,6 +68,9 @@ _POSTGRES_REQUIRED = {**{app: [["config.xml"]] for app in (*_SERVARR, "bookshelf
                       "vaultwarden": [["backuparr-vaultwarden.json"]]}
 _SQLITE_SUFFIXES = (".db", ".sqlite", ".sqlite3")
 _CHUNK = 1024 * 1024
+
+
+_UNREADABLE = (OSError, *UNREADABLE_ARCHIVE)
 
 
 class ArchiveCheckError(AppError):
@@ -274,7 +277,7 @@ def holds_postgresql(path):
     try:
         with zipfile.ZipFile(path) as archive:
             return postgres.INFO_NAME in archive.namelist()
-    except (OSError, zipfile.BadZipFile):
+    except _UNREADABLE:  # not a zip, or a damaged one, which the check refuses
         return False
 
 
@@ -323,6 +326,17 @@ def _check_postgres(app_type, path):
             shutil.rmtree(work_dir, ignore_errors=True)
 
 
+def _disk_error(exc):
+    """The disk's own error under a failed check, or None: a full one leaves
+    no room for the copies the check makes, and the backup can be fine. Some
+    drivers have called it damaged by then."""
+    while exc is not None:
+        if isinstance(exc, OSError) and exc.errno in DISK_ERRORS:
+            return exc
+        exc = exc.__context__
+    return None
+
+
 def _check(app_type, path, required=None):
     """required: what the archive must hold, if not the app's own list."""
     if required is None and holds_postgresql(path):
@@ -331,17 +345,22 @@ def _check(app_type, path, required=None):
     if required is None and app_type in _SINGLE_FILE:
         try:
             _SINGLE_FILE[app_type](path)
-        except AppError as exc:
-            raise ArchiveCheckError(str(exc).partition(": ")[2] or str(exc)) from None
+        except (AppError, *_UNREADABLE) as exc:
+            disk = _disk_error(exc)
+            if disk is not None:
+                raise disk from None
+            if isinstance(exc, AppError):
+                raise ArchiveCheckError(str(exc).partition(": ")[2] or str(exc)) from None
+            raise ArchiveCheckError(f"it's damaged ({exc or type(exc).__name__})") from None
         return
     try:
         archive = _open(path)
-    except (OSError, zipfile.BadZipFile, tarfile.TarError, EOFError) as exc:
+    except _UNREADABLE as exc:
         raise ArchiveCheckError(f"it can't be opened ({type(exc).__name__})") from None
     try:
         try:
             bad = archive.verify()
-        except (OSError, zipfile.BadZipFile, tarfile.TarError, EOFError) as exc:
+        except _UNREADABLE as exc:
             raise ArchiveCheckError(f"it's damaged ({exc or type(exc).__name__})") from None
         if bad:
             raise ArchiveCheckError(f"{bad} in it is damaged")

@@ -13,6 +13,7 @@ entirely for stronger protection.
 import base64
 import logging
 import os
+import threading
 
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -25,33 +26,65 @@ PREFIX = "enc:v1:"
 KEY_PATH = os.environ.get("BACKUPARR_SECRETS_KEY_PATH", "/config/backuparr/secrets.key")
 _fernet = None
 _key = None  # the key _fernet was made with
+_loading = threading.Lock()  # one request at a time: with no key yet, two would make two
+
+
+class SecretsKeyError(RuntimeError):
+    """The encryption key set or kept isn't one. The message says where it's
+    from and what to do, never the key."""
 
 
 def _load_or_create_key():
     env_key = os.environ.get("BACKUPARR_SECRETS_KEY")
     if env_key:
-        return env_key.encode("ascii")
-    if os.path.exists(KEY_PATH):
+        return env_key.encode("utf-8", "surrogateescape")  # any bytes: what isn't a key is said by _load()
+    try:
         with open(KEY_PATH, "rb") as f:
             return f.read().strip()
+    except FileNotFoundError:
+        pass  # any other error is raised: a new key would replace the one that's there
     key = Fernet.generate_key()
     atomic_file.write_private(KEY_PATH, key)
     return key
 
 
-def _get_fernet():
+def _load():
+    """(Fernet, its key), from the first use on."""
     global _fernet, _key
-    if _fernet is None:
-        _key = _load_or_create_key()
-        _fernet = Fernet(_key)
-    return _fernet
+    with _loading:
+        if _fernet is None:
+            key = _load_or_create_key()
+            try:
+                _fernet = Fernet(key)
+            except ValueError:
+                given = bool(os.environ.get("BACKUPARR_SECRETS_KEY"))
+                raise SecretsKeyError(
+                    f"{'BACKUPARR_SECRETS_KEY' if given else 'secrets.key'} isn't an encryption key (44 characters, the last one =): "
+                    + ("check it was copied whole, or remove it to use secrets.key" if given else "put back the one you saved")) from None
+            _key = key
+        return _fernet, _key
+
+
+def _get_fernet():
+    return _load()[0]
+
+
+def key_problem():
+    """Why the key set or kept can't be used, or None. Never makes one."""
+    try:
+        if os.environ.get("BACKUPARR_SECRETS_KEY") or os.path.exists(KEY_PATH):
+            _get_fernet()
+    except (SecretsKeyError, OSError) as exc:
+        return str(exc)
+    return None
 
 
 def forget_key():
     """Reset deleted the key file: the next use makes a new key, instead of
     carrying on with the old one, which nothing could read after a restart."""
     global _fernet, _key
-    _fernet = _key = None
+    with _loading:
+        _fernet = _key = None
 
 
 def encrypt(value):
@@ -94,8 +127,7 @@ def decrypt(value):
 def current_key():
     """The key in use, as text: shown once so the user can keep it (#110).
     It unlocks every stored secret and Backuparr's own backup - never log it."""
-    _get_fernet()
-    return _key.decode("ascii")
+    return _load()[1].decode("ascii")
 
 
 def key_bytes(key=None):
@@ -103,8 +135,7 @@ def key_bytes(key=None):
     (archive_crypto derives each archive's key from all of them). Raises
     ValueError for text that isn't a key."""
     if key is None:
-        _get_fernet()
-        text = _key
+        text = _load()[1]
     else:
         text = key.strip().encode("ascii") if isinstance(key, str) else key.strip()
     try:

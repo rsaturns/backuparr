@@ -2,15 +2,30 @@
 check, the Restore tab's check endpoint, and the gate and checksum
 verification in the restore itself."""
 import hashlib
+import http.server
 import logging
+import socket
+import threading
 
 import pytest
 import requests
+from urllib3.exceptions import MaxRetryError, NewConnectionError
 
+from apps.base import AppError
 from backups import manifest, restore_actions
 from backups import restore_version as rv
 
 pytestmark = pytest.mark.version_check
+
+
+# What requests raises when nothing listens at the app's URL.
+REFUSED = requests.exceptions.ConnectionError(MaxRetryError(None, "/", NewConnectionError(None, "Connection refused")))
+
+
+def http_error(status):
+    response = requests.Response()
+    response.status_code = status
+    return requests.exceptions.HTTPError(response=response)
 
 
 class FakeApp:
@@ -27,7 +42,7 @@ class FakeApp:
 def installed(monkeypatch):
     """Sets what each app reports as its installed version."""
     versions = {}
-    monkeypatch.setattr(rv, "build_app", lambda app, app_cfg: FakeApp(versions.get(app, requests.exceptions.ConnectionError("down"))))
+    monkeypatch.setattr(rv, "build_app", lambda app, app_cfg: FakeApp(versions.get(app, REFUSED)))
     return versions
 
 
@@ -137,7 +152,17 @@ def test_matching_versions_pass(installed):
     result = rv.check("radarr", "radarr_1.zip", {"url": "http://radarr:7878"})
     assert result == {"status": "match", "backup_version": "6.4.4.10685", "installed_version": "6.4.4.10685",
                       "message": "This backup is from Radarr 6.4.4.10685, the installed version.", "metadata": None,
-                      "postgresql": False, "database": None, "notices": [], "asks": []}
+                      "postgresql": False, "stays_stopped": False, "database": None, "notices": [], "asks": []}
+
+
+@pytest.mark.parametrize("app, stays", [("radarr", False), ("bazarr", False), ("seerr", True), ("vaultwarden", True)])
+def test_the_check_says_which_app_stays_stopped_until_a_database_restore_is_done(installed, monkeypatch, app, stays):
+    # Radarr is started while the restore waits for it; Seerr's files are only written while it's stopped.
+    installed[app] = "1.0"
+    monkeypatch.setattr(rv, "_database", lambda *args: "postgresql")
+    monkeypatch.setattr(rv, "_check_target", lambda *args: None)
+    manifest.record(app, f"{app}_1.zip", ["local"], app_version="1.0", sha256="a", size=1, backuparr_version="3.5.0", postgresql=True)
+    assert rv.check(app, f"{app}_1.zip", {"url": "http://app"})["stays_stopped"] is stays
 
 
 def test_the_check_says_whether_a_media_servers_backup_holds_metadata(installed):
@@ -317,6 +342,69 @@ def test_a_stopped_app_restores_after_the_tab_checked_it_while_running(authed_cl
     del installed["plex"]  # stopped for the restore
     state = restore_result(authed_client, "plex", file="plex_1.zip")
     assert state["ok"] is True and ("restore", "plex") in restores
+
+
+def test_the_restore_tab_opened_again_keeps_the_check_of_an_app_stopped_since(authed_client, restores, installed):
+    """Also after a restore that stopped partway, which says to restore again
+    before the app is started."""
+    record("plex", "plex_1.zip", "1.43")
+    record("plex", "plex_2.zip", "1.43")
+
+    def check(file):
+        return authed_client.post("/api/restore/local/plex/check", json={"file": file}).get_json()
+    installed["plex"] = "1.43"
+    while_running = check("plex_1.zip")
+    del installed["plex"]
+    assert while_running["status"] == "match" and check("plex_1.zip") == while_running
+    assert check("plex_2.zip")["status"] == "refused"  # another backup wasn't checked
+    # A proxy in front of it says so, or drops its route, as Traefik does.
+    for gone in (requests.exceptions.ConnectTimeout(), http_error(502), http_error(404)):
+        installed["plex"] = gone
+        assert check("plex_1.zip") == while_running
+    # It answers, or may still run: what's wrong is said, not hidden.
+    for running in ("1.44", http_error(401), http_error(429), requests.exceptions.ReadTimeout(),
+                    AppError("plex: access denied"), requests.exceptions.SSLError("bad certificate")):
+        installed["plex"] = running
+        assert check("plex_1.zip")["status"] == "refused", running
+
+
+@pytest.fixture(scope="module")
+def ports():
+    """{what's there: its port}: nothing, as for an app that's stopped, a
+    proxy in front of a stopped one, one that has dropped its route, one that
+    limits requests, a page of something else, and an app that refuses the
+    key."""
+    def server(status):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(status)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+            do_POST = do_GET
+
+            def log_message(self, *args):
+                pass
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        return httpd
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        nothing = free.getsockname()[1]
+    servers = {"proxy": server(502), "no route": server(404), "limits": server(429), "something else": server(200), "refuses": server(401)}
+    yield {"nothing": nothing, **{name: httpd.server_port for name, httpd in servers.items()}}
+    for httpd in servers.values():
+        httpd.shutdown()
+        httpd.server_close()
+
+
+@pytest.mark.parametrize("app", sorted({*rv.STOPPED_FOR_RESTORE, *rv.STOPPED_FOR_RESTORE_FILES, "radarr", "bazarr"}))
+def test_an_app_that_stopped_is_told_from_one_that_refuses(ports, app):
+    for what, port in ports.items():
+        cfg = {"url": f"http://127.0.0.1:{port}", "api_key": "k" * 32, "data_dir": "/nonexistent", "username": "u", "password": "p"}
+        with pytest.raises(rv.RestoreVersionError) as raised:
+            rv.installed_version(app, cfg)
+        assert isinstance(raised.value, rv.NoAnswer) == (what in ("nothing", "proxy", "no route")), what
 
 
 def test_a_stopped_app_that_was_never_checked_is_refused(authed_client, restores, installed):

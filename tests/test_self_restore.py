@@ -65,6 +65,18 @@ AUTH = json.dumps({"username": "u", "password_hash": "h"})
 
 # --------------------------------------------------------------- prepare ----
 
+def test_a_run_this_install_couldnt_save_goes_with_the_restore(old_install, monkeypatch):
+    def full(path, data):
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runlog.atomic_file, "write_private", full)
+        runlog.save({"id": "radarr_20261105_030000", "app": "radarr", "lines": [], "destinations": {}, "ok": False})
+    archive, key = old_install
+    self_restore.apply(self_restore.prepare(archive, key), key)
+    assert [run["id"] for run in runlog.all_runs()["radarr"]] == ["radarr_20261101_030000"]
+
+
 def test_a_wrong_or_malformed_key_or_a_damaged_file_changes_nothing(old_install):
     archive, key = old_install
     with pytest.raises(self_restore.SelfRestoreError, match="isn't a Backuparr backup made with this key"):
@@ -261,8 +273,9 @@ def test_settings_restore_replaces_the_login_and_signs_everyone_out(running_inst
     other = isolated_webui.app.test_client()
     other.post("/api/login", json={"username": "newadmin", "password": "new-admin-password"})
     old_session_key = isolated_webui.app.secret_key
+    isolated_webui.runs.RUN_STATE["problems"] = ["destination gdrive: isn't connected"]
     response = client.post("/api/backuparr/restore", json=upload(archive, key, confirm=True, password="new-admin-password"))
-    assert response.status_code == 200
+    assert response.status_code == 200 and isolated_webui.runs.RUN_STATE["problems"] == []  # of the install that was
     assert isolated_webui.app.secret_key != old_session_key
     assert client.get("/api/config").status_code == 401 and other.get("/api/config").status_code == 401
     assert auth_store.verify_password("olduser", PASSWORD) and not auth_store.verify_password("newadmin", "new-admin-password")

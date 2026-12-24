@@ -2,6 +2,7 @@
 check (.github/workflows/security-scan.yml)."""
 import importlib.util
 import os
+import re
 
 import pytest
 
@@ -113,3 +114,12 @@ def test_freshness_warns_about_a_release_branch_nothing_watches():
 def test_main_rejects_an_unknown_command(capsys):
     assert security_scan.main(["security_scan.py", "nope"]) == 2
     assert "usage" in capsys.readouterr().err
+
+
+def test_the_image_takes_rclone_only_with_the_hash_checked_by_hand():
+    # Its list of hashes comes from the server its zip does.
+    with open("Dockerfile", encoding="utf-8") as f:
+        dockerfile = f.read()
+    for arch in ("AMD64", "ARM64"):
+        assert re.fullmatch("[0-9a-f]{64}", security_scan.dockerfile_arg(dockerfile, f"RCLONE_SHA256_{arch}") or "")
+    assert "/SHA256SUMS" not in dockerfile and "sha256sum -c" in dockerfile

@@ -6,8 +6,12 @@ nav_order: 10
 # Notifications
 
 Set **Notify URL** on the Settings tab to get a summary after every run: one
-✅/❌ line per app. Backuparr recognises the services below from the URL and
-formats the message for them.
+✅/❌ line per app, what failed first. A run that can't start or go on, such as
+with a full disk, sends one too.
+
+Backuparr recognises the services below from the URL and formats the message
+for them. One longer than the service takes ends with how many lines are
+missing.
 
 | Service | **Notify URL** |
 |---|---|
@@ -29,6 +33,7 @@ formats the message for them.
 ## ntfy.sh, Healthchecks.io, or anything else
 
 Any other URL gets the message as a plain-text `POST`, which is
-[ntfy.sh](https://ntfy.sh)'s format (e.g. `https://ntfy.sh/your-topic`). This
-also works for [healthchecks.io](https://healthchecks.io) ping URLs, Uptime
-Kuma push URLs, and other webhooks that accept raw text.
+[ntfy.sh](https://ntfy.sh)'s format (e.g. `https://ntfy.sh/your-topic`). It's
+at most 4,096 bytes long: ntfy makes a file of a longer one. This also works for
+[healthchecks.io](https://healthchecks.io) ping URLs, Uptime Kuma push URLs,
+and other webhooks that accept raw text.

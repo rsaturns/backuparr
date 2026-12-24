@@ -237,8 +237,8 @@ class EmbyApp:
                 parts = info.filename.split("/")
                 if not _RESTORABLE.match(info.filename) or any(p in ("", ".", "..") for p in parts):
                     raise EmbyError(f"emby: unexpected path in the backup: {info.filename!r}")
-            # The metadata goes first: a disk filling up stops the restore
-            # before Emby's databases and settings are touched.
+            # The metadata goes first: an error among its many files stops the
+            # restore before Emby's databases and settings are touched.
             first = [i.filename.startswith(METADATA + "/")
                      and not any(i.filename.startswith(f + "/") for f in _MIRRORED) for i in members]
             bulk = [i for i, f in zip(members, first) if f]
@@ -247,24 +247,32 @@ class EmbyApp:
             # and the data folder it clears -shm files from included.
             mounted.refuse_links(self.data_dir, ["data", *_MIRRORED], EmbyError, "emby")
             mounted.check_writable(members, self.data_dir, EmbyError, "emby", "Emby")
-            mounted.write_files(zf, bulk, self.data_dir, EmbyError, "emby")
-            for folder in _MIRRORED:
-                self._mirror_cleanup(folder, {i.filename for i in members})
-            mounted.write_files(zf, rest, self.data_dir, EmbyError, "emby")
-            # No -wal exists (checked above), so any -shm index is stale.
-            for name in os.listdir(self._path("data")):
-                if name.endswith(".db-shm"):
-                    os.remove(self._path("data", name))
+            names = {i.filename for i in members}
+            sizes = {i.filename: i.file_size for i in bulk}
+            sizes.update((name, 0) for folder in _MIRRORED for name in self._not_in_backup(folder, names))
+            sizes.update((i.filename, i.file_size) for i in rest)
+            mounted.require_room([(self.data_dir, sizes)], EmbyError, "emby")
+            with mounted.writing(EmbyError, "emby", "Emby"):
+                mounted.write_files(zf, bulk, self.data_dir, EmbyError, "emby")
+                for folder in _MIRRORED:
+                    self._mirror_cleanup(folder, names)
+                mounted.write_files(zf, rest, self.data_dir, EmbyError, "emby")
+                # No -wal exists (checked above), so any -shm index is stale.
+                for name in os.listdir(self._path("data")):
+                    if name.endswith(".db-shm"):
+                        os.remove(self._path("data", name))
         logger.info("emby: restored %d file(s) into %s - start Emby to load them", len(members), self.data_dir)
 
-    def _mirror_cleanup(self, folder, keep):
+    def _not_in_backup(self, folder, names):
+        """The files of a mirrored folder that aren't among the backup's names."""
+        found = (os.path.relpath(os.path.join(dirpath, name), self.data_dir).replace(os.sep, "/")
+                 for dirpath, _dirnames, filenames in os.walk(self._path(*folder.split("/"))) for name in filenames)
+        return [name for name in found if name not in names]
+
+    def _mirror_cleanup(self, folder, names):
+        for name in self._not_in_backup(folder, names):
+            os.remove(self._path(*name.split("/")))
         root = self._path(*folder.split("/"))
-        if not os.path.isdir(root):
-            return
-        for dirpath, dirnames, filenames in os.walk(root, topdown=False):
-            for name in filenames:
-                full = os.path.join(dirpath, name)
-                if os.path.relpath(full, self.data_dir).replace(os.sep, "/") not in keep:
-                    os.remove(full)
+        for dirpath, _dirnames, _filenames in os.walk(root, topdown=False):
             if dirpath != root and not os.listdir(dirpath):
                 os.rmdir(dirpath)

@@ -1,6 +1,12 @@
 """What the app drivers share."""
+import errno
 import logging
+import lzma
+import tarfile
 import time
+import zipfile
+import zlib
+from compression import zstd
 from urllib.parse import urlparse
 
 import requests
@@ -17,23 +23,51 @@ _MIB = 1024 * 1024
 PROXY_GAVE_UP = (502, 503, 504, 520, 524)
 
 
+# What reading a damaged or cut short archive raises, beside OSError: which
+# one depends on the byte that's wrong.
+DAMAGED_ARCHIVE = (zipfile.BadZipFile, tarfile.TarError, EOFError, zlib.error, lzma.LZMAError, zstd.ZstdError)
+# A name or a method in a damaged zip can be one Python can't read either. Only
+# for code that reads an archive: elsewhere these two say something else.
+UNREADABLE_ARCHIVE = (*DAMAGED_ARCHIVE, UnicodeDecodeError, NotImplementedError)
+
+# The errors of a disk that can't take a file, in words.
+_PERMISSION_DENIED = "permission denied - Backuparr runs as PUID:PGID, so that folder must be writable by it"
+DISK_ERRORS = {
+    errno.ENOSPC: "no space left on the device",
+    errno.EDQUOT: "disk quota exceeded",
+    errno.EROFS: "the filesystem is read-only",
+    errno.EACCES: _PERMISSION_DENIED,
+    errno.EPERM: _PERMISSION_DENIED,
+}
+
+
 class AppError(RuntimeError):
     """A driver failure whose message was written for the user: it starts
     with "<app>: " and holds no URL or credential."""
+
+
+def url_host(url):
+    """The host in url, or None, also for one that can't be read as a URL,
+    such as an IPv6 address without its "]": naming an address must never
+    fail, as it's what an error message does."""
+    try:
+        return urlparse(url or "").hostname or None
+    except ValueError:
+        return None
 
 
 def where(url):
     """host[:port], for an error or the log. Never the URL itself: it can hold
     a login (http://user:password@host), and some apps take their API key in
     the query string."""
-    parsed = urlparse(url or "")
-    if not parsed.hostname:
+    host = url_host(url)
+    if not host:
         return "the app"
     try:
-        port = parsed.port
+        port = urlparse(url).port
     except ValueError:
         port = None
-    return f"{parsed.hostname}:{port}" if port else parsed.hostname
+    return f"{host}:{port}" if port else host
 
 
 def note_copy(driver, label, name, **details):

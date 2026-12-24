@@ -6,6 +6,7 @@ backup builds it, so headers and credentials can't drift between the two.
 import json
 import os
 import re
+import shutil
 import tempfile
 import zipfile
 from dataclasses import dataclass
@@ -63,7 +64,11 @@ def fetch_backup(rclone_remote, app_name, filename=None, wait=storage.RUN_WAIT):
 
     tmp_dir = tempfile.mkdtemp(prefix=f"arrrestore-{app_name}-")
     local_zip = os.path.join(tmp_dir, filename)
-    storage.copyto(f"{remote_dir}{filename}", local_zip, wait)
+    try:
+        storage.copyto(f"{remote_dir}{filename}", local_zip, wait)
+    except BaseException:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
     return tmp_dir, local_zip, filename
 
 

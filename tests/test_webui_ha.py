@@ -143,6 +143,32 @@ def test_ok_only_when_every_backup_succeeded(ha):
     assert body["ok"] is True and "backuparr" not in body["apps"] and body["total"] == 3
 
 
+@pytest.mark.parametrize("problems", [
+    ["backup run stopped: no space left on the device"],
+    ["destination gdrive: isn't connected", "old backups couldn't be removed: no space left on the device"],
+    ["no destinations enabled in config"]])
+def test_a_problem_of_the_run_itself_isnt_ok_though_every_apps_last_backup_worked(ha, monkeypatch, problems):
+    for app in ("backuparr", "radarr", "sonarr", "sonarr-4k"):
+        run(app, "20261109_030000", True)
+    monkeypatch.setitem(ha.webui.runs.RUN_STATE, "problems", problems)
+    body = status(ha.client, ha.token).get_json()
+    assert body["ok"] is False and body["error"] == "; ".join(problems)
+    assert (body["succeeded"], body["failed"]) == (4, 0)
+
+
+def test_an_app_that_failed_on_a_full_disk_isnt_ok_though_its_run_cant_be_saved(ha, monkeypatch):
+    for app in ("backuparr", "radarr", "sonarr", "sonarr-4k"):
+        run(app, "20261109_030000", True)
+
+    def full(path, data):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(runlog.atomic_file, "write_private", full)
+    run("radarr", "20261110_030000", False)
+    body = status(ha.client, ha.token).get_json()
+    assert body["ok"] is False and body["failed"] == 1 and body["apps"]["radarr"]["ok"] is False
+
+
 def test_a_backup_running_is_said(ha):
     ha.webui.runs.RUN_STATE["running"] = True
     try:

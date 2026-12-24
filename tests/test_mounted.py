@@ -1,14 +1,17 @@
 """apps.mounted: helpers shared by the drivers that work on a mounted folder."""
+import errno
 import io
 import os
 import shutil
 import sqlite3
 import stat
+import types
 import zipfile
+import zlib
 
 import pytest
 
-from apps import mounted
+from apps import mounted, sqlite_snapshot
 
 
 class Boom(RuntimeError):
@@ -479,3 +482,140 @@ def test_a_filesystem_that_refuses_flock_cant_tell(tmp_path, monkeypatch):
         raise OSError(errno.ENOLCK, "No locks available")
     monkeypatch.setattr(mounted.fcntl, "flock", refuse)
     assert mounted.lock_held(str(tmp_path), "sessions.db") is None
+
+
+# --- the disk a restore writes on -------------------------------------------
+
+@pytest.fixture
+def ext4(monkeypatch):
+    monkeypatch.setattr(sqlite_snapshot, "filesystem_type", lambda path: "ext4")
+
+
+@pytest.fixture
+def disk(monkeypatch, ext4):
+    def with_free(free, blocks=1000):
+        monkeypatch.setattr(mounted.os, "statvfs", lambda path: type("Disk", (), {"f_blocks": blocks, "f_bavail": free, "f_frsize": 1_000_000}))
+    return with_free
+
+
+def test_a_restore_that_wont_fit_is_refused(tmp_path, disk):
+    with open(tmp_path / "app.db", "wb") as f:
+        f.truncate(400_000_000)
+    disk(free=100)
+    mounted.require_room([(str(tmp_path), {"app.db": 500_000_000})], Boom, "app")  # the old file makes room for the new one
+    with pytest.raises(Boom, match=rf"^app: the restore needs 1200 MB of free space in {tmp_path}, which has 100 MB, so nothing was "
+                                   "restored - free some space first$"):
+        mounted.require_room([(str(tmp_path), {"app.db": 500_000_000, "new/file": 1_100_000_000})], Boom, "app")
+
+
+def test_room_is_counted_in_the_order_the_files_are_written(tmp_path, disk):
+    with open(tmp_path / "app.db", "wb") as f:
+        f.truncate(400_000_000)
+    disk(free=100)
+    mounted.require_room([(str(tmp_path), {"app.db": 100_000_000, "new": 350_000_000})], Boom, "app")
+    with pytest.raises(Boom, match="needs 350 MB of free space"):
+        mounted.require_room([(str(tmp_path), {"new": 350_000_000, "app.db": 100_000_000})], Boom, "app")
+
+
+@pytest.fixture
+def mounts(monkeypatch, ext4):
+    """mounts({folder: MB free}): a disk of its own is mounted at each folder."""
+    def mount(free):
+        def disk_of(path):
+            inside = [folder for folder in map(str, free) if f"{path}/".startswith(f"{folder}/")]
+            return max(inside, key=len, default=None)
+
+        def on_its_disk(real):
+            def call(path, **kwargs):
+                info, disk = real(path, **kwargs), disk_of(path)
+                return types.SimpleNamespace(st_dev=disk, st_size=info.st_size) if disk else info
+            return call
+        monkeypatch.setattr(mounted.os, "stat", on_its_disk(os.stat))
+        monkeypatch.setattr(mounted.os, "lstat", on_its_disk(os.lstat))
+        monkeypatch.setattr(mounted.os, "statvfs", lambda path: types.SimpleNamespace(
+            f_blocks=1000, f_bavail={str(folder): left for folder, left in free.items()}[disk_of(path)], f_frsize=1_000_000))
+    return mount
+
+
+def test_folders_on_one_disk_share_its_room(tmp_path, mounts):
+    """AdGuard Home's two folders: each fits on its own, but not both."""
+    work, conf = tmp_path / "work", tmp_path / "conf"
+    places = [(str(work), {"stats.db": 60_000_000}), (str(conf), {"AdGuardHome.yaml": 60_000_000})]
+    work.mkdir()
+    conf.mkdir()
+    mounts({work: 100, conf: 100})
+    mounted.require_room(places, Boom, "app")
+    mounts({tmp_path: 100})
+    with pytest.raises(Boom, match=rf"needs 120 MB of free space in {work}, which has 100 MB"):
+        mounted.require_room(places, Boom, "app")
+
+
+def test_a_disk_mounted_inside_the_apps_folder_has_room_of_its_own(tmp_path, mounts):
+    """Plex's metadata, say, on a disk other than its database's."""
+    metadata = tmp_path / "Metadata"
+    (metadata / "Movies").mkdir(parents=True)
+    sizes = {"Metadata/Movies/new/poster.jpg": 20_000_000, "Metadata/Shows/new.jpg": 5_000_000, "app.db": 1_000_000}
+    mounts({tmp_path: 5, metadata: 500})
+    mounted.require_room([(f"{tmp_path}/", sizes)], Boom, "app")
+    mounts({tmp_path: 500, metadata: 5})
+    with pytest.raises(Boom, match=rf"needs 25 MB of free space in {metadata}, which has 5 MB"):
+        mounted.require_room([(str(tmp_path), sizes)], Boom, "app")
+    # A single file can be mounted too.
+    (tmp_path / "app.db").write_bytes(b"")
+    mounts({tmp_path: 500, metadata: 500, tmp_path / "app.db": 0})
+    with pytest.raises(Boom, match=rf"needs 1 MB of free space in {tmp_path}/app.db, which has 0 MB"):
+        mounted.require_room([(str(tmp_path), sizes)], Boom, "app")
+
+
+@pytest.mark.parametrize("kind, refused", [
+    ("ext4", True), ("xfs", True), ("btrfs", False), ("zfs", False), ("nfs4", False), ("fuse.shfs", False), (None, False)])
+def test_a_disk_that_can_compress_the_files_isnt_refused(tmp_path, disk, monkeypatch, caplog, kind, refused):
+    """A database can take a third of its size there. What doesn't fit after
+    all stops partway, and says so."""
+    asked = []
+    disk(free=4000)
+    monkeypatch.setattr(sqlite_snapshot, "filesystem_type", lambda path: asked.append(path) or kind)
+    short = f"app: the restore needs 6000 MB of free space in {tmp_path}, which has 4000 MB"
+    if refused:
+        with pytest.raises(Boom, match=f"^{short}, so nothing was restored - free some space first$"):
+            mounted.require_room([(str(tmp_path), {"library.db": 6_000_000_000})], Boom, "app")
+    else:
+        mounted.require_room([(str(tmp_path), {"library.db": 6_000_000_000})], Boom, "app")
+        assert f"{short}: it's tried all the same, as that disk may compress the files" in caplog.text
+    assert asked == [str(tmp_path)]
+
+
+def test_root_can_use_what_a_disk_keeps_for_it(tmp_path, ext4, monkeypatch):
+    """5% of an ext4 disk by default, 50 GB of a 1 TB one, once it's full for
+    everyone else."""
+    monkeypatch.setattr(mounted.os, "statvfs", lambda path: types.SimpleNamespace(f_blocks=1000, f_bavail=0, f_bfree=50, f_frsize=1_000_000))
+    with pytest.raises(Boom, match="which has 0 MB"):
+        mounted.require_room([(str(tmp_path), {"app.db": 40_000_000})], Boom, "app")
+    monkeypatch.setattr(mounted.os, "geteuid", lambda: 0)
+    mounted.require_room([(str(tmp_path), {"app.db": 40_000_000})], Boom, "app")
+    with pytest.raises(Boom, match="needs 60 MB of free space in .*, which has 50 MB"):
+        mounted.require_room([(str(tmp_path), {"app.db": 60_000_000})], Boom, "app")
+
+
+def test_a_disk_that_cant_say_what_is_free_isnt_refused(tmp_path, disk, monkeypatch):
+    disk(free=0, blocks=0)  # some network and FUSE folders
+    mounted.require_room([(str(tmp_path), {"app.db": 500})], Boom, "app")
+
+    def unknown(path):
+        raise OSError(errno.ENOSYS, "Function not implemented")
+    monkeypatch.setattr(mounted.os, "statvfs", unknown)
+    mounted.require_room([(str(tmp_path), {"app.db": 500})], Boom, "app")
+
+
+@pytest.mark.parametrize("error, reason", [
+    (OSError(errno.ENOSPC, "No space left on device"), "No space left on device"),
+    (Boom("app: db in /x is a link"), "db in /x is a link"),
+    (zipfile.BadZipFile("Bad CRC-32 for file 'db'"), "the backup is damaged"), (zlib.error("invalid block type"), "the backup is damaged"),
+    (NotImplementedError("That compression method is not supported"), "the backup is damaged"),
+    (UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"), "the backup is damaged")])
+def test_an_error_among_a_restores_writes_says_what_to_do(error, reason):
+    # A file is emptied before it's filled, so the app is left with part of each.
+    with pytest.raises(Boom) as caught:
+        with mounted.writing(Boom, "app", "App"):
+            raise error
+    assert str(caught.value) == f"app: the restore stopped partway ({reason}) - restore again before starting App"

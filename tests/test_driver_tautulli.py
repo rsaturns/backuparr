@@ -4,6 +4,7 @@ import re
 import pytest
 import requests
 
+from apps.servarr import UnsafeRedirectError
 from apps.tautulli import TautulliApp, TautulliError
 
 KEY = "tautulli-secret-key"
@@ -44,6 +45,9 @@ class Session:
         self.sent = []
 
     def request(self, method, url, **kwargs):
+        if "data" in kwargs:  # an upload, read from disk while it's sent
+            assert not isinstance(kwargs["data"], (bytes, dict)) and "files" not in kwargs
+            kwargs["data"] = kwargs["data"].read()
         self.sent.append((method, url, kwargs))
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
@@ -133,6 +137,13 @@ def folder(tmp_path, db=True, config=True):
     return str(tmp_path)
 
 
+def form(call):
+    """{field: its value} of an upload, from its body and Content-Type."""
+    boundary = call["headers"]["Content-Type"].split("boundary=")[1].encode()
+    parts = [part.split(b"\r\n\r\n", 1) for part in call["data"].split(b"--" + boundary)[1:-1]]
+    return {re.search(rb' name="([^"]*)"', head).group(1).decode(): value[:-2] for head, value in parts}
+
+
 def test_restore_uploads_both_files_with_the_right_form_fields(tmp_path):
     app = app_with(ok("database imported"), ok("config import started"), Reply())
     summary = app.restore(folder(tmp_path))
@@ -140,10 +151,9 @@ def test_restore_uploads_both_files_with_the_right_form_fields(tmp_path):
     (m1, _, db_call), (m2, _, cfg_call), _start = app.session.sent
     assert m1 == m2 == "POST"
     assert db_call["params"] == {"apikey": KEY, "cmd": "import_database"}
-    assert db_call["data"] == {"app": "tautulli", "method": "overwrite", "backup": "true"}
-    assert list(db_call["files"]) == ["database_file"] and db_call["files"]["database_file"][0] == "tautulli.db"
-    assert cfg_call["params"]["cmd"] == "import_config" and cfg_call["data"] == {"backup": "true"}
-    assert list(cfg_call["files"]) == ["config_file"]
+    assert form(db_call) == {"app": b"tautulli", "method": b"overwrite", "backup": b"true", "database_file": b"db"}
+    assert b'name="database_file"; filename="tautulli.db"' in db_call["data"]
+    assert cfg_call["params"]["cmd"] == "import_config" and form(cfg_call) == {"backup": b"true", "config_file": b"cfg"}
 
 
 def test_the_known_upstream_database_bug_is_skipped_but_the_config_still_restores(tmp_path):
@@ -233,3 +243,14 @@ def test_a_network_error_starting_the_import_does_not_leak_the_key(tmp_path):
     with pytest.raises(requests.exceptions.ConnectionError) as caught:
         app.restore(folder(tmp_path, db=False))
     assert KEY not in str(caught.value) and caught.value.__cause__ is None
+
+
+def test_a_restore_is_never_sent_on_to_another_host(tmp_path):
+    from test_servarr_redirects import RedirectAdapter
+    app = TautulliApp("https://tautulli.example", KEY)
+    app.session.trust_env = False
+    adapter = RedirectAdapter("https://login.example/sso", 307)
+    app.session.mount("https://", adapter)
+    with pytest.raises(UnsafeRedirectError, match="redirected to a different host"):  # and says what to do
+        app.restore(folder(tmp_path, db=False))
+    assert len(adapter.sent) == 1

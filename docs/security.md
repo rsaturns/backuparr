@@ -16,7 +16,9 @@ The admin account from the setup screen is required by default.
 - **Signing out** ends the session on the server too, so a copy of its cookie
   stops working.
 - **Sessions:** Backuparr keeps the list of signed-in browsers in
-  `sessions.json`, as hashes, never the session ids themselves.
+  `sessions.json`, as hashes, never the session ids themselves. When it can't
+  be changed, as on a read-only disk, signing out says so: change the password
+  once the disk works again.
 
 **Authentication at a reverse proxy:** if your proxy (e.g. Authelia) already
 protects every request, set `BACKUPARR_DISABLE_AUTH=true` and recreate the
@@ -133,6 +135,8 @@ Good to know:
   you set `BACKUPARR_SECRETS_KEY`.
 - **While a backup or restore is running,** the reset waits: try again when it
   finishes.
+- **What the reset can't delete,** such as backups in a folder that's
+  read-only, it names once it's done: delete that by hand.
 - **The reset works without logging in,** gated only by a confirmation phrase
   that's public in this repo. Other websites can't trigger it (or any other
   change): Backuparr only accepts changes sent as JSON from its own page, and
@@ -188,7 +192,8 @@ that isn't as **Not encrypted**.
   [The check before upload](backups.md#the-check-before-upload)), and the
   encrypted file is checked to decrypt back to it before it's uploaded.
 - **Room:** encrypting needs room for a second copy of the backup in the
-  container's temporary folder while it runs.
+  container's temporary folder while it runs. The files a restart leaves there
+  during a run are deleted at the next start.
 - **Downloading:** a backup downloaded from History or the Overview is
   decrypted first, and Backuparr then warns that the file on your computer can
   be read by anyone with access to it. Backuparr's own backup downloads as it

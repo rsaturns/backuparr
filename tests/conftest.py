@@ -1,7 +1,11 @@
 """Fixtures for exercising webui/app.py against a throwaway config."""
+import errno
 import importlib
+import io
 import logging
+import os
 import socket
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -24,6 +28,7 @@ def manifest_in_tmp(tmp_path, monkeypatch):
     monkeypatch.setattr(manifest, "path", lambda: path)
     run_logs = str(tmp_path / "run_logs.json")
     monkeypatch.setattr(runlog, "path", lambda: run_logs)
+    monkeypatch.setattr(runlog, "_unsaved", {})
     copies = str(tmp_path / "app_copies.json")
     monkeypatch.setattr(app_copies, "path", lambda: copies)
     return path
@@ -62,6 +67,7 @@ def sessions_in_tmp(tmp_path, monkeypatch):
     from core import session_store
     monkeypatch.setattr(session_store, "SESSIONS_PATH", str(tmp_path / "sessions.json"))
     monkeypatch.setattr(session_store, "_sessions", None)
+    monkeypatch.setattr(session_store, "_behind", False)
 
 
 @pytest.fixture(autouse=True)
@@ -217,6 +223,40 @@ def authed_client(isolated_webui):
     return client
 
 
+@pytest.fixture
+def read_only(monkeypatch):
+    """read_only(paths): those files can be neither written nor removed."""
+    from core import atomic_file
+
+    def files(*paths):
+        def refused(real):
+            def call(path, *args, **kwargs):
+                if path in paths:
+                    raise OSError(errno.EROFS, "Read-only file system", path)
+                return real(path, *args, **kwargs)
+            return call
+        monkeypatch.setattr(atomic_file, "write_private", refused(atomic_file.write_private))
+        monkeypatch.setattr(os, "remove", refused(os.remove))
+    return files
+
+
+def io_error_once(monkeypatch, path):
+    """The next look at path fails, as on a network share that drops out for a
+    moment; it works again right after."""
+    left = [1]
+
+    def failing(real):
+        def call(target, *args, **kwargs):
+            if left and str(target) == str(path):
+                left.clear()
+                raise OSError(errno.EIO, "Input/output error", str(path))
+            return real(target, *args, **kwargs)
+        return call
+
+    monkeypatch.setattr(os, "stat", failing(os.stat))
+    monkeypatch.setattr("builtins.open", failing(open))
+
+
 class InlineThread:
     """Stands in for threading.Thread: start() runs the work right away, so a
     request that starts a background run returns after the run is finished."""
@@ -232,6 +272,84 @@ class InlineThread:
 def inline(isolated_webui, monkeypatch):
     monkeypatch.setattr(threading, "Thread", InlineThread)
     return isolated_webui
+
+
+@pytest.fixture
+def disk_fills_up(monkeypatch):
+    """Call it for the disk of an app's folder to be full from a restore's
+    first write there on."""
+    from apps import mounted
+
+    def full(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    return lambda: monkeypatch.setattr(mounted, "write_in_place", full)
+
+
+@pytest.fixture
+def another_apps_database():
+    """Puts a sound database of some other app at path, as in a folder
+    mounted by mistake; returns the bytes of the file."""
+    def put(path):
+        path.unlink()
+        db = sqlite3.connect(path)
+        db.execute("CREATE TABLE theirs (id INTEGER)")
+        db.commit()
+        db.close()
+        return path.read_bytes()
+    return put
+
+
+@pytest.fixture
+def restored_again(monkeypatch):
+    """restored_again(restore, *folders): for each file restore() writes into
+    the app's folders, fills the disk before its first block, then halfway
+    through it, and restores again each time, which has to end as a whole
+    restore does. Returns their names, in the order they're written."""
+    from apps import mounted
+    from apps.base import AppError
+    real, written, stop = mounted.write_in_place, [], {}
+
+    def write(src, root, name, *args, **kwargs):
+        written.append(name)
+        if len(written) != stop["at"]:
+            return real(src, root, name, *args, **kwargs)
+        data = src.read()  # a disk fills up by the block
+        real(io.BytesIO(data[:int(len(data) * stop["part"]) // 4096 * 4096]), root, name, *args, **kwargs)
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def once(restore, at=0, part=0):
+        written.clear()
+        stop.update(at=at, part=part)
+        restore()
+
+    def check(restore, *folders):
+        def content():
+            return {str(p): p.read_bytes() for folder in folders for p in sorted(folder.rglob("*")) if p.is_file()}
+        monkeypatch.setattr(mounted, "write_in_place", write)
+        once(restore)
+        whole, names = content(), list(written)
+        for number, name in enumerate(names, 1):
+            for part in (0, 0.5):
+                with pytest.raises(AppError, match="the restore stopped partway .* - restore again before starting"):
+                    once(restore, number, part)
+                assert content() != whole, name
+                once(restore)
+                assert content() == whole, name
+        return names
+    return check
+
+
+@pytest.fixture
+def no_room(monkeypatch):
+    """Call it for the disk of an app's folder to have nothing free."""
+    from apps import mounted, sqlite_snapshot
+    disk = type("Disk", (), {"f_blocks": 1000, "f_bavail": 0, "f_frsize": 4096})
+
+    def full():
+        monkeypatch.setattr(mounted.os, "statvfs", lambda path: disk)
+        monkeypatch.setattr(sqlite_snapshot, "filesystem_type", lambda path: "ext4")
+    return full
 
 
 @pytest.fixture

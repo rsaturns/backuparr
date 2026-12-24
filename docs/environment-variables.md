@@ -19,7 +19,7 @@ compose file:
 | `PUID` / `PGID` | `1000` / `1000` | User/group the container runs as. Match your host user (`id`) so files on the config volume are owned by you |
 | `TZ` | UTC | Timezone for the schedule and `backup.log` timestamps |
 | `UMASK` | `077` | Permissions of new files: by default only the container user can read backups (`0600`/`0700`). Set `022` if another user on the host reads the backup folder |
-| `LOG_LEVEL` | `INFO` | Logging level for backup/restore runs, e.g. `DEBUG` |
+| `LOG_LEVEL` | `INFO` | Logging level of Backuparr's own lines, e.g. `DEBUG` |
 | `BACKUPARR_SECRETS_KEY` | *(generated)* | Replaces the generated `secrets.key` (see [Encryption at rest](security.md#encryption-at-rest)), e.g. from a Docker secret |
 | `RCLONE_CONFIG_PASS` | *(generated)* | Replaces the generated password that encrypts `rclone.conf` |
 | `RCLONE_BWLIMIT` | *(none)* | Caps the bandwidth of every upload and download, e.g. `1M` (1 MiB/s) - for a slow or metered connection. Local Storage and Proton Drive aren't limited. rclone's [`--bwlimit` syntax](https://rclone.org/docs/#bwlimit-bandwidth-spec), including a timetable, works here |

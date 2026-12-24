@@ -2,12 +2,13 @@
 used across restore/history routes) and extract_zip()'s zip-slip
 containment check."""
 import os
+import tempfile
 import zipfile
 
 import pytest
 
 from backups import restore_actions
-from destinations import rclone_util
+from destinations import rclone_util, storage
 
 
 # --- SAFE_FILENAME -----------------------------------------------------
@@ -38,6 +39,18 @@ UNSAFE_FILENAMES = [
 @pytest.mark.parametrize("filename", UNSAFE_FILENAMES)
 def test_safe_filename_rejects_path_traversal(filename):
     assert restore_actions.SAFE_FILENAME.match(filename) is None
+
+
+def test_a_backup_that_cant_be_downloaded_leaves_nothing_behind(monkeypatch):
+    def cut_off(src, dst, wait=None):
+        with open(dst, "wb") as f:
+            f.write(b"half of it")
+        raise storage.StorageError("the connection dropped")
+
+    monkeypatch.setattr(storage, "copyto", cut_off)
+    with pytest.raises(storage.StorageError):
+        restore_actions.fetch_backup("dest:", "radarr", "radarr_20261223_030000.zip")
+    assert os.listdir(tempfile.gettempdir()) == []
 
 
 def test_fetch_backup_rejects_unsafe_filename_before_touching_rclone():

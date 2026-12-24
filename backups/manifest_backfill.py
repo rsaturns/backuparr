@@ -40,7 +40,7 @@ import zlib
 from backups import archive_crypto, manifest
 from destinations import destination_util, storage
 from apps import adguardhome, audiobookshelf, bitwarden, homeassistant, portainer, postgres, synology, unifi, unraid
-from apps.base import AppError
+from apps.base import AppError, UNREADABLE_ARCHIVE
 from core.config_store import enabled_destinations, has_metadata_option, instance_type, load_config
 
 log = logging.getLogger("backuparr.manifest")
@@ -225,8 +225,8 @@ def read_version(app_type, archive):
         if app_type in _OWN_MANIFEST:
             text = _own_text(archive, f"backuparr-{app_type}.json")
             return json.loads(text).get(f"{app_type}_version") if text else None
-    except (OSError, ValueError, AttributeError, zipfile.BadZipFile, tarfile.TarError, sqlite3.Error,
-            configparser.Error, AppError) as exc:
+    except (OSError, ValueError, AttributeError, *UNREADABLE_ARCHIVE, sqlite3.Error, configparser.Error,
+            AppError) as exc:
         log.warning("manifest: couldn't read the version inside %s (%s)", os.path.basename(archive), type(exc).__name__)
     return None
 
@@ -243,7 +243,7 @@ def read_metadata(app_type, archive):
             return (json.loads(text).get("Options") or {}).get("Metadata") is True if text else None
         text = _zip_text(archive, f"backuparr-{app_type}.json")
         return json.loads(text).get("metadata") is True if text else None
-    except (OSError, ValueError, AttributeError, zipfile.BadZipFile) as exc:
+    except (OSError, ValueError, AttributeError, *UNREADABLE_ARCHIVE) as exc:
         log.warning("manifest: couldn't read what %s holds (%s)", os.path.basename(archive), type(exc).__name__)
     return None
 
@@ -323,6 +323,9 @@ def backfill_destination(dest_id, root, expected_generation, should_stop=None, s
                     log.warning("manifest: skipped %s/%s on %s: %s", app, name, dest_id,
                                 getattr(exc, "detail", None) or getattr(exc, "strerror", None) or type(exc).__name__)
                     continue
+                except Exception:  # one file's trouble: the others are read all the same
+                    log.exception("manifest: skipped %s/%s on %s", app, name, dest_id)
+                    continue
             if not manifest.add_found(app, name, dest_id, app_version=version, sha256=sha256, size=size,
                                       expected_generation=expected_generation, encrypted=encrypted,
                                       metadata=metadata):
@@ -359,8 +362,9 @@ def backfill(cfg=None, should_stop=None, should_pause=None):
                 return
             if added:
                 log.info("manifest: recorded %d existing backup(s) on %s", added, dest_id)
-    except Exception:
-        log.exception("manifest: checking existing backups failed")
+    except Exception as exc:
+        from backups import backup  # here: it imports this module
+        backup.log_failure(log, "manifest: checking existing backups failed", exc)
     finally:
         _running.release()
 

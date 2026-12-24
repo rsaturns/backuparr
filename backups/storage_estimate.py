@@ -31,9 +31,6 @@ MAX_RUNS = 20_000
 # Run times checked from now: five weeks holds each weekday's run at least
 # twice, so a weekday-only schedule's busiest window is in it.
 ANCHOR_DAYS = 35
-# Settings takes any positive number of days; a window this long (a century)
-# keeps the dates in range.
-MAX_DAYS = 36_500
 SELF = destination_util.SELF_BACKUP_FOLDER
 
 
@@ -47,7 +44,7 @@ def kept_runs(schedule, days, now=None):
     if not config_store.valid_schedule(schedule):
         return None, False
     now = (now or datetime.now()).replace(second=0, microsecond=0)
-    window = timedelta(days=min(int(days), MAX_DAYS))
+    window = timedelta(days=min(int(days), config_store.MAX_RETENTION_DAYS))
     end = now + timedelta(days=ANCHOR_DAYS)
     times = []
     try:
@@ -111,7 +108,7 @@ def _kept_elsewhere(backups, days, now):
     """What retention keeps on one destination of the apps that are off,
     {app: [(file, size), ...]}: each one's backups younger than days, which
     age out over the coming days, and its newest, which stays."""
-    cutoff = now - timedelta(days=min(int(days), MAX_DAYS))
+    cutoff = now - timedelta(days=min(int(days), config_store.MAX_RETENTION_DAYS))
     total = 0
     for app, files in backups.items():
         newest = max(name for name, _size in files)  # the same prefix, so the timestamp decides

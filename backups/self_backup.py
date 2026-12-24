@@ -135,6 +135,10 @@ def run(dest_roots, timestamp):
     capture = runlog.Capture().start()
     try:
         problem = _run(dest_roots, timestamp, record)
+    except Exception as exc:  # the run's last step: raised, it would take every app's result with it
+        from backups import backup  # here: it imports this module
+        backup.log_failure(log, "backuparr: couldn't make its own backup", exc)
+        problem = backup.run_problem(exc)
     finally:
         capture.stop()
     record.update(ok=problem is None, error=problem, finished=_utc_now(), lines=capture.result())

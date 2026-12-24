@@ -377,7 +377,9 @@ class AdGuardHomeApp:
     @staticmethod
     def _parsed(res, path):
         if res.status_code == 404:
-            raise AdGuardHomeError(f"adguardhome: AdGuard Home has no {path} route - check the URL is AdGuard Home's")
+            error = AdGuardHomeError(f"adguardhome: AdGuard Home has no {path} route - check the URL is AdGuard Home's")
+            error.status = 404
+            raise error
         res.raise_for_status()
         try:
             return res.json()
@@ -721,13 +723,16 @@ class AdGuardHomeApp:
                 raise AdGuardHomeError(f"adguardhome: the backup has no {CONFIG}, so nothing was restored")
             mounted.check_writable(config, self.config_dir, AdGuardHomeError, "adguardhome", LABEL)
             mounted.check_writable(work, self.work_dir, AdGuardHomeError, "adguardhome", LABEL)
-            kept = []
-            for folder, infos in ((self.work_dir, work), (self.config_dir, config)):
-                for info in infos:
-                    with zf.open(info) as src:
-                        if not mounted.write_in_place(src, folder, info.filename, AdGuardHomeError, "adguardhome",
-                                                      mode=0o600):
-                            kept.append(info.filename)
+            kept, folders = [], ((self.work_dir, work), (self.config_dir, config))
+            mounted.require_room([(folder, {info.filename: info.file_size for info in infos}) for folder, infos in folders],
+                                 AdGuardHomeError, "adguardhome")
+            with mounted.writing(AdGuardHomeError, "adguardhome", LABEL):
+                for folder, infos in folders:
+                    for info in infos:
+                        with zf.open(info) as src:
+                            if not mounted.write_in_place(src, folder, info.filename, AdGuardHomeError, "adguardhome",
+                                                          mode=0o600):
+                                kept.append(info.filename)
         logger.info("adguardhome: wrote %d file(s) from the backup; %s", len(members), _ADDRESSES)
         return {"method": FOLDERS, "files": len(members), "modes_kept": kept}
 

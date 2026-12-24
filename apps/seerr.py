@@ -232,19 +232,25 @@ class SeerrApp(postgres.AppDatabase):
         return os.path.join(self.data_dir, *parts)
 
     @staticmethod
-    def _settings(path):
+    def _settings(path, replacing=False):
+        """replacing: {} for one that's damaged, as a restore that stopped
+        partway leaves it, and that a restore replaces."""
         try:
             with open(path, encoding="utf-8") as f:
                 settings = json.load(f)
         except (OSError, ValueError) as exc:
+            if replacing and isinstance(exc, ValueError):
+                logger.warning("seerr: %s is damaged (%s) - replacing it with the backup's", SETTINGS, exc)
+                return {}
             raise SeerrError(f"seerr: can't read {SETTINGS} ({exc})") from exc
         if not isinstance(settings, dict) or not isinstance(settings.get("main"), dict):
             raise SeerrError(f"seerr: {SETTINGS} isn't Seerr's settings file")
         return settings
 
-    def _require_folder(self, client_id=None, database=True):
+    def _require_folder(self, client_id=None, database=True, replacing=False):
         """database: the folder must hold Seerr's SQLite database, as it does
-        unless Seerr uses PostgreSQL."""
+        unless Seerr uses PostgreSQL. replacing: for a restore (_settings()).
+        Returns its settings."""
         mounted.require_dir(self.data_dir, SeerrError, "seerr", "data folder", "Seerr's /app/config folder",
                             "mount the folder Seerr has at /app/config there")
         if not os.path.isfile(self._path(SETTINGS)):
@@ -254,12 +260,14 @@ class SeerrApp(postgres.AppDatabase):
             )
         if database and not os.path.isfile(self._path(*DATABASE.split("/"))):
             raise SeerrError(f"seerr: {self.data_dir} has no {DATABASE}: {_TURN_ON}")
-        found = self._settings(self._path(SETTINGS)).get("clientId")
+        settings = self._settings(self._path(SETTINGS), replacing)
+        found = settings.get("clientId")
         if client_id and found and found != client_id:
             raise SeerrError(
                 f"seerr: {self.data_dir} holds another Seerr server's data (client id {found}, "
                 f"this server is {client_id}) - check the volume mount"
             )
+        return settings
 
     def app_version(self):
         return self.identity()[0]
@@ -447,7 +455,7 @@ class SeerrApp(postgres.AppDatabase):
 
     def _check_stopped(self):
         self._require_stopped()
-        mounted.claim_database(self._path(*DATABASE.split("/")), SeerrError, "seerr", "Seerr")
+        sqlite_snapshot.claim_to_replace(self.data_dir, DATABASE, SeerrError, "seerr", "Seerr")
 
     def _holds(self, name, content):
         """Whether the file name in the data folder still holds content: a
@@ -481,7 +489,7 @@ class SeerrApp(postgres.AppDatabase):
             raise SeerrError("seerr: this backup holds a SQLite database and Seerr now uses PostgreSQL.")
         # First: the folder check reads settings.json.
         mounted.refuse_links(self.data_dir, [DATABASE, SETTINGS], SeerrError, "seerr")
-        self._require_folder()
+        self._require_folder(replacing=True)
         target = self._path(*DATABASE.split("/"))
         settings = self._path(SETTINGS)
         self._require_writable((os.path.dirname(target), target, settings))
@@ -495,15 +503,18 @@ class SeerrApp(postgres.AppDatabase):
                 backup_level = migration_level(restored)
             except sqlite3.Error as exc:
                 raise SeerrError(f"seerr: the backup's database can't be read ({exc})") from exc
-            installed = migration_level(target)
-            if backup_level > installed:
+            installed = sqlite_snapshot.unless_damaged(migration_level, target)
+            if installed is not None and backup_level > installed:
                 raise SeerrError(
                     "seerr: this backup comes from a newer Seerr than the one installed - update Seerr first"
                 )
+            mounted.require_room([(self.data_dir, {DATABASE: os.path.getsize(restored), SETTINGS: os.path.getsize(restored_settings)})],
+                                 SeerrError, "seerr")
             self._check_stopped()
-            mounted.copy_in_place(restored, self.data_dir, DATABASE, SeerrError, "seerr")
-            mounted.copy_in_place(restored_settings, self.data_dir, SETTINGS, SeerrError, "seerr")
-        mounted.remove_journal_files(target)
+            with mounted.writing(SeerrError, "seerr", "Seerr"):
+                mounted.copy_in_place(restored, self.data_dir, DATABASE, SeerrError, "seerr")
+                mounted.copy_in_place(restored_settings, self.data_dir, SETTINGS, SeerrError, "seerr")
+                mounted.remove_journal_files(target)
         logger.info("seerr: restored the database and settings (client id %s) into %s - start Seerr to load them",
                     client_id or "?", self.data_dir)
 
@@ -538,7 +549,7 @@ class SeerrApp(postgres.AppDatabase):
         def ready(own):
             extracted["settings"] = self._own_settings(own, work_dir)
             mounted.refuse_links(self.data_dir, [SETTINGS], SeerrError, "seerr")
-            self._require_folder(database=False)
+            extracted["damaged"] = not self._require_folder(database=False, replacing=True)
             self._require_writable((self._path(SETTINGS),))
             with open(self._path(SETTINGS), "rb") as f:
                 extracted["original"] = f.read()
@@ -548,11 +559,12 @@ class SeerrApp(postgres.AppDatabase):
                 mounted.copy_in_place(extracted["settings"], self.data_dir, SETTINGS, SeerrError, "seerr")
             except (AppError, OSError) as exc:
                 # The file was emptied before the copy: put Seerr's own back.
+                exc.settings_damaged = extracted["damaged"]
                 try:
                     mounted.write_in_place(io.BytesIO(extracted["original"]), self.data_dir, SETTINGS, SeerrError,
                                            "seerr")
                 except (AppError, OSError):
-                    exc.settings_damaged = not self._holds(SETTINGS, extracted["original"])
+                    exc.settings_damaged = extracted["damaged"] or not self._holds(SETTINGS, extracted["original"])
                 raise
             logger.info("seerr: restored the settings into %s - start Seerr to load them", self.data_dir)
 

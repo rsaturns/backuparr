@@ -328,6 +328,23 @@ def test_settings_that_fail_once_the_database_is_restored_say_so(pg_folder, arch
     assert title(pg_folder) == "Changed since"
 
 
+def test_settings_that_a_restore_damaged_are_replaced_by_the_next_one(pg_folder, archive, pg, tmp_path, monkeypatch):
+    # As "may be damaged: restore again before starting Seerr" says to.
+    whole = (pg_folder / "settings.json").read_bytes()
+    (pg_folder / "settings.json").write_bytes(whole[:len(whole) // 2])
+    result, _message = restore(pg_folder, archive, tmp_path)
+    assert result["settings"] == "restored" and title(pg_folder) == "Seerr"
+
+    (pg_folder / "settings.json").write_bytes(b"")
+
+    def full(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(seerr.mounted, "copy_in_place", full)
+    _result, message = restore(pg_folder, archive, tmp_path)
+    assert message.endswith("and may be damaged: restore again before starting Seerr")  # not "left as they were"
+
+
 def test_settings_arent_written_once_seerr_answers_again(pg_folder, archive, api, pg, tmp_path):
     """#332's review: Seerr started during a long restore would keep its old
     settings and write them back."""
