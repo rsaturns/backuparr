@@ -139,7 +139,11 @@ def apply(members, key):
         restored["https_only"] = _current_https_only()
         atomic_file.write_private(config_store.CONFIG_PATH, json.dumps(restored, indent=2))
     config_store.forget_secrets_key_acknowledged()
-    atomic_file.write_private(auth_store.AUTH_PATH, members["auth.json"])
+    # A restore that stops partway can be done again: on a new install with the
+    # backup's login, on a running one with its own, which goes last.
+    running = auth_store.has_credentials()
+    if not running:
+        atomic_file.write_private(auth_store.AUTH_PATH, members["auth.json"])
     _write_or_remove(manifest.path(), members.get("manifest.json"))
     runlog.clear()  # a run that couldn't be saved too
     _write_or_remove(runlog.path(), members.get("run_logs.json"))
@@ -176,5 +180,7 @@ def apply(members, key):
     key_pem, cert_pem = (members.get(name) for name in tls.BACKUP_NAMES)
     if key_pem and cert_pem:
         tls.restore_files(key_pem, cert_pem)
+    if running:
+        atomic_file.write_private(auth_store.AUTH_PATH, members["auth.json"])
     log.info("backuparr: restored its configuration from its own backup")
     return warnings
