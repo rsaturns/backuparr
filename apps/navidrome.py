@@ -516,9 +516,7 @@ class NavidromeApp:
         replayed over it. A database copied as it is from a plugin's storage/
         brings its own, which are written after this: they sort after it."""
         for suffix in sqlite_snapshot.JOURNALS:
-            path = self._path(*f"{name}{suffix}".split("/"))
-            if os.path.lexists(path):
-                os.remove(path)
+            mounted.remove_in_place(self.data_dir, f"{name}{suffix}")
 
     def restore_from_file(self, local_zip_path):
         """Writes the backup's files over Navidrome's while it's stopped.

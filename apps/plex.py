@@ -397,7 +397,7 @@ class PlexApp:
                 mounted.copy_in_place(restored, self.data_dir, _DATABASE_NAME, PlexError, "plex")
                 mounted.copy_in_place(restored_prefs, self.data_dir, PREFERENCES, PlexError, "plex")
                 # No -wal exists (checked above), so a -shm index is stale.
-                mounted.remove_journal_files(target)
+                mounted.remove_journal_files(self.data_dir, _DATABASE_NAME)
         logger.info("plex: restored the library database and server settings%s (server %s) into %s - start Plex to load them",
                     f", and {len(metadata)} metadata file(s)" if metadata else "", server_id or "?", self.data_dir)
 

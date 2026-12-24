@@ -7,8 +7,10 @@ through a symbolic link there, or into a linked folder. Such a link could
 point anywhere Backuparr's user can write, Backuparr's own files included
 (GHSA-r2gf-f7v8-j7g2). refuse_links() checks before anything is written;
 write_in_place() opens each folder on the way, and the file, without
-following a link, so one swapped in after that check is refused too. The
-mounted folder itself is the admin's setting, so it may be a link."""
+following a link, so one swapped in after that check is refused too, and
+what a restore deletes there goes the same way (remove_in_place(),
+remove_others()). The mounted folder itself is the admin's setting, so it may
+be a link."""
 import contextlib
 import errno
 import fcntl
@@ -549,9 +551,62 @@ def claim_database(path, error, app, label):
         db.close()
 
 
-def remove_journal_files(path):
-    """Removes a database's -wal and -shm, stale once it has been replaced
-    while the app was stopped."""
-    for leftover in (f"{path}-wal", f"{path}-shm"):
-        if os.path.exists(leftover):
-            os.remove(leftover)
+def _existing_folder(root, parts):
+    """A descriptor of the folder at root/parts, opened one folder at a time
+    without following a link; one that's missing isn't made."""
+    fd = os.open(os.path.realpath(root), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    for part in parts:
+        try:
+            child = os.open(part, _FOLDER, dir_fd=fd)
+        finally:
+            os.close(fd)
+        fd = child
+    return fd
+
+
+def remove_in_place(root, name):
+    """Deletes name ("/"-separated) in the app's folder at root, if it's
+    there: a link itself, not the file it leads to. Raises OSError when a
+    folder on its way is a link."""
+    *parts, last = name.split("/")
+    try:
+        folder = _existing_folder(root, parts)
+    except FileNotFoundError:
+        return
+    try:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(last, dir_fd=folder)
+    finally:
+        os.close(folder)
+
+
+def remove_others(root, folder, names):
+    """Deletes the files in folder ("/"-separated, in the app's folder at
+    root) that aren't among names, given from root, then the folders left
+    empty. It goes from one open folder to the next without following a link
+    (os.fwalk), so one swapped in meanwhile leads nowhere. Raises OSError when
+    folder, or one on its way, is a link."""
+    try:
+        top = _existing_folder(root, folder.split("/"))
+    except FileNotFoundError:
+        return
+    try:
+        empty = set()
+        for path, folders, files, fd in os.fwalk(".", topdown=False, dir_fd=top):
+            for file in files:
+                if os.path.normpath(f"{folder}/{path}/{file}") not in names:
+                    os.unlink(file, dir_fd=fd)
+            for inner in folders:
+                if f"{path}/{inner}" in empty:  # the others stay, links included
+                    os.rmdir(inner, dir_fd=fd)
+            if not os.listdir(fd):
+                empty.add(path)
+    finally:
+        os.close(top)
+
+
+def remove_journal_files(root, database):
+    """Removes a database's -wal and -shm in the app's folder at root, stale
+    once it has been replaced while the app was stopped."""
+    for suffix in ("-wal", "-shm"):
+        remove_in_place(root, f"{database}{suffix}")

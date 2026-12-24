@@ -255,12 +255,12 @@ class EmbyApp:
             with mounted.writing(EmbyError, "emby", "Emby"):
                 mounted.write_files(zf, bulk, self.data_dir, EmbyError, "emby")
                 for folder in _MIRRORED:
-                    self._mirror_cleanup(folder, names)
+                    mounted.remove_others(self.data_dir, folder, names)
                 mounted.write_files(zf, rest, self.data_dir, EmbyError, "emby")
                 # No -wal exists (checked above), so any -shm index is stale.
                 for name in os.listdir(self._path("data")):
                     if name.endswith(".db-shm"):
-                        os.remove(self._path("data", name))
+                        mounted.remove_in_place(self.data_dir, f"data/{name}")
         logger.info("emby: restored %d file(s) into %s - start Emby to load them", len(members), self.data_dir)
 
     def _not_in_backup(self, folder, names):
@@ -268,11 +268,3 @@ class EmbyApp:
         found = (os.path.relpath(os.path.join(dirpath, name), self.data_dir).replace(os.sep, "/")
                  for dirpath, _dirnames, filenames in os.walk(self._path(*folder.split("/"))) for name in filenames)
         return [name for name in found if name not in names]
-
-    def _mirror_cleanup(self, folder, names):
-        for name in self._not_in_backup(folder, names):
-            os.remove(self._path(*name.split("/")))
-        root = self._path(*folder.split("/"))
-        for dirpath, _dirnames, _filenames in os.walk(root, topdown=False):
-            if dirpath != root and not os.listdir(dirpath):
-                os.rmdir(dirpath)
