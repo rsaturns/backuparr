@@ -174,5 +174,8 @@ Good to know:
 - **A backup from before 3.0** isn't restored either: restore it with
   Backuparr 2.5.7 (`rsaturns/backuparr:2.5.7`), then update.
 - **A wrong key or a damaged file** is refused before anything changes.
+- **A restore that stops partway,** as on a full disk, can be done again. A
+  running install keeps its login until the end. On a new one, sign in with the
+  backup's login and use **Restore Backuparr** in Settings.
 
 Then restore your apps from the Restore tab as usual.

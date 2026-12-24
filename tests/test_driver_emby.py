@@ -379,6 +379,33 @@ def test_restore_never_writes_or_deletes_through_a_link_in_embys_folder(app, ser
     assert (outside / "system.xml").read_text() == "Backuparr's file"
 
 
+def test_a_folder_swapped_for_a_link_as_its_cleared_leads_nowhere(app, server, folder, tmp_path, monkeypatch):
+    """After the check for links, and with files of the same names."""
+    archive = make_backup(app, tmp_path)
+    outside = tmp_path / "backuparr-config"
+    for made in (outside, folder / "data/playlists/a", folder / "data/playlists/b"):
+        made.mkdir(parents=True)
+        (made / "auth.json").write_text("a login")
+    stop_emby(server)
+    real, swapped = os.unlink, []
+
+    def swap(path, *args, **kwargs):
+        real(path, *args, **kwargs)
+        for name in ("a", "b"):
+            here = folder / "data/playlists" / name
+            if not swapped and str(path).endswith("auth.json") and here.is_dir() and (here / "auth.json").exists():
+                here.rename(folder / "moved")
+                here.symlink_to(outside)
+                swapped.append(name)
+    monkeypatch.setattr(os, "unlink", swap)
+    monkeypatch.setattr(os, "remove", swap)
+    try:
+        app.restore_from_file(archive)
+    except EmbyError as exc:
+        assert "the restore stopped partway" in str(exc)
+    assert swapped and os.listdir(outside) == ["auth.json"]
+
+
 def test_a_restore_that_stopped_partway_can_be_done_again(app, server, folder, tmp_path, restored_again):
     archive = make_backup(app, tmp_path)
     stop_emby(server)

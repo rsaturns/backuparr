@@ -61,6 +61,8 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A very large number of days for retention, such as 999999 to keep every backup, no longer stops each run.
 - Signing in works with a full disk, so old backups can be deleted from History.
 - Log out and changing the password say when signing out couldn't be saved, as on a read-only disk, and what to do. Before, Log out said nothing, and the password change said it had failed though the new one was in use.
+- Restoring Backuparr on a running install replaces its login last, so a restore that stops partway can be done again with the same password.
+- What a restore clears in an app's folder is deleted without following links there.
 - Restoring Emby, Plex, Seerr, LazyLibrarian or Vaultwarden: a restore that an ext4 or XFS disk has no room for is refused before anything is written, and one that stops partway says to restore again before starting the app.
 - A damaged database no longer stops a restore over it in Seerr, Vaultwarden, Plex and LazyLibrarian.
 - Restoring LazyLibrarian: one that's too busy to answer is no longer taken for stopped.

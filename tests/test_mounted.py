@@ -201,11 +201,76 @@ def test_claim_database_is_refused_while_another_connection_writes(tmp_path):
 
 
 def test_remove_journal_files(tmp_path):
+    (tmp_path / "db").mkdir()
     for suffix in ("-wal", "-shm"):
-        (tmp_path / f"app.db{suffix}").write_text("")
-    mounted.remove_journal_files(str(tmp_path / "app.db"))
-    mounted.remove_journal_files(str(tmp_path / "app.db"))  # nothing left to remove
-    assert list(tmp_path.iterdir()) == []
+        (tmp_path / f"db/app.db{suffix}").write_text("")
+    mounted.remove_journal_files(str(tmp_path), "db/app.db")
+    mounted.remove_journal_files(str(tmp_path), "db/app.db")  # nothing left to remove
+    mounted.remove_journal_files(str(tmp_path), "gone/app.db")
+    assert list((tmp_path / "db").iterdir()) == []
+
+
+@pytest.fixture
+def two_folders(tmp_path):
+    """(the app's folder, another folder with files of the same names)."""
+    app, other = tmp_path / "app", tmp_path / "other"
+    for folder in (app / "data/playlists/b", other):
+        folder.mkdir(parents=True)
+        for name in ("auth.json", "app.db-wal"):
+            (folder / name).write_text("")
+    return app, other
+
+
+def test_nothing_is_deleted_in_a_linked_folder(two_folders):
+    app, other = two_folders
+    (app / "linked").symlink_to(other)
+    for delete in (lambda: mounted.remove_in_place(str(app), "linked/auth.json"),
+                   lambda: mounted.remove_journal_files(str(app), "linked/app.db"),
+                   lambda: mounted.remove_others(str(app), "linked", set())):
+        with pytest.raises(OSError):
+            delete()
+    assert sorted(os.listdir(other)) == ["app.db-wal", "auth.json"]
+
+
+def test_a_link_is_deleted_itself_never_the_file_it_leads_to(two_folders):
+    app, other = two_folders
+    for name in ("data/playlists/link", "data/playlists/b/link"):
+        (app / name).symlink_to(other / "auth.json")
+    mounted.remove_in_place(str(app), "data/playlists/link")
+    mounted.remove_others(str(app), "data/playlists", {"data/playlists/b/auth.json"})
+    assert os.listdir(app / "data/playlists/b") == ["auth.json"] and (other / "auth.json").exists()
+
+
+def test_a_folder_that_stays_neednt_be_deletable(tmp_path):
+    """One whose parent Backuparr can't write in: Linux says that before it
+    says the folder isn't empty."""
+    (tmp_path / "p/kept").mkdir(parents=True)
+    for name in ("kept.json", "new.json"):
+        (tmp_path / "p/kept" / name).write_text("")
+    (tmp_path / "p").chmod(0o555)
+    try:
+        mounted.remove_others(str(tmp_path), "p", {"p/kept/kept.json"})
+    finally:
+        (tmp_path / "p").chmod(0o755)
+    assert os.listdir(tmp_path / "p/kept") == ["kept.json"]
+
+
+def test_a_whole_folder_thats_gone_isnt_a_file_thats_gone(tmp_path):
+    """A backup leaves out a file that's gone, but fails without its folder."""
+    assert mounted.open_in_place(str(tmp_path), "gone.json") is None and mounted.open_in_place(str(tmp_path), "gone/a.json") is None
+    with pytest.raises(FileNotFoundError):
+        mounted.open_in_place(str(tmp_path / "unmounted"), "a.json")
+
+
+def test_what_a_backup_doesnt_hold_is_removed_with_the_folders_left_empty(tmp_path):
+    for name in ("p/kept.json", "p/new.json", "p/empty/deep/new.json", "p/half/kept.json", "p/half/new.json", "q/new.json"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("")
+    (tmp_path / "p/linked").symlink_to(tmp_path / "q")
+    mounted.remove_others(str(tmp_path), "p", {"p/kept.json", "p/half/kept.json"})
+    mounted.remove_others(str(tmp_path), "never/made", set())
+    left = sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*"))
+    assert left == ["p", "p/half", "p/half/kept.json", "p/kept.json", "p/linked", "q", "q/new.json"]
 
 
 

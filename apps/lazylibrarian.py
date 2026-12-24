@@ -285,6 +285,6 @@ class LazyLibrarianApp:
             with mounted.writing(LazyLibrarianError, "lazylibrarian", "LazyLibrarian"):
                 for name in names:
                     mounted.copy_in_place(os.path.join(work, name), self.data_dir, name, LazyLibrarianError, "lazylibrarian")
-                mounted.remove_journal_files(self._path(DATABASE))
+                mounted.remove_journal_files(self.data_dir, DATABASE)
         logger.info("lazylibrarian: restored %s into %s - start LazyLibrarian to load them",
                     ", ".join(names), self.data_dir)

@@ -281,6 +281,36 @@ def test_settings_restore_replaces_the_login_and_signs_everyone_out(running_inst
     assert auth_store.verify_password("olduser", PASSWORD) and not auth_store.verify_password("newadmin", "new-admin-password")
 
 
+@pytest.fixture
+def stops_partway(monkeypatch):
+    """stops_partway(ask): asks for a restore whose disk fails near its end."""
+    def ask(post):
+        with monkeypatch.context() as patch:
+            patch.setattr(self_restore.rclone_util, "config_dump", lambda: (_ for _ in ()).throw(OSError(5, "Input/output error")))
+            assert post().status_code == 500
+    return ask
+
+
+def test_a_restore_that_stops_partway_can_be_done_again(running_install, stops_partway):
+    """The password that started it still works: the login comes last."""
+    client, archive, key = running_install
+
+    def restore():
+        return client.post("/api/backuparr/restore", json=upload(archive, key, confirm=True, password="new-admin-password"))
+    stops_partway(restore)
+    assert restore().get_json()["ok"] and client.get("/api/config").status_code == 401
+    assert auth_store.verify_password("olduser", PASSWORD)
+
+
+def test_a_new_installs_restore_that_stops_partway_leaves_a_login_to_do_it_again_with(old_install, isolated_webui, stops_partway):
+    """The backup's: the setup page asks for a new one once there are settings."""
+    archive, key = old_install
+    client = isolated_webui.app.test_client()
+    stops_partway(lambda: client.post("/api/setup/restore", json=upload(archive, key)))
+    assert client.post("/api/login", json={"username": "olduser", "password": PASSWORD}).status_code == 200
+    assert client.post("/api/backuparr/restore", json=upload(archive, key, confirm=True, password=PASSWORD)).get_json()["ok"]
+
+
 def test_no_restore_while_a_backup_runs(running_install, isolated_webui):
     client, archive, key = running_install
     isolated_webui.runs.RUN_STATE["running"] = True

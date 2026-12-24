@@ -631,7 +631,7 @@ class VaultwardenApp(postgres.AppDatabase):
             self._check_stopped()
             with mounted.writing(VaultwardenError, "vaultwarden", "Vaultwarden"), zipfile.ZipFile(local_zip_path) as zf:
                 mounted.copy_in_place(restored, self.data_dir, DATABASE, VaultwardenError, "vaultwarden")
-                mounted.remove_journal_files(target)
+                mounted.remove_journal_files(self.data_dir, DATABASE)
                 for info in files:
                     self._write(zf, info, info.filename)
         logger.info("vaultwarden: restored the database and %d other files into %s - start Vaultwarden to load them",
