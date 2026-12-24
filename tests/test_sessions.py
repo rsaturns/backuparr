@@ -7,7 +7,7 @@ import os
 import pytest
 
 from core import session_store
-from conftest import PASSWORD
+from conftest import io_error_once, PASSWORD
 
 LOGIN = {"username": "admin", "password": PASSWORD}
 
@@ -56,10 +56,21 @@ def test_a_password_change_ends_every_other_session(authed_client, isolated_webu
 
 def restart(monkeypatch):
     monkeypatch.setattr(session_store, "_sessions", None)  # the list comes back from the file
+    monkeypatch.setattr(session_store, "_behind", False)
 
 
 def test_sessions_last_across_a_restart(authed_client, isolated_webui, monkeypatch):
     restart(monkeypatch)
+    assert authed_client.get("/api/config").status_code == 200
+
+
+def test_signing_out_after_a_restart_lasts_across_the_next_one(authed_client, isolated_webui, monkeypatch):
+    browser = signed_in(isolated_webui)
+    thief = copy_of(isolated_webui, browser)
+    restart(monkeypatch)
+    assert browser.post("/api/logout", json={}).status_code == 200
+    restart(monkeypatch)
+    assert thief.get("/api/config").status_code == 401
     assert authed_client.get("/api/config").status_code == 200
 
 
@@ -103,7 +114,7 @@ def test_reset_removes_the_list(authed_client, isolated_webui):
 
 
 def test_a_reset_signs_everyone_out_though_the_list_cant_be_deleted(authed_client, isolated_webui, monkeypatch):
-    other, remove = signed_in(isolated_webui), os.remove
+    other, late, remove = signed_in(isolated_webui), signed_in(isolated_webui), os.remove
 
     def busy(path, *args, **kwargs):
         if path == session_store.SESSIONS_PATH:
@@ -111,6 +122,9 @@ def test_a_reset_signs_everyone_out_though_the_list_cant_be_deleted(authed_clien
         return remove(path, *args, **kwargs)
     monkeypatch.setattr(os, "remove", busy)
     assert authed_client.post("/api/reset", json={"confirm": isolated_webui.auth.RESET_CONFIRM_PHRASE}).status_code == 200
+    with monkeypatch.context() as patch:
+        patch.setattr(session_store.atomic_file, "write_private", busy)
+        assert late.post("/api/logout", json={}).status_code == 500  # the file still lists it
     assert isolated_webui.app.test_client().post("/api/setup", json=LOGIN).status_code == 200
     assert other.get("/api/config").status_code == 401
 
@@ -160,9 +174,93 @@ def test_a_session_ended_on_a_full_disk_is_still_ended_after_a_restart(full_disk
     assert not session_store.valid(sid)
 
 
-def test_ending_a_session_fails_when_the_list_can_neither_be_written_nor_removed(full_disk, monkeypatch):
+def test_ending_a_session_fails_every_time_while_the_list_can_neither_be_written_nor_removed(full_disk, monkeypatch):
+    """A second Log out that said it worked would leave the session in the
+    file, and in use again after a restart. It has ended here all the same."""
+    def read_only(path):
+        raise OSError(errno.EROFS, "Read-only file system")
+
     sid = session_store.start()
     full_disk()
-    monkeypatch.setattr(session_store.os, "remove", lambda path: (_ for _ in ()).throw(PermissionError(errno.EROFS, "Read-only file system")))
-    with pytest.raises(OSError):
-        session_store.end(sid)
+    with monkeypatch.context() as patch:
+        patch.setattr(session_store.os, "remove", read_only)
+        for _click in range(2):
+            with pytest.raises(OSError):
+                session_store.end(sid)
+        assert not session_store.valid(sid) and session_store.valid(session_store.start())  # signing in works meanwhile
+        with pytest.raises(OSError):
+            session_store.end(sid)
+    session_store.end(sid)
+    with monkeypatch.context() as patch:
+        patch.setattr(session_store.os, "remove", read_only)
+        session_store.end(sid)  # done already
+    restart(monkeypatch)
+    assert not session_store.valid(sid)
+
+
+# --- the list, or the key cookies are signed with, can't be changed at all ----
+
+@pytest.fixture
+def restarted(isolated_webui, monkeypatch):
+    """restarted(): Backuparr starts again, from what's on the disk."""
+    def again():
+        restart(monkeypatch)
+        isolated_webui.app.secret_key = isolated_webui.auth._load_or_create_secret_key()
+    return again
+
+
+def test_logging_out_always_signs_the_browser_out_and_says_when_it_isnt_saved(authed_client, isolated_webui, read_only, restarted):
+    restarted()
+    browser = signed_in(isolated_webui)
+    read_only(session_store.SESSIONS_PATH)
+    response = browser.post("/api/logout", json={})
+    assert response.status_code == 500 and response.get_json() == {"signed_out": True, "error":  # not a proxy's answer
+        "signed out, but that couldn't be saved (Read-only file system): change the password once the disk works again"}
+    assert browser.get_cookie("session") is None
+    restarted()
+    assert browser.get("/api/config").status_code == 401  # though the file still lists it
+
+
+CHANGE = {"current_password": PASSWORD, "new_password": "a-new-password", "confirm_password": "a-new-password"}
+
+
+def test_a_new_password_is_never_said_to_have_failed_once_its_in_use(authed_client, isolated_webui, read_only, restarted):
+    """The list of sign-ins can't be saved: the new key they're signed with
+    ends the others' after a restart all the same."""
+    restarted()
+    browser, other = signed_in(isolated_webui), signed_in(isolated_webui)
+    thief = copy_of(isolated_webui, other)
+    read_only(session_store.SESSIONS_PATH)
+    response = browser.post("/api/password", json=CHANGE)
+    assert response.status_code == 500 and response.get_json() == {
+        "error": "password changed, but signing the other browsers out couldn't be saved (Read-only file system): change it again "
+                 "once the disk works"}
+    assert isolated_webui.auth.auth_store.verify_password("admin", "a-new-password")
+    assert other.get("/api/config").status_code == 401 and browser.get("/api/config").status_code == 200
+    restarted()
+    assert thief.get("/api/config").status_code == 401
+
+
+def test_a_new_password_only_needs_the_list_to_sign_the_others_out(authed_client, isolated_webui, read_only, restarted, caplog):
+    restarted()
+    browser, other = signed_in(isolated_webui), signed_in(isolated_webui)
+    thief = copy_of(isolated_webui, other)
+    read_only(isolated_webui.auth.SECRET_KEY_PATH)  # a Docker secret, say
+    assert browser.post("/api/password", json=CHANGE).get_json() == {"ok": True}
+    assert "couldn't save the new key that sign-ins are signed with (Read-only file system)" in caplog.text
+    assert other.get("/api/config").status_code == 401 and browser.get("/api/config").status_code == 200
+    restarted()
+    assert thief.get("/api/config").status_code == 401
+
+
+def test_a_list_that_couldnt_be_read_isnt_taken_for_an_empty_one(authed_client, monkeypatch, restarted):
+    """A network share that drops out for a moment as Backuparr starts: the
+    file is back, with the session that has just been ended."""
+    sid = session_store.start()
+    restarted()
+    with monkeypatch.context() as patch:
+        io_error_once(patch, session_store.SESSIONS_PATH)
+        assert not session_store.valid(sid)
+    session_store.end(sid)
+    restarted()
+    assert not session_store.valid(sid)

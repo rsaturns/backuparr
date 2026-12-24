@@ -28,6 +28,7 @@ TOUCH_EVERY = 24 * 3600
 
 _lock = threading.Lock()
 _sessions = None  # sha256 of an id -> when it was last used (time.time())
+_behind = False  # whether the file can still list a session that has ended
 
 
 def _key(sid):
@@ -35,7 +36,7 @@ def _key(sid):
 
 
 def _load():
-    global _sessions
+    global _sessions, _behind
     if _sessions is None:
         try:
             with open(SESSIONS_PATH, encoding="utf-8") as f:
@@ -43,8 +44,9 @@ def _load():
             stored = data.get("sessions") if isinstance(data, dict) else None
             _sessions = {k: v for k, v in (stored or {}).items()
                          if isinstance(k, str) and isinstance(v, (int, float))}
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
             _sessions = {}  # none readable: everyone signs in again
+            _behind = isinstance(exc, OSError) and not isinstance(exc, FileNotFoundError)  # it can be, the next time
     return _sessions
 
 
@@ -53,15 +55,20 @@ def _save(ended=False):
     only: signing in has to work then, as that's where old backups are
     deleted. ended: a session came off the list, and the file as it is would
     bring it back at the next start, so it's removed (every browser then
-    signs in again); if that fails too, so does ending the session."""
+    signs in again); if that fails too, so does ending the session, each time
+    it's tried (_behind)."""
+    global _behind
+    _behind = _behind or ended
     try:
         atomic_file.write_private(SESSIONS_PATH, json.dumps({"sessions": _sessions}))
+        _behind = False
     except OSError as exc:
         if ended:
             try:
                 os.remove(SESSIONS_PATH)
             except FileNotFoundError:
                 pass
+            _behind = False
         log.warning("couldn't save who is signed in (%s): they may have to sign in again after a restart",
                     exc.strerror or type(exc).__name__)
 
@@ -105,7 +112,7 @@ def end(sid):
     if not isinstance(sid, str) or not sid:
         return
     with _lock:
-        if _load().pop(_key(sid), None) is not None:
+        if _load().pop(_key(sid), None) is not None or _behind:
             _save(ended=True)
 
 
@@ -119,10 +126,11 @@ def end_all():
 def clear():
     """Reset: the list goes with the rest of Backuparr's config. Everyone is
     signed out, also when the file can't be deleted."""
-    global _sessions
+    global _sessions, _behind
     with _lock:
-        _sessions = {}
+        _sessions, _behind = {}, True
         try:
             os.remove(SESSIONS_PATH)
         except FileNotFoundError:
             pass
+        _behind = False

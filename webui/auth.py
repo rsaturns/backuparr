@@ -359,13 +359,18 @@ def api_login():
 
 def _new_session_key():
     """Replaces the key sessions are signed with, so every existing session
-    cookie stops working, and signs every session out on the server too."""
-    session_store.end_all()
+    cookie stops working, and signs every session out on the server too.
+    Raises OSError when the list of them can't be saved; the new key is in use
+    by then, as it stops the old cookies after a restart too."""
     try:
-        os.remove(SECRET_KEY_PATH)
-    except FileNotFoundError:
-        pass
-    current_app.secret_key = _load_or_create_secret_key()
+        session_store.end_all()
+    finally:
+        key = current_app.secret_key = secrets.token_bytes(32)
+        try:
+            atomic_file.write_private(SECRET_KEY_PATH, key)
+        except OSError as exc:
+            log.warning("couldn't save the new key that sign-ins are signed with (%s): everyone signs in again after a restart",
+                        exc.strerror or type(exc).__name__)
 
 
 @bp.post("/api/password")
@@ -390,17 +395,32 @@ def api_change_password():
     if new != confirm:
         return jsonify({"error": "The new passwords don't match"}), 400
     auth_store.set_credentials(auth_store.username(), new)
-    _new_session_key()
+    problem = None
+    try:
+        _new_session_key()
+    except OSError as exc:  # the new password is in use all the same
+        problem = exc.strerror or type(exc).__name__
+        log.warning("couldn't save that the other browsers are signed out (%s)", problem)
     session.clear()
     _sign_in()  # this browser stays signed in, re-signed with the new key in this response
+    if problem:
+        return jsonify({"error": f"password changed, but signing the other browsers out couldn't be saved ({problem}): "
+                                 "change it again once the disk works"}), 500
     return jsonify({"ok": True})
 
 
 @bp.post("/api/logout")
 def api_logout():
-    session_store.end(session.get("sid"))
-    session.clear()
     response = jsonify({"ok": True})
+    try:
+        session_store.end(session.get("sid"))
+    except OSError as exc:  # a restart would bring it back, for a copy of its cookie
+        why = exc.strerror or type(exc).__name__
+        log.warning("couldn't save that a browser is signed out (%s): its sign-in can work again after a restart", why)
+        response = jsonify({"signed_out": True, "error": f"signed out, but that couldn't be saved ({why}): change the password once "
+                                                         "the disk works again"})
+        response.status_code = 500
+    session.clear()
     PLEX_LOGINS.forget_browser(response)
     DISCOVERY_JOBS.forget_browser(response)
     return response

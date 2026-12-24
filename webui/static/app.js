@@ -966,7 +966,8 @@ function initLogout() {
     try {
       await apiFetch("/api/logout", { method: "POST" });
     } catch (e) {
-      // Best-effort - redirecting to /login is correct either way.
+      // The login page can't say it. Without Backuparr's own answer, this browser may still be signed in.
+      alert(e.body?.signed_out ? sentence(e.message) : `Could not log out: ${clause(e.message)}`);
     }
     window.location.href = "/login";
   });

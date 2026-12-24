@@ -16,7 +16,9 @@ The admin account from the setup screen is required by default.
 - **Signing out** ends the session on the server too, so a copy of its cookie
   stops working.
 - **Sessions:** Backuparr keeps the list of signed-in browsers in
-  `sessions.json`, as hashes, never the session ids themselves.
+  `sessions.json`, as hashes, never the session ids themselves. When it can't
+  be changed, as on a read-only disk, signing out says so: change the password
+  once the disk works again.
 
 **Authentication at a reverse proxy:** if your proxy (e.g. Authelia) already
 protects every request, set `BACKUPARR_DISABLE_AUTH=true` and recreate the

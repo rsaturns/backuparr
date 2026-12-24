@@ -67,6 +67,7 @@ def sessions_in_tmp(tmp_path, monkeypatch):
     from core import session_store
     monkeypatch.setattr(session_store, "SESSIONS_PATH", str(tmp_path / "sessions.json"))
     monkeypatch.setattr(session_store, "_sessions", None)
+    monkeypatch.setattr(session_store, "_behind", False)
 
 
 @pytest.fixture(autouse=True)
@@ -220,6 +221,23 @@ def authed_client(isolated_webui):
     response = client.post("/api/setup", json={"username": "admin", "password": PASSWORD})
     assert response.status_code == 200
     return client
+
+
+@pytest.fixture
+def read_only(monkeypatch):
+    """read_only(paths): those files can be neither written nor removed."""
+    from core import atomic_file
+
+    def files(*paths):
+        def refused(real):
+            def call(path, *args, **kwargs):
+                if path in paths:
+                    raise OSError(errno.EROFS, "Read-only file system", path)
+                return real(path, *args, **kwargs)
+            return call
+        monkeypatch.setattr(atomic_file, "write_private", refused(atomic_file.write_private))
+        monkeypatch.setattr(os, "remove", refused(os.remove))
+    return files
 
 
 def io_error_once(monkeypatch, path):
