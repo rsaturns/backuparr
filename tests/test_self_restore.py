@@ -131,6 +131,10 @@ def test_a_backup_from_an_older_backuparr_is_fine(isolated_webui, monkeypatch):
     ({"backuparr-meta.json": META, "config.json": "[]", "auth.json": AUTH}, "config.json in the backup isn't what Backuparr writes"),
     ({"backuparr-meta.json": META, "config.json": "{}", "auth.json": AUTH, "evil.sh": "x"}, "unexpected file"),
     ({"backuparr-meta.json": META, "config.json": "{}", "auth.json": AUTH, "rclone-remotes.json": '{"r": {}}'}, "rclone-remotes.json"),
+    # A remote field name that isn't a plain identifier (here one that would
+    # reach rclone's command line as a flag) isn't what Backuparr writes.
+    ({"backuparr-meta.json": META, "config.json": "{}", "auth.json": AUTH,
+      "rclone-remotes.json": '{"backuparr-gdrive": {"type": "drive", "--password-command": "touch /tmp/x"}}'}, "rclone-remotes.json"),
 ])
 def test_an_archive_that_isnt_backuparrs_is_refused(isolated_webui, members, message):
     key = Fernet.generate_key().decode()

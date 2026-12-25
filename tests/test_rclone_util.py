@@ -97,6 +97,36 @@ def test_config_set_redacts_sensitive_fields_via_run(monkeypatch):
     assert secret not in str(exc_info.value)
 
 
+def test_config_set_ends_flag_parsing_before_fields(monkeypatch):
+    # A remote restored from a backup could carry a key or value that looks
+    # like a flag (e.g. --password-command, which rclone runs as a command).
+    # Every name, type, key and value must sit after a "--" end-of-flags
+    # separator, so rclone can never parse one as a flag.
+    captured = {}
+    fake = MagicMock()
+    fake.returncode = 0
+    fake.stdout = ""
+
+    def run(argv, *a, **k):
+        captured["argv"] = argv
+        return fake
+
+    monkeypatch.setattr(rclone_util, "config_dump", lambda: {})
+    monkeypatch.setattr(rclone_util.subprocess, "run", run)
+    rclone_util.config_set("backuparr-gdrive", "drive",
+                           {"--password-command": "touch /tmp/x", "token": "-leading"}, force=True)
+
+    argv = captured["argv"]
+    assert argv[0] == "rclone"
+    sep = argv.index("--")
+    # Real flags only before the separator; the injected tokens only after it.
+    assert "--non-interactive" in argv[:sep]
+    assert "--password-command" not in argv[:sep]
+    assert argv.index("backuparr-gdrive") > sep
+    assert argv.index("--password-command") > sep
+    assert "-leading" in argv[sep + 1:]
+
+
 @pytest.mark.parametrize("root, expected", [
     ("backuparr-gdrive:", "backuparr-gdrive:"),
     ("backuparr-gdrive:/", "backuparr-gdrive:"),

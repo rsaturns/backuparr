@@ -17,7 +17,10 @@ def rclone(monkeypatch):
         if args[:2] == ["config", "dump"]:
             return json.dumps(state["remotes"])
         if args[:2] in (["config", "create"], ["config", "update"]):
-            name, rest = args[2], args[3:]
+            # config_set ends flag parsing with "--"; name, type and the
+            # key/value pairs follow it.
+            positional = args[args.index("--") + 1:]
+            name, rest = positional[0], positional[1:]
             if args[1] == "create":
                 remote, rest = {"type": rest[0]}, rest[1:]
             else:
