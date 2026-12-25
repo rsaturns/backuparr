@@ -47,6 +47,18 @@ def _json(members, name, kind):
     return value
 
 
+# rclone config field names are plain identifiers (type, token, client_id...).
+# A restored remote whose field name is anything else isn't what Backuparr
+# writes - and a name such as "--password-command" would reach rclone's command
+# line - so a backup carrying one is refused before apply() touches rclone.
+_REMOTE_FIELD = re.compile(r"[A-Za-z0-9_]+")
+
+
+def _well_formed_remote(fields):
+    return (isinstance(fields, dict) and isinstance(fields.get("type"), str)
+            and all(isinstance(key, str) and _REMOTE_FIELD.fullmatch(key) for key in fields))
+
+
 def prepare(data, key):
     """The archive's files, checked; raises SelfRestoreError saying why not."""
     key = (key or "").strip()
@@ -83,7 +95,7 @@ def prepare(data, key):
     # app_copies.json is only advisory: what in it Backuparr doesn't write is
     # left out when it's applied (app_copies.cleaned), never a reason to refuse.
     remotes = _json(members, self_backup.REMOTES, dict) if self_backup.REMOTES in members else {}
-    if not all(isinstance(fields, dict) and isinstance(fields.get("type"), str) for fields in remotes.values()):
+    if not all(_well_formed_remote(fields) for fields in remotes.values()):
         raise SelfRestoreError(f"backuparr: {self_backup.REMOTES} in the backup isn't what Backuparr writes")
     return members
 

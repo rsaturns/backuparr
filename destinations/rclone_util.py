@@ -220,9 +220,12 @@ def config_set(name, backend_type, fields, force=False):
     for key, value in fields.items():
         args += [key, value]
     args += ["config_refresh_token", "false", "--non-interactive"]
-    if any(value.startswith("-") for value in fields.values()):
-        # Cobra can otherwise parse an opaque key beginning with '-' as a flag.
-        args = [*args[:2], "--non-interactive", "--", *args[2:-1]]
+    # End flag parsing (--) before the remote name, type and key/value pairs,
+    # so none of them can be read as a flag. A remote restored from a backup
+    # (self_restore) could otherwise carry a key or value like
+    # --password-command, which Cobra would treat as a flag and rclone would
+    # run as a command. config_refresh_token/false stay an ordinary key/value.
+    args = [*args[:2], "--non-interactive", "--", *args[2:-1]]
     _run(args, redact=[v for k, v in fields.items() if k in SENSITIVE_FIELDS])
 
 
