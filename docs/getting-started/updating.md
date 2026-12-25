@@ -24,6 +24,12 @@ version, so don't downgrade and then restore one.
 ## Updating to 3.5.0
 
 {: .important }
+**3.5.0 is in beta.** It isn't on `latest`, which stays on 3.0.6. To try it,
+set the tag to `rsaturns/backuparr:3.5.0-beta.1`; set it back to `latest` or
+`3.0.6` to leave the beta. A beta's tag doesn't move, and your settings, login
+and backups stay either way.
+
+{: .important }
 Radarr, Sonarr, Lidarr, Whisparr, Prowlarr or Bazarr on PostgreSQL: after the
 update, its backups fail until you add its database's login on its card, as
 Backuparr now backs up the database too. Until then, its backups held only

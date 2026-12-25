@@ -3,7 +3,19 @@
 All notable changes to this project are documented in this file. The
 format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [3.5.0-beta.1] - 2026-12-25
+
+**"He's making a list, and checking it twice..."** 🎄 A backup is a list you check twice, so Backuparr couldn't let Christmas go by without one. 3.5.0 is the biggest release since 3.0 - a sleigh-load of new things to back up and new places to keep them.
+
+**Thirteen more apps under the tree, forty in all:** Bookshelf, Dispatcharr, GitLab, Reactive Resume, Mealie, Stirling-PDF, Portainer, TrueNAS, AdGuard Home, Technitium DNS Server, Audiobookshelf, Navidrome and Jellystat.
+
+**Two new places to keep your backups:** Proton Drive, where you sign in on Proton's own page so Backuparr never sees your password, and S3-compatible Cloud Storage - AWS S3, Backblaze B2, Cloudflare R2, Wasabi and MinIO.
+
+**Databases wrapped up too:** back up and restore the PostgreSQL database of Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf, Bazarr, Seerr and Vaultwarden, each with the app's own database login.
+
+**And a stocking full of polish:** restores that pick up where they left off, errors that never carry a key, and backups that keep going when a disk fills up - with dozens more fixes in the list below.
+
+**Unwrapping it early:** this is a beta, so `latest` stays on 3.0.6 and nothing updates itself. Pull `rsaturns/backuparr:3.5.0-beta.1` only if you'd like to help test it, and let me know how it goes. See https://docs.backuparr.com/getting-started/updating/
 
 - Back up to S3-compatible Cloud Storage, including AWS S3, Backblaze B2, Cloudflare R2, Wasabi, and MinIO (#268). Thanks to @sschadwick for the contribution (#295).
 - Back up to Proton Drive (#299). You sign in on Proton's own page, so Backuparr never sees your password. See https://docs.backuparr.com/destinations/#proton-drive.
