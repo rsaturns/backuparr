@@ -11,16 +11,10 @@ import time
 
 from flask import Blueprint, current_app, jsonify, redirect, render_template, request, session
 
-import atomic_file
-import auth_store
-import config_store
-import destination_util
-import manifest
-import runlog
-import secrets_crypto
-import self_restore
-import session_store
-from config_store import CONFIG_PATH, load_config
+from backups import app_copies, manifest, runlog, self_restore
+from core import atomic_file, auth_store, config_store, secrets_crypto, session_store
+from destinations import destination_util, proton_cli, proton_drive, proton_sign_in, rclone_util
+from core.config_store import CONFIG_PATH, load_config
 from webui import hosts
 from webui.body import json_object
 from webui.services import DISCOVERY_JOBS, PLEX_LOGINS
@@ -40,9 +34,11 @@ MIN_PASSWORD_LENGTH = 8
 
 def _load_or_create_secret_key():
     """Session-signing key, persisted so sessions survive restarts."""
-    if os.path.exists(SECRET_KEY_PATH):
+    try:
         with open(SECRET_KEY_PATH, "rb") as f:
             return f.read()
+    except FileNotFoundError:
+        pass
     key = secrets.token_bytes(32)
     atomic_file.write_private(SECRET_KEY_PATH, key)
     return key
@@ -306,6 +302,7 @@ def _restore(archive, key):
         except self_restore.SelfRestoreError as exc:
             return jsonify({"error": str(exc).removeprefix("backuparr: ")}), 400
         warnings = self_restore.apply(members, key)
+        runs.RUN_STATE["problems"] = []  # of the install that was, in Home Assistant's status
     _new_session_key()
     session.clear()
     return jsonify({"ok": True, "warnings": warnings})
@@ -362,13 +359,18 @@ def api_login():
 
 def _new_session_key():
     """Replaces the key sessions are signed with, so every existing session
-    cookie stops working, and signs every session out on the server too."""
-    session_store.end_all()
+    cookie stops working, and signs every session out on the server too.
+    Raises OSError when the list of them can't be saved; the new key is in use
+    by then, as it stops the old cookies after a restart too."""
     try:
-        os.remove(SECRET_KEY_PATH)
-    except FileNotFoundError:
-        pass
-    current_app.secret_key = _load_or_create_secret_key()
+        session_store.end_all()
+    finally:
+        key = current_app.secret_key = secrets.token_bytes(32)
+        try:
+            atomic_file.write_private(SECRET_KEY_PATH, key)
+        except OSError as exc:
+            log.warning("couldn't save the new key that sign-ins are signed with (%s): everyone signs in again after a restart",
+                        exc.strerror or type(exc).__name__)
 
 
 @bp.post("/api/password")
@@ -393,17 +395,32 @@ def api_change_password():
     if new != confirm:
         return jsonify({"error": "The new passwords don't match"}), 400
     auth_store.set_credentials(auth_store.username(), new)
-    _new_session_key()
+    problem = None
+    try:
+        _new_session_key()
+    except OSError as exc:  # the new password is in use all the same
+        problem = exc.strerror or type(exc).__name__
+        log.warning("couldn't save that the other browsers are signed out (%s)", problem)
     session.clear()
     _sign_in()  # this browser stays signed in, re-signed with the new key in this response
+    if problem:
+        return jsonify({"error": f"password changed, but signing the other browsers out couldn't be saved ({problem}): "
+                                 "change it again once the disk works"}), 500
     return jsonify({"ok": True})
 
 
 @bp.post("/api/logout")
 def api_logout():
-    session_store.end(session.get("sid"))
-    session.clear()
     response = jsonify({"ok": True})
+    try:
+        session_store.end(session.get("sid"))
+    except OSError as exc:  # a restart would bring it back, for a copy of its cookie
+        why = exc.strerror or type(exc).__name__
+        log.warning("couldn't save that a browser is signed out (%s): its sign-in can work again after a restart", why)
+        response = jsonify({"signed_out": True, "error": f"signed out, but that couldn't be saved ({why}): change the password once "
+                                                         "the disk works again"})
+        response.status_code = 500
+    session.clear()
     PLEX_LOGINS.forget_browser(response)
     DISCOVERY_JOBS.forget_browser(response)
     return response
@@ -416,7 +433,16 @@ RESET_CONFIRM_PHRASE = "i-want-to-reset-and-delete-files"
 
 def _reset():
     """Deletes Backuparr's settings, login, keys, records and Local storage
-    backups. Call it holding RUN_LOCK."""
+    backups. Call it holding RUN_LOCK. Raises OSError when the settings or the
+    login can't be deleted: the login page is then still there, to try again.
+    After those it goes on to the end. Returns what it couldn't do, for the
+    page to say: the user has to, and nobody reads the log after a reset."""
+    left = []
+
+    def couldnt(problem):
+        log.warning("reset: couldn't %s", problem)
+        left.append(f"couldn't {problem}")
+
     # Resolve the local backup dir before config.json (which may record a
     # custom path) is deleted.
     local_backup_dir = None
@@ -424,9 +450,8 @@ def _reset():
         cfg = load_config()
         local_backup_dir = destination_util.local_root(cfg["destinations"]["local"])
     except Exception as exc:  # reset still goes ahead: it's how a lost password is recovered
-        why = str(exc) if isinstance(exc, (config_store.ConfigError, OSError)) else type(exc).__name__
-        log.warning("reset: couldn't find the Local storage folder (%s), so its backups stay - "
-                    "delete them by hand if needed", why)
+        why = str(exc) if isinstance(exc, (config_store.ConfigError, secrets_crypto.SecretsKeyError, OSError)) else type(exc).__name__
+        couldnt(f"find the Local storage folder ({why}), so its backups stay - delete them by hand if needed")
 
     if local_backup_dir and os.path.isdir(local_backup_dir):
         # Only Backuparr's own archives: the folder may hold other files.
@@ -437,23 +462,40 @@ def _reset():
             folders = [name for name in os.listdir(local_backup_dir) if destination_util.is_backup_folder(name)]
             destination_util.remove_local_backups(local_backup_dir, folders)
         except OSError as exc:
-            log.warning("reset: couldn't remove the local backups in %s (%s) - delete them by hand if needed",
-                        local_backup_dir, exc.strerror or type(exc).__name__)
+            couldnt(f"remove the local backups in {local_backup_dir} ({exc.strerror or type(exc).__name__}) - delete them by hand if needed")
 
-    rclone_conf_path = os.environ.get("RCLONE_CONFIG", "/config/backuparr/rclone.conf")
-    rclone_pass_path = os.environ.get("RCLONE_CONFIG_PASS_FILE", "/config/backuparr/rclone.pass")
-    # secret_key too, so it invalidates any other already-logged-in session.
-    for path in (CONFIG_PATH, rclone_conf_path, rclone_pass_path, auth_store.AUTH_PATH, SECRET_KEY_PATH, secrets_crypto.KEY_PATH,
-                 session_store.SESSIONS_PATH):
+    # Proton Drive's session, while there are still settings: a sign-in that
+    # finished after they're deleted would write new ones.
+    proton_sign_in.cancel()
+    proton_cli.forget_now()
+    if os.path.exists(proton_cli.folder()):
+        couldnt(f"delete {proton_cli.folder()}, which holds Proton Drive's session - delete it by hand")
+    proton_drive.forget_listing()
+    for path in (CONFIG_PATH, auth_store.AUTH_PATH):
         try:
             os.remove(path)
         except FileNotFoundError:
             pass
-    manifest.clear()
-    runlog.clear()
-    session_store.forget()
+    # secret_key too, so it invalidates any other already-logged-in session.
+    # Each of these paths is a setting: the key can be a Docker secret, say,
+    # which can't be deleted.
+    for path, clear in ((SECRET_KEY_PATH, None), (secrets_crypto.KEY_PATH, None), (session_store.SESSIONS_PATH, session_store.clear),
+                        (manifest.path(), manifest.clear), (runlog.path(), runlog.clear), (app_copies.path(), app_copies.clear)):
+        try:
+            clear() if clear else os.remove(path)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            then = ", so the encryption key stays the same" if path == secrets_crypto.KEY_PATH else " - delete it by hand"
+            couldnt(f"delete {path} ({exc.strerror or type(exc).__name__}){then}")
+    # In memory too, before anything slow: another tab can set Backuparr up by
+    # now, and what that saves has to be with the new key.
     secrets_crypto.forget_key()
     config_store.forget_secrets_key_acknowledged()
+    problem = rclone_util.reset_config()  # last: rclone can take minutes
+    if problem:
+        couldnt(problem)
+    return left
 
 
 @bp.post("/api/reset")
@@ -469,6 +511,7 @@ def api_reset():
     with runs.RUN_LOCK:  # and none starts until the reset is done
         if runs.busy():
             return jsonify({"error": "A backup or restore is running - reset when it finishes"}), 409
-        _reset()
+        left = _reset()
+        runs.RUN_STATE["problems"] = []  # of the install that was, in Home Assistant's status
     session.clear()
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, "warnings": left})

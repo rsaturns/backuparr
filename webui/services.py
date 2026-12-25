@@ -5,10 +5,10 @@ import time
 
 from flask import Blueprint, jsonify, request
 
-import discovery
+from core import discovery
 from apps.http_headers import configure_app_headers, headers_for_app, RequestHeadersError, validate_request_headers
 from apps.prowlarr import ProwlarrApp
-from config_store import load_config
+from core.config_store import load_config
 from webui import cookies
 from webui.jobs import OwnedJobs
 from webui.plex_auth import PlexAuthError, PlexLogin

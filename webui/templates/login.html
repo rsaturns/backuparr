@@ -20,7 +20,7 @@
         <span class="brand-tagline">Everything you host, backed up.</span>
       </span>
     </div>
-    <h2>Log In</h2>
+    <h1>Log In</h1>
     <label class="field">
       <span class="field-label">Username</span>
       <input type="text" id="li-username" autocomplete="username">
@@ -48,11 +48,11 @@
         <p>This permanently deletes:</p>
         <ul class="guide-step-checklist">
           <li>Every app's URL and API key</li>
-          <li>Your Google Drive, OneDrive and Dropbox connections - you'll need to reconnect them</li>
+          <li>Your cloud destination connections, including Cloud Storage keys. You'll need to set them up again.</li>
           <li>This admin account</li>
           <li>All local backup files on this container's volume</li>
         </ul>
-        <p class="hint">Backups already uploaded to Google Drive, OneDrive or Dropbox are not touched - they stay in your cloud storage. This only resets what's stored locally.</p>
+        <p class="hint">Backups already uploaded to a cloud destination stay there after reset.</p>
         <p><strong>This can't be undone.</strong></p>
         <div class="app-card-actions">
           <button type="button" class="btn btn-ghost btn-sm" id="reset-cancel-btn-1">Cancel</button>
@@ -69,6 +69,13 @@
           <button type="button" class="btn btn-danger btn-sm" id="reset-confirm-btn" disabled>Delete everything and reset</button>
         </div>
         <p id="reset-result" class="save-result"></p>
+      </div>
+      <div id="reset-step-done" class="hidden">
+        <p>Backuparr is reset, except for this:</p>
+        <div id="reset-warnings"></div>
+        <div class="app-card-actions">
+          <a class="btn btn-primary btn-sm" id="reset-done-link" href="/setup">Continue</a>
+        </div>
       </div>
     </div>
   </div>

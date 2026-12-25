@@ -1,5 +1,7 @@
 """Per-app run logs (#109): what a run saves for each app, how they're kept,
 and how the Overview, History and the log panel read them."""
+import contextlib
+import errno
 import logging
 import os
 import threading
@@ -7,11 +9,9 @@ from datetime import datetime
 
 import pytest
 
-import backup
-import destination_util
-import manifest
-import rclone_util
-import runlog
+from backups import backup, manifest, runlog
+from conftest import io_error_once
+from destinations import destination_util, rclone_util
 
 
 # ------------------------------------------------------------- capture ----
@@ -79,6 +79,65 @@ def test_a_log_that_cannot_be_written_is_only_a_warning(monkeypatch, caplog):
     monkeypatch.setattr(runlog.atomic_file, "write_private", full)
     runlog.save(run("radarr", "20261101_030000"))
     assert "couldn't save this run's log" in caplog.text
+
+
+@pytest.fixture
+def full_disk(monkeypatch):
+    """Within it, no file can be written."""
+    @contextlib.contextmanager
+    def full():
+        def write(path, data):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        with monkeypatch.context() as patch:
+            patch.setattr(runlog.atomic_file, "write_private", write)
+            yield
+    return full
+
+
+def test_a_run_that_cant_be_saved_is_shown_and_saved_with_the_next_one(full_disk):
+    """Else the run that failed on a full disk leaves yesterday's good one on
+    the Overview and in Home Assistant."""
+    runlog.save(run("radarr", "20261101_030000"))
+    with full_disk():
+        runlog.save(run("radarr", "20261102_030000", ok=False))
+        runlog.save(run("sonarr", "20261102_030000", ok=False))
+        assert [r["id"] for r in runlog.all_runs()["radarr"]] == ["radarr_20261101_030000", "radarr_20261102_030000"]
+        assert runlog.latest()["radarr"]["ok"] is False and runlog.latest()["sonarr"]["ok"] is False
+        assert runlog.get("sonarr", "sonarr_20261102_030000")["lines"]
+    runlog.save(run("lidarr", "20261102_040000"))
+    runlog._cache.forget()  # as after a restart
+    runlog._unsaved.clear()
+    assert {app: len(runs) for app, runs in runlog.all_runs().items()} == {"radarr": 2, "sonarr": 1, "lidarr": 1}
+
+
+def test_a_read_error_while_a_run_is_saved_doesnt_reach_the_backup_run(monkeypatch, caplog):
+    # /config on a network share that drops out for a moment.
+    runlog.save(run("radarr", "20261101_030000"))
+    with monkeypatch.context() as patch:
+        io_error_once(patch, runlog.path())
+        runlog.save(run("radarr", "20261102_030000", ok=False))
+    assert "couldn't save this run's log: Input/output error" in caplog.text
+    assert [r["ok"] for r in runlog.all_runs()["radarr"]] == [True, False]
+
+
+def test_a_change_that_cant_be_saved_isnt_shown(full_disk):
+    failed = {"ok": False, "error": "boom"}
+    with full_disk():
+        runlog.save(run("radarr", "20261102_030000", ok=False, destinations={"local": failed, "gdrive": failed}))
+        for change in (lambda: runlog.forget_run("radarr", "radarr_20261102_030000", "local"),
+                       lambda: runlog.forget_file("radarr", None)):
+            with pytest.raises(OSError):
+                change()
+            assert list(runlog.latest()["radarr"]["destinations"]) == ["local", "gdrive"]
+
+
+def test_what_cant_be_saved_is_kept_once_per_app_and_goes_with_a_reset(full_disk):
+    with full_disk():
+        for day in range(1, 10):
+            runlog.save(run("radarr", f"2026110{day}_030000", ok=False))
+        assert [r["id"] for r in runlog.all_runs()["radarr"]] == ["radarr_20261109_030000"]
+    runlog.clear()
+    assert runlog.all_runs() == {}
 
 
 def test_an_unreadable_file_is_set_aside(tmp_path):

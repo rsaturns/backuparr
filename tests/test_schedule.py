@@ -5,7 +5,8 @@ from datetime import datetime, timedelta
 import pytest
 from croniter import croniter
 
-from config_store import valid_schedule
+from core import config_store
+from core.config_store import valid_schedule
 
 
 @pytest.mark.parametrize("schedule", ["0 3 * * *", "30 2 * * 1", "0 */6 * * *", "*/15 1-5 * * 1-5", "0 3 1 * *"])
@@ -68,3 +69,25 @@ def test_weekly_runs_on_its_day_only(weekday):
             assert croniter.match(schedule, day) and croniter.match(schedule, day + timedelta(days=7)), schedule
             assert not croniter.match(schedule, day + timedelta(minutes=1)), schedule
             assert not croniter.match(schedule, day + timedelta(days=1 + (hour + minute) % 6)), schedule
+
+
+@pytest.mark.parametrize("schedule, expected", [
+    ("0 3 * * *", datetime(2026, 12, 23, 3)), ("30 14 * * *", datetime(2026, 12, 22, 14, 30)),
+    ("0 */6 * * *", datetime(2026, 12, 22, 18)), ("0 3 * * 0", datetime(2026, 12, 27, 3)),
+])
+def test_the_next_run_is_an_exact_moment(schedule, expected):
+    """With the container's UTC offset: the browser can be in another time zone."""
+    found = datetime.fromisoformat(config_store.next_run(schedule, datetime(2026, 12, 22, 12, 5)))
+    assert found.utcoffset() is not None and found == expected.astimezone()
+
+
+@pytest.mark.parametrize("schedule", ["", None, "nope", "61 3 * * *", "0 0 30 2 *"])
+def test_a_schedule_that_never_runs_has_no_next_run(schedule):
+    assert config_store.next_run(schedule) is None
+
+
+def test_the_overview_and_run_status_get_the_next_run(authed_client):
+    authed_client.post("/api/config", json={"cron_schedule": "0 4 * * *"})
+    for path in ("/api/config", "/api/backup/status"):
+        when = datetime.fromisoformat(authed_client.get(path).get_json()["next_run"])
+        assert (when.astimezone().hour, when.minute) == (4, 0) and when > datetime.now().astimezone()

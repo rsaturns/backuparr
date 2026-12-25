@@ -23,3 +23,14 @@ function clause(text) {
   if (!s) return s;
   return endsLikeASentence(s) ? s : `${s}.`;
 }
+
+// What something that's done all the same couldn't do: one line each.
+function renderWarnings(container, warnings) {
+  container.innerHTML = "";
+  warnings.forEach((text) => {
+    const p = document.createElement("p");
+    p.className = "key-warning";
+    p.textContent = sentence(text);
+    container.appendChild(p);
+  });
+}

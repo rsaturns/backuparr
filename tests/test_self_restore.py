@@ -10,15 +10,9 @@ import zipfile
 import pytest
 from cryptography.fernet import Fernet
 
-import archive_crypto
-import auth_store
-import config_store
-import manifest
-import rclone_util
-import runlog
-import secrets_crypto
-import self_backup
-import self_restore
+from backups import app_copies, archive_crypto, manifest, runlog, self_backup, self_restore
+from core import auth_store, config_store, secrets_crypto
+from destinations import rclone_util
 
 PASSWORD = "the-old-password"
 
@@ -70,6 +64,18 @@ AUTH = json.dumps({"username": "u", "password_hash": "h"})
 
 
 # --------------------------------------------------------------- prepare ----
+
+def test_a_run_this_install_couldnt_save_goes_with_the_restore(old_install, monkeypatch):
+    def full(path, data):
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runlog.atomic_file, "write_private", full)
+        runlog.save({"id": "radarr_20261105_030000", "app": "radarr", "lines": [], "destinations": {}, "ok": False})
+    archive, key = old_install
+    self_restore.apply(self_restore.prepare(archive, key), key)
+    assert [run["id"] for run in runlog.all_runs()["radarr"]] == ["radarr_20261101_030000"]
+
 
 def test_a_wrong_or_malformed_key_or_a_damaged_file_changes_nothing(old_install):
     archive, key = old_install
@@ -125,6 +131,10 @@ def test_a_backup_from_an_older_backuparr_is_fine(isolated_webui, monkeypatch):
     ({"backuparr-meta.json": META, "config.json": "[]", "auth.json": AUTH}, "config.json in the backup isn't what Backuparr writes"),
     ({"backuparr-meta.json": META, "config.json": "{}", "auth.json": AUTH, "evil.sh": "x"}, "unexpected file"),
     ({"backuparr-meta.json": META, "config.json": "{}", "auth.json": AUTH, "rclone-remotes.json": '{"r": {}}'}, "rclone-remotes.json"),
+    # A remote field name that isn't a plain identifier (here one that would
+    # reach rclone's command line as a flag) isn't what Backuparr writes.
+    ({"backuparr-meta.json": META, "config.json": "{}", "auth.json": AUTH,
+      "rclone-remotes.json": '{"backuparr-gdrive": {"type": "drive", "--password-command": "touch /tmp/x"}}'}, "rclone-remotes.json"),
 ])
 def test_an_archive_that_isnt_backuparrs_is_refused(isolated_webui, members, message):
     key = Fernet.generate_key().decode()
@@ -267,11 +277,42 @@ def test_settings_restore_replaces_the_login_and_signs_everyone_out(running_inst
     other = isolated_webui.app.test_client()
     other.post("/api/login", json={"username": "newadmin", "password": "new-admin-password"})
     old_session_key = isolated_webui.app.secret_key
+    isolated_webui.runs.RUN_STATE["problems"] = ["destination gdrive: isn't connected"]
     response = client.post("/api/backuparr/restore", json=upload(archive, key, confirm=True, password="new-admin-password"))
-    assert response.status_code == 200
+    assert response.status_code == 200 and isolated_webui.runs.RUN_STATE["problems"] == []  # of the install that was
     assert isolated_webui.app.secret_key != old_session_key
     assert client.get("/api/config").status_code == 401 and other.get("/api/config").status_code == 401
     assert auth_store.verify_password("olduser", PASSWORD) and not auth_store.verify_password("newadmin", "new-admin-password")
+
+
+@pytest.fixture
+def stops_partway(monkeypatch):
+    """stops_partway(ask): asks for a restore whose disk fails near its end."""
+    def ask(post):
+        with monkeypatch.context() as patch:
+            patch.setattr(self_restore.rclone_util, "config_dump", lambda: (_ for _ in ()).throw(OSError(5, "Input/output error")))
+            assert post().status_code == 500
+    return ask
+
+
+def test_a_restore_that_stops_partway_can_be_done_again(running_install, stops_partway):
+    """The password that started it still works: the login comes last."""
+    client, archive, key = running_install
+
+    def restore():
+        return client.post("/api/backuparr/restore", json=upload(archive, key, confirm=True, password="new-admin-password"))
+    stops_partway(restore)
+    assert restore().get_json()["ok"] and client.get("/api/config").status_code == 401
+    assert auth_store.verify_password("olduser", PASSWORD)
+
+
+def test_a_new_installs_restore_that_stops_partway_leaves_a_login_to_do_it_again_with(old_install, isolated_webui, stops_partway):
+    """The backup's: the setup page asks for a new one once there are settings."""
+    archive, key = old_install
+    client = isolated_webui.app.test_client()
+    stops_partway(lambda: client.post("/api/setup/restore", json=upload(archive, key)))
+    assert client.post("/api/login", json={"username": "olduser", "password": PASSWORD}).status_code == 200
+    assert client.post("/api/backuparr/restore", json=upload(archive, key, confirm=True, password=PASSWORD)).get_json()["ok"]
 
 
 def test_no_restore_while_a_backup_runs(running_install, isolated_webui):
@@ -290,3 +331,77 @@ def test_settings_restore_of_a_backup_from_before_3_0_says_to_use_2_5_7(running_
     response = client.post("/api/backuparr/restore", json=upload(legacy, key, confirm=True, password="new-admin-password"))
     assert response.status_code == 400 and "Restore it with Backuparr 2.5.7, then update" in response.get_json()["error"]
     assert auth_store.verify_password("newadmin", "new-admin-password")
+
+
+def test_the_copies_kept_in_apps_come_back_and_a_backup_without_them_clears_them(old_install, isolated_webui):
+    """#304: app_copies.json is in Backuparr's own backup, like the run logs."""
+    archive, key = old_install
+    self_restore.apply(self_restore.prepare(archive, key), key)
+    kept = {"place": "abc", "checked": True, "copy": {"name": "radarr_backup_1.zip", "id": 1}}
+    app_copies._set("radarr", kept)
+    with_copies, key = self_backup.build(), secrets_crypto.current_key()
+    assert json.loads(self_backup.open_archive(with_copies)[self_backup.COPIES])["apps"]["radarr"] == kept
+    app_copies.clear()
+    self_restore.apply(self_restore.prepare(with_copies, key), key)
+    assert app_copies.kept("radarr") == kept
+    self_restore.apply(self_restore.prepare(archive, key), key)  # made with nothing kept
+    assert app_copies.kept("radarr") is None
+
+
+def test_a_restore_names_each_copy_it_stops_tracking(old_install, isolated_webui):
+    archive, key = old_install  # made while nothing was kept
+    app_copies._set("radarr", {"place": "abc", "checked": True, "copy": {"name": "radarr_backup_9.zip", "id": 9}})
+    warnings = self_restore.apply(self_restore.prepare(archive, key), key)
+    assert "Backuparr no longer tracks radarr_backup_9.zip in Radarr: delete it there if you don't need it." in warnings
+    assert app_copies.kept("radarr") is None
+
+
+def test_a_restore_names_a_dropped_copy_by_its_cards_name(isolated_webui, rclone):
+    cfg = config_store.load_config()
+    cfg["apps"]["radarr-4k"] = {**cfg["apps"]["radarr"], "enabled": True, "url": "http://radarr4k:7878",
+                                "api_key": "k", "name": "4K Movies"}
+    cfg["secrets_key_acknowledged"] = True
+    config_store.save_config(cfg)
+    auth_store.set_credentials("olduser", PASSWORD)
+    archive, key = self_backup.build(), secrets_crypto.current_key()
+    app_copies._set("radarr-4k", {"place": "abc", "checked": True, "copy": {"name": "radarr_backup_9.zip"}})
+    warnings = self_restore.apply(self_restore.prepare(archive, key), key)
+    assert "Backuparr no longer tracks radarr_backup_9.zip in Radarr (4K Movies): delete it there if you don't " \
+           "need it." in warnings
+
+
+@pytest.mark.parametrize("copies", ["[not json", json.dumps({"schema": 1, "apps": {"radarr": {"place": "x", "late": {}}}})])
+def test_a_copies_record_backuparr_doesnt_write_never_stops_a_restore(old_install, isolated_webui, copies):
+    """The record is only advisory (#304): what Backuparr doesn't write is left out, with a warning."""
+    archive, key = old_install
+    members = self_restore.prepare(archive, key)
+    members[self_backup.COPIES] = copies.encode()
+    warnings = self_restore.apply(members, key)
+    assert any("isn't what Backuparr writes, so it was left out" in w for w in warnings)
+    assert app_copies.kept("radarr") is None and not os.path.exists(app_copies.path())
+    assert auth_store.verify_password("olduser", PASSWORD)  # the rest is restored
+
+
+def test_an_own_backup_made_with_a_bad_entry_in_the_record_still_restores(old_install, isolated_webui):
+    archive, key = old_install
+    self_restore.apply(self_restore.prepare(archive, key), key)
+    good = {"place": "y", "checked": True, "copy": {"name": "radarr_backup_1.zip"}}
+    with open(app_copies.path(), "w") as f:
+        json.dump({"schema": 1, "apps": {"sonarr": {"place": "x", "late": {}}, "radarr": good}}, f)
+    data, key = self_backup.build(), secrets_crypto.current_key()
+    assert json.loads(self_backup.open_archive(data)[self_backup.COPIES])["apps"] == {"radarr": good}
+    app_copies.clear()
+    self_restore.apply(self_restore.prepare(data, key), key)
+    assert app_copies.kept("radarr") == good
+
+
+def test_a_restore_names_an_instance_added_since_the_backup_by_its_card(old_install, isolated_webui):
+    archive, key = old_install  # made before radarr-4k existed
+    cfg = json.loads(open(config_store.CONFIG_PATH).read()) if os.path.exists(config_store.CONFIG_PATH) else {"apps": {}}
+    cfg.setdefault("apps", {})["radarr-4k"] = {"enabled": True, "url": "http://radarr4k:7878", "name": "4K Movies"}
+    with open(config_store.CONFIG_PATH, "w") as f:
+        json.dump(cfg, f)
+    app_copies._set("radarr-4k", {"place": "abc", "checked": True, "copy": {"name": "radarr_backup_9.zip"}})
+    warnings = self_restore.apply(self_restore.prepare(archive, key), key)
+    assert "Backuparr no longer tracks radarr_backup_9.zip in Radarr (4K Movies): delete it there if you don't " \
+           "need it." in warnings

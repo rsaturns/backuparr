@@ -4,7 +4,8 @@ import requests
 from requests.adapters import BaseAdapter
 
 from apps.prowlarr import ProwlarrApp
-from apps.servarr import ALLOW_CROSS_HOST_ENV, UnsafeRedirectError
+from apps.servarr import ALLOW_CROSS_HOST_ENV, SameHostSession, UnsafeRedirectError, UnsendableError
+from backups.backup import build_app
 
 
 class RedirectAdapter(BaseAdapter):
@@ -177,3 +178,38 @@ def test_redirect_cannot_introduce_different_credentials():
     app, _ = driver("https://other:secret@prowlarr.example/login", url="https://user:pass@prowlarr.example")
     with pytest.raises(UnsafeRedirectError):
         app.list_backups()
+
+
+@pytest.mark.parametrize("sent", [
+    {"headers": {"X-Api-Key": "private-key\u2026"}}, {"headers": {"Authorization": "Bearer private-key\u201d"}},
+    {"headers": {"X-Api-Key": "private-key\n"}}, {"auth": ("backuparr", "private-key\u2026")}])
+def test_a_key_that_cant_be_sent_says_so_without_the_key(sent):
+    """Nothing listens there: it fails before it connects."""
+    with pytest.raises(UnsendableError) as error:
+        SameHostSession("http://127.0.0.1:9").get("http://127.0.0.1:9/api", **sent)
+    assert "private-key" not in str(error.value) and error.value.__suppress_context__
+
+
+def test_a_key_that_cant_be_sent_is_never_taken_for_an_app_that_doesnt_answer():
+    """Emby's, Bazarr's and the Servarr apps' restores take a RequestException
+    (or a ValueError) for a stopped app, and then replace its database."""
+    assert not issubclass(UnsendableError, (OSError, ValueError))
+
+
+@pytest.mark.parametrize("name, check", [
+    ("emby", lambda app: app._check_stopped()), ("bazarr", lambda app: app._responds()),
+    ("seerr", lambda app: app._require_stopped()), ("radarr", lambda app: app._answering()),
+    ("sonarr", lambda app: app._front_page())])
+def test_a_check_that_an_app_is_stopped_refuses_a_key_it_cant_send(tmp_path, name, check):
+    (tmp_path / "data").mkdir()
+    app = build_app(name, {"url": "http://127.0.0.1:9", "api_key": "private-key\u2026", "data_dir": str(tmp_path)})
+    with pytest.raises(UnsendableError):
+        check(app)
+
+
+@pytest.mark.parametrize("call", [lambda app: app._front_page(), lambda app: app.download_backup("/backup/a.zip", "a.zip")])
+def test_a_login_that_cant_be_sent_isnt_an_unreachable_app(call):
+    app = build_app("radarr", {"url": "http://127.0.0.1:9", "api_key": "key"})
+    app._web_auth = ("backuparr", "curly\u201d")
+    with pytest.raises(UnsendableError):
+        call(app)

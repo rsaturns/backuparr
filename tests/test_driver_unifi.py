@@ -8,12 +8,10 @@ import json
 import pytest
 import requests
 
-import archive_check
-import backup
-import manifest_backfill
+from backups import archive_check, backup, manifest_backfill
 from apps import cert_pin, unifi
 from apps.unifi import UnifiApp, UnifiError
-from config_store import always_encrypted, app_meta, restore_supported
+from core.config_store import always_encrypted, app_meta, restore_supported
 from unifi_backup import make_unf, make_unifi
 
 USER, PASSWORD = "backuparr", "unifi-secret"

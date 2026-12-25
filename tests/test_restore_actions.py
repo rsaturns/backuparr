@@ -2,11 +2,13 @@
 used across restore/history routes) and extract_zip()'s zip-slip
 containment check."""
 import os
+import tempfile
 import zipfile
 
 import pytest
 
-import restore_actions
+from backups import restore_actions
+from destinations import rclone_util, storage
 
 
 # --- SAFE_FILENAME -----------------------------------------------------
@@ -37,6 +39,18 @@ UNSAFE_FILENAMES = [
 @pytest.mark.parametrize("filename", UNSAFE_FILENAMES)
 def test_safe_filename_rejects_path_traversal(filename):
     assert restore_actions.SAFE_FILENAME.match(filename) is None
+
+
+def test_a_backup_that_cant_be_downloaded_leaves_nothing_behind(monkeypatch):
+    def cut_off(src, dst, wait=None):
+        with open(dst, "wb") as f:
+            f.write(b"half of it")
+        raise storage.StorageError("the connection dropped")
+
+    monkeypatch.setattr(storage, "copyto", cut_off)
+    with pytest.raises(storage.StorageError):
+        restore_actions.fetch_backup("dest:", "radarr", "radarr_20261223_030000.zip")
+    assert os.listdir(tempfile.gettempdir()) == []
 
 
 def test_fetch_backup_rejects_unsafe_filename_before_touching_rclone():
@@ -95,30 +109,48 @@ def test_extract_zip_extracts_well_formed_zip(tmp_path):
 # --- the restore table -------------------------------------------------
 
 def test_every_app_with_automated_restore_has_a_restore_and_no_other_does():
-    from config_store import APP_META, restore_supported
+    from core.config_store import APP_META, restore_supported
     assert set(restore_actions.RESTORES) == {m["id"] for m in APP_META if restore_supported(m["id"])}
 
 
 def test_restore_warnings_have_a_lead_and_text():
-    from config_store import APP_META
+    from core.config_store import APP_META
     warnings = [m["restore_warning"] for m in APP_META if "restore_warning" in m]
-    assert warnings and all(w["lead"] and w["text"] and set(w) <= {"lead", "text", "danger"} for w in warnings)
+    # An app with two kinds of backup has one for each, by name (#294).
+    kinds = [w for kind in warnings if isinstance(kind, list) for w in kind]
+    assert all(w["files"] for w in kinds)
+    warnings = [w for w in warnings if not isinstance(w, list)] + [{k: v for k, v in w.items() if k != "files"}
+                                                                   for w in kinds]
+    # Portainer's is one sentence, all lead (#283).
+    assert warnings and all(w["lead"] and (w["text"] or w["lead"].endswith(".")) and set(w) <= {"lead", "text", "danger"}
+                            for w in warnings)
 
 
 @pytest.mark.parametrize("app, result, message", [
     ("radarr-4k", {"kind": "upload"}, "radarr-4k restore uploaded, app is restarting"),
     ("emby", {"kind": "emby"}, "emby restore complete, start Emby again to load it"),
     ("lazylibrarian", {}, "lazylibrarian restore complete, start LazyLibrarian again to load it"),
-    ("tautulli", {"summary": {"config_staged": "log in"}}, "tautulli config staged, finish it in Tautulli"),
-    ("tautulli", {"summary": {"config": "ok"}}, "tautulli restore uploaded"),
+    ("tautulli", {"config": True, "database": True}, "tautulli restore complete, Tautulli restarted with the backup's config and imported the database"),
+    ("tautulli", {"config": True}, "tautulli restore complete, Tautulli restarted with the backup's config"),
+    ("tautulli", {"database": True}, "tautulli restore complete, Tautulli imported the database"),
+    ("tautulli", {"config": True, "database": False, "by_hand": "Tautulli takes no upload over 1 GB", "attention": True},
+     "tautulli config restored, but not the database: Tautulli takes no upload over 1 GB. Import tautulli.db by hand in Tautulli"),
+    ("tautulli", {"config": True, "key_lost": True, "attention": True},
+     "tautulli restore complete, Tautulli restarted with the backup's config. It has the backup's API key now: enter that in Settings"),
     ("nzbget", {"reloaded": False}, "nzbget settings restored, but NZBGet didn't confirm the reload - restart NZBGet to apply them"),
+    # Back from a container restart on another URL base (#325).
+    ("sonarr", {"database": True, "settings": "restored", "back": True, "moved": True, "key_changed": True},
+     "sonarr restore complete, its database restored, but the backup gave the app another URL base: use its new URL "
+     "from now on, and enter the API key the backup was made with in Settings, as its settings bring that one back"),
+    ("bookshelf", {"database": True, "settings": "restart_container", "key_changed": False},
+     "bookshelf database and settings restored: restart its container to finish the restore"),
 ])
 def test_restore_message(app, result, message):
     assert restore_actions.restore_message(app, result) == message
 
 
 def test_restore_step_names_the_instance():
-    assert restore_actions.restore_step("sonarr-anime") == "uploading backup to sonarr-anime, it will restart"
+    assert restore_actions.restore_step("sonarr-anime") == "uploading the backup to sonarr-anime"
     assert restore_actions.restore_step("plex") == "writing the backup into plex's data folder"
 
 
@@ -131,7 +163,7 @@ def test_an_app_without_automated_restore_is_refused():
 
 def test_only_backuparrs_archives_are_listed_and_picked_as_latest(monkeypatch):
     # rclone lsf lists folders with a trailing "/", and anything else kept there.
-    monkeypatch.setattr(restore_actions.rclone_util, "lsf", lambda remote_dir: [
+    monkeypatch.setattr(rclone_util, "lsf", lambda remote_dir: [
         "radarr_20261101_030000.zip", "radarr_20261107_030000.zip", "zz-notes.txt", "radarr_old/",
         "sonarr_20261109_030000.zip",
     ])
@@ -140,6 +172,6 @@ def test_only_backuparrs_archives_are_listed_and_picked_as_latest(monkeypatch):
 
 
 def test_a_folder_with_no_archives_has_no_latest(monkeypatch):
-    monkeypatch.setattr(restore_actions.rclone_util, "lsf", lambda remote_dir: ["notes.txt"])
+    monkeypatch.setattr(rclone_util, "lsf", lambda remote_dir: ["notes.txt"])
     with pytest.raises(FileNotFoundError, match="no backups of radarr on this destination"):
         restore_actions.latest_backup("dest:", "radarr")

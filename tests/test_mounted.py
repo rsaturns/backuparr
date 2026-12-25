@@ -1,13 +1,17 @@
 """apps.mounted: helpers shared by the drivers that work on a mounted folder."""
+import errno
 import io
 import os
+import shutil
 import sqlite3
 import stat
+import types
 import zipfile
+import zlib
 
 import pytest
 
-from apps import mounted
+from apps import mounted, sqlite_snapshot
 
 
 class Boom(RuntimeError):
@@ -48,6 +52,138 @@ def test_write_in_place_keeps_an_existing_files_mode_and_makes_a_new_one_readabl
     assert stat.S_IMODE((tmp_path / "created").stat().st_mode) == 0o644
 
 
+def test_write_in_place_sets_a_mode_before_emptying_the_file(tmp_path, monkeypatch):
+    existing = tmp_path / "script.sh"
+    existing.write_text("old")
+    existing.chmod(0o644)
+    sizes = []
+    real_fchmod = os.fchmod
+
+    def fchmod(fd, mode):
+        sizes.append(os.fstat(fd).st_size)
+        real_fchmod(fd, mode)
+    monkeypatch.setattr(mounted.os, "fchmod", fchmod)
+    assert mounted.write_in_place(io.BytesIO(b"new"), str(tmp_path), "script.sh", Boom, "app", mode=0o755) is True
+    assert sizes == [3]  # the old contents were still there
+    assert existing.read_text() == "new" and stat.S_IMODE(existing.stat().st_mode) == 0o755
+    # Already that mode: not set again.
+    assert mounted.write_in_place(io.BytesIO(b"newer"), str(tmp_path), "script.sh", Boom, "app", mode=0o755) is True
+    assert sizes == [3]
+
+
+def test_a_file_whose_mode_cant_be_changed_is_still_written_and_keeps_its_mode(tmp_path, monkeypatch, caplog):
+    """An existing file Backuparr may write but doesn't own: changing its
+    mode is refused, so it's replaced with its mode as it was, not left
+    empty."""
+    existing = tmp_path / "plugins/x/run.sh"
+    existing.parent.mkdir(parents=True)
+    existing.write_text("old")
+    existing.chmod(0o644)
+
+    def refused(fd, mode):
+        raise PermissionError(1, "Operation not permitted")
+    monkeypatch.setattr(mounted.os, "fchmod", refused)
+    caplog.set_level("WARNING", logger="backuparr.apps.mounted")
+    assert mounted.write_in_place(io.BytesIO(b"new"), str(tmp_path), "plugins/x/run.sh", Boom, "app",
+                                  mode=0o755) is False
+    assert existing.read_text() == "new" and stat.S_IMODE(existing.stat().st_mode) == 0o644
+    assert ("app: couldn't set plugins/x/run.sh to mode 755, as Backuparr's user doesn't own it - it keeps mode 644"
+            in caplog.text)
+
+
+def test_a_new_files_and_folders_modes_can_be_given_and_never_change_what_is_there(tmp_path):
+    """#290: Navidrome's plugin folders are private, and so can its settings file be."""
+    (tmp_path / "plugins").mkdir(mode=0o750)
+    (tmp_path / "plugins").chmod(0o750)
+    (tmp_path / "there.toml").write_text("old")
+    (tmp_path / "there.toml").chmod(0o640)
+    old_umask = os.umask(0o077)
+    try:
+        for name in ("plugins/x/storage/kv", "there.toml", "new.toml"):
+            assert mounted.write_in_place(io.BytesIO(b"new"), str(tmp_path), name, Boom, "app", new_mode=0o600,
+                                          new_folder_mode=0o700) is True
+    finally:
+        os.umask(old_umask)
+
+    def mode(name):
+        return stat.S_IMODE((tmp_path / name).stat().st_mode)
+    assert [mode(n) for n in ("plugins", "plugins/x", "plugins/x/storage", "plugins/x/storage/kv")] == \
+        [0o750, 0o700, 0o700, 0o600]
+    assert mode("there.toml") == 0o640 and mode("new.toml") == 0o600
+
+
+@pytest.mark.parametrize("backed_up, restored", [(0o600, 0o600), (0o644, 0o644), (0o755, 0o755), (0o666, 0o644),
+                                                 (0o777, 0o755), (0o4755, 0o755), (0, 0o644)])
+def test_a_restored_mode_is_the_backed_up_one_never_group_or_world_writable(backed_up, restored):
+    info = zipfile.ZipInfo("data/plugins/_data/x/creds.json")
+    info.external_attr = (stat.S_IFREG | backed_up) << 16 if backed_up else 0
+    assert mounted.restored_mode(info) == restored
+
+
+def test_a_file_zipped_from_a_folder_keeps_its_contents_time_and_mode(tmp_path):
+    (tmp_path / "run.sh").write_text("#!/bin/sh\n")
+    (tmp_path / "run.sh").chmod(0o750)
+    os.utime(tmp_path / "run.sh", (0, 0))  # before 1980, which zip can't hold
+    with zipfile.ZipFile(tmp_path / "b.zip", "w") as zf, open(tmp_path / "run.sh", "rb") as src:
+        assert mounted.zip_open_file(zf, "data/run.sh", src, 0o750, zipfile.ZIP_STORED) == 10
+    with zipfile.ZipFile(tmp_path / "b.zip") as zf:
+        info = zf.getinfo("data/run.sh")
+        assert zf.read(info) == b"#!/bin/sh\n" and info.date_time[0] == 1980
+        assert info.external_attr >> 16 == stat.S_IFREG | 0o750 and info.compress_type == zipfile.ZIP_STORED
+
+
+@pytest.mark.parametrize("name, safe", [("a", True), ("a/b.txt", True), ("a/../b", False), ("./a", False),
+                                        ("a//b", False), ("", False), ("a\\b", False), ("a\0b", False), ("/a", False)])
+def test_only_plain_names_stay_inside_a_folder(name, safe, caplog):
+    assert mounted.safe_parts(name.split("/")) is safe
+    assert mounted.cant_keep(name, "app") is not safe
+
+
+def test_what_a_restore_couldnt_write_is_named(tmp_path):
+    if os.geteuid() == 0:
+        pytest.skip("root writes every file")
+    (tmp_path / "closed").mkdir()
+    (tmp_path / "file").write_text("x")
+    assert mounted.unwritable(str(tmp_path), ["file", "new/deep/file"]) is None
+    (tmp_path / "file").chmod(0o444)
+    (tmp_path / "closed").chmod(0o500)
+    try:
+        assert mounted.unwritable(str(tmp_path), ["new", "file"]) == str(tmp_path / "file")
+        assert mounted.unwritable(str(tmp_path), ["closed/a/b"]) == str(tmp_path / "closed")
+        (tmp_path / "closed").chmod(0o600)  # writable, but it can't be entered
+        assert mounted.unwritable(str(tmp_path), ["closed/a/b"]) == str(tmp_path / "closed")
+    finally:
+        (tmp_path / "closed").chmod(0o755)
+
+
+def test_only_what_a_restore_makes_is_given_away_and_a_refusal_doesnt_stop_it(tmp_path, monkeypatch, caplog):
+    """#290's second review: Backuparr as root, the app as another user."""
+    (tmp_path / "there").mkdir()
+    (tmp_path / "there/old").write_text("old")
+    given = []
+
+    def fchown(fd, uid, gid):
+        given.append((os.path.relpath(os.readlink(f"/proc/self/fd/{fd}"), tmp_path), uid, gid))
+        if len(given) == 3:
+            raise PermissionError(1, "Operation not permitted")
+    monkeypatch.setattr(mounted.os, "fchown", fchown)
+    for name in ("there/old", "there/sub/new", "there/sub/refused"):
+        mounted.write_in_place(io.BytesIO(b"x"), str(tmp_path), name, Boom, "app", new_owner=(1000, 100))
+    assert given == [("there/sub", 1000, 100), ("there/sub/new", 1000, 100), ("there/sub/refused", 1000, 100)]
+    assert (tmp_path / "there/sub/refused").read_bytes() == b"x"
+    assert "app: couldn't give there/sub/refused to user 1000 (Operation not permitted)" in caplog.text
+
+
+def test_a_folder_where_a_file_goes_is_refused_before_anything_is_written(tmp_path):
+    (tmp_path / "a/folder").mkdir(parents=True)
+    (tmp_path / "file").write_text("x")
+    os.mkfifo(tmp_path / "pipe")
+    mounted.refuse_not_files(str(tmp_path), ["file", "new", "new/deeper", "file/below"], Boom, "app")
+    for name in ("a/folder", "pipe"):
+        with pytest.raises(Boom, match=f"^app: {name} in .* isn't a file - Backuparr won't write over it$"):
+            mounted.refuse_not_files(str(tmp_path), ["file", name], Boom, "app")
+
+
 def test_claim_database_is_refused_while_another_connection_writes(tmp_path):
     path = str(tmp_path / "app.db")
     db = sqlite3.connect(path, isolation_level=None)
@@ -65,11 +201,76 @@ def test_claim_database_is_refused_while_another_connection_writes(tmp_path):
 
 
 def test_remove_journal_files(tmp_path):
+    (tmp_path / "db").mkdir()
     for suffix in ("-wal", "-shm"):
-        (tmp_path / f"app.db{suffix}").write_text("")
-    mounted.remove_journal_files(str(tmp_path / "app.db"))
-    mounted.remove_journal_files(str(tmp_path / "app.db"))  # nothing left to remove
-    assert list(tmp_path.iterdir()) == []
+        (tmp_path / f"db/app.db{suffix}").write_text("")
+    mounted.remove_journal_files(str(tmp_path), "db/app.db")
+    mounted.remove_journal_files(str(tmp_path), "db/app.db")  # nothing left to remove
+    mounted.remove_journal_files(str(tmp_path), "gone/app.db")
+    assert list((tmp_path / "db").iterdir()) == []
+
+
+@pytest.fixture
+def two_folders(tmp_path):
+    """(the app's folder, another folder with files of the same names)."""
+    app, other = tmp_path / "app", tmp_path / "other"
+    for folder in (app / "data/playlists/b", other):
+        folder.mkdir(parents=True)
+        for name in ("auth.json", "app.db-wal"):
+            (folder / name).write_text("")
+    return app, other
+
+
+def test_nothing_is_deleted_in_a_linked_folder(two_folders):
+    app, other = two_folders
+    (app / "linked").symlink_to(other)
+    for delete in (lambda: mounted.remove_in_place(str(app), "linked/auth.json"),
+                   lambda: mounted.remove_journal_files(str(app), "linked/app.db"),
+                   lambda: mounted.remove_others(str(app), "linked", set())):
+        with pytest.raises(OSError):
+            delete()
+    assert sorted(os.listdir(other)) == ["app.db-wal", "auth.json"]
+
+
+def test_a_link_is_deleted_itself_never_the_file_it_leads_to(two_folders):
+    app, other = two_folders
+    for name in ("data/playlists/link", "data/playlists/b/link"):
+        (app / name).symlink_to(other / "auth.json")
+    mounted.remove_in_place(str(app), "data/playlists/link")
+    mounted.remove_others(str(app), "data/playlists", {"data/playlists/b/auth.json"})
+    assert os.listdir(app / "data/playlists/b") == ["auth.json"] and (other / "auth.json").exists()
+
+
+def test_a_folder_that_stays_neednt_be_deletable(tmp_path):
+    """One whose parent Backuparr can't write in: Linux says that before it
+    says the folder isn't empty."""
+    (tmp_path / "p/kept").mkdir(parents=True)
+    for name in ("kept.json", "new.json"):
+        (tmp_path / "p/kept" / name).write_text("")
+    (tmp_path / "p").chmod(0o555)
+    try:
+        mounted.remove_others(str(tmp_path), "p", {"p/kept/kept.json"})
+    finally:
+        (tmp_path / "p").chmod(0o755)
+    assert os.listdir(tmp_path / "p/kept") == ["kept.json"]
+
+
+def test_a_whole_folder_thats_gone_isnt_a_file_thats_gone(tmp_path):
+    """A backup leaves out a file that's gone, but fails without its folder."""
+    assert mounted.open_in_place(str(tmp_path), "gone.json") is None and mounted.open_in_place(str(tmp_path), "gone/a.json") is None
+    with pytest.raises(FileNotFoundError):
+        mounted.open_in_place(str(tmp_path / "unmounted"), "a.json")
+
+
+def test_what_a_backup_doesnt_hold_is_removed_with_the_folders_left_empty(tmp_path):
+    for name in ("p/kept.json", "p/new.json", "p/empty/deep/new.json", "p/half/kept.json", "p/half/new.json", "q/new.json"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("")
+    (tmp_path / "p/linked").symlink_to(tmp_path / "q")
+    mounted.remove_others(str(tmp_path), "p", {"p/kept.json", "p/half/kept.json"})
+    mounted.remove_others(str(tmp_path), "never/made", set())
+    left = sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*"))
+    assert left == ["p", "p/half", "p/half/kept.json", "p/kept.json", "p/linked", "q", "q/new.json"]
 
 
 
@@ -283,3 +484,203 @@ def test_a_link_swapped_in_after_the_check_is_still_refused(outside, monkeypatch
     with pytest.raises(Boom, match="is a link"):
         mounted.write_in_place(io.BytesIO(b"x"), str(root), "db/auth.json", Boom, "app")
     assert secret.read_text() == "Backuparr's login"
+
+
+def test_open_in_place_reads_a_file_but_never_through_a_link(tmp_path):
+    """#301's review: a file listed for a backup and swapped for a link, or a
+    folder on its way swapped for one, can't take Backuparr's files in."""
+    root = tmp_path / "app"
+    (root / "attachments" / "c1").mkdir(parents=True)
+    (root / "attachments" / "c1" / "f1").write_bytes(b"attachment")
+    outside = tmp_path / "outside"
+    (outside / "c1").mkdir(parents=True)
+    (outside / "c1" / "f1").write_bytes(b"Backuparr's own")
+    with mounted.open_in_place(str(root), "attachments/c1/f1") as f:
+        assert f.read() == b"attachment"
+    os.remove(root / "attachments" / "c1" / "f1")
+    os.symlink(outside / "c1" / "f1", root / "attachments" / "c1" / "f1")
+    assert mounted.open_in_place(str(root), "attachments/c1/f1") is None
+    shutil.rmtree(root / "attachments")
+    os.symlink(outside, root / "attachments")
+    assert mounted.open_in_place(str(root), "attachments/c1/f1") is None
+    assert mounted.open_in_place(str(root), "gone/f1") is None and mounted.open_in_place(str(root), "gone") is None
+    os.mkfifo(root / "fifo")
+    assert mounted.open_in_place(str(root), "fifo") is None
+
+
+# ---- lock_held (#294: AdGuard Home's sessions.db, a bbolt database) ----------
+
+def test_a_flock_held_by_another_open_file_is_seen_and_never_kept(tmp_path):
+    import fcntl
+    (tmp_path / "data").mkdir()
+    db = tmp_path / "data" / "sessions.db"
+    db.write_bytes(b"bbolt")
+    assert mounted.lock_held(str(tmp_path), "data/sessions.db") is False
+    # Nothing kept: an exclusive lock, as bbolt takes, is still free to take.
+    with open(db, "rb") as app:
+        fcntl.flock(app.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert mounted.lock_held(str(tmp_path), "data/sessions.db") is True
+        fcntl.flock(app.fileno(), fcntl.LOCK_UN)
+    # A shared lock (a read-only bbolt) doesn't stop a shared one either.
+    with open(db, "rb") as app:
+        fcntl.flock(app.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+        assert mounted.lock_held(str(tmp_path), "data/sessions.db") is False
+
+
+def test_a_lock_cant_be_told_without_a_regular_file(tmp_path):
+    import os
+    (tmp_path / "data").mkdir()
+    assert mounted.lock_held(str(tmp_path), "data/sessions.db") is None  # missing
+    (tmp_path / "elsewhere.db").write_bytes(b"x")
+    os.symlink(tmp_path / "elsewhere.db", tmp_path / "data" / "sessions.db")
+    assert mounted.lock_held(str(tmp_path), "data/sessions.db") is None  # a link
+    os.remove(tmp_path / "data" / "sessions.db")
+    os.mkfifo(tmp_path / "data" / "sessions.db")
+    assert mounted.lock_held(str(tmp_path), "data/sessions.db") is None  # not a file, and no hang
+
+
+def test_a_filesystem_that_refuses_flock_cant_tell(tmp_path, monkeypatch):
+    import errno
+    (tmp_path / "sessions.db").write_bytes(b"x")
+
+    def refuse(fd, operation):
+        raise OSError(errno.ENOLCK, "No locks available")
+    monkeypatch.setattr(mounted.fcntl, "flock", refuse)
+    assert mounted.lock_held(str(tmp_path), "sessions.db") is None
+
+
+# --- the disk a restore writes on -------------------------------------------
+
+@pytest.fixture
+def ext4(monkeypatch):
+    monkeypatch.setattr(sqlite_snapshot, "filesystem_type", lambda path: "ext4")
+
+
+@pytest.fixture
+def disk(monkeypatch, ext4):
+    def with_free(free, blocks=1000):
+        monkeypatch.setattr(mounted.os, "statvfs", lambda path: type("Disk", (), {"f_blocks": blocks, "f_bavail": free, "f_frsize": 1_000_000}))
+    return with_free
+
+
+def test_a_restore_that_wont_fit_is_refused(tmp_path, disk):
+    with open(tmp_path / "app.db", "wb") as f:
+        f.truncate(400_000_000)
+    disk(free=100)
+    mounted.require_room([(str(tmp_path), {"app.db": 500_000_000})], Boom, "app")  # the old file makes room for the new one
+    with pytest.raises(Boom, match=rf"^app: the restore needs 1200 MB of free space in {tmp_path}, which has 100 MB, so nothing was "
+                                   "restored - free some space first$"):
+        mounted.require_room([(str(tmp_path), {"app.db": 500_000_000, "new/file": 1_100_000_000})], Boom, "app")
+
+
+def test_room_is_counted_in_the_order_the_files_are_written(tmp_path, disk):
+    with open(tmp_path / "app.db", "wb") as f:
+        f.truncate(400_000_000)
+    disk(free=100)
+    mounted.require_room([(str(tmp_path), {"app.db": 100_000_000, "new": 350_000_000})], Boom, "app")
+    with pytest.raises(Boom, match="needs 350 MB of free space"):
+        mounted.require_room([(str(tmp_path), {"new": 350_000_000, "app.db": 100_000_000})], Boom, "app")
+
+
+@pytest.fixture
+def mounts(monkeypatch, ext4):
+    """mounts({folder: MB free}): a disk of its own is mounted at each folder."""
+    def mount(free):
+        def disk_of(path):
+            inside = [folder for folder in map(str, free) if f"{path}/".startswith(f"{folder}/")]
+            return max(inside, key=len, default=None)
+
+        def on_its_disk(real):
+            def call(path, **kwargs):
+                info, disk = real(path, **kwargs), disk_of(path)
+                return types.SimpleNamespace(st_dev=disk, st_size=info.st_size) if disk else info
+            return call
+        monkeypatch.setattr(mounted.os, "stat", on_its_disk(os.stat))
+        monkeypatch.setattr(mounted.os, "lstat", on_its_disk(os.lstat))
+        monkeypatch.setattr(mounted.os, "statvfs", lambda path: types.SimpleNamespace(
+            f_blocks=1000, f_bavail={str(folder): left for folder, left in free.items()}[disk_of(path)], f_frsize=1_000_000))
+    return mount
+
+
+def test_folders_on_one_disk_share_its_room(tmp_path, mounts):
+    """AdGuard Home's two folders: each fits on its own, but not both."""
+    work, conf = tmp_path / "work", tmp_path / "conf"
+    places = [(str(work), {"stats.db": 60_000_000}), (str(conf), {"AdGuardHome.yaml": 60_000_000})]
+    work.mkdir()
+    conf.mkdir()
+    mounts({work: 100, conf: 100})
+    mounted.require_room(places, Boom, "app")
+    mounts({tmp_path: 100})
+    with pytest.raises(Boom, match=rf"needs 120 MB of free space in {work}, which has 100 MB"):
+        mounted.require_room(places, Boom, "app")
+
+
+def test_a_disk_mounted_inside_the_apps_folder_has_room_of_its_own(tmp_path, mounts):
+    """Plex's metadata, say, on a disk other than its database's."""
+    metadata = tmp_path / "Metadata"
+    (metadata / "Movies").mkdir(parents=True)
+    sizes = {"Metadata/Movies/new/poster.jpg": 20_000_000, "Metadata/Shows/new.jpg": 5_000_000, "app.db": 1_000_000}
+    mounts({tmp_path: 5, metadata: 500})
+    mounted.require_room([(f"{tmp_path}/", sizes)], Boom, "app")
+    mounts({tmp_path: 500, metadata: 5})
+    with pytest.raises(Boom, match=rf"needs 25 MB of free space in {metadata}, which has 5 MB"):
+        mounted.require_room([(str(tmp_path), sizes)], Boom, "app")
+    # A single file can be mounted too.
+    (tmp_path / "app.db").write_bytes(b"")
+    mounts({tmp_path: 500, metadata: 500, tmp_path / "app.db": 0})
+    with pytest.raises(Boom, match=rf"needs 1 MB of free space in {tmp_path}/app.db, which has 0 MB"):
+        mounted.require_room([(str(tmp_path), sizes)], Boom, "app")
+
+
+@pytest.mark.parametrize("kind, refused", [
+    ("ext4", True), ("xfs", True), ("btrfs", False), ("zfs", False), ("nfs4", False), ("fuse.shfs", False), (None, False)])
+def test_a_disk_that_can_compress_the_files_isnt_refused(tmp_path, disk, monkeypatch, caplog, kind, refused):
+    """A database can take a third of its size there. What doesn't fit after
+    all stops partway, and says so."""
+    asked = []
+    disk(free=4000)
+    monkeypatch.setattr(sqlite_snapshot, "filesystem_type", lambda path: asked.append(path) or kind)
+    short = f"app: the restore needs 6000 MB of free space in {tmp_path}, which has 4000 MB"
+    if refused:
+        with pytest.raises(Boom, match=f"^{short}, so nothing was restored - free some space first$"):
+            mounted.require_room([(str(tmp_path), {"library.db": 6_000_000_000})], Boom, "app")
+    else:
+        mounted.require_room([(str(tmp_path), {"library.db": 6_000_000_000})], Boom, "app")
+        assert f"{short}: it's tried all the same, as that disk may compress the files" in caplog.text
+    assert asked == [str(tmp_path)]
+
+
+def test_root_can_use_what_a_disk_keeps_for_it(tmp_path, ext4, monkeypatch):
+    """5% of an ext4 disk by default, 50 GB of a 1 TB one, once it's full for
+    everyone else."""
+    monkeypatch.setattr(mounted.os, "statvfs", lambda path: types.SimpleNamespace(f_blocks=1000, f_bavail=0, f_bfree=50, f_frsize=1_000_000))
+    with pytest.raises(Boom, match="which has 0 MB"):
+        mounted.require_room([(str(tmp_path), {"app.db": 40_000_000})], Boom, "app")
+    monkeypatch.setattr(mounted.os, "geteuid", lambda: 0)
+    mounted.require_room([(str(tmp_path), {"app.db": 40_000_000})], Boom, "app")
+    with pytest.raises(Boom, match="needs 60 MB of free space in .*, which has 50 MB"):
+        mounted.require_room([(str(tmp_path), {"app.db": 60_000_000})], Boom, "app")
+
+
+def test_a_disk_that_cant_say_what_is_free_isnt_refused(tmp_path, disk, monkeypatch):
+    disk(free=0, blocks=0)  # some network and FUSE folders
+    mounted.require_room([(str(tmp_path), {"app.db": 500})], Boom, "app")
+
+    def unknown(path):
+        raise OSError(errno.ENOSYS, "Function not implemented")
+    monkeypatch.setattr(mounted.os, "statvfs", unknown)
+    mounted.require_room([(str(tmp_path), {"app.db": 500})], Boom, "app")
+
+
+@pytest.mark.parametrize("error, reason", [
+    (OSError(errno.ENOSPC, "No space left on device"), "No space left on device"),
+    (Boom("app: db in /x is a link"), "db in /x is a link"),
+    (zipfile.BadZipFile("Bad CRC-32 for file 'db'"), "the backup is damaged"), (zlib.error("invalid block type"), "the backup is damaged"),
+    (NotImplementedError("That compression method is not supported"), "the backup is damaged"),
+    (UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"), "the backup is damaged")])
+def test_an_error_among_a_restores_writes_says_what_to_do(error, reason):
+    # A file is emptied before it's filled, so the app is left with part of each.
+    with pytest.raises(Boom) as caught:
+        with mounted.writing(Boom, "app", "App"):
+            raise error
+    assert str(caught.value) == f"app: the restore stopped partway ({reason}) - restore again before starting App"

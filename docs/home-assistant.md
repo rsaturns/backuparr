@@ -31,10 +31,14 @@ later.
    [certificate](security.md#https). Compare it with the one on the Backuparr
    card (the **?** next to SHA-256) and submit if they match.
 
-It adds a Backuparr device with an **All backups** problem sensor, one for
-each app and for Backuparr's own backup, a **Failed backups** count and,
-switched off at first, the time of each app's last backup. Apps you add or
-remove in Backuparr follow. See the
+It adds a Backuparr device with:
+
+- an **All backups** problem sensor, on when any app's latest backup failed
+- a problem sensor for each app, and for Backuparr's own backup
+- a **Failed backups** count
+- the time of each app's last backup, switched off at first
+
+Apps you add or remove in Backuparr follow. See the
 [integration's README](https://github.com/rsaturns/ha-backuparr#readme).
 
 ## Turning it on
@@ -47,15 +51,17 @@ remove in Backuparr follow. See the
 3. Give the token to Home Assistant: in the [Backuparr integration](#the-backuparr-integration),
    or a [REST sensor](#example-a-rest-sensor) of your own.
 
-**New token** makes another one, and the old one stops working. Switching the
-integration off removes the token. Both take effect straight away, without
-**Save settings**.
+Good to know:
 
-The token is sent as `Authorization: Bearer <token>`. It opens only the two
-addresses below, and it's needed even when Backuparr's own login is turned
-off with `BACKUPARR_DISABLE_AUTH`. A wrong token counts towards the same
-lockout as a wrong password. While the integration is off, both addresses
-answer 404.
+- **New token** makes another one, and the old one stops working.
+- **Switching the integration off** removes the token, and both addresses
+  below answer 404.
+- **Straight away:** both take effect without **Save settings**.
+- **The token is sent as** `Authorization: Bearer <token>`. It opens only the
+  two addresses below.
+- **It's needed even when Backuparr's own login is turned off** with
+  `BACKUPARR_DISABLE_AUTH`.
+- **A wrong token** counts towards the same lockout as a wrong password.
 
 ## What Backuparr answers
 
@@ -63,7 +69,7 @@ answer 404.
 
 ```json
 {
-  "ok": false, "total": 17, "succeeded": 15, "failed": 1, "running": false, "version": "3.0.0",
+  "ok": false, "error": null, "total": 17, "succeeded": 15, "failed": 1, "running": false, "version": "3.0.0",
   "apps": {
     "radarr": {"name": "Radarr", "ok": true, "last_run": "2026-11-10T03:01:12+00:00",
                "last_success": "2026-11-10T03:01:12+00:00", "error": null},
@@ -78,9 +84,12 @@ answer 404.
 - An app's `ok` is its latest run, as on the Overview: `true`, `false`, or
   `null` before its first backup. A backup that failed on one destination
   counts as failed.
-- The top-level `ok` is `true` only when every one of them succeeded.
-- `error` is the short reason the Overview shows. It never holds a URL or a
-  key.
+- The top-level `ok` is `true` only when every one of them succeeded and the
+  last run itself had no problem. The `error` beside it names one, such as a
+  full disk or a destination that can't be used, until the next run of all
+  apps ends (one you cancel doesn't count) or Backuparr restarts.
+- An app's `error` is the short reason the Overview shows. It never holds a
+  URL or a key.
 - `last_run` and `last_success` are UTC times, or `null`.
 - `running` is `true` while a backup runs.
 
@@ -95,11 +104,13 @@ Put the token in `secrets.yaml`:
 backuparr_auth: "Bearer <your token>"
 ```
 
-Then in `configuration.yaml`, with Backuparr's address. Over HTTPS (port
-8991), Home Assistant can't check Backuparr's self-signed certificate, so
-`verify_ssl: false` is needed, which also accepts anyone pretending to be
-Backuparr. The Backuparr integration for Home Assistant pins the certificate
-instead.
+Then in `configuration.yaml`, with Backuparr's address:
+
+{: .warning }
+Over HTTPS (port 8991), Home Assistant can't check Backuparr's self-signed
+certificate, so `verify_ssl: false` is needed, which also accepts anyone
+pretending to be Backuparr. The Backuparr integration for Home Assistant pins
+the certificate instead.
 
 {% raw %}
 ```yaml
@@ -119,7 +130,7 @@ rest:
 ```
 {% endraw %}
 
-`binary_sensor.backuparr_backups` turns on when any backup failed, ready for a
-notification automation. It also turns on when Home Assistant can't read the
-status, for example after **New token** until the new token is in
-`secrets.yaml`.
+`binary_sensor.backuparr_backups` turns on when any backup failed or the last
+run had a problem, ready for a notification automation. It also turns on when
+Home Assistant can't read the status, for example after **New token** until
+the new token is in `secrets.yaml`.

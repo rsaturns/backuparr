@@ -43,9 +43,33 @@ services:
       # Needed to back up LazyLibrarian - the folder it has at /config. Read-write,
       # so each backup's file is removed from it and restores work.
       # - /share/Container/lazylibrarian/config:/mnt/lazylibrarian
+      # Needed to back up Navidrome - the folder Navidrome has at /data.
+      # Read-only is enough for backups; read-write to restore.
+      # - /share/Container/navidrome/data:/mnt/navidrome:ro
       # Needed to back up Bitwarden - the standard install's bwdata folder, or
       # the folder Bitwarden lite has at /backups. Read-only is enough.
       # - /share/Container/bitwarden/bwdata:/mnt/bitwarden:ro
       # Needed to back up Vaultwarden - the folder Vaultwarden has at /data.
       # Read-only is enough for backups; read-write to restore.
       # - /share/Container/vaultwarden/data:/mnt/vaultwarden:ro
+      # Needed to back up AdGuard Home from its folders - the two it has at
+      # /opt/adguardhome/conf and /opt/adguardhome/work, by the host paths its
+      # container uses. Read-only is enough for backups; read-write to restore.
+      # - /share/Container/adguardhome/conf:/mnt/adguardhome/conf:ro
+      # - /share/Container/adguardhome/work:/mnt/adguardhome/work:ro
+      # Optional for Dispatcharr - the folder it has at /data, for the files its
+      # own backups leave out. Read-only is enough for backups; read-write to restore.
+      # - /share/Container/dispatcharr/data:/mnt/dispatcharr:ro
+      # Needed to back up GitLab - its backups folder (/var/opt/gitlab/backups,
+      # in Docker its data volume's backups). Read-only is enough.
+      # - /share/Container/gitlab/data/backups:/mnt/gitlab-backups:ro
+    # Optional: the private network of a PostgreSQL database that Radarr,
+    # Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf, Bazarr, Seerr or
+    # Vaultwarden use, so Backuparr can back it up, or Mealie, to restore it
+    # (https://docs.backuparr.com/postgresql/). Add "db" to the database's and
+    # the app's networks too.
+    # networks: [default, db]
+
+# networks:
+#   db:
+#     internal: true

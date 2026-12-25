@@ -2,22 +2,24 @@
 the app drivers stubbed out - CI has no rclone binary."""
 import logging
 import os
+import zipfile
 
 import pytest
 
 from conftest import PASSWORD
 import requests
 
-import restore_actions
+from backups import manifest, restore_actions
 from apps.servarr import ServarrError
-from config_store import APP_NAMES
+from core.config_store import APP_NAMES
+from destinations import rclone_util
 
 
 @pytest.fixture
 def rclone(isolated_webui, monkeypatch):
     """Fake rclone_util calls; returns the lists they record into."""
     calls = {"lsjson": [], "delete": [], "copyto": [], "lsf": []}
-    fake = isolated_webui.backups.rclone_util
+    fake = rclone_util
     monkeypatch.setattr(fake, "lsjson", lambda root, recursive=False, include=(): calls["lsjson"].append((root, recursive)) or calls.get("entries", []))
     monkeypatch.setattr(fake, "delete_file", lambda path: calls["delete"].append(path))
     monkeypatch.setattr(fake, "copyto", lambda src, dst: calls["copyto"].append((src, dst)) or open(dst, "wb").write(b"backup bytes"))
@@ -68,9 +70,9 @@ def test_history_lists_only_backups_directly_in_an_apps_folder(authed_client, rc
 
 def test_history_reports_a_destination_it_cant_list(authed_client, isolated_webui, monkeypatch):
     def expired(root, recursive=False, include=()):
-        raise isolated_webui.backups.rclone_util.RcloneError("rclone lsjson failed", "invalid_grant (reconnect it)", 1)
+        raise rclone_util.RcloneError("rclone lsjson failed", "invalid_grant (reconnect it)", 1)
 
-    monkeypatch.setattr(isolated_webui.backups.rclone_util, "lsjson", expired)
+    monkeypatch.setattr(rclone_util, "lsjson", expired)
     response = authed_client.get("/api/history/local")
     assert response.status_code == 502 and response.get_json() == {"error": "invalid_grant (reconnect it)"}
 
@@ -126,9 +128,9 @@ def test_unknown_apps_are_refused(authed_client, rclone):
 
 def test_delete_reports_an_rclone_failure(authed_client, isolated_webui, monkeypatch):
     def fail(path):
-        raise isolated_webui.backups.rclone_util.RcloneError("permission denied")
+        raise rclone_util.RcloneError("permission denied")
 
-    monkeypatch.setattr(isolated_webui.backups.rclone_util, "delete_file", fail)
+    monkeypatch.setattr(rclone_util, "delete_file", fail)
     response = authed_client.delete("/api/history/local/radarr/radarr_20260109_030000.zip")
     assert response.status_code == 500 and "permission denied" in response.get_json()["error"]
 
@@ -180,9 +182,9 @@ def test_a_failed_download_cleans_up_and_explains(authed_client, isolated_webui,
 
     def fail(src, dst):
         seen.append(dst)
-        raise isolated_webui.backups.rclone_util.RcloneError("not found")
+        raise rclone_util.RcloneError("not found")
 
-    monkeypatch.setattr(isolated_webui.backups.rclone_util, "copyto", fail)
+    monkeypatch.setattr(rclone_util, "copyto", fail)
     response = authed_client.get("/api/history/dropbox/radarr/radarr_20260109_030000.zip/download")
     assert response.status_code == 500 and "not found" in response.get_json()["error"]
     assert not os.path.exists(os.path.dirname(seen[0]))
@@ -193,14 +195,27 @@ def test_a_failed_download_cleans_up_and_explains(authed_client, isolated_webui,
 def test_restore_listing_is_newest_first(authed_client, rclone):
     rclone["names"] = ["radarr_20261101_030000.zip", "radarr_20261102_030000.zip", "notes.txt"]
     assert authed_client.get("/api/restore/local/radarr/backups").get_json() == {
-        "files": ["radarr_20261102_030000.zip", "radarr_20261101_030000.zip"]}
+        "files": ["radarr_20261102_030000.zip", "radarr_20261101_030000.zip"], "versions": {}}
+
+
+def test_restore_listing_gives_each_recorded_version(authed_client, rclone):
+    """A manual restore's panel names the backup's version (#269): only
+    this app's recorded backups that have one, by file name."""
+    rclone["names"] = ["bitwarden_20261101_030000.zip.enc", "bitwarden_20261102_030000.zip.enc",
+                       "bitwarden_20261103_030000.zip.enc"]
+    for name, version in (("bitwarden_20261101_030000.zip.enc", "2026.10.1"), ("bitwarden_20261102_030000.zip.enc", None)):
+        manifest.record("bitwarden", name, ["local"], app_version=version, size=1, backuparr_version="3.5.0", sha256="0")
+    manifest.record("radarr", "bitwarden_20261103_030000.zip.enc", ["local"], app_version="6.0.4", size=1,
+                    backuparr_version="3.5.0", sha256="0")
+    assert authed_client.get("/api/restore/local/bitwarden/backups").get_json()["versions"] == {
+        "bitwarden_20261101_030000.zip.enc": "2026.10.1"}
 
 
 def test_restore_listing_reports_an_rclone_failure(authed_client, isolated_webui, monkeypatch):
     def fail(path):
         raise requests.exceptions.ConnectionError("boom")
 
-    monkeypatch.setattr(isolated_webui.backups.rclone_util, "lsf", fail)
+    monkeypatch.setattr(rclone_util, "lsf", fail)
     response = authed_client.get("/api/restore/local/radarr/backups")
     assert response.status_code == 500 and "couldn't connect" in response.get_json()["error"]
 
@@ -212,7 +227,7 @@ def sab_config(*servers):
 def test_sabnzbd_preview_lists_the_servers_that_need_a_password(authed_client, isolated_webui, monkeypatch, tmp_path):
     work = tmp_path / "preview"
     work.mkdir()
-    monkeypatch.setattr(restore_actions, "fetch_backup", lambda root, app, filename=None: (str(work), str(work / "x.zip"), "sabnzbd_20260101_030000.zip"))
+    monkeypatch.setattr(restore_actions, "fetch_backup", lambda root, app, filename=None, wait=None: (str(work), str(work / "x.zip"), "sabnzbd_20260101_030000.zip"))
     monkeypatch.setattr(restore_actions, "load_sabnzbd_config", lambda tmp, zip_: sab_config(
         {"name": "news", "host": "news.example", "password": "*" * 10}, {"name": "free", "host": "free.example", "password": ""}))
     response = authed_client.post("/api/restore/local/sabnzbd/preview", json={"file": "sabnzbd_20260101_030000.zip"})
@@ -225,7 +240,7 @@ def test_sabnzbd_preview_lists_the_servers_that_need_a_password(authed_client, i
 def test_sabnzbd_preview_failure_is_explained_and_cleaned_up(authed_client, monkeypatch, tmp_path):
     work = tmp_path / "preview"
     work.mkdir()
-    monkeypatch.setattr(restore_actions, "fetch_backup", lambda root, app, filename=None: (str(work), str(work / "x.zip"), "x.zip"))
+    monkeypatch.setattr(restore_actions, "fetch_backup", lambda root, app, filename=None, wait=None: (str(work), str(work / "x.zip"), "x.zip"))
 
     def broken(tmp, zip_):
         raise FileNotFoundError("no sabnzbd_config.json")
@@ -256,7 +271,7 @@ def restore(inline, authed_client, monkeypatch, tmp_path):
     """Stub fetch/restore; returns a recorder with the calls and the temp dir used."""
     recorder = {"calls": [], "tmp": tmp_path / "work", "results": {}, "fail": None, "fetch_fail": None}
 
-    def fetch(root, app, filename=None):
+    def fetch(root, app, filename=None, wait=None):
         if recorder["fetch_fail"]:
             raise recorder["fetch_fail"]
         recorder["tmp"].mkdir(exist_ok=True)
@@ -271,7 +286,7 @@ def restore(inline, authed_client, monkeypatch, tmp_path):
             recorder["prompts"] = {n: kwargs["sabnzbd_password_prompt"](n, {}) for n in ("news", "free", "unlisted")}
         return recorder["results"].get(app_name, {})
 
-    def list_backups(root, app):
+    def list_backups(root, app, wait=None):
         if recorder["fetch_fail"]:
             raise recorder["fetch_fail"]
         return [f"{app}_latest.zip"]
@@ -343,10 +358,12 @@ def test_only_one_restore_runs_at_a_time(restore, authed_client, inline):
     ("lidarr", "Lidarr restore uploaded, app is restarting"),
     ("whisparr", "Whisparr restore uploaded, app is restarting"),
     ("prowlarr", "Prowlarr restore uploaded, app is restarting"),
-    ("bazarr", "Bazarr restore triggered, app is restarting"),
+    ("bazarr", "Bazarr restore complete, Bazarr restarted with the restored backup"),
     ("tdarr", "Tdarr restore complete"),
 ])
 def test_each_app_restores_and_reports_its_own_message(restore, authed_client, app, message):
+    # What Bazarr's restore returns once Bazarr answers again (#301).
+    restore["results"]["bazarr"] = {"back": True, "key_ok": True, "settings_only": False, "elsewhere": False}
     assert start(authed_client, app).get_json() == {"started": True}
     state = result(authed_client)
     assert state["ok"] is True and state["error"] is None and state["message"] == message
@@ -385,6 +402,33 @@ def test_jellyfin_restore_needs_its_backups_folder(restore, authed_client):
     assert refused.status_code == 400 and refused.get_json()["error"] == "jellyfin: Backups folder is not configured"
     assert start(authed_client, "jellyfin", override={"backup_dir": "/mnt/other"}).status_code == 200
     assert restore["calls"][-1][2]["backup_dir"] == "/mnt/other"
+
+
+@pytest.mark.parametrize("app, field, label", [("emby", "data_dir", "Data folder"), ("plex", "data_dir", "Data folder"),
+                                                ("jellyfin", "backup_dir", "Backups folder")])
+def test_the_saved_folder_never_goes_to_another_url(restore, authed_client, app, field, label):
+    """#301's review: a restore writes into the folder, and the app at the
+    saved URL may be running: another URL takes its own folder."""
+    refused = start(authed_client, app, override={"url": "http://other:1", "api_key": "other-key"})
+    assert refused.status_code == 400
+    assert refused.get_json()["error"] == f"{app}: enter the {label} for that URL - the saved one only goes to the app's own URL"
+    assert not [c for c in restore["calls"] if c[0] == "restore"]
+    assert start(authed_client, app, override={"url": "http://other:1", "api_key": "other-key",
+                                               field: "/mnt/other"}).status_code == 200
+    assert restore["calls"][-1][2][field] == "/mnt/other"
+    # Blank keeps the app's own URL, and with it the saved folder.
+    assert start(authed_client, app, override={"api_key": "new-key"}).status_code == 200
+    assert restore["calls"][-1][2][field] == f"/mnt/{app}"
+
+
+def test_bazarrs_saved_backup_folder_never_goes_to_another_url(restore, authed_client):
+    refused = start(authed_client, "bazarr", override={"url": "http://other:1", "api_key": "other-key"})
+    assert refused.status_code == 400
+    assert refused.get_json()["error"] == ("bazarr: enter the Bazarr backup folder for that URL - the saved one only "
+                                           "goes to the app's own URL")
+    assert start(authed_client, "bazarr", bazarr_backup_dir="/mnt/other-bazarr",
+                 override={"url": "http://other:1", "api_key": "other-key"}).status_code == 200
+    assert restore["calls"][-1][3]["bazarr_backup_dir"] == "/mnt/other-bazarr"
 
 
 def test_nzbget_restore_uses_its_credentials_and_says_it_reloads(restore, authed_client):
@@ -429,21 +473,18 @@ def test_emby_restore_needs_its_data_folder(restore, authed_client):
     assert restore["calls"][-1][2]["data_dir"] == "/mnt/other"
 
 
-def test_tautulli_and_sabnzbd_restores_return_their_summary(restore, authed_client):
-    restore["results"] = {"tautulli": {"summary": {"config": "started"}}, "sabnzbd": {"summary": {"servers_restored": ["news"]}}}
-    start(authed_client, "tautulli")
-    assert result(authed_client)["summary"] == {"config": "started"} and result(authed_client)["message"] == "Tautulli restore uploaded"
+def test_a_sabnzbd_restore_returns_its_summary(restore, authed_client):
+    restore["results"] = {"sabnzbd": {"summary": {"servers_restored": ["news"]}}}
     start(authed_client, "sabnzbd", passwords={"news": "pw"})
     assert result(authed_client)["summary"] == {"servers_restored": ["news"]} and result(authed_client)["message"] == "SABnzbd restore complete"
 
 
-def test_a_staged_tautulli_config_is_reported_as_needing_a_step(restore, authed_client):
-    staged = "Tautulli has a login set up, so Backuparr can't start the import. The config is staged. To apply it, log in to Tautulli if asked, then open http://tautulli:1/restart_import_config"
-    restore["results"] = {"tautulli": {"summary": {"config": "staged", "config_staged": staged}}}
+def test_what_tautulli_couldnt_restore_is_a_warning(restore, authed_client):
+    restore["results"] = {"tautulli": {"config": True, "database": False, "by_hand": "Tautulli takes no upload over 1 GB", "attention": True}}
     start(authed_client, "tautulli")
     state = result(authed_client)
-    assert state["ok"] is True and state["summary"]["config_staged"] == staged
-    assert state["message"] == "Tautulli config staged, finish it in Tautulli"
+    assert state["ok"] is True and state["warning"] is True
+    assert state["message"] == "Tautulli config restored, but not the database: Tautulli takes no upload over 1 GB. Import tautulli.db by hand in Tautulli"
 
 
 def test_sabnzbd_passwords_come_from_the_request_and_blank_means_skip(restore, authed_client):
@@ -540,6 +581,23 @@ def test_an_override_url_on_another_host_never_gets_the_headers(restore, authed_
     assert app_cfg["request_headers"] == headers
 
 
+@pytest.mark.parametrize("override, key, card_key", [
+    (None, "card-key", "card-key"),
+    ({"api_key": "new-install-key"}, "new-install-key", "card-key"),  # a new install at the card's URL
+    ({"url": "http://bookshelf:8787", "api_key": "new-install-key"}, "new-install-key", "card-key"),
+    ({"url": "http://other:8787", "api_key": "other-key"}, "other-key", None),
+    ({"url": "http://BOOKSHELF:8787/", "api_key": "other-key"}, "other-key", None),  # as the saved secrets are kept
+])
+def test_a_restore_gets_the_cards_key_only_at_the_cards_url(restore, authed_client, override, key, card_key):
+    """Bookshelf checks the card's key after its restore (#286), never at
+    another URL."""
+    authed_client.post("/api/config", json={"apps": {"bookshelf": {"enabled": True, "url": "http://bookshelf:8787",
+                                                                     "api_key": "card-key"}}})
+    assert start(authed_client, "bookshelf", **({"override": override} if override else {})).status_code == 200
+    _, _, app_cfg, kwargs = restore["calls"][-1]
+    assert (app_cfg["api_key"], kwargs["card_key"]) == (key, card_key)
+
+
 def test_override_may_set_an_apps_own_extra_fields(restore, authed_client):
     start(authed_client, "bazarr", override={"username": "u", "password": "p", "enabled": False})
     _, _, app_cfg, _ = restore["calls"][-1]
@@ -578,9 +636,9 @@ def test_bulk_delete_removes_the_picked_backups_and_failed_runs(authed_client, r
 
 def test_bulk_delete_reports_what_it_couldnt_delete(authed_client, isolated_webui, monkeypatch):
     def refuse(path):
-        raise isolated_webui.backups.rclone_util.RcloneError("delete failed", "permission denied")
+        raise rclone_util.RcloneError("delete failed", "permission denied")
 
-    monkeypatch.setattr(isolated_webui.backups.rclone_util, "delete_file", refuse)
+    monkeypatch.setattr(rclone_util, "delete_file", refuse)
     body = authed_client.post("/api/history/local/delete", json={
         "backups": [{"app": "radarr", "file": "radarr_20260101_030000.zip"}], "runs": [{"app": "radarr", "run_id": "radarr_20260109_030000"}]}).get_json()
     assert body["deleted"] == []
@@ -590,9 +648,9 @@ def test_bulk_delete_reports_what_it_couldnt_delete(authed_client, isolated_webu
 
 def test_bulk_delete_counts_a_backup_already_gone_as_deleted(authed_client, rclone, monkeypatch, isolated_webui):
     def gone(path):
-        raise isolated_webui.backups.rclone_util.RcloneError(
+        raise rclone_util.RcloneError(
             "rclone deletefile ...", "Failed to deletefile: radarr_20260101_030000.zip is a directory or doesn't exist: object not found")
-    monkeypatch.setattr(isolated_webui.backups.rclone_util, "delete_file", gone)
+    monkeypatch.setattr(rclone_util, "delete_file", gone)
     body = authed_client.post("/api/history/local/delete", json={"backups": [{"app": "radarr", "file": "radarr_20260101_030000.zip"}]}).get_json()
     assert body == {"deleted": [{"app": "radarr", "file": "radarr_20260101_030000.zip"}], "failed": []}
 
@@ -628,7 +686,7 @@ def bulk_download(client, dest, *items):
 def test_a_bulk_download_is_one_zip_of_the_backups_as_single_downloads_give_them(authed_client, isolated_webui):
     import io
     import zipfile as zf
-    import archive_crypto
+    from backups import archive_crypto
     local_backup(isolated_webui, "radarr_20260101_030000.zip", b"PK radarr")
     local_backup(isolated_webui, "radarr_20260102_030000.zip.enc", archive_crypto.encrypt_bytes(b"PK secret"))
     own = os.path.join(isolated_webui.backups.destination_util.DEFAULT_LOCAL_DIR, "backuparr")
@@ -712,7 +770,7 @@ def test_a_bulk_download_counts_up_as_it_prepares(authed_client, isolated_webui,
     gate = threading.Event()
     real = isolated_webui.backups._plain_copy
 
-    def held(dest_id, root, app_name, filename, tmp_dir):
+    def held(dest_id, root, app_name, filename, tmp_dir, **kwargs):
         if filename == "radarr_20260102_030000.zip":
             gate.wait(5)
         return real(dest_id, root, app_name, filename, tmp_dir)
@@ -737,21 +795,28 @@ def test_a_bulk_download_counts_up_as_it_prepares(authed_client, isolated_webui,
 # --- apps restored by hand (#151) ---------------------------------------------
 
 def test_every_manual_restore_has_steps_and_a_docs_page():
-    from config_store import APP_META, restore_supported
-    from restore_actions import RESTORES
+    from core.config_store import APP_META, restore_supported
+    from backups.restore_actions import RESTORES
     manual = [m for m in APP_META if m.get("manual_restore")]
-    assert [m["id"] for m in manual] == ["profilarr", "opnsense", "pfsense", "unifi", "bitwarden", "qnap", "synology", "unraid"]
+    assert [m["id"] for m in manual] == ["profilarr", "adguardhome", "opnsense", "pfsense", "unifi", "bitwarden", "portainer", "qnap",
+                                         "synology", "truenas", "unraid", "gitlab", "reactiveresume"]
     for meta in manual:
         info = meta["manual_restore"]
         assert info["docs"].startswith("https://docs.backuparr.com/apps/")
         assert info["steps"] and all(group["title"] and group["steps"] for group in info["steps"])
         assert all(isinstance(step, str) and step.endswith((".", '."')) for group in info["steps"] for step in group["steps"])
-        # Backuparr itself never restores it.
-        assert not restore_supported(meta["id"]) and meta["id"] not in RESTORES
+        # files: only for the backups whose names match (#294).
+        assert set(info) <= {"docs", "steps", "alongside_restore", "files"}
+        assert "files" not in info or info.get("alongside_restore")
+        # Backuparr itself never restores it, unless the steps are beside its own restore (#283).
+        if info.get("alongside_restore"):
+            assert restore_supported(meta["id"]) and meta["id"] in RESTORES
+        else:
+            assert not restore_supported(meta["id"]) and meta["id"] not in RESTORES
 
 
 def test_a_manual_restore_apps_backup_downloads_decrypted(authed_client, rclone, isolated_webui):
-    import archive_crypto
+    from backups import archive_crypto
     folder = os.path.join(isolated_webui.backups.destination_util.DEFAULT_LOCAL_DIR, "profilarr")
     os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, "profilarr_20261111_030000.tar.gz.enc"), "wb") as f:
@@ -768,3 +833,89 @@ def test_the_restore_tab_has_the_manual_panel_and_the_steps_reach_the_page(authe
     assert 'id="r-manual"' in page and 'id="r-auto"' in page
     profilarr = next(m for m in ui_meta(authed_client)["apps"] if m["id"] == "profilarr")
     assert profilarr["manual_restore"]["steps"][0]["title"] == "Restore in Profilarr"
+
+
+def postgresql_backup(path):
+    """A backup with a PostgreSQL dump (#301), at path."""
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("radarr_backup_v6.4.4.10685.zip", b"PK\x05\x06" + b"\0" * 18)
+        z.writestr("postgresql.dump", b"PGDMP fake")
+        z.writestr("backuparr-postgresql.json", '{"server_version": "17.12", "client_version": "17.12"}')
+
+
+def test_a_postgresql_backup_not_recorded_when_made_is_never_restored(restore, authed_client):
+    restore["tmp"].mkdir(exist_ok=True)
+    postgresql_backup(restore["tmp"] / "backup.zip")
+    assert start(authed_client).status_code == 200
+    state = result(authed_client)
+    assert "wasn't recorded when it was made, so it isn't restored" in state["error"]
+    assert [call[0] for call in restore["calls"]] == ["fetch"]
+
+
+def test_a_recorded_postgresql_backup_is_restored_with_the_saved_login(restore, authed_client):
+    authed_client.post("/api/config", json={"apps": {"radarr": {"url": "http://radarr:7878", "api_key": "k",
+                       "db_host": "db", "db_name": "radarr-main", "db_username": "radarr", "db_password": "pw"}}})
+    restore["tmp"].mkdir(exist_ok=True)
+    postgresql_backup(restore["tmp"] / "backup.zip")
+    manifest.record("radarr", "radarr_latest.zip", ["local"], app_version="1", size=1, backuparr_version="3.5.0",
+                    sha256=manifest.file_sha256(restore["tmp"] / "backup.zip"), postgresql=True)
+    # A login in the request isn't one: only the override's is (Restore to a different target).
+    assert start(authed_client, db_login={"username": "other", "password": "other"}).status_code == 200
+    assert result(authed_client)["error"] is None
+    _restore, app_name, cfg, kwargs = restore["calls"][-1]
+    assert app_name == "radarr" and (cfg["db_username"], cfg["db_password"]) == ("radarr", "pw")
+    assert "db_login" not in kwargs
+    assert kwargs["elsewhere"] is False and kwargs["check"]["status"] == "match"
+
+
+
+@pytest.mark.parametrize("override, elsewhere", [
+    (None, False),
+    ({"url": "http://radarr:7878", "db_host": "new-db"}, True),
+    ({"url": "http://radarr:7878", "db_name": "radarr-other"}, True),
+    ({"url": "http://radarr:7878", "db_port": "5433"}, True),
+    ({"url": "http://radarr:7878", "db_port": "5432"}, False),
+    ({"url": "http://other:7878", "api_key": "k", "db_host": "db", "db_name": "radarr-main"}, True),
+])
+def test_another_database_at_the_apps_own_url_is_a_different_target(restore, authed_client, override, elsewhere):
+    """So the backup's settings naming the original database are left out
+    (#326's review)."""
+    authed_client.post("/api/config", json={"apps": {"radarr": {"url": "http://radarr:7878", "api_key": "k",
+                       "db_host": "db", "db_name": "radarr-main", "db_username": "radarr", "db_password": "pw",
+                       "db_trusted_cert": {"sha256": "a" * 64, "subject": "db", "not_after": "x"}}}})
+    body = {"override": override} if override else {}
+    assert start(authed_client, **body).status_code == 200
+    _restore, _app, cfg, kwargs = restore["calls"][-1]
+    assert kwargs["elsewhere"] is elsewhere
+    # The saved certificate and login go only to the saved database.
+    assert bool(cfg.get("db_trusted_cert")) is (not elsewhere)
+    assert (cfg["db_username"], cfg["db_password"]) == (("", "") if elsewhere else ("radarr", "pw"))
+
+
+
+@pytest.mark.parametrize("login", [{"db_username": "radarr"}, {"db_password": "pw"}])
+def test_half_a_database_login_under_a_different_target_is_refused(restore, authed_client, login):
+    """Before anything starts, pointing to the form rather than Settings."""
+    authed_client.post("/api/config", json={"apps": {"radarr": {"url": "http://radarr:7878", "api_key": "k",
+                       "db_host": "db", "db_name": "radarr-main", "db_username": "radarr", "db_password": "pw"}}})
+    response = start(authed_client, override={"url": "", **login})
+    assert response.status_code == 400
+    assert response.get_json()["error"] == ("radarr: enter both the database's username and password under Restore "
+                                            "to a different target")
+    assert restore["calls"] == []
+    # Both halves, or neither, start the restore.
+    assert start(authed_client, override={"url": "", "db_username": "radarr", "db_password": "pw"}).status_code == 200
+    assert start(authed_client, override={"url": "", "db_username": "", "db_password": ""}).status_code == 200
+
+
+def test_the_override_can_turn_require_tls_off(restore, authed_client):
+    """A switch applies as given, off too (#326's review)."""
+    authed_client.post("/api/config", json={"apps": {"radarr": {"url": "http://radarr:7878", "api_key": "k",
+                       "db_host": "db1", "db_name": "radarr-main", "db_tls": True}}})
+    login = {"db_username": "u", "db_password": "p"}
+    start(authed_client, override={"url": "", "db_host": "test-db", "db_tls": False, **login})
+    assert restore["calls"][-1][2]["db_tls"] is False
+    start(authed_client, override={"url": "", "db_host": "test-db", "db_tls": True, **login})
+    assert restore["calls"][-1][2]["db_tls"] is True
+    start(authed_client, override={"url": "", "db_host": "test-db", **login})  # not sent: the saved value
+    assert restore["calls"][-1][2]["db_tls"] is True

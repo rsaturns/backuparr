@@ -7,7 +7,7 @@ from datetime import datetime
 
 import pytest
 
-import backup
+from backups import backup
 from conftest import InlineThread
 
 
@@ -51,14 +51,47 @@ def test_the_run_log_handler_is_removed_afterwards(inline, authed_client, monkey
     assert logging.getLogger("backuparr").handlers == before
 
 
-def test_an_unexpected_crash_is_reported_not_raised(inline, authed_client, monkeypatch):
+@pytest.mark.parametrize("error, said", [
+    (RuntimeError("http://app/api?apikey=hunter2"), "unexpected error (RuntimeError)"),
+    (OSError(errno.EIO, "Input/output error", "/config/hunter2"), "unexpected error (Input/output error)"),
+])
+def test_an_unexpected_crash_is_reported_not_raised(inline, authed_client, monkeypatch, caplog, error, said):
+    """Its own text could hold anything, and the notification and Home
+    Assistant's status leave Backuparr: only the log has it."""
     def crash(cfg, **kw):
-        raise RuntimeError("kaboom")
+        raise error
 
+    notified = []
     monkeypatch.setattr(inline.runs, "run_backup", crash)
+    monkeypatch.setattr(inline.runs, "notify", lambda url, message, **kw: notified.append(message))
     assert authed_client.post("/api/backup/run", json={}).status_code == 200
     state = status(authed_client)
-    assert state["failed"] == ["unexpected error: kaboom"] and state["running"] is False and state["finished_at"]
+    stopped = f"backup run stopped: {said} - see Backuparr's log"
+    assert state["failed"] == [stopped] and state["running"] is False and state["finished_at"]
+    assert notified == [backup.format_run_message([], [stopped])]
+    assert "hunter2" in caplog.text
+
+
+def test_a_runs_own_problems_stay_until_the_next_run_of_all_apps_ends(inline, authed_client, monkeypatch):
+    """Home Assistant shows them: another app backed up alone, or a run that
+    only started, doesn't make them good."""
+    seen = []
+
+    def run(failed, **body):
+        def fake(cfg, **kw):
+            seen.append(status(authed_client)["problems"])
+            return [], failed
+        monkeypatch.setattr(inline.runs, "run_backup", fake)
+        authed_client.post("/api/backup/run", json=body)
+        return status(authed_client)["problems"]
+
+    app = {"enabled": True, "url": "http://app", "api_key": "k"}
+    authed_client.post("/api/config", json={"apps": {"radarr": app}})
+    problem = "destination gdrive: isn't connected"
+    assert run(["radarr: boom", "backuparr: boom", problem]) == [problem]
+    assert run([], app="radarr") == [problem]
+    assert run([backup.CANCELLED]) == [problem]
+    assert run(["radarr: boom"]) == [] and seen[-1] == [problem]
 
 
 def test_a_second_run_is_refused_while_one_is_in_progress(inline, authed_client, monkeypatch):
@@ -364,6 +397,42 @@ def test_a_run_that_cannot_start_for_lack_of_disk_is_reported_in_one_line(inline
     assert state["failed"] == ["backup run stopped: no space left on the device (/tmp/backuparr-run-x)"]
     stopped = [r for r in caplog.records if "backup run stopped" in r.getMessage() and r.levelno == logging.ERROR]
     assert len(stopped) == 1 and stopped[0].exc_info is None
+
+
+def test_a_run_that_stops_sends_its_notification_with_what_was_done_before(inline, authed_client, monkeypatch):
+    """The first app is backed up, then something no app's own handling covers
+    goes wrong."""
+    notified, captures = [], []
+
+    class App:
+        def backup(self, dest_dir):
+            path = os.path.join(dest_dir, "out.zip")
+            with open(path, "wb") as f:
+                f.write(b"archive")
+            return path
+
+        def app_version(self):
+            return "5.1.3"
+
+    def capture():
+        captures.append(1)
+        if len(captures) == 2:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real_capture()
+
+    real_capture = backup.runlog.Capture
+    monkeypatch.setattr(backup.runlog, "Capture", capture)
+    monkeypatch.setattr(backup, "build_app", lambda name, app_cfg: App())
+    monkeypatch.setattr(backup.storage, "copyto", lambda src, dst: None)
+    monkeypatch.setattr(inline.runs, "notify", lambda url, message, **kw: notified.append((url, message)))
+    app = {"enabled": True, "url": "http://app", "api_key": "k"}
+    authed_client.post("/api/config", json={"notify_url": "https://ntfy.example/t", "apps": {"radarr": app, "sonarr": app}})
+
+    authed_client.post("/api/backup/run", json={})
+    state = status(authed_client)
+    stopped = "backup run stopped: no space left on the device"
+    assert (state["ok"], state["failed"]) == (["radarr"], [stopped])
+    assert notified == [("https://ntfy.example/t", backup.format_run_message(["radarr"], [stopped]))]
 
 
 class _StopLoop(Exception):

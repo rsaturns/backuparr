@@ -1,7 +1,14 @@
 "use strict";
 
 const AUTH_DISABLED = document.body.dataset.authDisabled === "true";
-const { apps: APP_META, categories: APP_CATEGORIES, destinations: DESTINATION_META, self_app: SELF_APP } = JSON.parse(document.body.dataset.uiMeta);
+const {
+  apps: APP_META,
+  categories: APP_CATEGORIES,
+  destinations: DESTINATION_META,
+  self_app: SELF_APP,
+  gdrive_redirect_uri: GDRIVE_REDIRECT_URI,
+  proxy_headers: PROXY_HEADERS,
+} = JSON.parse(document.body.dataset.uiMeta);
 let RUN_POLL_TIMER = null;
 let RESTORE_POLL_TIMER = null;
 let SETTINGS_SNAPSHOT = null;
@@ -71,13 +78,39 @@ function fmtBytes(n) {
   return `${v.toFixed(v >= 10 || i === 0 ? 0 : 1)} ${units[i]}`;
 }
 
+// To the minute, in the browser's time zone.
 function fmtTime(iso) {
   if (!iso) return "-";
   try {
-    return new Date(iso).toLocaleString();
+    return new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
   } catch (e) {
     return iso;
   }
+}
+
+// "2 days ago", "in 5 hours".
+function fmtRelative(iso) {
+  const minutes = Math.round((new Date(iso) - Date.now()) / 60000);
+  const [value, unit] = Math.abs(minutes) < 60 ? [minutes, "minute"]
+    : Math.abs(minutes) < 48 * 60 ? [Math.round(minutes / 60), "hour"] : [Math.round(minutes / 1440), "day"];
+  return new Intl.RelativeTimeFormat("en").format(value, unit);
+}
+
+const WEEKDAYS = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"];
+
+// The schedule in words, for the shapes the picker in Settings makes; any
+// other cron schedule as it is. The time and day are the next run's, so
+// they're in the browser's time zone, like every other time on the page.
+function scheduleText(cron, nextRun) {
+  const [minute, hour, day, month, weekday] = (cron || "").trim().split(/\s+/);
+  if (!nextRun || day !== "*" || month !== "*" || !/^\d+$/.test(minute)) return cron || "-";
+  const every = /^\*(?:\/(\d+))?$/.exec(hour);
+  if (every && weekday === "*") return !every[1] || every[1] === "1" ? "Every hour" : `Every ${every[1]} hours`;
+  if (!/^\d+$/.test(hour)) return cron;
+  const next = new Date(nextRun);
+  const time = next.toLocaleTimeString([], { timeStyle: "short" });
+  if (weekday === "*") return `Daily at ${time}`;
+  return /^\d$/.test(weekday) ? `${WEEKDAYS[next.getDay()]} at ${time}` : cron;
 }
 
 // Local storage can be a USB disk that spins down to save power: the server
@@ -125,7 +158,7 @@ function destLabel(destId) {
 }
 
 // Short labels for the small icon row - destLabel()'s full names are too long there.
-const SHORT_DEST_LABEL = { local: "Local", gdrive: "Google Drive", onedrive: "OneDrive", dropbox: "Dropbox" };
+const SHORT_DEST_LABEL = { local: "Local", gdrive: "Google Drive", onedrive: "OneDrive", dropbox: "Dropbox", proton: "Proton Drive", s3: "Cloud Storage" };
 
 function enabledDestinationIds(cfg) {
   // Order from DESTINATION_META, not Object.keys - jsonify() sorts keys
@@ -284,7 +317,10 @@ function storageDetails(id, d, details, separator) {
   used.textContent = `${fmtBytes(d.used)} used`;
   details.append(separator, used);
   apiFetch(`/api/storage/${id}/space`).then((space) => {
-    if (space.free == null) return;
+    if (space.free == null) {
+      if (id === "s3" || id === "proton") details.append(" · ", "Free space unknown");
+      return;
+    }
     // Backuparr's own backups are already in "used", so they have
     // free + used to grow into.
     const short = d.needed != null && d.needed > space.free + d.used;
@@ -326,15 +362,7 @@ function storageRow(id, d) {
 }
 
 // ---------------------------------------------------------- encryption ----
-// Whether a backup is encrypted (#147): a padlock and a word, so it reads at
-// a glance, at small sizes and to screen readers. Used wherever a backup is
-// listed - History, the Overview, and the Restore tab.
-const LOCK_SHACKLE = {
-  closed: "M8 11V7a4 4 0 0 1 8 0v4",
-  open: "M8 11V7a4 4 0 0 1 7.75-1.4",
-};
-
-function lockIcon(closed) {
+function openLockIcon() {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
@@ -342,17 +370,18 @@ function lockIcon(closed) {
   svg.setAttribute("class", "enc-icon");
   const body = document.createElementNS(ns, "rect");
   Object.entries({ x: 5, y: 11, width: 14, height: 10, rx: 2 }).forEach(([k, v]) => body.setAttribute(k, v));
-  if (closed) body.setAttribute("class", "enc-icon-fill");
   const shackle = document.createElementNS(ns, "path");
-  shackle.setAttribute("d", closed ? LOCK_SHACKLE.closed : LOCK_SHACKLE.open);
+  shackle.setAttribute("d", "M8 11V7a4 4 0 0 1 7.75-1.4");
   svg.append(body, shackle);
   return svg;
 }
 
-function encryptionBadge(encrypted) {
+// Only on a backup that isn't encrypted: they all are unless it's turned off,
+// so a badge on each would hide the one that isn't.
+function notEncryptedBadge() {
   const badge = document.createElement("span");
-  badge.className = `enc-badge ${encrypted ? "enc-on" : "enc-off"}`;
-  badge.append(lockIcon(encrypted), document.createTextNode(encrypted ? "Encrypted" : "Not encrypted"));
+  badge.className = "enc-badge";
+  badge.append(openLockIcon(), document.createTextNode("Not encrypted"));
   return badge;
 }
 
@@ -422,7 +451,7 @@ function appIconUrls(appId) {
   };
 }
 
-function overviewCard(appId, { label, icon, iconDark, latest, failure, latestRun, idleText }) {
+function overviewCard(appId, { label, icon, iconDark, latest, failure, latestRun, idleText, unlisted }) {
   const card = document.createElement("div");
   card.className = "overview-app-card";
   card.id = `overview-card-${appId}`; // the status bar's failure lines scroll here
@@ -436,6 +465,9 @@ function overviewCard(appId, { label, icon, iconDark, latest, failure, latestRun
   const dot = document.createElement("span");
   dot.className = "status-dot";
   dot.dataset.state = failure ? "fail" : latest ? "ok" : "idle";
+  dot.setAttribute("role", "img");
+  dot.title = failure ? "The last run failed" : latest ? "The last backup succeeded" : "No backup yet";
+  dot.setAttribute("aria-label", dot.title);
   head.appendChild(dot);
   card.appendChild(head);
 
@@ -446,13 +478,25 @@ function overviewCard(appId, { label, icon, iconDark, latest, failure, latestRun
     failLine.textContent = `Last run failed: ${clause(failure)}`;
     last.appendChild(failLine);
     if (isCertificateFailure(failure)) last.appendChild(cardLink(appId));
-  } else if (latest) {
+  }
+  if (latest) {
+    // After a failure, what there is to go back to matters most.
     const summaryLine = document.createElement("span");
-    summaryLine.textContent = `Last backup: ${fmtTime(latest.mod_time)} (${fmtBytes(latest.size)})`;
+    summaryLine.className = failure ? "overview-last-good" : "";
+    summaryLine.textContent = failure
+      ? `Last good backup: ${fmtRelative(latest.mod_time)}, ${fmtTime(latest.mod_time)} (${fmtBytes(latest.size)})`
+      : `Last backup: ${fmtTime(latest.mod_time)} (${fmtBytes(latest.size)})`;
     const fn = document.createElement("span");
     fn.className = "filename";
     fn.textContent = latest.name;
-    last.append(summaryLine, fn, encryptionBadge(latest.encrypted));
+    last.append(summaryLine, fn);
+    if (!latest.encrypted) last.appendChild(notEncryptedBadge());
+  } else if (failure) {
+    const none = document.createElement("span");
+    none.className = "overview-last-good";
+    // One could be on a destination that didn't answer.
+    none.textContent = unlisted ? "Couldn't check for a good backup." : "There's no good backup to restore.";
+    last.appendChild(none);
   } else {
     last.textContent = idleText;
   }
@@ -601,7 +645,10 @@ function showScheduleWarning(elementId, valid) {
   el.classList.toggle("hidden", valid !== false);
 }
 
+let overviewSeq = 0; // only the newest load draws: an older one can answer after it
+
 async function loadOverview() {
+  const seq = ++overviewSeq;
   const summaryEl = document.getElementById("overview-summary");
   const appsEl = document.getElementById("overview-apps");
   summaryEl.textContent = "Loading...";
@@ -611,23 +658,27 @@ async function loadOverview() {
     const cfg = await apiFetch("/api/config");
     const destIds = enabledDestinationIds(cfg);
 
+    let unlisted = false; // whether a destination's backups couldn't be listed
     const [histories, latestRuns, runState] = await Promise.all([
       Promise.all(destIds.map((id) => whileStorageWakes(id, apiFetch(`/api/history/${id}`), () => {
-        summaryEl.textContent = STORAGE_WAIT_TEXT;
+        if (seq === overviewSeq) summaryEl.textContent = STORAGE_WAIT_TEXT;
       }).catch((e) => {
         toast(`${destLabel(id)}: ${clause(e.message)}`, "fail");
+        unlisted = true;
         return {};
       }))),
       apiFetch("/api/runlogs"),
       apiFetch("/api/backup/status").catch(() => null), // the status bar's "Backing up..."
     ]);
+    if (seq !== overviewSeq) return;
     // Per app, the single most recent backup across every enabled destination.
+    // By date, not as text: each destination gives times in a zone of its own.
     const latestByApp = {};
     histories.forEach((history, i) => {
       const destId = destIds[i];
       Object.keys(history).forEach((appId) => {
         const entry = (history[appId] || []).find((e) => !e.missing);
-        if (entry && (!latestByApp[appId] || entry.mod_time > latestByApp[appId].mod_time)) {
+        if (entry && (!latestByApp[appId] || Date.parse(entry.mod_time) > Date.parse(latestByApp[appId].mod_time))) {
           latestByApp[appId] = { ...entry, destId };
         }
       });
@@ -645,7 +696,7 @@ async function loadOverview() {
     summaryEl.innerHTML = "";
     const textStats = [
       { label: "Enabled services", value: `${enabledIds.length} / ${allIds.length}` },
-      { label: "Cron schedule", value: cfg.cron_schedule || "-" },
+      { label: "Schedule", value: scheduleText(cfg.cron_schedule, cfg.next_run) },
     ];
     const [enabledStat, cronStat] = textStats.map((s) => {
       const div = document.createElement("div");
@@ -659,6 +710,14 @@ async function loadOverview() {
       div.append(value, label);
       return div;
     });
+    if (cfg.next_run) {
+      const note = document.createElement("div");
+      note.className = "stat-note";
+      note.textContent = `Next run ${fmtRelative(cfg.next_run)}`;
+      note.title = fmtTime(cfg.next_run);
+      cronStat.firstChild.title = `Cron schedule ${cfg.cron_schedule}, in the server's time zone`;
+      cronStat.firstChild.after(note);
+    }
     const [runStat, storageStat] = storageStats();
     summaryEl.append(enabledStat, destinationsStat(destIds), cronStat, retentionStat(cfg, destIds), runStat, storageStat);
     fillStorageStats(runStat, storageStat, destIds);
@@ -678,7 +737,7 @@ async function loadOverview() {
     appsEl.appendChild(overviewCard("backuparr", {
       label: "Backuparr", ...appIconUrls("backuparr"), latest: latestByApp.backuparr,
       failure: failureByApp.backuparr, latestRun: (latestRuns || {}).backuparr,
-      idleText: cfg.self_backup === false ? "Turned off in Settings." : "No backups yet.",
+      idleText: cfg.self_backup === false ? "Turned off in Settings." : "No backups yet.", unlisted,
     }));
     if (!enabledIds.length) {
       const empty = document.createElement("p");
@@ -690,10 +749,11 @@ async function loadOverview() {
     enabledIds.forEach((appId) => {
       appsEl.appendChild(overviewCard(appId, {
         label: appLabel(appId), ...appIconUrls(appId), latest: latestByApp[appId],
-        failure: failureByApp[appId], latestRun: (latestRuns || {})[appId], idleText: "No backups yet.",
+        failure: failureByApp[appId], latestRun: (latestRuns || {})[appId], idleText: "No backups yet.", unlisted,
       }));
     });
   } catch (e) {
+    if (seq !== overviewSeq) return;
     summaryEl.innerHTML = "";
     const error = document.createElement("p");
     error.className = "overview-empty";
@@ -906,7 +966,8 @@ function initLogout() {
     try {
       await apiFetch("/api/logout", { method: "POST" });
     } catch (e) {
-      // Best-effort - redirecting to /login is correct either way.
+      // The login page can't say it. Without Backuparr's own answer, this browser may still be signed in.
+      alert(e.body?.signed_out ? sentence(e.message) : `Could not log out: ${clause(e.message)}`);
     }
     window.location.href = "/login";
   });
@@ -1051,6 +1112,12 @@ function setAppCardExpanded(card, expanded) {
   if (body) body.classList.toggle("hidden", !expanded && !card.dataset.discovered);
 }
 
+// A second Radarr can be added once one is switched on for backup.
+function updateInstanceAdd(type) {
+  document.querySelector(`.instance-add[data-instance-of="${type}"]`)?.classList
+    .toggle("app-off", !instanceCards(type).some((card) => card.querySelector(".f-enabled").checked));
+}
+
 function fillAppCard(appId, cfg) {
   if (appId === "plex" && PLEX_LOGIN) stopPlexLogin("Plex settings reloaded. Sign in again to get a token.");
   const card = appCard(appId);
@@ -1071,14 +1138,17 @@ function fillAppCard(appId, cfg) {
   const encryptInput = card.querySelector(".f-encrypt");
   if (encryptInput) encryptInput.checked = cfg.encrypt !== false; // absent on always-encrypted apps
   if (appMeta(appId)?.pins_certificate) card.dataset.trustedCert = cfg.trusted_cert ? JSON.stringify(cfg.trusted_cert) : "";
+  if (appMeta(appId)?.postgres) card.dataset.dbTrustedCert = cfg.db_trusted_cert ? JSON.stringify(cfg.db_trusted_cert) : "";
   card.querySelector(".cert-trust")?.remove();
   showLoginFields(card, Array.from(card.querySelectorAll(".login-field .f-extra")).some((input) => input.value));
+  applyDatabaseSwitch(card);
   const nameInput = card.querySelector(".f-name");
   if (nameInput) {
     nameInput.value = cfg.name || "";
     updateInstanceCardLabel(card);
   }
   setAppCardExpanded(card, !!cfg.enabled);
+  updateInstanceAdd(instanceType(appId));
   if (appId === "prowlarr") updateDiscoveryButton();
 }
 
@@ -1152,6 +1222,13 @@ function applyCardInfo(card, info) {
     if (code) code.value = "";
   }
   card.querySelectorAll(".app-list").forEach((list) => renderAppList(list, readAppList(list), info.apps || []));
+  // Where the app says its PostgreSQL database is (Mealie, #287): fills the
+  // database fields still empty, never one already filled in.
+  const hint = info.database_hint && typeof info.database_hint === "object" ? info.database_hint : {};
+  for (const field of ["db_host", "db_port", "db_name"]) {
+    const input = card.querySelector(`.database-field .f-extra[data-field="${field}"]`);
+    if (input && !input.value && typeof hint[field] === "string") input.value = hint[field];
+  }
   showInstallOptions(card);
 }
 
@@ -1160,6 +1237,30 @@ function applyCardInfo(card, info) {
 // hold a value; Synology's card its 2FA code until DSM asks for one.
 function showLoginFields(card, show) {
   card.querySelectorAll(".login-field").forEach((field) => field.classList.toggle("hidden", !show));
+}
+
+// The database's settings (#301) stay hidden until a test finds the app
+// uses PostgreSQL, or once they hold a value.
+function showDatabaseFields(card, show) {
+  if (show) card.querySelectorAll(".database-field").forEach((field) => field.classList.remove("hidden"));
+}
+
+// An app whose API doesn't say it uses PostgreSQL (Seerr) has a switch for
+// it: on, its database's settings show; off, they hide again while empty.
+function applyDatabaseSwitch(card) {
+  const filled = Array.from(card.querySelectorAll('.database-field input:not([type="checkbox"])')).some((input) => input.value);
+  const toggle = card.querySelector(".f-extra[data-reveals-database]");
+  if (!toggle) {
+    showDatabaseFields(card, filled);
+    return;
+  }
+  card.querySelectorAll(".database-field").forEach((field) => field.classList.toggle("hidden", !(toggle.checked || filled)));
+}
+
+function revealDatabaseFields(card) {
+  const hidden = card.querySelector(".database-field.hidden");
+  showDatabaseFields(card, true);
+  if (hidden) card.querySelector('.database-field .f-extra[data-field="db_host"]')?.focus();
 }
 
 function revealLoginFields(card) {
@@ -1206,6 +1307,7 @@ function readAppCard(appId) {
   const nameInput = card.querySelector(".f-name");
   if (nameInput) out.name = nameInput.value.trim();
   if (appMeta(appId)?.pins_certificate) out.trusted_cert = card.dataset.trustedCert ? JSON.parse(card.dataset.trustedCert) : null;
+  if (appMeta(appId)?.postgres) out.db_trusted_cert = card.dataset.dbTrustedCert ? JSON.parse(card.dataset.dbTrustedCert) : null;
   return out;
 }
 
@@ -1303,6 +1405,7 @@ function removeInstanceCard(card) {
   if (INSTANCE_NAMES.has(appId)) REMOVED_INSTANCES.add(appId);
   APP_DISCOVERY_UPDATES.delete(appId);
   card.remove();
+  updateInstanceAdd(instanceType(appId));
   refreshHeaderScopes();
   scheduleStorageHints();
   toast(`${label} removed - save settings to apply. Its backups are kept.`, "ok");
@@ -1777,6 +1880,90 @@ function destCard(destId) {
   return document.querySelector(`.dest-card[data-dest="${destId}"]`);
 }
 
+const S3_META = DESTINATION_META.find((dest) => dest.id === "s3");
+let S3_SAVED_CONNECTION = null;
+// Goes up with each change to the card, so a Test that was already running
+// doesn't show its result beside settings it didn't test.
+let S3_CARD_CHANGES = 0;
+
+function clearS3Test(card) {
+  S3_CARD_CHANGES += 1;
+  card.querySelector(".test-result").textContent = "";
+  card.querySelector(".status-dot").dataset.state = "idle";
+}
+
+function updateS3Provider(card) {
+  const provider = S3_META.providers[card.querySelector('[data-field="provider"]').value];
+  card.querySelector(".d-provider-fields").classList.toggle("hidden", !provider);
+  const { icon, icon_dark: dark } = provider || S3_META;
+  card.querySelector(".d-provider-icon").replaceChildren(
+    ...appIconImgs(`/static/icons/${icon}`, dark && `/static/icons/${dark}`),
+  );
+  for (const field of ["endpoint", "region"]) {
+    const input = card.querySelector(`[data-field="${field}"]`);
+    input.disabled = !provider?.[field];
+    input.closest(".field").classList.toggle("hidden", input.disabled);
+    const optional = field === "endpoint" ? provider?.endpoint_optional : provider?.default_region;
+    input.required = !input.disabled && !optional;
+    card.querySelector(`.d-${field}-optional`).classList.toggle("hidden", input.disabled || !optional);
+  }
+  updateS3LocationPlaceholders(card, provider);
+}
+
+function updateS3LocationPlaceholders(card, provider) {
+  const endpoint = card.querySelector('[data-field="endpoint"]');
+  const region = card.querySelector('[data-field="region"]');
+  const signingRegion = region.value.trim();
+  endpoint.placeholder = provider?.endpoint || "";
+  if (provider?.regional_host && signingRegion && signingRegion !== provider.default_region) {
+    endpoint.placeholder = `https://s3.${signingRegion}.${provider.regional_host}`;
+  }
+  region.placeholder = provider?.region ? provider.default_region : "";
+  if ((provider?.regional_host || provider === S3_META.providers.aws) && endpoint.value.trim()) {
+    region.placeholder = `From endpoint or ${provider.default_region}`;
+  }
+}
+
+function sameS3Connection(current, saved) {
+  if (!["provider", "endpoint", "access_key_id"].every((field) => (current[field] || "") === (saved[field] || ""))) {
+    return false;
+  }
+  const provider = S3_META.providers[current.provider];
+  if (!provider?.regional_host || current.endpoint) return true;
+  return (current.region || provider.default_region) === (saved.region || provider.default_region);
+}
+
+function updateS3Secret(card) {
+  const saved = S3_SAVED_CONNECTION && sameS3Connection(readDestCard("s3"), S3_SAVED_CONNECTION);
+  const input = card.querySelector('[data-field="secret_access_key"]');
+  // A display-only mask keeps the real key and its length out of the page.
+  input.placeholder = saved ? "\u2022".repeat(8) : "";
+  input.required = !saved;
+  if (saved) input.setAttribute("aria-describedby", "s3-secret-description");
+  else input.removeAttribute("aria-describedby");
+}
+
+function initS3Events() {
+  const card = destCard("s3");
+  if (!card) return;
+  card.querySelector('[data-field="provider"]').addEventListener("change", () => {
+    for (const field of ["endpoint", "region", "access_key_id", "secret_access_key"]) {
+      card.querySelector(`[data-field="${field}"]`).value = "";
+    }
+    updateS3Provider(card);
+    updateS3Secret(card);
+  });
+  card.addEventListener("input", (event) => {
+    const field = event.target.dataset.field;
+    if (field === "endpoint" || field === "region") {
+      const provider = S3_META.providers[card.querySelector('[data-field="provider"]').value];
+      updateS3LocationPlaceholders(card, provider);
+    }
+    if (["endpoint", "region", "access_key_id"].includes(field)) updateS3Secret(card);
+    clearS3Test(card);
+  });
+}
+
 function fillDestCard(destId, cfg) {
   const card = destCard(destId);
   if (!card) return;
@@ -1790,6 +1977,13 @@ function fillDestCard(destId, cfg) {
   if (body) body.classList.toggle("hidden", !cfg.enabled);
   if (destId === "gdrive") updateGdriveUI(cfg);
   if (TOKEN_DESTS[destId]) updateTokenDestUI(destId, cfg);
+  if (destId === "proton") updateProtonUI(cfg);
+  if (destId === "s3") {
+    S3_SAVED_CONNECTION = cfg.has_secret_access_key ? cfg : null;
+    updateS3Provider(card);
+    updateS3Secret(card);
+    clearS3Test(card);
+  }
 }
 
 function readDestCard(destId) {
@@ -1798,6 +1992,7 @@ function readDestCard(destId) {
   card.querySelectorAll(".d-field").forEach((input) => {
     out[input.dataset.field] = input.value.trim();
   });
+  if (destId === "s3" && !out.secret_access_key) delete out.secret_access_key;
   // Blank (or not a number) leaves it to the default retention.
   const retention = card.querySelector(".d-retention");
   if (retention) out.retention_days = retention.value.trim() === "" || Number.isNaN(Number(retention.value)) ? null : Number(retention.value);
@@ -2077,6 +2272,7 @@ async function loadConfig() {
   initSchedulePicker(cfg.cron_schedule);
   document.getElementById("s-notify_url").value = cfg.notify_url || "";
   document.getElementById("s-bazarr_backup_dir").value = cfg.bazarr_backup_dir || "";
+  SAVED_BAZARR_BACKUP_DIR = cfg.bazarr_backup_dir || "";
   document.getElementById("request-headers-list").replaceChildren();
   document.querySelectorAll(".instance-card").forEach((card) => card.remove());
   REMOVED_INSTANCES.clear();
@@ -2330,6 +2526,19 @@ async function saveSettings() {
       method: "POST",
       body: JSON.stringify(cfg),
     });
+    SAVED_BAZARR_BACKUP_DIR = cfg.bazarr_backup_dir;
+    const savedS3 = cfg.destinations.s3;
+    if (savedS3) {
+      const { secret_access_key: newSecret, ...connection } = savedS3;
+      const card = destCard("s3");
+      const current = readDestCard("s3");
+      const keepsSavedSecret = S3_SAVED_CONNECTION && sameS3Connection(connection, S3_SAVED_CONNECTION);
+      S3_SAVED_CONNECTION = newSecret || keepsSavedSecret ? connection : null;
+      if (newSecret && current.secret_access_key === newSecret && sameS3Connection(current, connection)) {
+        card.querySelector('[data-field="secret_access_key"]').value = "";
+      }
+      updateS3Secret(card);
+    }
     REMOVED_INSTANCES.forEach((appId) => RETIRED_INSTANCES.add(appId));
     REMOVED_INSTANCES.clear();
     rememberSavedInstances(cfg.apps);
@@ -2350,18 +2559,22 @@ async function saveSettings() {
 // Shared by testApp/testDestination/testNotifyUrl: disable the button, show
 // a pending message, run `request()`, render ok/fail into resultEl (+ a
 // status dot's state where the card has one), then re-enable the button.
-async function runTest({ btn, resultEl, dot, pendingText, request }) {
+// outdated: whether what's being tested has changed since, so the result
+// isn't shown.
+async function runTest({ btn, resultEl, dot, pendingText, request, outdated = () => false }) {
   btn.disabled = true;
   resultEl.textContent = pendingText;
   resultEl.className = "test-result";
   if (dot) dot.dataset.state = "idle";
   try {
     const res = await request();
+    if (outdated()) return undefined;
     resultEl.textContent = sentence(res.message);
     resultEl.className = `test-result ${res.ok ? "ok" : "fail"}`;
     if (dot) dot.dataset.state = res.ok ? "ok" : "fail";
     return res;
   } catch (e) {
+    if (outdated()) return undefined;
     resultEl.textContent = sentence(e.message);
     resultEl.className = "test-result fail";
     if (dot) dot.dataset.state = "fail";
@@ -2387,6 +2600,8 @@ async function testApp(appId) {
       }),
   });
   if (res?.needs_login) revealLoginFields(card);
+  if (res?.needs_database) revealDatabaseFields(card);
+  if (res?.card?.database === "postgresql") showDatabaseFields(card, true);
   if (res?.card) applyCardInfo(card, res.card);
   if (res && "certificate" in res) renderCertTrust(card, appId, res);
 }
@@ -2443,8 +2658,10 @@ function certificateDetails(title, cert) {
 
 // A self-signed certificate (#153): what the app presents now, the one
 // trusted until then if it changed, and Trust. Trust checks it's still the
-// same certificate; the card keeps it, and Save stores it.
+// same certificate; the card keeps it, and Save stores it. The database's
+// (#301, certificate_field db_trusted_cert) is read from its host and port.
 function renderCertTrust(card, appId, res) {
+  const database = res.certificate_field === "db_trusted_cert";
   const block = document.createElement("div");
   block.className = "cert-trust";
   if (!res.certificate) {
@@ -2468,11 +2685,15 @@ function renderCertTrust(card, appId, res) {
     trust.addEventListener("click", async () => {
       trust.disabled = true;
       try {
+        const field = (name) => card.querySelector(`.f-extra[data-field="${name}"]`)?.value.trim() || "";
+        const target = database
+          ? { field: "db_trusted_cert", host: field("db_host"), port: field("db_port") || "5432" }
+          : { url: card.querySelector(".f-url").value.trim() };
         const { trusted_cert: trusted } = await apiFetch(`/api/trust-certificate/${appId}`, {
           method: "POST",
-          body: JSON.stringify({ url: card.querySelector(".f-url").value.trim(), sha256: res.certificate.sha256 }),
+          body: JSON.stringify({ ...target, sha256: res.certificate.sha256 }),
         });
-        card.dataset.trustedCert = JSON.stringify(trusted);
+        card.dataset[database ? "dbTrustedCert" : "trustedCert"] = JSON.stringify(trusted);
         await testApp(appId);
         toast("Certificate trusted. Save to keep it.", "ok");
       } catch (e) {
@@ -2522,7 +2743,9 @@ async function testDestination(destId) {
   // Pasted but not yet connected: lets the server say "click Connect first".
   const pasteBox = document.getElementById(`${destId}-token-input`);
   if (pasteBox && pasteBox.value.trim()) payload.token_pasted = true;
+  const changes = S3_CARD_CHANGES;
   await runTest({
+    outdated: () => destId === "s3" && changes !== S3_CARD_CHANGES,
     btn: card.querySelector(".test-dest-btn"),
     resultEl: card.querySelector(".test-result"),
     dot: card.querySelector(".status-dot"),
@@ -2559,8 +2782,35 @@ async function testNotifyUrl() {
 }
 
 // ------------------------------------------------------------ gdrive ----
+// The redirect URI Connect sends Google, as the server built it for this
+// page (#330), or null when Backuparr couldn't use the page's Host header.
+// Not the browser's address: behind an HTTPS proxy without
+// BACKUPARR_FORCE_HTTPS, Backuparr sees http:// and sends that.
 function gdriveRedirectUri() {
-  return `${window.location.origin}/api/destinations/gdrive/oauth/callback`;
+  return GDRIVE_REDIRECT_URI;
+}
+
+// Why the Setup guide has no redirect URI to give (#330), or null. When
+// Backuparr sees this page at another address than the browser, Connect
+// would send Google that one, and its callback couldn't find this browser's
+// sign-in, so the guide says what to change instead. The address is read when
+// the page loads, so each sentence ends by saying to reload it.
+function gdriveRedirectProblem() {
+  let seen = null;
+  try {
+    seen = GDRIVE_REDIRECT_URI ? new URL(GDRIVE_REDIRECT_URI).origin : null;
+  } catch (e) {}
+  if (!seen) {
+    return "Backuparr can't use the Host header your proxy sends: make it pass on the browser's, then reload this page.";
+  }
+  if (seen === window.location.origin) return null;
+  if (PROXY_HEADERS === "ignored") {
+    return `Backuparr sees this page as ${seen}, as it didn't come from the address in BACKUPARR_TRUSTED_PROXY: set that to your proxy's IP address, recreate the container, then reload this page.`;
+  }
+  if (PROXY_HEADERS === "off" && window.location.protocol === "https:") {
+    return `Backuparr sees this page as ${seen}: behind an HTTPS reverse proxy, set BACKUPARR_FORCE_HTTPS=true, recreate the container, then reload this page.`;
+  }
+  return `Backuparr sees this page as ${seen}: your proxy must pass on the browser's Host and X-Forwarded-Proto headers, then reload this page.`;
 }
 
 async function connectGdrive() {
@@ -2662,7 +2912,7 @@ async function gdrivePickerCallback(data) {
       body: JSON.stringify({ folder_id: folder.id, folder_name: folder.name }),
     });
     toast(`Backing up to "${folder.name}"`, "ok");
-    await loadConfig();
+    await refreshDestCard("gdrive", false);
   } catch (e) {
     toast(`Could not save the selected folder: ${clause(e.message)}`, "fail");
   }
@@ -2673,10 +2923,32 @@ async function disconnectGdrive() {
   try {
     await apiFetch("/api/destinations/gdrive/disconnect", { method: "POST" });
     toast("Google Drive disconnected", "ok");
-    await loadConfig();
+    await refreshDestCard("gdrive");
   } catch (e) {
     toast(`Could not disconnect: ${clause(e.message)}`, "fail");
   }
+}
+
+// A destination's card once it's connected, disconnected or given a folder:
+// how it is now, as the server has saved it. loadConfig() would drop whatever
+// else was typed on the page and not saved yet. switched: connecting it and
+// disconnecting it switch it on or off too; choosing a folder doesn't.
+async function refreshDestCard(destId, switched = true) {
+  const cfg = (await apiFetch("/api/config")).destinations[destId];
+  if (switched) {
+    const card = destCard(destId);
+    card.querySelector(".d-enabled").checked = cfg.enabled;
+    card.querySelector(".app-card-body").classList.toggle("hidden", !cfg.enabled);
+    if (SETTINGS_SNAPSHOT !== null) {
+      const saved = JSON.parse(SETTINGS_SNAPSHOT);
+      saved.destinations[destId].enabled = cfg.enabled;
+      SETTINGS_SNAPSHOT = JSON.stringify(saved);
+    }
+  }
+  if (destId === "gdrive") updateGdriveUI(cfg);
+  else if (destId === "proton") updateProtonUI(cfg);
+  else updateTokenDestUI(destId, cfg);
+  updateStorageHints();
 }
 
 // ------------------------------------------- token-paste destinations ----
@@ -2717,7 +2989,7 @@ async function connectTokenDest(destId) {
     });
     input.value = "";
     toast(`${label} connected`, "ok");
-    await loadConfig();
+    await refreshDestCard(destId);
   } catch (e) {
     toast(`Could not connect: ${clause(e.message)}`, "fail");
   } finally {
@@ -2731,7 +3003,145 @@ async function disconnectTokenDest(destId) {
   try {
     await apiFetch(`/api/destinations/${destId}/disconnect`, { method: "POST" });
     toast(`${label} disconnected`, "ok");
-    await loadConfig();
+    await refreshDestCard(destId);
+  } catch (e) {
+    toast(`Could not disconnect: ${clause(e.message)}`, "fail");
+  }
+}
+
+// ------------------------------------------------------- Proton Drive ----
+// The user signs in on Proton's own page, in a window of its own, while the
+// server waits (destinations/proton_sign_in.py). This asks how it's going until
+// it ends. The link to that page is a button too: for a window the browser
+// blocked or the user closed, and to open it on another device.
+const PROTON_SESSION = 'Proton Drive Generic Client';
+const PROTON_POLL_MS = 3000;
+let PROTON_CFG = {};
+let PROTON_TIMER = null;
+let PROTON_WINDOW = false; // whether this sign-in's page opened in a window
+
+function showProtonState({ connected = false, url = null, busy = false, open = false, text }) {
+  const show = (id, on) => document.getElementById(id).classList.toggle("hidden", !on);
+  const card = destCard("proton");
+  const waiting = busy || !!url;
+  // Switched off, but there's something to read here: a sign-in started
+  // before this page was loaded, or what's left to do after disconnecting.
+  if (waiting || open) card.querySelector(".app-card-body").classList.remove("hidden");
+  card.querySelector(".test-dest-btn").classList.toggle("hidden", waiting);
+  const result = card.querySelector(".test-result");
+  result.textContent = "";
+  result.className = "test-result";
+  show("proton-connect-btn", !connected && !waiting);
+  show("proton-sign-in-link", !!url);
+  show("proton-cancel-btn", !!url);
+  show("proton-disconnect-btn", connected);
+  show("proton-notice", !connected);
+  const link = document.getElementById("proton-sign-in-link");
+  if (url) link.href = url;
+  else link.removeAttribute("href");
+  // The way in when there's no window, and only a way back to it when there is.
+  link.classList.toggle("btn-primary", !PROTON_WINDOW);
+  link.classList.toggle("btn-ghost", PROTON_WINDOW);
+  link.textContent = PROTON_WINDOW ? "Open it again" : "Open sign-in page";
+  document.getElementById("proton-status").textContent = text;
+}
+
+function updateProtonUI(cfg) {
+  PROTON_CFG = cfg;
+  if (cfg.connected) {
+    stopProtonPoll();
+    const since = cfg.signed_in_at ? ` since ${fmtTime(cfg.signed_in_at)}` : "";
+    showProtonState({
+      connected: true,
+      text: `Connected${since} - backing up to the Backuparr folder in your Proton Drive. Proton lists this session as "${PROTON_SESSION}".`,
+    });
+    return;
+  }
+  if (PROTON_TIMER !== null) return; // a sign-in is going on: it says so itself
+  showProtonState({ text: cfg.enabled ? "Not connected any more - connect again to go on backing up here." : "Not connected yet." });
+  // One started before this page was loaded.
+  apiFetch("/api/destinations/proton/connect").then((status) => {
+    if (status.state === "waiting" && PROTON_TIMER === null) protonSignInStatus(status);
+  }).catch(() => {});
+}
+
+function stopProtonPoll() {
+  clearTimeout(PROTON_TIMER);
+  PROTON_TIMER = null;
+}
+
+async function protonSignInStatus(status) {
+  if (status.state === "waiting") {
+    showProtonState({
+      url: status.url, busy: true,
+      text: PROTON_WINDOW ? "Sign in to Proton in the new window, within 10 minutes. This page updates by itself."
+        : "Open Proton's sign-in page and sign in, within 10 minutes. This page updates by itself.",
+    });
+    PROTON_TIMER = setTimeout(async () => {
+      let next = status;
+      try {
+        next = await apiFetch("/api/destinations/proton/connect");
+      } catch (e) { /* asked again */ }
+      if (PROTON_TIMER !== null) protonSignInStatus(next);
+    }, PROTON_POLL_MS);
+    return;
+  }
+  stopProtonPoll();
+  PROTON_WINDOW = false;
+  if (status.state === "connected") {
+    toast("Proton Drive connected", "ok");
+    await refreshDestCard("proton");
+  } else {
+    showProtonState({ text: "Not connected yet." });
+    if (status.state === "failed") toast(`Could not connect: ${clause(status.error)}`, "fail");
+  }
+}
+
+async function connectProton() {
+  // Opened by the click itself, empty, as a browser blocks one that's opened
+  // later. Null when it's blocked all the same.
+  const page = window.open("", "_blank", "popup,width=560,height=760");
+  if (page) page.document.body.textContent = "Opening Proton's sign-in page...";
+  showProtonState({ busy: true, text: "Asking Proton for a sign-in page..." });
+  try {
+    const status = await apiFetch("/api/destinations/proton/connect", { method: "POST" });
+    PROTON_WINDOW = !!page && !!status.url;
+    if (PROTON_WINDOW) {
+      // Proton's page gets no hold on this one. Nor has this one on it, so
+      // it's the user's to close.
+      page.opener = null;
+      page.location.replace(status.url);
+    } else if (page) {
+      page.close();
+    }
+    await protonSignInStatus(status);
+  } catch (e) {
+    if (page) page.close();
+    showProtonState({ text: "Not connected yet." });
+    toast(`Could not connect: ${clause(e.message)}`, "fail");
+  }
+}
+
+async function cancelProtonSignIn() {
+  stopProtonPoll();
+  PROTON_WINDOW = false;
+  showProtonState({ text: "Not connected yet." });
+  try {
+    await apiFetch("/api/destinations/proton/connect/cancel", { method: "POST" });
+  } catch (e) { /* it ends by itself within 10 minutes */ }
+}
+
+async function disconnectProton() {
+  if (!confirm("Disconnect Proton Drive? Existing backups already there are left untouched.")) return;
+  const since = PROTON_CFG.signed_in_at ? ` (signed in ${fmtTime(PROTON_CFG.signed_in_at)})` : "";
+  try {
+    await apiFetch("/api/destinations/proton/disconnect", { method: "POST" });
+    toast("Proton Drive disconnected", "ok");
+    await refreshDestCard("proton");
+    showProtonState({
+      open: true,
+      text: `Disconnected. Now revoke "${PROTON_SESSION}"${since} in your Proton account, under Security and privacy > Session management.`,
+    });
   } catch (e) {
     toast(`Could not disconnect: ${clause(e.message)}`, "fail");
   }
@@ -2768,7 +3178,14 @@ function openSetupGuide(destId) {
       li.appendChild(pre);
     }
     if (typeof step === "object" && step.redirect_uri) {
-      document.getElementById("setup-guide-redirect-input").value = gdriveRedirectUri();
+      // Nothing to register until Backuparr sees the browser's address.
+      const problem = gdriveRedirectProblem();
+      document.getElementById("setup-guide-redirect-input").value = problem ? "" : gdriveRedirectUri();
+      document.getElementById("setup-guide-redirect-label").classList.toggle("hidden", Boolean(problem));
+      document.getElementById("setup-guide-redirect-row").classList.toggle("hidden", Boolean(problem));
+      const warning = document.getElementById("setup-guide-redirect-warning");
+      warning.textContent = problem || "";
+      warning.classList.toggle("hidden", !problem);
       li.appendChild(redirectBlock);
       redirectBlock.classList.remove("hidden");
     }
@@ -2923,7 +3340,11 @@ function bindAppCard(card) {
   });
   card.querySelector(".test-btn")?.addEventListener("click", () => testApp(card.dataset.app));
   card.querySelectorAll("select.f-extra").forEach((select) => select.addEventListener("change", () => showInstallOptions(card)));
-  card.querySelector(".f-enabled").addEventListener("change", (event) => setAppCardExpanded(card, event.target.checked));
+  card.querySelector(".f-extra[data-reveals-database]")?.addEventListener("change", () => applyDatabaseSwitch(card));
+  card.querySelector(".f-enabled").addEventListener("change", (event) => {
+    setAppCardExpanded(card, event.target.checked);
+    updateInstanceAdd(instanceType(card.dataset.app));
+  });
   card.querySelector(".f-name")?.addEventListener("input", () => {
     updateInstanceCardLabel(card);
     relabelHeaderScopes(card.dataset.app, card.querySelector("h3").textContent);
@@ -2958,6 +3379,7 @@ function initSettingsEvents() {
   document.getElementById("notify-test-btn").addEventListener("click", testNotifyUrl);
   initScheduleEvents();
   initStorageHintEvents();
+  initS3Events();
 
   document.querySelectorAll(".test-dest-btn").forEach((btn) => {
     btn.addEventListener("click", () => testDestination(btn.closest(".dest-card").dataset.dest));
@@ -2982,6 +3404,10 @@ function initSettingsEvents() {
   const gdriveDisconnectBtn = document.getElementById("gdrive-disconnect-btn");
   if (gdriveDisconnectBtn) gdriveDisconnectBtn.addEventListener("click", disconnectGdrive);
 
+  document.getElementById("proton-connect-btn").addEventListener("click", connectProton);
+  document.getElementById("proton-cancel-btn").addEventListener("click", cancelProtonSignIn);
+  document.getElementById("proton-disconnect-btn").addEventListener("click", disconnectProton);
+
   Object.keys(TOKEN_DESTS).forEach((destId) => {
     const connectBtn = document.getElementById(`${destId}-connect-btn`);
     if (connectBtn) connectBtn.addEventListener("click", () => connectTokenDest(destId));
@@ -2991,6 +3417,37 @@ function initSettingsEvents() {
 }
 
 // -------------------------------------------------------------- run tab ----
+// What came of the last run: each failure on a line of its own, and the apps
+// that succeeded as a count that opens to their names.
+function runResults(ok, failed) {
+  const parts = [];
+  if (failed.length) {
+    const head = document.createElement("strong");
+    head.className = "run-failed-count";
+    head.textContent = `${failed.length} failed`;
+    const list = document.createElement("ul");
+    list.className = "run-failures";
+    failed.forEach((entry) => {
+      const li = document.createElement("li");
+      li.textContent = namedFailure(entry);
+      if (isCertificateFailure(entry)) li.append(" ", cardLink(entry.split(": ")[0]));
+      list.appendChild(li);
+    });
+    parts.push(head, list);
+  }
+  if (ok.length) {
+    const details = document.createElement("details");
+    details.className = "run-succeeded";
+    const count = document.createElement("summary");
+    count.textContent = `${ok.length} succeeded`;
+    const names = document.createElement("p");
+    names.textContent = ok.map(appLabel).join(", ");
+    details.append(count, names);
+    parts.push(details);
+  }
+  return parts;
+}
+
 function renderRunState(state) {
   const summary = document.getElementById("run-summary");
   const logView = document.getElementById("run-log");
@@ -3032,12 +3489,9 @@ function renderRunState(state) {
     }
   } else if (state.finished_at) {
     addPart(null, `Last run finished ${fmtTime(state.finished_at)}`);
-    addPart("OK:", (state.ok || []).map(appLabel).join(", ") || "none");
-    if ((state.failed || []).length) {
-      addPart("Failed:", state.failed.map(namedFailure).join("; "), true);
-      state.failed.filter(isCertificateFailure).forEach((entry) => summary.appendChild(cardLink(entry.split(": ")[0])));
-    }
   }
+  if (!state.running && state.next_run) addPart(null, `Next run ${fmtTime(state.next_run)}`);
+  if (!state.running && state.finished_at) summary.append(...runResults(state.ok || [], state.failed || []));
 
   if (state.running && state.total_apps) {
     progress.classList.remove("hidden");
@@ -3197,7 +3651,10 @@ async function deleteBackup(destId, appId, filename, row) {
   try {
     await whileStorageWakes(destId, apiFetch(`/api/history/${destId}/${appId}/${encodeURIComponent(filename)}`, { method: "DELETE" }),
       () => toast(STORAGE_WAIT_TEXT));
+    const section = row.closest(".history-app");
     row.remove();
+    showNewest(section); // an older one takes its place
+    updateHistoryBulkBar();
     toast(`Deleted ${filename}`, "ok");
   } catch (e) {
     toast(`Delete failed: ${clause(e.message)}`, "fail");
@@ -3237,6 +3694,7 @@ async function initHistoryTab() {
 function initHistoryEvents() {
   document.getElementById("history-refresh-btn").addEventListener("click", loadHistory);
   document.getElementById("h-destination").addEventListener("change", loadHistory);
+  document.getElementById("h-filter").addEventListener("input", filterHistory);
   document.getElementById("history-select-btn").addEventListener("click", () =>
     setHistorySelecting(!document.getElementById("history-root").classList.contains("selecting")));
   document.getElementById("history-bulk-download").addEventListener("click", downloadPicked);
@@ -3244,10 +3702,64 @@ function initHistoryEvents() {
   document.getElementById("history-bulk-cancel").addEventListener("click", () => setHistorySelecting(false));
 }
 
+// The apps whose older backups are shown too, until the page is loaded again.
+const HISTORY_ALL_SHOWN = new Set();
+const HISTORY_NEWEST = 3;
+
+// An app's newest backups, and a button for the rest. The newest good one is
+// always among them, even after a few failed runs.
+function showNewest(section) {
+  const all = HISTORY_ALL_SHOWN.has(section.dataset.app);
+  const rows = Array.from(section.querySelectorAll("tbody tr"));
+  const shown = new Set(rows.slice(0, HISTORY_NEWEST));
+  const good = rows.find((row) => !row.classList.contains("history-missing"));
+  if (good) shown.add(good);
+  const more = rows.length - shown.size;
+  rows.forEach((row) => row.classList.toggle("hidden", !all && more > 1 && !shown.has(row)));
+  const button = section.querySelector(".history-more");
+  button.classList.toggle("hidden", more <= 1);
+  button.textContent = all ? `Show the newest ${shown.size}` : `Show all ${rows.length}`;
+  button.setAttribute("aria-expanded", String(all));
+}
+
+function showAllOf(section) {
+  HISTORY_ALL_SHOWN.add(section.dataset.app);
+  showNewest(section);
+}
+
+// Only the apps whose name has the text typed in Find an app, their
+// categories open; without any, each category as it was left.
+function filterHistory() {
+  const text = document.getElementById("h-filter").value.trim().toLowerCase();
+  const layout = savedLayout("history");
+  let found = 0;
+  document.querySelectorAll("#history-root .history-category").forEach((group) => {
+    let here = 0;
+    group.querySelectorAll(".history-app").forEach((section) => {
+      const match = appLabel(section.dataset.app).toLowerCase().includes(text);
+      section.classList.toggle("hidden", !match);
+      here += match;
+    });
+    group.classList.toggle("hidden", !here);
+    setOpen(group.querySelector(".category-head"), group.querySelector(".category-body"),
+      !!text || layout[group.dataset.category] !== false);
+    found += here;
+  });
+  const none = document.getElementById("history-no-match");
+  const listed = document.querySelector("#history-root .history-app");
+  none.textContent = listed && !found ? "No app with backups here has that in its name." : "";
+  none.classList.toggle("hidden", !none.textContent);
+  updateHistoryBulkBar();
+}
+
+let historySeq = 0; // a slower destination picked before this one can answer after it
+
 async function loadHistory() {
+  const seq = ++historySeq;
   const root = document.getElementById("history-root");
   const destId = document.getElementById("h-destination").value;
   clearHistorySelection();
+  document.getElementById("history-no-match").classList.add("hidden");
   root.textContent = "Loading...";
   if (!destId) {
     root.innerHTML = '<p class="empty-note">No destinations enabled - turn one on in Settings first.</p>';
@@ -3255,10 +3767,11 @@ async function loadHistory() {
   }
   try {
     const history = await whileStorageWakes(destId, apiFetch(`/api/history/${destId}`), () => {
-      root.textContent = STORAGE_WAIT_TEXT;
+      if (seq === historySeq) root.textContent = STORAGE_WAIT_TEXT;
     });
-    renderHistory(root, destId, history);
+    if (seq === historySeq) renderHistory(root, destId, history);
   } catch (e) {
+    if (seq !== historySeq) return;
     root.innerHTML = "";
     const p = document.createElement("p");
     p.className = "empty-note";
@@ -3282,7 +3795,11 @@ function renderHistory(root, destId, history) {
     if (!ids.length) return;
     const group = document.createElement("section");
     group.className = "history-category";
+    group.dataset.category = category.id;
+    const title = document.createElement("h2");
+    title.className = "category-title";
     const head = categoryHead(category, `history-category-${category.id}`);
+    title.appendChild(head);
     const body = document.createElement("div");
     body.className = "category-body";
     body.id = `history-category-${category.id}`;
@@ -3292,11 +3809,14 @@ function renderHistory(root, destId, history) {
     head.addEventListener("click", () => {
       const open = !isOpen(head);
       setOpen(head, body, open);
-      rememberOpen("history", category.id, open);
+      // While looking for an app they're all open, which isn't how they were left.
+      if (!document.getElementById("h-filter").value.trim()) rememberOpen("history", category.id, open);
+      updateHistoryBulkBar();
     });
-    group.append(head, body);
+    group.append(title, body);
     root.appendChild(group);
   });
+  filterHistory();
 }
 
 function categoryHead(category, controls) {
@@ -3325,15 +3845,18 @@ function categoryHead(category, controls) {
 function historyAppSection(destId, appId, entries) {
   const section = document.createElement("div");
   section.className = "history-app";
+  section.dataset.app = appId;
   const heading = document.createElement("h3");
   const all = document.createElement("input");
   all.type = "checkbox";
   all.className = "history-select history-select-all";
   all.setAttribute("aria-label", `Select every ${appLabel(appId)} backup`);
   all.addEventListener("change", () => {
+    const picked = all.checked;
+    if (picked) showAllOf(section); // nothing is picked unseen
     section.querySelectorAll("tbody .history-select").forEach((box) => {
-      box.checked = all.checked;
-      setHistoryPicked(box, all.checked);
+      box.checked = picked;
+      setHistoryPicked(box, picked);
     });
     updateHistoryBulkBar();
   });
@@ -3357,7 +3880,8 @@ function historyAppSection(destId, appId, entries) {
     nameText.className = "history-file";
     nameText.textContent = e.name;
     nameTd.append(historyCheckbox({ kind: "backup", app: appId, file: e.name, encrypted: e.encrypted }, e.name),
-      nameText, encryptionBadge(e.encrypted));
+      nameText);
+    if (!e.encrypted) nameTd.appendChild(notEncryptedBadge());
     if (e.metadata) nameTd.appendChild(metadataBadge());
     const versionTd = document.createElement("td");
     versionTd.textContent = e.app_version || "-";
@@ -3373,14 +3897,16 @@ function historyAppSection(destId, appId, entries) {
     const dlLink = document.createElement("a");
     dlLink.className = "icon-btn";
     dlLink.title = "Download this backup";
-    dlLink.textContent = "↓";
+    dlLink.setAttribute("aria-label", `Download ${e.name}`);
+    dlLink.appendChild(rowIcon("download"));
     dlLink.href = `/api/history/${encodeURIComponent(destId)}/${encodeURIComponent(appId)}/${encodeURIComponent(e.name)}/download`;
     warnWhenDownloadIsDecrypted(dlLink, appId, e);
     const delBtn = document.createElement("button");
     delBtn.type = "button";
-    delBtn.className = "icon-btn";
+    delBtn.className = "icon-btn icon-btn-delete";
     delBtn.title = "Delete this backup";
-    delBtn.textContent = "×";
+    delBtn.setAttribute("aria-label", `Delete ${e.name}`);
+    delBtn.appendChild(rowIcon("delete"));
     delBtn.addEventListener("click", () => deleteBackup(destId, appId, e.name, tr));
     if (e.run_id) actionsTd.append(viewLogButton(appId, e.run_id));
     actionsTd.append(dlLink, delBtn);
@@ -3388,8 +3914,34 @@ function historyAppSection(destId, appId, entries) {
     tbody.appendChild(tr);
   });
   table.appendChild(tbody);
-  section.appendChild(table);
+  const more = document.createElement("button");
+  more.type = "button";
+  more.className = "link-btn history-more";
+  more.addEventListener("click", () => {
+    if (HISTORY_ALL_SHOWN.delete(appId)) showNewest(section);
+    else showAllOf(section);
+    updateHistoryBulkBar();
+  });
+  section.append(table, more);
+  showNewest(section);
   return section;
+}
+
+const ROW_ICONS = {
+  download: "M12 4v11M7 10.5l5 5 5-5M5 20h14",
+  delete: "M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10.2 11v5.5M13.8 11v5.5",
+};
+
+function rowIcon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", "row-icon");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", ROW_ICONS[name]);
+  svg.appendChild(path);
+  return svg;
 }
 
 // ------------------------------------------------- picking several (#148) ----
@@ -3437,11 +3989,19 @@ function clearHistorySelection() {
   updateHistoryBulkBar();
 }
 
+// How many of the picked rows are folded away or filtered out.
+function unseenPicks() {
+  const unseen = Array.from(document.querySelectorAll("#history-root tbody .history-select"))
+    .filter((box) => box.checked && box.closest(".hidden")).length;
+  return unseen ? ` (${unseen} not shown)` : "";
+}
+
 function updateHistoryBulkBar() {
+  if (HISTORY_BUSY) return; // the bar shows the progress, its buttons off
   showHistoryBulkError(null);
   const items = Array.from(HISTORY_PICKED.values());
   const backups = items.filter((item) => item.kind === "backup");
-  document.getElementById("history-bulk-count").textContent = `${items.length} selected`;
+  document.getElementById("history-bulk-count").textContent = `${items.length} selected${unseenPicks()}`;
   document.getElementById("history-bulk-download").disabled = !backups.length;
   document.getElementById("history-bulk-delete").disabled = !items.length;
   // Each app's "every backup" box: ticked, empty or in between.
@@ -3527,7 +4087,7 @@ async function deletePicked() {
   const runs = items.filter((item) => item.kind === "run");
   const what = [backups.length && countText(backups.length, "backup", "backups"),
     runs.length && countText(runs.length, "failed run", "failed runs")].filter(Boolean).join(" and ");
-  if (!what || HISTORY_BUSY || !confirm(`Delete ${what} from ${destLabel(destId)}? This can't be undone.`)) return;
+  if (!what || HISTORY_BUSY || !confirm(`Delete ${what}${unseenPicks()} from ${destLabel(destId)}? This can't be undone.`)) return;
   // One per request, so the count goes up by one; each is one delete either way.
   const failed = [];
   let deleted = 0;
@@ -3558,7 +4118,9 @@ async function deletePicked() {
   document.querySelectorAll("#history-root tbody .history-select").forEach((box) => {
     const item = JSON.parse(box.dataset.item);
     box.checked = keep.has(historyKey(item));
-    if (box.checked) HISTORY_PICKED.set(historyKey(item), item);
+    if (!box.checked) return;
+    HISTORY_PICKED.set(historyKey(item), item);
+    showAllOf(box.closest(".history-app"));
   });
   updateHistoryBulkBar();
   document.getElementById("history-bulk-count").textContent =
@@ -3574,6 +4136,9 @@ function showHistoryBulkError(text) {
 
 // ---------------------------------------------------------- restore tab ----
 let RESTORE_STATE = { app: null, file: null, servers: [] };
+// Bazarr's backup folder as last loaded or saved, not as edited in Settings:
+// the folder a restore uses when its own field is left blank.
+let SAVED_BAZARR_BACKUP_DIR = "";
 
 function initRestoreAppOptions() {
   const select = document.getElementById("r-app");
@@ -3584,6 +4149,7 @@ function initRestoreAppOptions() {
   addCategoryOptions(select, APP_META.flatMap((m) =>
     [m.id, ...Array.from(INSTANCE_NAMES.keys()).filter((appId) => instanceType(appId) === m.id)]));
   if (Array.from(select.options).some((opt) => opt.value === previous)) select.value = previous;
+  if (applyRestoreKeyRule()) updateRestoreOverrideVisibility();
 }
 
 // <label class="field">: a caption, a muted "(hint)" if any, and an input
@@ -3605,6 +4171,38 @@ function overrideField(caption, hint, inputProps) {
   return label;
 }
 
+// A switch for Restore to a different target, such as the database's TLS
+// (#301), starting at the saved value: it's sent whether on or off.
+function overrideSwitch(caption, hint, checked) {
+  const label = document.createElement("label");
+  label.className = "field toggle-field";
+  const toggle = document.createElement("span");
+  toggle.className = "switch";
+  const input = Object.assign(document.createElement("input"), { type: "checkbox", className: "r-ovr-extra", defaultChecked: !!checked });
+  const slider = document.createElement("span");
+  slider.className = "slider";
+  toggle.append(input, slider);
+  const text = document.createElement("span");
+  text.textContent = caption;
+  if (hint) {
+    const muted = document.createElement("span");
+    muted.className = "muted";
+    muted.textContent = `(${hint})`;
+    text.append(" ", muted);
+  }
+  label.append(toggle, text);
+  return label;
+}
+
+// Whether the app's card shows field f with its current settings (show_if:
+// AdGuard Home's folders only for its Mounted folders method, #294).
+function fieldShownOnCard(appId, f) {
+  if (!f.show_if) return true;
+  const card = appCard(appId);
+  const value = (name) => card?.querySelector(`.f-extra[data-field="${name}"]`)?.value || "";
+  return f.show_if.some((cond) => Object.entries(cond).every(([name, values]) => values.includes(value(name))));
+}
+
 function renderRestoreOverride() {
   const appId = document.getElementById("r-app").value;
   const meta = appMeta(appId);
@@ -3614,21 +4212,53 @@ function renderRestoreOverride() {
 
   const block = document.createElement("div");
   block.className = "extra-field-block";
+  // Technitium's card key never restores (#288): this restore's own key does.
+  if (meta.restore_needs_own_key && meta.restore_key_note) {
+    const note = document.createElement("p");
+    note.className = "hint";
+    note.textContent = meta.restore_key_note;
+    block.appendChild(note);
+  }
 
-  block.appendChild(overrideField("URL", "the saved key, passwords and headers only go to the app's own URL",
-    { type: "text", id: "r-ovr-url", placeholder: meta.url_placeholder || "" }));
+  // Blank keeps the app's own URL (#286): a new install's key at the same
+  // address. Its placeholder is that URL, as on the app's card.
+  const ownUrl = appCard(appId)?.querySelector(".f-url")?.value.trim();
+  block.appendChild(overrideField("URL", "blank keeps the app's own; the saved key, passwords, headers and folders only go there",
+    { type: "text", id: "r-ovr-url", placeholder: ownUrl || meta.url_placeholder || "" }));
   if (!meta.no_api_key) {
-    const hint = meta.key_required ? meta.key_help : `optional${meta.key_help ? ` \u2014 ${meta.key_help}` : ""}`;
+    // Portainer's restore goes onto a new install, which has no key yet
+    // (#283): one given here is checked once the restored app is back.
+    const hint = meta.restore_without_key ? "optional - one from the backup, checked after the restore"
+      : meta.restore_key_help ? meta.restore_key_help
+      : meta.key_required ? meta.key_help : `optional${meta.key_help ? ` \u2014 ${meta.key_help}` : ""}`;
     block.appendChild(overrideField(meta.key_label || "API key", hint, { type: "password", id: "r-ovr-api_key" }));
   }
-  // A restore never needs the app's web login (login_only fields).
-  (meta.extra_fields || []).filter((f) => !f.login_only && !f.option).forEach((f) => {
-    const field = overrideField(f.label, f.help, { type: f.type, className: "r-ovr-extra", placeholder: f.placeholder || "" });
+  // A restore never needs the app's web login (login_only fields). The
+  // database's login (#301) is given for another database: the saved one
+  // only goes to the app's own.
+  (meta.extra_fields || []).filter((f) => !f.login_only && !f.option && fieldShownOnCard(appId, f)).forEach((f) => {
+    const hint = f.name === "db_username" ? "blank keeps the saved one, which only goes to the app's own database" : f.help;
+    const field = f.type === "switch"
+      ? overrideSwitch(f.label, f.help, appCard(appId)?.querySelector(`.f-extra[data-field="${f.name}"]`)?.checked)
+      : overrideField(f.label, hint, { type: f.type, className: "r-ovr-extra", placeholder: f.placeholder || "" });
     field.querySelector("input").dataset.field = f.name;
     block.appendChild(field);
   });
 
   root.appendChild(block);
+}
+
+// An app whose card key never restores (#288) always has Restore to a
+// different target on, for this restore's own key; any other app starts
+// with it off once that app is left.
+function applyRestoreKeyRule() {
+  const toggle = document.getElementById("r-override-toggle");
+  const forced = !!appMeta(document.getElementById("r-app").value)?.restore_needs_own_key;
+  const was = toggle.checked;
+  if (forced) toggle.checked = true;
+  else if (toggle.disabled) toggle.checked = false;
+  toggle.disabled = forced;
+  return toggle.checked !== was;
 }
 
 function updateRestoreOverrideVisibility() {
@@ -3643,23 +4273,63 @@ function readRestoreOverride() {
     url: document.getElementById("r-ovr-url").value.trim(),
     api_key: document.getElementById("r-ovr-api_key")?.value.trim() || "",
   };
+  // Passwords as typed, as the app's card saves them.
   document.querySelectorAll("#r-override .r-ovr-extra").forEach((input) => {
-    override[input.dataset.field] = input.value.trim();
+    override[input.dataset.field] = input.type === "checkbox" ? input.checked
+      : input.type === "password" ? input.value : input.value.trim();
   });
   return override;
 }
 
+// Each listed backup's recorded app version, by file name.
+let restoreVersions = {};
+
+// A new install's own certificate, trusted on the Restore tab for one
+// restore (#283, restore_trusts_certificate): {app, url, cert}. Never saved;
+// it goes with the check and the restore only while the app and the
+// target's URL are the ones it was read from.
+let RESTORE_CERT = null;
+
+function restoreTargetUrl(appId) {
+  const override = readRestoreOverride();
+  return (override && override.url) || appCard(appId)?.querySelector(".f-url")?.value.trim() || "";
+}
+
+function restoreCert(appId) {
+  return RESTORE_CERT && RESTORE_CERT.app === appId && RESTORE_CERT.url === restoreTargetUrl(appId)
+    ? RESTORE_CERT.cert : null;
+}
+
+// An app restored both ways (#283, alongside_restore): its Manual restore
+// comes after Backuparr's restore and its log; one restored only by hand
+// has just the manual panel, under the backup's picker.
+function placeManualRestore(alongside) {
+  const manual = document.getElementById("r-manual");
+  const anchor = alongside ? document.getElementById("restore-log").nextSibling : document.getElementById("r-auto");
+  manual.parentNode.insertBefore(manual, anchor);
+  manual.classList.toggle("restore-manual-alongside", alongside);
+}
+
+let restoreFilesSeq = 0; // as History's: another app or destination can be picked meanwhile
+
 async function loadRestoreFiles() {
+  const seq = ++restoreFilesSeq;
+  restoreCheckSeq += 1; // an earlier check's answer is for another app or backup
+  setRestoreReady(false);
   const destId = document.getElementById("r-destination").value;
   const appId = document.getElementById("r-app").value;
   const fileSelect = document.getElementById("r-file");
   fileSelect.innerHTML = "<option>Loading...</option>";
+  restoreVersions = {};
   document.getElementById("r-extra").innerHTML = "";
   showRestoreKeyField(false);
-  const manual = Boolean(appMeta(appId)?.manual_restore);
-  document.getElementById("r-auto").classList.toggle("hidden", manual);
+  RESTORE_CERT = null;
+  const manualMeta = appMeta(appId)?.manual_restore;
+  const manual = Boolean(manualMeta);
+  document.getElementById("r-auto").classList.toggle("hidden", manual && !manualMeta.alongside_restore);
   document.getElementById("r-manual").classList.toggle("hidden", !manual);
   document.getElementById("r-manual").replaceChildren();
+  placeManualRestore(Boolean(manualMeta?.alongside_restore));
   if (!destId) {
     fileSelect.innerHTML = "<option>No destinations enabled</option>";
     if (manual) renderManualRestore();
@@ -3667,9 +4337,11 @@ async function loadRestoreFiles() {
   }
   try {
     const res = await whileStorageWakes(destId, apiFetch(`/api/restore/${destId}/${appId}/backups`), () => {
-      fileSelect.options[0].textContent = STORAGE_WAIT_TEXT;
+      if (seq === restoreFilesSeq) fileSelect.options[0].textContent = STORAGE_WAIT_TEXT;
     });
+    if (seq !== restoreFilesSeq) return;
     fileSelect.innerHTML = "";
+    restoreVersions = res.versions || {};
     if (!res.files.length) {
       fileSelect.innerHTML = '<option value="">No backups found</option>';
       setRestoreReady(false);
@@ -3684,6 +4356,7 @@ async function loadRestoreFiles() {
     });
     renderRestoreExtra();
   } catch (e) {
+    if (seq !== restoreFilesSeq) return;
     fileSelect.innerHTML = "";
     const opt = document.createElement("option");
     opt.textContent = "Error loading backups";
@@ -3694,8 +4367,8 @@ async function loadRestoreFiles() {
 
 // Restore stays disabled until the backup's version has been checked
 // against the installed app - first, while the app is still running, so
-// Emby, Plex, Seerr, LazyLibrarian and Vaultwarden are only asked to stop
-// after it.
+// Emby, Plex, Seerr, LazyLibrarian, Vaultwarden and Navidrome are only asked
+// to stop after it.
 let restoreCheckSeq = 0;
 
 function setRestoreReady(ready) {
@@ -3722,10 +4395,33 @@ function renderManualRestore() {
   const meta = appMeta(appId);
   const root = document.getElementById("r-manual");
   root.replaceChildren();
+  // Steps with "files" are only for the backups they match (#294: AdGuard
+  // Home's folder backups, not its API ones).
+  const forFile = !meta.manual_restore.files || new RegExp(meta.manual_restore.files).test(file || "");
+  root.classList.toggle("hidden", !forFile);
+  if (!forFile) return;
+  const alongside = Boolean(meta.manual_restore.alongside_restore);
+  if (alongside) {
+    const heading = document.createElement("h3");
+    heading.className = "restore-manual-title";
+    heading.textContent = "Manual restore";
+    root.appendChild(heading);
+  }
   const intro = document.createElement("p");
   intro.className = "hint";
-  intro.textContent = `Backuparr can't restore ${meta.label} itself. Download the backup and follow these steps.`;
+  intro.textContent = alongside
+    ? `Or restore it in ${meta.label} yourself: download the backup and follow these steps.`
+    : `Backuparr can't restore ${meta.label} itself. Download the backup and follow these steps.`;
   root.appendChild(intro);
+  // The app's own restore needs this version installed.
+  const version = file && Object.hasOwn(restoreVersions, file) ? restoreVersions[file] : "";
+  if (version) {
+    const made = document.createElement("p");
+    made.className = "hint";
+    // UniFi's names its product ("UniFi OS 5.1.42"): the label isn't repeated.
+    made.textContent = `This backup is from ${version.startsWith(`${meta.label} `) ? version : `${meta.label} ${version}`}.`;
+    root.appendChild(made);
+  }
   if (destId && file) {
     const row = document.createElement("div");
     row.className = "save-row";
@@ -3742,10 +4438,15 @@ function renderManualRestore() {
       root.appendChild(note);
     }
   }
-  meta.manual_restore.steps.forEach(({ title, steps }) => {
-    const heading = document.createElement("h3");
-    heading.className = "restore-steps-title";
-    heading.textContent = title;
+  const groups = meta.manual_restore.steps;
+  groups.forEach(({ title, steps }) => {
+    // Under the Manual restore heading, a lone list needs no title of its own.
+    if (!alongside || groups.length > 1) {
+      const heading = document.createElement("h3");
+      heading.className = "restore-steps-title";
+      heading.textContent = title;
+      root.appendChild(heading);
+    }
     const list = document.createElement("ol");
     list.className = "restore-steps";
     steps.forEach((step) => {
@@ -3753,7 +4454,7 @@ function renderManualRestore() {
       item.textContent = step;
       list.appendChild(item);
     });
-    root.append(heading, list);
+    root.appendChild(list);
   });
   const docs = document.createElement("a");
   docs.href = meta.manual_restore.docs;
@@ -3768,9 +4469,10 @@ function renderManualRestore() {
 async function renderRestoreExtra() {
   const destId = document.getElementById("r-destination").value;
   const appId = document.getElementById("r-app").value;
-  if (appMeta(appId)?.manual_restore) {
+  const manual = appMeta(appId)?.manual_restore;
+  if (manual) {
     renderManualRestore();
-    return;
+    if (!manual.alongside_restore) return;
   }
   const file = document.getElementById("r-file").value;
   const extraRoot = document.getElementById("r-extra");
@@ -3780,12 +4482,21 @@ async function renderRestoreExtra() {
 
   const block = document.createElement("div");
   block.className = "extra-field-block restore-version";
+  // Nothing to check with until this restore's own key is given (#288).
+  if (appMeta(appId)?.restore_needs_own_key && !readRestoreOverride()?.api_key) {
+    restoreCheckSeq += 1; // an earlier check's answer is for another app or backup
+    block.textContent = `Enter this restore's ${appMeta(appId).key_label || "API key"} above to check the backup.`;
+    extraRoot.appendChild(block);
+    return;
+  }
   block.textContent = "Checking the backup's version against the installed one...";
   extraRoot.appendChild(block);
   const seq = ++restoreCheckSeq;
   const body = { file };
   const override = readRestoreOverride();
   if (override) body.override = override;
+  const cert = restoreCert(appId);
+  if (cert) body.restore_cert = cert;
   let result;
   try {
     result = await whileStorageWakes(destId, apiFetch(`/api/restore/${destId}/${appId}/check`, {
@@ -3803,11 +4514,37 @@ async function renderRestoreExtra() {
     showRestoreCheckFailure(block, result.message);
     return;
   }
+  if (result.status === "certificate") {
+    showRestoreCertificate(block, appId, result);
+    return;
+  }
   block.textContent = sentence(result.message);
   block.classList.add(result.status === "match" ? "ok" : "warn");
+  // What the driver says about this backup (#283: Portainer's encrypted database).
+  (result.notices || []).forEach((text) => {
+    const note = document.createElement("div");
+    note.className = "extra-field-block";
+    note.textContent = text;
+    extraRoot.appendChild(note);
+  });
   if (typeof result.metadata === "boolean") extraRoot.appendChild(restoreMetadataNote(appId, result.metadata));
-  renderRestoreDetails(appId, extraRoot);
+  if (result.postgresql && !result.stays_stopped) extraRoot.appendChild(restoreDatabaseBlock(appId));
+  renderRestoreDetails(appId, extraRoot, result.asks || []);
   setRestoreReady(true);
+}
+
+// A backup with a PostgreSQL database (#301): restored with the app stopped,
+// with the app's own database login from Settings, or for another database
+// the one Restore to a different target gives. Not for Seerr and Vaultwarden:
+// they stay stopped until it's done, as their own warning says.
+function restoreDatabaseBlock(appId) {
+  const block = document.createElement("div");
+  block.className = "extra-field-block";
+  const note = document.createElement("p");
+  note.className = "hint";
+  note.textContent = `Stop ${appLabel(appId)} before restoring: Backuparr restores its database, then waits up to 15 minutes for you to start it again.`;
+  block.append(note);
+  return block;
 }
 
 // What a Jellyfin, Emby or Plex backup holds of the app's metadata (#196).
@@ -3831,15 +4568,96 @@ function showRestoreCheckFailure(block, message) {
   block.append(sentence(message), " ", again);
 }
 
-function renderRestoreDetails(appId, extraRoot) {
+// A new install's own certificate (#283): shown with Trust, which reads it
+// again from the restore's target (it must still be this one) and keeps it
+// for this restore only - never saved, so the card keeps trusting its own.
+function showRestoreCertificate(block, appId, result) {
+  block.textContent = sentence(result.message);
+  const trust = document.createElement("div");
+  trust.className = "cert-trust";
+  if (!result.certificate) {
+    const note = document.createElement("p");
+    note.className = "hint";
+    note.textContent = "Backuparr couldn't read the certificate.";
+    trust.appendChild(note);
+  } else {
+    trust.appendChild(certificateDetails("Certificate", result.certificate));
+    if (result.trusted_certificate) trust.appendChild(certificateDetails("Trusted on the card", result.trusted_certificate));
+  }
+  const row = document.createElement("div");
+  row.className = "save-row";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = result.certificate ? "btn btn-primary btn-sm" : "btn btn-ghost btn-sm";
+  button.textContent = result.certificate ? "Trust" : "Check again";
+  const outcome = document.createElement("span");
+  outcome.className = "save-result";
+  row.append(button, outcome);
+  trust.appendChild(row);
+  block.appendChild(trust);
+  button.addEventListener("click", async () => {
+    if (!result.certificate) {
+      renderRestoreExtra();
+      return;
+    }
+    button.disabled = true;
+    const url = restoreTargetUrl(appId);
+    try {
+      const { trusted_cert: trusted } = await apiFetch(`/api/trust-certificate/${appId}`, {
+        method: "POST",
+        body: JSON.stringify({ url, sha256: result.certificate.sha256 }),
+      });
+      RESTORE_CERT = { app: appId, url, cert: trusted };
+      renderRestoreExtra();
+    } catch (e) {
+      outcome.textContent = sentence(e.message);
+      outcome.className = "save-result fail";
+      button.disabled = false;
+    }
+  });
+}
+
+// The Restore tab's warning for this backup: an app with two kinds of
+// backup (#294) has one for each, by the backup's name.
+function restoreWarningFor(appId, file) {
   const warning = appMeta(appId)?.restore_warning;
+  return Array.isArray(warning) ? warning.find((w) => new RegExp(w.files).test(file || "")) : warning;
+}
+
+function renderRestoreDetails(appId, extraRoot, asks) {
+  const warning = restoreWarningFor(appId, document.getElementById("r-file").value);
   if (warning) {
     const block = document.createElement("div");
     block.className = "extra-field-block";
     const lead = document.createElement("strong");
     if (warning.danger) lead.className = "danger-text";
     lead.textContent = warning.lead;
-    block.append(lead, ` ${warning.text}`);
+    block.append(lead, warning.text ? ` ${warning.text}` : "");
+    extraRoot.appendChild(block);
+  }
+  // Asked for this restore only, never saved (#283: Portainer's setup token).
+  // An "asked" one only when the check names it (#288: Technitium's cluster
+  // tick), its warning above it.
+  const fields = (appMeta(appId)?.restore_fields || []).filter((f) => !f.asked || asks.includes(f.name));
+  if (fields.length) {
+    const block = document.createElement("div");
+    block.className = "extra-field-block";
+    fields.forEach((f) => {
+      if (f.lead) {
+        const warning = document.createElement("div");
+        const lead = document.createElement("strong");
+        lead.className = "danger-text";
+        lead.textContent = f.lead;
+        warning.append(lead, f.text ? ` ${f.text}` : "");
+        block.appendChild(warning);
+      }
+      const field = f.type === "switch" ? overrideSwitch(f.label, f.help, false)
+        : overrideField(f.label, f.help, { type: f.type || "text", className: "r-restore-field" });
+      const input = field.querySelector("input");
+      input.className = "r-restore-field";
+      input.dataset.field = f.name;
+      block.appendChild(field);
+    });
     extraRoot.appendChild(block);
   }
   if (appId === "bazarr") {
@@ -3849,7 +4667,9 @@ function renderRestoreDetails(appId, extraRoot) {
       '<label class="field"><span class="field-label">Bazarr backup folder (local path, overrides Settings value)</span>' +
       '<input type="text" id="r-bazarr-dir" placeholder="/mnt/bazarr-backup"></label>';
     extraRoot.appendChild(block);
-    document.getElementById("r-bazarr-dir").value = document.getElementById("s-bazarr_backup_dir").value;
+    // The saved folder as the placeholder, not the value: blank keeps it for
+    // Bazarr's own URL, and a different URL has to be given its own (#301).
+    if (SAVED_BAZARR_BACKUP_DIR) document.getElementById("r-bazarr-dir").placeholder = SAVED_BAZARR_BACKUP_DIR;
   } else if (appId === "sabnzbd") {
     const block = document.createElement("div");
     block.className = "extra-field-block";
@@ -3933,13 +4753,24 @@ async function doRestore() {
   if (restoreKey()) payload.key = restoreKey();
   const override = readRestoreOverride();
   if (override) {
-    if (!override.url) {
-      resultEl.textContent = "Enter a target URL for the override.";
+    // Something typed, or a switch moved from its saved value, where it starts.
+    const moved = [...document.querySelectorAll("#r-override .r-ovr-extra")].some((i) => i.type === "checkbox" && i.checked !== i.defaultChecked);
+    if (!moved && !Object.values(override).some((value) => value && value !== true)) {
+      resultEl.textContent = "Enter a URL or key for the different target.";
       resultEl.className = "save-result fail";
       return;
     }
     payload.override = override;
   }
+  const cert = restoreCert(appId);
+  if (cert) payload.restore_cert = cert;
+  const fields = {};
+  document.querySelectorAll("#r-extra .r-restore-field").forEach((input) => {
+    if (input.type === "checkbox") {
+      if (input.checked) fields[input.dataset.field] = true;
+    } else if (input.value.trim()) fields[input.dataset.field] = input.type === "password" ? input.value : input.value.trim();
+  });
+  if (Object.keys(fields).length) payload.restore_fields = fields;
   if (appId === "bazarr") {
     const dirInput = document.getElementById("r-bazarr-dir");
     if (dirInput && dirInput.value.trim()) payload.bazarr_backup_dir = dirInput.value.trim();
@@ -4006,17 +4837,10 @@ function renderRestoreState(state) {
         resultEl.textContent =
           `Restored ${s.servers_restored.length} server(s), ${s.misc_keys_restored.length} setting(s).` +
           (s.servers_missing_password.length ? ` No password set for: ${s.servers_missing_password.join(", ")}.` : "");
-      } else if (s && (s.database || s.database_skipped || s.config)) {
-        const parts = [];
-        if (s.database) parts.push("database restored");
-        if (s.database_skipped) parts.push(`database not restored (${s.database_skipped})`);
-        if (s.config && !s.config_staged) parts.push("config restored");
-        resultEl.textContent = parts.length ? parts.join(", ") + "." : "";
-        if (s.config_staged) resultEl.textContent += `${parts.length ? " " : ""}Config not applied yet: ${s.config_staged}`;
       } else {
         resultEl.textContent = sentence(state.message || "Restore complete.");
       }
-      resultEl.className = `save-result ${(s && s.config_staged) || state.warning ? "warn" : "ok"}`;
+      resultEl.className = `save-result ${state.warning ? "warn" : "ok"}`;
     }
   }
 }
@@ -4045,11 +4869,24 @@ async function initRestoreTab() {
 function initRestoreEvents() {
   document.getElementById("r-destination").addEventListener("change", loadRestoreFiles);
   document.getElementById("r-app").addEventListener("change", loadRestoreFiles);
+  document.getElementById("r-app").addEventListener("change", applyRestoreKeyRule);
   document.getElementById("r-app").addEventListener("change", updateRestoreOverrideVisibility);
   document.getElementById("r-file").addEventListener("change", renderRestoreExtra);
   document.getElementById("r-override-toggle").addEventListener("change", updateRestoreOverrideVisibility);
   // The check runs against the restore's target, so a new target needs a new check.
   document.getElementById("r-override-toggle").addEventListener("change", renderRestoreExtra);
+  // An edited target too, unless its check passed (#286): a new install's key
+  // replaces the card's, which it refused. A passed check isn't redone, as
+  // that would clear what's typed below it (SABnzbd's passwords); the restore
+  // checks the version again against the target it's sent.
+  // An app restored only with its own key (#288), or one that can ask for
+  // more (Technitium's cluster tick, Tautulli's login), is always checked
+  // again: what's asked is that target's.
+  document.getElementById("r-override").addEventListener("change", () => {
+    const meta = appMeta(document.getElementById("r-app").value);
+    if (meta?.restore_needs_own_key || (meta?.restore_fields || []).some((f) => f.asked)
+      || !document.querySelector("#r-extra .restore-version.ok, #r-extra .restore-version.warn")) renderRestoreExtra();
+  });
   document.getElementById("restore-btn").addEventListener("click", doRestore);
 }
 

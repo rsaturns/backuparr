@@ -6,11 +6,8 @@ import os
 
 import pytest
 
-import backup
-import destination_util
-import rclone_util
-import runlog
-import self_backup
+from backups import backup, runlog, self_backup
+from destinations import destination_util, rclone_util
 
 pytestmark = pytest.mark.storage_wait
 

@@ -1,6 +1,7 @@
 import pytest
 
-import restore_actions as ra
+from backups import restore_actions as ra
+from destinations import rclone_util
 
 
 @pytest.mark.parametrize("name", [
@@ -25,7 +26,7 @@ def test_fetch_backup_refuses_directory_names_before_touching_the_destination(mo
     def explode(*args, **kwargs):
         raise AssertionError("rclone must not be called")
 
-    monkeypatch.setattr(ra.rclone_util, "copyto", explode)
+    monkeypatch.setattr(rclone_util, "copyto", explode)
     with pytest.raises(ValueError):
         ra.fetch_backup("/dest", "radarr", name)
 
@@ -33,8 +34,8 @@ def test_fetch_backup_refuses_directory_names_before_touching_the_destination(mo
 @pytest.fixture
 def client(isolated_webui, authed_client, monkeypatch):
     calls = []
-    monkeypatch.setattr(isolated_webui.backups.rclone_util, "copyto", lambda *a: calls.append(a))
-    monkeypatch.setattr(isolated_webui.backups.rclone_util, "delete_file", lambda *a: calls.append(a))
+    monkeypatch.setattr(rclone_util, "copyto", lambda *a: calls.append(a))
+    monkeypatch.setattr(rclone_util, "delete_file", lambda *a: calls.append(a))
     authed_client.calls = calls
     return authed_client
 

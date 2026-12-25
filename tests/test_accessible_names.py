@@ -134,6 +134,17 @@ def _colours():
     return {"light": _tokens(light), "dark": _tokens(dark)}
 
 
+def test_every_box_you_type_in_takes_the_themes_colours(authed_client):
+    """A type missing from the shared rule keeps the browser's own white box,
+    as the schedule's time did in the dark theme."""
+    page = _parse(authed_client.get("/").get_data(as_text=True))
+    types = {a.get("type", "text") for what, a, _ in page.fields if what.startswith("<input")}
+    rule = re.search(r'^((?:input\[type="[a-z]+"\],\n)+)select,\ntextarea \{(.*?)^\}', STYLE.read_text(), re.S | re.M)
+    assert "background: var(--bg);" in rule.group(2) and "color: var(--text);" in rule.group(2)
+    assert "time" in types
+    assert types - {"checkbox", "radio", "file"} <= set(re.findall(r'"([a-z]+)"', rule.group(1)))
+
+
 def test_the_system_dark_theme_matches_the_dark_toggle():
     """The dark colours are written twice: for a system set to dark, and for
     the theme toggle. The contrast tests read the toggle's, so the two must
@@ -167,3 +178,26 @@ def test_text_meets_wcag_aa_contrast(theme, text, background):
 def test_button_text_meets_wcag_aa_contrast(theme, button):
     colours = _colours()[theme]
     assert _contrast(colours[f"{button}-contrast"], colours[button]) >= 4.5
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_cloud_storage_placeholders_meet_wcag_aa_contrast(theme):
+    placeholder = re.search(r'\.dest-card\[data-dest="s3"\] :is\(\.d-field, \.d-retention\)::placeholder\s*\{([^}]+)\}', STYLE.read_text())
+    assert placeholder, "give Cloud Storage placeholders a readable color"
+    color = re.search(r"\bcolor:\s*var\(--([a-z-]+)\)", placeholder[1])
+    assert color and re.search(r"\bopacity:\s*1\s*;", placeholder[1])
+    colours = _colours()[theme]
+    assert _contrast(colours[color[1]], colours["bg"]) >= 4.5
+
+
+def test_every_page_has_one_main_heading(isolated_webui):
+    """Each tab, and each step of the setup, is a page of its own: only one is
+    shown at a time."""
+    client = isolated_webui.app.test_client()
+    setup = client.get("/setup").get_data(as_text=True)
+    steps = re.split(r'<div id="[\w-]+-step"', setup)[1:]
+    assert len(steps) > 2 and all(step.count("<h1") == 1 for step in steps)
+    assert client.post("/api/setup", json={"username": "admin", "password": PASSWORD}).status_code == 200
+    tabs = re.split(r'<section id="tab-', client.get("/").get_data(as_text=True))[1:]
+    assert len(tabs) == 5 and all(tab.count("<h1") == 1 for tab in tabs)
+    assert isolated_webui.app.test_client().get("/login").get_data(as_text=True).count("<h1") == 1

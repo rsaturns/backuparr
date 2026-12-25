@@ -9,11 +9,10 @@ from datetime import datetime, timezone
 from croniter import croniter
 from flask import Blueprint, jsonify
 
-import backup
-import config_store
-import runlog
-from backup import describe_failure, format_run_message, log_failure, notify, run_backup
-from config_store import load_config, valid_schedule
+from backups import backup, runlog, self_backup
+from core import config_store, temp_folder
+from backups.backup import describe_failure, format_run_message, log_failure, notify, run_backup, run_problem
+from core.config_store import load_config, next_run, valid_schedule
 from webui.body import json_object
 
 
@@ -30,6 +29,9 @@ RUN_STATE = {
     "finished_at": None,
     "ok": [],
     "failed": [],
+    # What went wrong in the last run of all apps itself, not in one app's
+    # backup, for Home Assistant: kept until the next such run ends.
+    "problems": [],
     "log": [],
     "current_app": None,
     "current_index": 0,
@@ -120,6 +122,13 @@ def _start_tracked_run(state, lock, reset_fields, work, *args, before_start=None
     return True
 
 
+def _of_an_app(item):
+    """Whether a line of a run's failed list is about one app's backup, or
+    Backuparr's own: their run logs say it."""
+    name = item.partition(": ")[0]
+    return name == self_backup.FOLDER or config_store.instance_type(name) is not None
+
+
 def _backup_work(only=None):
     backup_logger = logging.getLogger("backuparr")
 
@@ -128,16 +137,18 @@ def _backup_work(only=None):
         RUN_STATE["current_index"] = index
         RUN_STATE["total_apps"] = total
 
+    cfg = {}
     try:
         cfg = load_config()
         ok, failed = run_backup(cfg, on_progress=_progress, should_cancel=RUN_CANCEL_EVENT.is_set, only=only)
-        RUN_STATE["ok"] = ok
-        RUN_STATE["failed"] = failed
-        notify(cfg.get("notify_url"), format_run_message(ok, failed))
     except Exception as exc:  # not a per-app failure: the run itself couldn't proceed
-        message = describe_failure(exc)
-        RUN_STATE["failed"] = [f"backup run stopped: {message}" if message else f"unexpected error: {exc}"]
+        ok, failed = getattr(exc, "run_results", ([], []))
+        failed = [*failed, f"backup run stopped: {run_problem(exc)}"]
         log_failure(backup_logger, "backup run stopped", exc)
+    RUN_STATE["ok"], RUN_STATE["failed"] = ok, failed
+    if only is None and backup.CANCELLED not in failed:
+        RUN_STATE["problems"] = [item for item in failed if not _of_an_app(item)]
+    notify(cfg.get("notify_url"), format_run_message(ok, failed))
 
 
 def _start_backup_run(only=None, work=_backup_work):
@@ -257,6 +268,7 @@ def _report_invalid_schedule(schedule, valid):
 
 def _scheduler_loop():
     while True:
+        temp_folder.keep()
         try:
             schedule = _scheduled_cron()
             valid = valid_schedule(schedule)
@@ -353,7 +365,9 @@ def api_runlog(app_name, run_id):
 @bp.get("/api/backup/status")
 def api_backup_status():
     state = dict(RUN_STATE)
-    state["schedule_valid"] = valid_schedule(_scheduled_cron())
+    schedule = _scheduled_cron()
+    state["schedule_valid"] = valid_schedule(schedule)
+    state["next_run"] = next_run(schedule)
     # The UI shows the run's own log while it runs, backup.log's tail after.
     state["log_tail"] = []
     if not state["running"]:

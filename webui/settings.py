@@ -1,14 +1,16 @@
 """Settings: the config API, its validation, and the app and notification tests."""
 import logging
 import re
+from urllib.parse import urlsplit
 
+import requests
 from flask import Blueprint, jsonify, request
 
-import destination_util
-from apps import cert_pin
+from destinations import destination_util, proton_cli, s3_storage
+from apps import cert_pin, postgres
 from apps.http_headers import headers_for_app, refusal_hint, RequestHeadersError, validate_request_headers
-from backup import branded, build_app, humanize_error, notify
-from config_store import acknowledge_encryption_notice, app_meta, APP_NAMES, CONFIG_LOCK, DEFAULT_APP, DEFAULT_INSTANCE, DEST_EDITABLE_FIELDS, DEST_NAMES, instance_ids, instance_type, key_required, load_config, MAX_EXTRA_INSTANCES, MULTI_INSTANCE_APPS, save_config, valid_schedule
+from backups.backup import branded, build_app, humanize_error, notify
+from core.config_store import acknowledge_encryption_notice, app_label, app_meta, APP_NAMES, CONFIG_LOCK, DEFAULT_APP, DEFAULT_INSTANCE, DEST_EDITABLE_FIELDS, DEST_NAMES, field_shown, folder_in_use, instance_ids, instance_type, key_required, load_config, MAX_EXTRA_INSTANCES, MULTI_INSTANCE_APPS, next_run, save_config, valid_schedule
 from webui import runs
 from webui.body import json_object
 
@@ -22,6 +24,10 @@ log = logging.getLogger("backuparr.webui")
 # bazarr's basic-auth username/password), but not its web login or backup
 # options. Never lets an override touch anything outside this set.
 def _restore_override_fields(app_name):
+    """What Restore to a different target can give for one restore. Never
+    the app's web login or a backup option. The database's login (#301) is
+    given for another database, as the saved one only goes to the saved
+    database (backups._restore_target)."""
     meta = app_meta(app_name) or {}
     return {"url", "api_key"} | {f["name"] for f in meta.get("extra_fields", [])
                                  if not f.get("login_only") and not f.get("option")}
@@ -75,9 +81,11 @@ def _extra_field_error(name, meta, app_data):
 
 def _missing_required_field(app_name, app_data):
     """Label of the first required extra field (e.g. Jellyfin's backups
-    folder) left empty, or None."""
-    meta = app_meta(app_name) or {}
-    return next((f["label"] for f in meta.get("extra_fields", []) if f.get("required") and not app_data.get(f["name"])), None)
+    folder) left empty, or None. One the card hides (show_if: AdGuard Home's
+    folders for its API method, #294) isn't required."""
+    fields = (app_meta(app_name) or {}).get("extra_fields", [])
+    return next((f["label"] for f in fields if f.get("required") and not app_data.get(f["name"])
+                 and field_shown(fields, f, app_data)), None)
 
 # -------------------------------------------------------------- config ----
 @bp.get("/api/config")
@@ -85,10 +93,14 @@ def api_get_config():
     cfg = load_config()
     # The UI only needs to know a destination's OAuth token is there. Only the
     # connect and disconnect routes write it, so it never has to come back.
-    for dest, remote in destination_util.REMOTES.items():
+    for dest, remote in destination_util.OAUTH_REMOTES.items():
         cfg["destinations"][dest][remote.TOKEN_FIELD] = bool(cfg["destinations"][dest][remote.TOKEN_FIELD])
+    cfg["destinations"]["proton"]["connected"] = proton_cli.connected()
+    s3_cfg = cfg["destinations"]["s3"]
+    s3_cfg["has_secret_access_key"] = bool(s3_cfg.pop("secret_access_key"))
     # For the Overview's warning; Save never sends it back.
     cfg["schedule_valid"] = valid_schedule(cfg.get("cron_schedule"))
+    cfg["next_run"] = next_run(cfg.get("cron_schedule"))
     # Home Assistant's token is shown once, when it's made; not even its hash comes back.
     cfg.pop("ha_token_hash", None)
     return jsonify(cfg)
@@ -143,8 +155,16 @@ _TEXT_SETTINGS = ("notify_url", "bazarr_backup_dir")
 _TEXT_APP_FIELDS = ("url", "api_key", "username", "password")
 
 
-def _web_url(value):
-    return value.startswith(("http://", "https://"))
+def _url_error(value):
+    """Why no request can be sent to value, or None."""
+    if not value.startswith(("http://", "https://")):
+        return "must start with http:// or https://"
+    try:
+        prepared = requests.Request("GET", value).prepare()
+        urlsplit(prepared.url).hostname.encode("idna")  # as urllib3 does to connect: no empty or too long part
+    except (requests.RequestException, ValueError):
+        return "isn't valid: check its host and port"
+    return None
 
 
 def _retention_error(value, label):
@@ -152,7 +172,7 @@ def _retention_error(value, label):
     try:
         if isinstance(value, bool) or int(value) < 1:
             return f"{label} must be a positive number"
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return f"{label} must be a number"
     return None
 
@@ -202,8 +222,8 @@ def _validate_config(data, cfg):
     # Checked when it changes, so one saved before this check doesn't stop
     # every other change being saved.
     notify_url = data.get("notify_url")
-    if notify_url and notify_url != cfg.get("notify_url") and not _web_url(notify_url):
-        return "The Notify URL must start with http:// or https://"
+    if notify_url and notify_url != cfg.get("notify_url") and _url_error(notify_url):
+        return f"The Notify URL {_url_error(notify_url)}"
     if "cron_schedule" in data:
         schedule = str(data["cron_schedule"])
         if len(schedule.split()) != 5:
@@ -219,14 +239,23 @@ def _validate_config(data, cfg):
         for field in _TEXT_APP_FIELDS:
             if field in app_data and text_error(app_data[field], field):
                 return f"{name}: {text_error(app_data[field], field)}"
-        # Every card comes with a save; only an enabled app's URL has to work.
-        if app_data.get("enabled") and app_data.get("url") and not _web_url(app_data["url"]):
-            return f"{name}: the URL must start with http:// or https://"
+        # Every card comes with a save; only an enabled app's URL has to work,
+        # and is checked when it changes, as the Notify URL.
+        saved = cfg["apps"].get(name) or {}
+        changed = app_data.get("url") != saved.get("url") or not saved.get("enabled")
+        if app_data.get("enabled") and app_data.get("url") and changed and _url_error(app_data["url"]):
+            return f"{name}: the URL {_url_error(app_data['url'])}"
+        # TrueNAS revokes a key sent over plain HTTP (#293); its driver refuses one too.
+        if (meta.get("https_only") and app_data.get("enabled") and app_data.get("url")
+                and not app_data["url"].lower().startswith("https://")):
+            return f"{name}: the URL must start with https:// - {meta['label']} revokes an API key sent over plain HTTP"
         error = _extra_field_error(name, meta, app_data)
         if error:
             return error
         if "trusted_cert" in app_data and not (meta.get("pins_certificate") and cert_pin.valid_trusted_cert(app_data["trusted_cert"])):
             return f"{name}: trusted_cert isn't a certificate Backuparr can trust here"
+        if "db_trusted_cert" in app_data and not (meta.get("postgres") and cert_pin.valid_trusted_cert(app_data["db_trusted_cert"])):
+            return f"{name}: db_trusted_cert isn't a certificate Backuparr can trust here"
         if app_data.get("enabled") and not app_data.get("url"):
             return f"{name}: a URL is required to enable it"
         if app_data.get("enabled") and key_required(name) and not app_data.get("api_key"):
@@ -250,6 +279,18 @@ def _validate_config(data, cfg):
             return "OneDrive: connect it first (paste a token from `rclone authorize onedrive`) before enabling"
         if name == "dropbox" and dest_data.get("enabled") and not cfg["destinations"]["dropbox"].get("token"):
             return "Dropbox: connect it first (paste a token from `rclone authorize dropbox`) before enabling"
+        # Only when it's switched on: Proton can end the session at any time,
+        # and that mustn't stop other settings from being saved.
+        if (name == "proton" and dest_data.get("enabled") and not cfg["destinations"]["proton"]["enabled"]
+                and not proton_cli.connected()):
+            return "Proton Drive: connect it first (click Connect Proton Drive) before enabling"
+        if name == "s3":
+            if "enabled" in dest_data and not isinstance(dest_data["enabled"], bool):
+                return "Cloud Storage: enabled must be true or false"
+            merged = s3_storage.merge_settings(cfg["destinations"][name], dest_data)
+            error = s3_storage.validation_error(merged, required=merged["enabled"])
+            if error:
+                return error
     return None
 
 
@@ -262,9 +303,42 @@ def api_set_config():
         if error:
             return jsonify({"error": error}), 400
         _apply_config(data, cfg)
+        error = _shared_folder(data, cfg)
+        if error:
+            return jsonify({"error": error}), 400
         save_config(cfg)
     destination_util.sync(cfg)
     return jsonify({"ok": True})
+
+
+def shared_folder_error(cfg, app_id, values):
+    """Why an instance's mounted folder in values (its saved or tested
+    settings) can't be used: another instance of the app uses it, or one
+    holding it or inside it, and a restore writes there (#292). None when
+    none does."""
+    fields = (app_meta(app_id) or {}).get("extra_fields", [])
+    folders = [f for f in fields if f["name"].endswith("_dir")]
+    for field in folders:
+        if not field_shown(fields, field, values):
+            continue
+        # Against each of the other instances' folders: AdGuard Home has two (#294).
+        for theirs in folders:
+            other = folder_in_use(cfg, app_id, theirs["name"], values.get(field["name"]), fields)
+            if other:
+                return (f"{app_id}: {values[field['name']]} is {app_label(other, cfg['apps'][other])}'s "
+                        f"{theirs['label']} too - give each instance its own")
+    return None
+
+
+def _shared_folder(data, cfg):
+    """shared_folder_error() for each app or instance a Settings save
+    changes, on the settings as they'd be saved."""
+    for name, incoming in (data.get("apps") or {}).items():
+        if incoming is not None and name in cfg["apps"]:
+            error = shared_folder_error(cfg, name, cfg["apps"][name])
+            if error:
+                return error
+    return None
 
 
 def _apply_config(data, cfg):
@@ -285,13 +359,20 @@ def _apply_config(data, cfg):
             f["name"] for f in app_meta(name).get("extra_fields", []) if not f.get("locked") and not f.get("not_saved")}
         if app_meta(name).get("pins_certificate"):
             fields.add("trusted_cert")
+        if app_meta(name).get("postgres"):
+            fields.add("db_trusted_cert")
         cfg["apps"][name].update({k: v for k, v in incoming.items() if k in fields})
     for name in DEST_NAMES:
         if name in data.get("destinations", {}):
             incoming = data["destinations"][name]
-            cfg["destinations"][name].update({k: v for k, v in incoming.items() if k in DEST_EDITABLE_FIELDS[name]})
-            days = cfg["destinations"][name].get("retention_days")
-            cfg["destinations"][name]["retention_days"] = None if days is None else int(days)
+            edits = {k: v for k, v in incoming.items() if k in DEST_EDITABLE_FIELDS[name]}
+            dest = cfg["destinations"][name]
+            if name == "s3":
+                dest.update(s3_storage.merge_settings(dest, edits))
+            else:
+                dest.update(edits)
+            days = dest.get("retention_days")
+            dest["retention_days"] = None if days is None else int(days)
 
 
 # The one-time "Backups are now encrypted" notice for an install that
@@ -338,6 +419,10 @@ def api_test(app_name):
     except RequestHeadersError as exc:
         return jsonify({"ok": False, "message": str(exc)}), 400
     app_cfg["request_headers"] = headers_for_app(headers, app_name)
+    # Each instance's mounted folder is its own: a restore writes there (#292).
+    error = shared_folder_error(cfg, app_name, data)
+    if error:
+        return jsonify({"ok": False, "message": error})
     instance = None
     try:
         instance = build_app(app_name, app_cfg)
@@ -352,9 +437,13 @@ def api_test(app_name):
         body = {"ok": False, "message": humanize_error(exc) + refusal_hint(instance, exc, headers)}
         if getattr(exc, "needs_login", False):
             body["needs_login"] = True  # the card shows its username and password
+        if getattr(exc, "needs_database", False):
+            body["needs_database"] = True  # the card shows its database settings (#301)
         if isinstance(exc, cert_pin.CertificateUntrusted):
-            # The card shows it (and the one trusted until now) with Trust.
-            body.update(certificate=exc.certificate, trusted_certificate=exc.trusted, certificate_changed=exc.changed)
+            # The card shows it (and the one trusted until now) with Trust;
+            # certificate_field: the setting Trust saves it to (the database's, #301).
+            body.update(certificate=exc.certificate, trusted_certificate=exc.trusted, certificate_changed=exc.changed,
+                        certificate_field=getattr(exc, "field", "trusted_cert"))
         return jsonify(body)
 
 
@@ -363,15 +452,35 @@ def api_test(app_name):
 @bp.post("/api/trust-certificate/<app_name>")
 def api_trust_certificate(app_name):
     meta = app_meta(app_name) if instance_type(app_name) else None
+    data = json_object()
+    if data.get("field") == "db_trusted_cert":
+        return _trust_database_certificate(meta, data)
     if not meta or not meta.get("pins_certificate"):
         return jsonify({"error": "this app has no certificate to trust"}), 404
-    data = json_object()
     url, sha256 = data.get("url"), data.get("sha256")
     if not isinstance(url, str) or not url.lower().startswith("https://") or not isinstance(sha256, str):
         return jsonify({"error": "an https URL and the certificate's SHA-256 fingerprint are required"}), 400
     try:
         presented = cert_pin.describe(cert_pin.fetch_certificate(url))
     except (OSError, ValueError) as exc:
+        return jsonify({"error": f"couldn't read the certificate: {humanize_error(exc)}"}), 502
+    if presented["sha256"] != sha256.lower():
+        return jsonify({"error": "the certificate changed again since the test - test the connection again"}), 409
+    return jsonify({"ok": True, "trusted_cert": {k: presented[k] for k in ("sha256", "subject", "not_after")}})
+
+
+def _trust_database_certificate(meta, data):
+    """Trust for an app's PostgreSQL database (#301): the certificate its
+    host and port present now must be the one Test connection showed."""
+    if not meta or not meta.get("postgres"):
+        return jsonify({"error": "this app has no database certificate to trust"}), 404
+    host, port, sha256 = data.get("host"), data.get("port") or postgres.DEFAULT_PORT, data.get("sha256")
+    problem = postgres.settings_problem(host, port, "-", "-", "-")
+    if problem or not isinstance(sha256, str):
+        return jsonify({"error": problem or "the certificate's SHA-256 fingerprint is required"}), 400
+    try:
+        presented = cert_pin.describe(postgres.fetch_certificate(host, int(port)))
+    except (OSError, ValueError, postgres.PostgresError) as exc:
         return jsonify({"error": f"couldn't read the certificate: {humanize_error(exc)}"}), 502
     if presented["sha256"] != sha256.lower():
         return jsonify({"error": "the certificate changed again since the test - test the connection again"}), 409

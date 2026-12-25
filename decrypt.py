@@ -14,8 +14,8 @@ import getpass
 import os
 import sys
 
-import archive_crypto
-import secrets_crypto
+from backups import archive_crypto
+from core import secrets_crypto
 
 
 def _key():

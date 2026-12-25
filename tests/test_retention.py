@@ -1,11 +1,12 @@
 """Retention only ever deletes Backuparr's own <app>/<app>_<timestamp>
 archives, and always keeps each app's newest one."""
+import errno
 from datetime import datetime
 
 import pytest
 
-import backup
-import destination_util
+from backups import backup
+from destinations import destination_util, rclone_util
 
 NOW = datetime(2026, 10, 29, 3, 0, 0)
 
@@ -21,11 +22,11 @@ def remote(monkeypatch):
 
     def delete_file(path):
         if path in state.fail:
-            raise backup.rclone_util.RcloneError("rclone deletefile failed", "permission denied")
+            raise rclone_util.RcloneError("rclone deletefile failed", "permission denied")
         state.deleted.append(path)
 
-    monkeypatch.setattr(backup.rclone_util, "lsjson", lsjson)
-    monkeypatch.setattr(backup.rclone_util, "delete_file", delete_file)
+    monkeypatch.setattr(rclone_util, "lsjson", lsjson)
+    monkeypatch.setattr(rclone_util, "delete_file", delete_file)
     return state
 
 
@@ -94,8 +95,8 @@ def test_a_real_local_folder_with_other_files(tmp_path, monkeypatch):
     def lsjson(r, recursive=False, include=()):
         return [{"Path": p.relative_to(tmp_path).as_posix(), "Name": p.name, "IsDir": p.is_dir()} for p in tmp_path.rglob("*")]
 
-    monkeypatch.setattr(backup.rclone_util, "lsjson", lsjson)
-    monkeypatch.setattr(backup.rclone_util, "delete_file", lambda path: __import__("os").remove(path))
+    monkeypatch.setattr(rclone_util, "lsjson", lsjson)
+    monkeypatch.setattr(rclone_util, "delete_file", lambda path: __import__("os").remove(path))
     backup.apply_retention(root, 7, now=NOW)
     assert sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file()) == [
         "media/old.mkv", "radarr/keep.txt", "radarr/radarr_20261029_030000.zip",
@@ -104,9 +105,9 @@ def test_a_real_local_folder_with_other_files(tmp_path, monkeypatch):
 
 def test_a_destination_that_cant_be_listed_is_left_alone(monkeypatch, caplog):
     def expired(root, recursive=False, include=()):
-        raise backup.rclone_util.RcloneError("rclone lsjson failed", "token expired", 1)
+        raise rclone_util.RcloneError("rclone lsjson failed", "token expired", 1)
 
-    monkeypatch.setattr(backup.rclone_util, "lsjson", expired)
+    monkeypatch.setattr(rclone_util, "lsjson", expired)
     backup.apply_retention("dest:", 7, now=NOW)
     assert "retention: couldn't list dest:, nothing removed: token expired" in caplog.text
 
@@ -117,13 +118,28 @@ def _cfg(**dest_days):
     return {"retention_days": 7, "destinations": {d: {"retention_days": days} for d, days in dest_days.items()}}
 
 
-@pytest.mark.parametrize("own, expected", [(28, 28), (1, 1), (None, 7), (0, 7), (-2, 7), ("28", 7), (True, 7), (2.5, 7)])
+@pytest.mark.parametrize("own, expected", [(28, 28), (1, 1), (None, 7), (0, 7), (-2, 7), ("28", 7), (True, 7), (2.5, 7),
+                                           (999_999, 36_500)])
 def test_a_destination_keeps_its_own_days_or_the_global_ones(own, expected):
     assert backup.retention_days(_cfg(local=own), "local") == expected
 
 
+@pytest.mark.parametrize("value, expected", [("14", 14), ("abc", 7), (None, 7), (0, 7), (-3, 7), (True, 7), (float("inf"), 7)])
+def test_hand_edited_global_days_that_arent_a_number_are_the_default(value, expected):
+    assert backup.retention_days({"retention_days": value, "destinations": {}}, "local") == expected
+
+
 def test_a_destination_missing_from_the_config_uses_the_global_days():
     assert backup.retention_days({"retention_days": 14, "destinations": {}}, "dropbox") == 14
+
+
+def test_keep_forever_typed_as_a_huge_number_deletes_nothing_and_breaks_nothing(remote):
+    # Counted back from now, 999999 days is before the first date there is.
+    days = backup.retention_days({"retention_days": 999_999, "destinations": {}}, "local")
+    remote.files = ["radarr/radarr_19270101_030000.zip", "radarr/radarr_20261029_030000.zip"]
+    backup.apply_retention("dest:", days, now=NOW)
+    backup.runlog.prune(days, now=NOW)
+    assert remote.deleted == []
 
 
 class _FakeApp:
@@ -146,7 +162,7 @@ def run(monkeypatch):
     monkeypatch.setattr(destination_util, "sync", lambda cfg: None)
     monkeypatch.setattr(destination_util, "remote_root", lambda dest_id, cfg: f"{dest_id}:")
     monkeypatch.setattr(backup, "build_app", lambda name, app_cfg: _FakeApp())
-    monkeypatch.setattr(backup.rclone_util, "copyto", lambda src, dst: state.uploaded.append(dst))
+    monkeypatch.setattr(rclone_util, "copyto", lambda src, dst: state.uploaded.append(dst))
 
     def apply_retention(root, days, now=None, only=None, dest_id=None):
         state.retention.append((dest_id, days, only))
@@ -211,3 +227,21 @@ def test_last_weeks_run_goes_however_the_seconds_fall(remote):
     assert remote.deleted == []
     backup.apply_retention("dest:", 7, now=backup.retention_now("20261029_030002"))
     assert remote.deleted == ["dest:/radarr/radarr_20261022_030019.zip"]
+
+
+# --- a problem after the apps' backups --------------------------------------
+
+@pytest.mark.parametrize("error, said", [
+    (OSError(errno.ENOSPC, "No space left on device"), "no space left on the device"),
+    (KeyError("hunter2"), "unexpected error (KeyError) - see Backuparr's log"),
+])
+def test_a_retention_that_fails_is_reported_and_backuparrs_own_backup_still_runs(run, monkeypatch, caplog, error, said):
+    def failing(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(backup, "apply_retention", failing)
+    monkeypatch.setattr(backup, "_self_backup_step", lambda roots, stamp, ok, failed, *rest: ok.append("backuparr"))
+    ok, failed = backup.run_backup(run.cfg)
+    assert ok == ["sabnzbd", "backuparr"]
+    assert failed == [f"old backups couldn't be removed: {said}"]
+    assert ("Traceback" in caplog.text) == ("unexpected" in said)

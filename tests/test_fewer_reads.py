@@ -7,11 +7,8 @@ from datetime import datetime
 
 import pytest
 
-import archive_crypto
-import backup
-import manifest
-import rclone_util
-import runlog
+from backups import archive_crypto, backup, manifest, runlog
+from destinations import rclone_util
 
 
 @pytest.fixture

@@ -13,11 +13,9 @@ from datetime import datetime
 import pytest
 import requests
 
-import backup
-import destination_util
-import manifest
-import manifest_backfill
-import rclone_util
+from backups import backup, manifest, manifest_backfill, runlog
+from core.secrets_crypto import SecretsKeyError
+from destinations import destination_util, rclone_util
 from apps.bazarr import BazarrApp
 from apps.sabnzbd import SabnzbdApp
 from apps.tautulli import TautulliApp
@@ -208,6 +206,39 @@ def test_a_manifest_that_cannot_be_written_does_not_fail_the_backup(run, monkeyp
     assert "couldn't write the backup record" in caplog.text
 
 
+@pytest.mark.parametrize("app, dump", [("audiobookshelf", False), ("sonarr-4k", True)])
+def test_a_backup_that_cant_be_restored_without_its_record_isnt_ok_without_it(run, monkeypatch, app, dump):
+    """An app restored only from a backup recorded when it was made, and any
+    backup with a PostgreSQL dump: the copy in the app is then the only one a
+    restore could use, so it stays there."""
+    copies = []
+    write = manifest.atomic_file.write_private
+
+    def full(path, *args, **kwargs):
+        if path == manifest.path():
+            raise OSError(28, "No space left on device")
+        return write(path, *args, **kwargs)
+
+    monkeypatch.setattr(manifest.atomic_file, "write_private", full)
+    monkeypatch.setattr(backup.app_copies, "confirmed", lambda *args: copies.append("deleted"))
+    monkeypatch.setattr(backup.app_copies, "failed", lambda *args: copies.append("kept"))
+    monkeypatch.setattr(backup.archive_check, "holds_postgresql", lambda path: dump)
+    monkeypatch.setattr(backup, "enabled_apps", lambda cfg: [app])
+    if dump:  # Backuparr's own zip of a folder; an app's own file never holds a dump
+        run.app.backup = lambda dest_dir: dest_dir
+    run.cfg["apps"] = {app: {"url": "http://app", "api_key": "k", "encrypt": False}}
+    ok, failed = run.go()
+    problem = "uploaded, but the record its restore needs couldn't be saved: no space left on the device"
+    assert ok == [] and failed == [f"{app}: {problem}"]
+    assert run.uploads and copies == ["kept"]
+
+    # Cancelled after the first upload, it's still said.
+    polls = iter(range(1, 100))
+    ok, failed = backup.run_backup(run.cfg, should_cancel=lambda: next(polls) >= 3)
+    assert ok == [] and failed == [f"{app}: {problem}", "run cancelled"]
+    assert runlog.latest()[app]["error"] == f"the run was cancelled; {problem}"
+
+
 # ----------------------------------------------------------- retention ----
 
 def test_retention_drops_what_it_deletes_and_entries_for_missing_files(monkeypatch):
@@ -373,6 +404,56 @@ def test_backfill_records_existing_backups_with_version_and_checksum(destination
     assert recorded["sonarr-4k/sonarr-4k_20261101_030000.zip"]["type"] == "sonarr"
     # The Drive copy of radarr wasn't downloaded: the local one was read already.
     assert destinations.downloads == ["sonarr-4k/sonarr-4k_20261101_030000.zip"]
+
+
+def test_a_damaged_backup_doesnt_stop_the_others_from_being_recorded(destinations, caplog):
+    # Its compressed data makes no sense: not the error a cut short zip gives.
+    path = destinations.local / "jellyfin" / "jellyfin_20260901_030000.zip"
+    path.parent.mkdir(parents=True)
+    destinations.remote["radarr/radarr_20261101_030000.zip"] = radarr_zip("6.4.4.10685")
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("manifest.json", json.dumps({"ServerVersion": "10.11.0", "pad": "abc" * 300}))
+    data = bytearray(path.read_bytes())
+    data[43:60] = bytes(b ^ 0xFF for b in data[43:60])
+    path.write_bytes(data)
+    manifest_backfill.backfill(destinations.cfg)
+    found = manifest.backups()
+    assert found[f"jellyfin/{path.name}"]["app_version"] is None
+    assert any(entry["app"] == "radarr" and entry["app_version"] for entry in found.values())
+    assert "Traceback" not in caplog.text
+
+
+def test_a_backup_nothing_expected_is_skipped_and_the_others_recorded(destinations, monkeypatch, caplog):
+    """Whatever goes wrong with one file, the next is a file of its own."""
+    for day in ("01", "02"):
+        destinations.remote[f"radarr/radarr_202611{day}_030000.zip"] = radarr_zip(f"6.{day}")
+    first, real = [], manifest_backfill._details_in
+
+    def fails_once(app, name, *args):
+        if not first:
+            first.append(f"{app}/{name}")
+            raise KeyError("a bug")
+        return real(app, name, *args)
+
+    monkeypatch.setattr(manifest_backfill, "_details_in", fails_once)
+    manifest_backfill.backfill(destinations.cfg)
+    assert first == ["radarr/radarr_20261101_030000.zip"] and set(manifest.backups()) == {"radarr/radarr_20261102_030000.zip"}
+    assert f"manifest: skipped {first[0]}" in caplog.text
+
+
+@pytest.mark.parametrize("error, said, traceback", [
+    (SecretsKeyError("BACKUPARR_SECRETS_KEY isn't an encryption key"), " - BACKUPARR_SECRETS_KEY isn't an encryption key", False),
+    (OSError(28, "No space left on device"), " - no space left on the device", False),
+    (KeyError("a bug"), "", True)])
+def test_a_check_that_cant_be_made_is_one_line_unless_its_a_bug(destinations, monkeypatch, caplog, error, said, traceback):
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(manifest_backfill.tempfile, "mkdtemp", fail)
+    destinations.remote["radarr/radarr_20261101_030000.zip"] = radarr_zip("6.4")
+    manifest_backfill.backfill(destinations.cfg)
+    [line] = [r for r in caplog.records if "checking existing backups failed" in r.getMessage()]
+    assert line.getMessage() == f"manifest: checking existing backups failed{said}" and bool(line.exc_info) is traceback
 
 
 def test_backfill_skips_what_is_recorded_so_an_interrupted_pass_resumes(destinations):
@@ -563,3 +644,47 @@ def test_the_web_app_pauses_the_backfill_during_runs(isolated_webui):
         assert runs.busy() is True
     finally:
         runs.RUN_STATE["running"] = False
+
+
+def test_a_run_marks_a_backup_that_holds_a_postgresql_dump(run, tmp_path):
+    """Only those recorded when they were made are restored (#301)."""
+    class OnPostgres(FakeApp):
+        def backup(self, dest_dir):
+            folder = os.path.join(dest_dir, "postgresql-backup")
+            os.makedirs(folder)
+            with zipfile.ZipFile(os.path.join(folder, "radarr_backup_v6.4.4.10685.zip"), "w") as zf:
+                zf.writestr("config.xml", "<Config/>")
+            for name, data in (("postgresql.dump", b"PGDMP"), ("backuparr-postgresql.json", b"{}")):
+                with open(os.path.join(folder, name), "wb") as f:
+                    f.write(data)
+            return folder
+
+    run.app = OnPostgres("6.4.4.10685")
+    ok, failed = run.go()
+    assert ok == ["radarr"] and failed == []
+    [entry] = manifest.backups().values()
+    assert entry["postgresql"] is True and entry["backuparr_version"] == backup.VERSION
+
+
+def test_a_run_doesnt_mark_an_apps_own_file_holding_backuparrs_postgresql_files(run, tmp_path):
+    """The mark says Backuparr made the dump, not that the file holds one
+    (#326's review)."""
+    class HandsOverALayout(FakeApp):
+        def backup(self, dest_dir):
+            path = os.path.join(dest_dir, "radarr_backup_v6.4.4.10685.zip")
+            with zipfile.ZipFile(path, "w") as zf:
+                zf.writestr("radarr_backup.zip", b"x")
+                zf.writestr("postgresql.dump", b"PGDMP")
+                zf.writestr("backuparr-postgresql.json", b"{}")
+            return path
+
+    run.app = HandsOverALayout("6.4.4.10685")
+    run.go()
+    [entry] = manifest.backups().values()
+    assert "postgresql" not in entry
+
+
+def test_a_run_doesnt_mark_a_sqlite_backup(run):
+    run.go()
+    [entry] = manifest.backups().values()
+    assert "postgresql" not in entry

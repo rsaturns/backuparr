@@ -34,6 +34,19 @@ gh_edit_source: docs
 gh_edit_view_mode: edit
 footer_content: "Backuparr is licensed under the <a href=\"https://github.com/rsaturns/backuparr/blob/main/LICENSE\">GNU AGPLv3</a>."
 
+# Callouts (#317): {: .warning } on the line above a paragraph. Use them
+# sparingly - CONTRIBUTING.md's "Writing docs" says when.
+callouts:
+  important:
+    title: Important
+    color: blue
+  note:
+    title: Note
+    color: purple
+  warning:
+    title: Warning
+    color: red
+
 relative_links:
   enabled: true
   collections: true

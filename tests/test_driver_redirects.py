@@ -3,7 +3,7 @@ request body, to another host on a redirect."""
 import pytest
 
 from apps.servarr import ALLOW_CROSS_HOST_ENV, UnsafeRedirectError
-from backup import build_app
+from backups.backup import build_app
 from test_servarr_redirects import RedirectAdapter
 
 APPS = {
@@ -14,6 +14,7 @@ APPS = {
     "lazylibrarian": (None, {}),
     "tdarr": ("x-api-key", {}),
     "sabnzbd": (None, {}),
+    "tautulli": (None, {}),
     "pihole": (None, {}),  # its app password goes in the login's body
     "vaultwarden": (None, {}),  # it has no key: /api/version needs no login
     "immich": (None, {}),  # its first call, /api/server/version, is public

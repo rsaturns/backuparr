@@ -17,16 +17,17 @@ towards the login lockout.
 Each app's "ok" is its latest run, as the Overview's bar (#167) judges it:
 true, false, or null before its first backup. The top-level "ok" is true
 only when every enabled app, and Backuparr's own backup while it's on,
-succeeded. "error" is the run's error as the Overview shows it, which never
-holds a URL or key."""
+succeeded, and the last run itself had no problem, which its "error" names.
+An app's "error" is its run's as the Overview shows it. Neither ever holds a
+URL or key."""
 import hashlib
 import hmac
 import secrets
 
 from flask import Blueprint, jsonify, request
 
-import runlog
-from config_store import app_label, editing_config, enabled_apps, load_config, self_backup_on
+from backups import runlog
+from core.config_store import app_label, editing_config, enabled_apps, load_config, self_backup_on
 from webui import auth
 from webui.runs import RUN_STATE
 from webui.version import VERSION
@@ -116,8 +117,10 @@ def api_ha_status():
     apps = _apps(cfg)
     succeeded = sum(1 for a in apps.values() if a["ok"] is True)
     failed = sum(1 for a in apps.values() if a["ok"] is False)
-    return jsonify({"ok": bool(apps) and succeeded == len(apps), "total": len(apps), "succeeded": succeeded,
-                    "failed": failed, "running": bool(RUN_STATE["running"]), "version": VERSION, "apps": apps})
+    problems = "; ".join(RUN_STATE["problems"]) or None
+    return jsonify({"ok": bool(apps) and succeeded == len(apps) and not problems, "error": problems, "total": len(apps),
+                    "succeeded": succeeded, "failed": failed, "running": bool(RUN_STATE["running"]), "version": VERSION,
+                    "apps": apps})
 
 
 @bp.get(f"{STATUS_PATH}/<app_id>")

@@ -20,6 +20,7 @@ body:
         - Sonarr
         - Lidarr
         - Whisparr
+        - Bookshelf
         - Prowlarr
         - Profilarr
         - Bazarr
@@ -32,17 +33,29 @@ body:
         - Plex
         - Seerr
         - Immich
+        - Dispatcharr
+        - Audiobookshelf
+        - Navidrome
+        - Jellystat
         - LazyLibrarian
+        - AdGuard Home
         - Pi-hole
+        - Technitium DNS Server
         - Bitwarden
         - Vaultwarden
         - OPNsense
         - pfSense
         - UniFi
         - Home Assistant
+        - GitLab
+        - Mealie
+        - Reactive Resume
+        - Stirling-PDF
+        - Portainer
         - Unraid
         - Synology DSM
         - QNAP QuTS hero
+        - TrueNAS
         - Web UI / general
         - Not app-specific
     validations:
@@ -58,6 +71,8 @@ body:
         - Google Drive
         - OneDrive
         - Dropbox
+        - Proton Drive
+        - Cloud Storage
         - Not destination-specific
     validations:
       required: false

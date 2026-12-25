@@ -3,16 +3,18 @@ import json
 import os
 import shutil
 import sqlite3
+import subprocess
+import sys
+import types
 import zipfile
 
 import pytest
 import requests
 
-import backup
-import restore_actions
-from apps import vaultwarden
+from backups import backup, restore_actions
+from apps import sqlite_snapshot, vaultwarden
 from apps.vaultwarden import MANIFEST, VaultwardenApp, VaultwardenError
-from config_store import always_encrypted, restore_supported
+from core.config_store import always_encrypted, restore_supported
 
 MIGRATION = "20261007120000"  # Vaultwarden 1.37.5's newest migration (lab, 2026-11-11)
 RSA_KEY = "-----BEGIN PRIVATE KEY-----\nlab\n-----END PRIVATE KEY-----\n"
@@ -58,14 +60,16 @@ def folder(tmp_path):
 
 @pytest.fixture
 def server(monkeypatch):
-    """Answers each "METHOD /path" from `routes` (status, body); records requests."""
+    """Answers each "METHOD /path" from `routes` (status, body), or a function
+    returning them; records requests."""
     state = type("Server", (), {})()
     state.sent = []
     state.routes = {"GET /api/version": (200, "1.37.5"), "GET /alive": (200, "2026-11-11T05:24:48Z")}
 
     def send(_adapter, request, **kwargs):
         state.sent.append(request.copy())
-        status, body = state.routes.get(f"{request.method} {request.path_url.split('?')[0]}", (404, {}))
+        route = state.routes.get(f"{request.method} {request.path_url.split('?')[0]}", (404, {}))
+        status, body = route() if callable(route) else route
         if isinstance(body, Exception):
             raise body
         res = requests.Response()
@@ -123,8 +127,67 @@ def test_the_data_folder_must_be_set_and_exist(server, tmp_path):
 
 def test_a_folder_without_sqlite_is_explained(app, server, folder):
     os.remove(folder / "db.sqlite3")
-    with pytest.raises(VaultwardenError, match="no db.sqlite3 - mount the folder Vaultwarden has at /data.*PostgreSQL or MySQL"):
+    with pytest.raises(VaultwardenError, match="no db.sqlite3 - mount the folder Vaultwarden has at /data; if it uses "
+                                               "PostgreSQL, turn on Vaultwarden uses PostgreSQL.*MySQL isn't supported"):
         app.test_connection()
+
+
+@pytest.fixture
+def wal_folder(folder, monkeypatch):
+    """The folder's database in WAL mode, Vaultwarden's default, with an -shm
+    file as a stopped or moved Vaultwarden leaves it, on a local disk (a
+    bind-mounted data folder is; where the tests run, /tmp can be an overlay)."""
+    monkeypatch.setattr(sqlite_snapshot, "filesystem_type", lambda path: "ext4")
+    os.remove(folder / "db.sqlite3")
+    make_db(folder / "db.sqlite3", wal=True).close()
+    (folder / "db.sqlite3-shm").write_bytes(b"\0" * 32768)
+    return folder
+
+
+def test_a_sqlite_file_nothing_holds_open_is_backed_up_with_a_warning(app, server, wal_folder, tmp_path,
+                                                                      monkeypatch, caplog):
+    """#301: a moved Vaultwarden keeps its old db.sqlite3, which nothing holds
+    open while Vaultwarden answers. So does one reaching the folder through a
+    share while Backuparr reads the disk under it (Unraid's /mnt/user), which
+    backs up fine: Test connection and backups warn, after asking again,
+    and go ahead; the Restore tab's check refuses, as a restore would
+    replace that file and the live folder's key and attachments (#301's
+    reviews)."""
+    waits = []
+    # The module's own clock: time.sleep itself also paces the child process's wait.
+    monkeypatch.setattr(sqlite_snapshot, "time", types.SimpleNamespace(sleep=waits.append))
+    says = ("Vaultwarden may not be using db.sqlite3 in {} - turn on Vaultwarden uses PostgreSQL and add its database "
+            "login, or mount the folder Vaultwarden has, by the same path").format(wal_folder)
+    assert app.test_connection() == f"vaultwarden 1.37.5 reachable, data folder OK; {says}"
+    make_backup(app, tmp_path)
+    with pytest.raises(VaultwardenError) as exc:
+        app.check_restore_target()
+    assert str(exc.value) == f"vaultwarden: restore refused: {says}."
+    assert waits == [sqlite_snapshot.HELD_WAIT_S] * 2 * 3
+    assert f"{says} - backing it up anyway" in caplog.text
+
+
+def test_a_database_vaultwarden_holds_open_is_backed_up(app, server, wal_folder, tmp_path):
+    """A running Vaultwarden keeps a connection open: SQLite holds its lock
+    on the -shm file for as long as it is (another process here)."""
+    holder = subprocess.Popen([sys.executable, "-c", (
+        "import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); db.execute('SELECT count(*) FROM users').fetchone(); "
+        "print('open', flush=True); sys.stdin.read()"), str(wal_folder / "db.sqlite3")],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline().strip() == "open"
+        assert sqlite_snapshot.held_open(str(wal_folder / "db.sqlite3")) is True
+        assert app.test_connection() == "vaultwarden 1.37.5 reachable, data folder OK"
+        make_backup(app, tmp_path)
+    finally:
+        holder.stdin.close()
+        holder.wait(timeout=30)
+
+
+def test_a_database_outside_wal_mode_cant_tell_and_is_backed_up(app, server, folder, tmp_path):
+    """With ENABLE_DB_WAL off nothing shows the database is open: backed up as before."""
+    assert sqlite_snapshot.held_open(str(folder / "db.sqlite3")) is None
+    make_backup(app, tmp_path)
 
 
 def test_an_unreadable_database_is_reported(app, server, folder):
@@ -268,7 +331,7 @@ def test_a_stopped_vaultwardens_leftover_wal_is_never_replayed_over_the_restore(
 
 def test_restore_is_refused_while_vaultwarden_answers(app, server, folder, tmp_path):
     archive = make_backup(app, tmp_path)
-    with pytest.raises(VaultwardenError, match="it's still answering at http://vaultwarden"):
+    with pytest.raises(VaultwardenError, match="it's still answering at vaultwarden"):
         app.restore_from_file(archive)
     assert all(r.method == "GET" for r in server.sent)
 
@@ -286,9 +349,20 @@ def test_restore_is_refused_while_something_has_the_database_open(app, server, f
     assert users(folder / "db.sqlite3") == ["current"]
 
 
-def test_an_unreachable_vaultwarden_counts_as_stopped(app, server, folder, tmp_path):
+def refused(url):
+    """A refused connection, as requests raises it: the app's port is gone."""
+    from urllib3.exceptions import MaxRetryError, NewConnectionError
+    return requests.ConnectionError(MaxRetryError(None, url, NewConnectionError(None, "Connection refused")))
+
+
+@pytest.mark.parametrize("answer", ["refused", "no such name", "502"])
+def test_an_unreachable_vaultwarden_counts_as_stopped(app, server, folder, tmp_path, answer):
     archive = make_backup(app, tmp_path)
-    server.routes["GET /alive"] = (0, requests.ConnectionError("refused"))
+    from urllib3.exceptions import MaxRetryError, NameResolutionError
+    server.routes["GET /alive"] = {
+        "refused": (0, refused("/alive")), "502": (502, {}),
+        "no such name": (0, requests.ConnectionError(MaxRetryError(None, "/alive", NameResolutionError(
+            "vaultwarden", None, "Name or service not known"))))}[answer]
     make_db(folder / "db.sqlite3", users=("current",)).close()
     app.restore_from_file(archive)
     assert users(folder / "db.sqlite3") == ["alice@lab.local"]
@@ -390,3 +464,73 @@ def test_restore_never_writes_through_a_link_in_vaultwardens_folder(app, server,
         app.restore_from_file(archive)
     assert os.listdir(outside) == ["rsa_key.pem"] and (outside / "rsa_key.pem").read_text() == "Backuparr's file"
     assert users(folder / "db.sqlite3") == ["added later"]  # nothing written
+
+
+def test_a_sqlite_restore_keeps_a_config_that_names_another_database(app, server, folder, tmp_path):
+    """#301's review: as on PostgreSQL, config.json goes back only when it
+    names the database the target's own does: a database_url in the target's
+    (or the backup's alone) would move Vaultwarden to another database."""
+    archive = make_backup(app, tmp_path)
+    own = json.dumps({"database_url": "postgresql://vw@postgres/vaultwarden"})
+    (folder / "config.json").write_text(own)
+    (folder / "rsa_key.pem").write_text("a new key")
+    stop(server)
+    result = restore_actions.restore_app("vaultwarden", {"url": "http://vaultwarden", "data_dir": str(folder)},
+                                         str(tmp_path / "work2"), archive)
+    assert (folder / "config.json").read_text() == own and (folder / "rsa_key.pem").read_text() == RSA_KEY
+    assert result["kept_config"] and result["attention"]
+    assert restore_actions.restore_message("vaultwarden", result) == (
+        "vaultwarden restore complete, except its config.json, as the backup's names another database or storage "
+        "than Vaultwarden's own: start Vaultwarden again to load it")
+    # Neither naming one: it goes back, as before.
+    (folder / "config.json").write_text("{}")
+    assert app.restore_from_file(archive) is None
+    assert json.loads((folder / "config.json").read_text())["admin_token"] == "secret"
+
+
+def test_a_sqlite_restore_refuses_a_vaultwarden_that_may_run(app, server, folder, tmp_path):
+    """#301's review: a busy Vaultwarden that times out still runs; on a
+    share its database lock isn't seen, so its answer is the only sign."""
+    archive = make_backup(app, tmp_path)
+    before = (folder / "db.sqlite3").read_bytes()
+    server.routes["GET /alive"] = (0, requests.ReadTimeout("read timed out"))
+    with pytest.raises(VaultwardenError, match="gave no clear answer in 3 tries"):
+        app.restore_from_file(archive)
+    assert (folder / "db.sqlite3").read_bytes() == before
+
+
+def test_a_restore_that_stopped_partway_can_be_done_again(app, server, folder, tmp_path, restored_again):
+    archive = make_backup(app, tmp_path)
+    stop(server)
+    written = restored_again(lambda: app.restore_from_file(archive), folder)
+    assert written[0] == "db.sqlite3" and {"config.json", "rsa_key.pem", "attachments/cipher-1/file-1"} <= set(written)
+
+
+def test_another_apps_database_is_never_replaced(app, server, folder, tmp_path, another_apps_database):
+    archive = make_backup(app, tmp_path)
+    stop(server)
+    theirs = another_apps_database(folder / "db.sqlite3")
+    with pytest.raises(sqlite3.OperationalError, match="no such table"):
+        app.restore_from_file(archive)
+    assert (folder / "db.sqlite3").read_bytes() == theirs
+
+
+def test_a_restore_the_disk_fills_up_under_says_to_restore_again(app, server, folder, tmp_path, disk_fills_up):
+    archive = make_backup(app, tmp_path)
+    stop(server)
+    disk_fills_up()
+    with pytest.raises(VaultwardenError) as caught:
+        app.restore_from_file(archive)
+    assert str(caught.value) == ("vaultwarden: the restore stopped partway (No space left on device) - restore again before "
+                                 "starting Vaultwarden")
+
+
+def test_a_restore_without_room_changes_nothing(app, server, folder, tmp_path, no_room):
+    archive = make_backup(app, tmp_path)
+    make_db(folder / "db.sqlite3", users=("added later",)).close()
+    os.remove(folder / "attachments/cipher-1/file-1")
+    stop(server)
+    no_room()
+    with pytest.raises(VaultwardenError, match="so nothing was restored - free some space first"):
+        app.restore_from_file(archive)
+    assert users(folder / "db.sqlite3") == ["added later"]

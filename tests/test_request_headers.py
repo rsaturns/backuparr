@@ -13,15 +13,15 @@ import zipfile
 import pytest
 import requests
 
-import backup
-import config_store
-import restore_actions
+from backups import backup, restore_actions
+from core import config_store
 from apps.emby import EmbyError
 from apps.lazylibrarian import LazyLibrarianError
 from apps.seerr import SeerrError
 from apps.nzbget import NzbgetError
 from apps.plex import PlexError
 from apps.http_headers import REFUSAL_HINT, RequestHeadersError, configure_app_headers, validate_request_headers
+from destinations import rclone_util
 
 
 SECRET = "Basic c2VydmljZTpmaXh0dXJlLXBhc3N3b3Jk"
@@ -129,7 +129,7 @@ def test_cookie_auth_survives_set_cookie_during_backup_restore_and_redirects(tmp
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w") as output:
         output.writestr("config.xml", "<Config />")
-    zip_bytes, sent = archive.getvalue(), []
+    zip_bytes, sent, agent = archive.getvalue(), [], []
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -150,10 +150,13 @@ def test_cookie_auth_survives_set_cookie_during_backup_restore_and_redirects(tmp
                 data = {"version": "fixture"}
             elif self.path == "/api/v3/command":
                 data = {"id": 1}
+                agent.append(self.headers.get("UserAgent"))
             elif self.path == "/api/v3/command/1":
-                data = {"status": "completed"}
+                data = {"status": "completed", "body": {"clientUserAgent": agent[-1]}}  # who started it (#302)
             elif self.path == "/api/v3/system/backup":
-                data = [{"id": 1, "type": "manual", "path": "/backup/manual/config.zip"}]
+                # Listed only once a Backup command was sent, as a real app's new backup is (#304's guard).
+                commanded = any(c == "POST" and p.endswith("/command") for c, p, *_ in sent)
+                data = [{"id": 1, "type": "manual", "path": "/backup/manual/config.zip"}] if commanded else []
             content = zip_bytes if self.path == "/backup/manual/final.zip" else json.dumps(data).encode()
             self.send_response((302 if location else 200) if authenticated else 401)
             self.send_header("Set-Cookie", server_cookie + "; Path=/")
@@ -180,6 +183,7 @@ def test_cookie_auth_survives_set_cookie_during_backup_restore_and_redirects(tmp
         app = new_app()
         local_zip = app.backup(tmp_path)
         assert Path(local_zip).read_bytes() == zip_bytes
+        app.delete_copy(app.made_copy)  # as the backup run does once it's confirmed good (#304)
         assert any(method == "DELETE" for method, *_ in sent)
         app.session.get(app.url + "/redirect").raise_for_status()
         new_app().restore_upload(local_zip)
@@ -417,13 +421,17 @@ def test_scheduled_backup_and_web_restore_send_headers_at_every_phase(authed_cli
         if path == "/api/v3/command":
             return reply(request, {"id": 1})
         if path == "/api/v3/command/1":
-            return reply(request, {"status": "completed"})
+            # Who started it, as the app records it from the UserAgent header (#302).
+            started = [r.headers.get("UserAgent") for r in sent if r.method == "POST" and r.url.endswith("/command")]
+            return reply(request, {"status": "completed", "body": {"clientUserAgent": started[-1]}})
         if path == "/api/v3/system/backup":
-            return reply(request, [{"id": 1, "type": "manual", "path": "/backup/manual/config.zip"}])
+            # Listed only once a Backup command was sent, as a real app's new backup is (#304's guard).
+            commanded = any(r.method == "POST" and r.url.endswith("/command") for r in sent)
+            return reply(request, [{"id": 1, "type": "manual", "path": "/backup/manual/config.zip"}] if commanded else [])
         if path == "/backup/manual/config.zip":
             return reply(request, content=zip_bytes)
         if path.endswith("/restore/upload"):
-            assert b"config.xml" in request.body
+            assert b"config.xml" in request.body.read()  # streamed
         return reply(request)
 
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
@@ -433,7 +441,7 @@ def test_scheduled_backup_and_web_restore_send_headers_at_every_phase(authed_cli
             Path(dst).write_bytes(zip_bytes)
         else:
             uploaded.append(dst)
-    monkeypatch.setattr(backup.rclone_util, "copyto", copyto)
+    monkeypatch.setattr(rclone_util, "copyto", copyto)
     monkeypatch.setattr(backup, "apply_retention", lambda *a, **kw: None)
     monkeypatch.setattr(backup.destination_util, "remote_root", lambda *a: "/dest")
     cfg = config_store.load_config()
@@ -465,9 +473,10 @@ def test_other_restore_drivers_receive_global_headers(name, method, monkeypatch,
                "seerr": backup.SeerrApp, "nzbget": backup.NzbgetApp, "lazylibrarian": backup.LazyLibrarianApp,
                "pihole": backup.PiholeApp, "vaultwarden": backup.VaultwardenApp,
                "immich": backup.ImmichApp}
-    def restore(app, *args):
+    def restore(app, *args, **kwargs):
         app.session.post(app.url + "/restore")
-        return {}
+        # What Bazarr's restore returns (#301); the others ignore it.
+        return {"back": True, "key_ok": True, "settings_only": False, "elsewhere": False}
     monkeypatch.setattr(classes[name], method, restore)
     monkeypatch.setattr(restore_actions, "extract_zip", lambda *a: str(tmp_path))
     cfg = {"url": "https://app.example", "api_key": "native-key", "request_headers": HEADERS}
