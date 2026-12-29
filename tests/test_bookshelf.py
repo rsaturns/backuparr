@@ -376,7 +376,7 @@ def test_a_restart_request_answered_late_doesnt_fail_the_restore(server, tmp_pat
             "key_changed": False}
     else:
         assert made.restore_upload(str(archive), card_key="card-key") == {
-            "container": False, "restart_unanswered": True, "key_changed": False}
+            "container": False, "restart_unanswered": True, "unfinished": None, "key_changed": False}
         # The other Servarr apps don't check afterwards: the restore says so (review round 3).
         state.update(restarting=False, old_answers=1, down=2)  # back from that restart
         result = restore_actions.restore_app("lidarr-flac", {"url": url, "api_key": "card-key"}, str(tmp_path),

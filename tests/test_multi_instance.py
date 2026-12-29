@@ -332,7 +332,7 @@ def test_restore_app_uploads_to_an_instance(monkeypatch):
 
         def restore_upload(self, local_zip, card_key=None):
             uploaded.append((self.name, local_zip))
-            return {"container": False, "restart_unanswered": False, "key_changed": False}
+            return {"container": False, "restart_unanswered": False, "unfinished": None, "key_changed": False}
 
     monkeypatch.setattr(restore_actions, "build_app", lambda name, app_cfg: Driver(name))
     assert restore_actions.restore_app("sonarr-anime", {}, "/tmp", "/tmp/b.zip") == {"kind": "upload"}

@@ -242,8 +242,9 @@ def _upload(app, tmp_dir, local_zip, options):
         # Its container was restarted for it, or not in time (#325).
         return {**result, **flags, "label": app.label,
                 "attention": not result["back"] or result["moved"] or result["key_changed"] or settings_only}
-    # No answer to the restart request: restarting, or hung with the restore staged.
-    news = {key: True for key in ("restart_unanswered", "key_changed") if result[key]}
+    # No answer to the restart request: restarting, or hung with the restore
+    # staged. unfinished: it wasn't restarted twice (#381).
+    news = {key: result[key] for key in ("restart_unanswered", "unfinished", "key_changed") if result[key]}
     news.update(flags)
     return {**news, "attention": True} if news else None
 
@@ -278,6 +279,14 @@ def _upload_done(result):
         if only:
             return f"{{name}} settings restored and {label} restarted: {_SETTINGS_ONLY}"
         return f"{{name}} restore complete, {label} restarted with the restored backup"
+    # Stopped and started, not restarted: its own restart can keep the old
+    # database (apps/servarr.py, _restart_again()).
+    if result.get("unfinished") == "not_back":
+        return (f"{{name}} restore uploaded, but the app didn't answer within {START_WAIT_S // 60} minutes: check it's "
+                "running, and whether the backup moved it to another port or URL base. Stop it and start it again to "
+                f"finish the restore{_then_key(result)}")
+    if result.get("unfinished"):
+        return f"{{name}} restore uploaded: stop the app and start it again to finish the restore{_then_key(result)}"
     if result.get("restart_unanswered"):
         return ("{name} restore uploaded, but the app didn't answer its restart request in time: if it doesn't "
                 f"restart by itself, restart it to finish the restore{_then_key(result)}")

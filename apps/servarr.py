@@ -760,23 +760,29 @@ class ServarrApp(postgres.AppDatabase):
         it ({"RestartRequired": true}): the app swaps the staged files in on
         startup, so it has to restart, or the restore would never apply. It's
         asked to, unless its own restart would loop (own_restart_loops()):
-        then the user restarts its container, waited for here (#325).
-        card_key: the card's API key (None for another URL): key_changed
-        says whether the backup's config.xml brings back another one.
+        then the user restarts its container, waited for here (#325). One
+        that restarts in the same process does it twice (#381,
+        _restart_again()), except on PostgreSQL, where no database file is
+        replaced. card_key: the card's API key (None for another URL):
+        key_changed says whether the backup's config.xml brings back
+        another one.
 
         Returns {"container": False, "restart_unanswered": bool,
-        "key_changed": bool}, or after a container restart {"container":
-        True, "back": it restarted within START_WAIT_S, "staged": it didn't,
-        but kept answering as before, "moved": it came back on another URL
-        base, "key_changed": bool}."""
+        "unfinished": _restart_again()'s, "key_changed": bool}, or after a
+        container restart {"container": True, "back": it restarted within
+        START_WAIT_S, "staged": it didn't, but kept answering as before,
+        "moved": it came back on another URL base, "key_changed": bool}."""
         status = self._status()
         key_changed = backup_key_changed(file_path, card_key)
-        if not own_restart_loops(status):
-            self.upload_restore(file_path)
-            self.restart()
-            return {"container": False, "restart_unanswered": self.restart_unanswered, "key_changed": key_changed}
-        follow = self._redirected()
+        container = own_restart_loops(status)
+        twice = not container and "isContainerized" in status and not _on_postgresql(status)
+        follow = self._redirected() if container or twice else False
         self.upload_restore(file_path)
+        if not container:
+            self.restart()
+            unfinished = self._restart_again(status.get("startTime"), follow, file_path) if twice else None
+            return {"container": False, "restart_unanswered": self.restart_unanswered and not twice,
+                    "unfinished": unfinished, "key_changed": key_changed}
         answer, staged = self._wait_for_container(status.get("startTime"), follow, self._brings_new_key(file_path))
         return {"container": True, "back": answer is not None, "staged": staged, "moved": answer == MOVED,
                 "key_changed": key_changed}
@@ -834,6 +840,60 @@ class ServarrApp(postgres.AppDatabase):
 
         result = poll_until(answer, wait_s, poll_s, on_wait=waiting)
         return result, result is None and old
+
+    def _restart_again(self, started, follow, own_backup):
+        """Waits for an app that restarts in the same process to come back
+        (_restarted()), has it close the old database (_close_database()),
+        then asks it to restart once more (#381). Its first start can go
+        on using the database file the restore replaced, through
+        connections it kept open: it then shows the old data, and what it
+        saves is lost. Seen on Radarr 7 and Prowlarr 3 shortly after they
+        had started. Never raises, as the backup is in. Returns None,
+        "restart" if it has to be stopped and started by hand, or
+        "not_back" if it didn't answer after the first restart."""
+        logger.info("%s: waiting for %s to restart, to restart it once more...", self.name, self.label)
+        answer, staged = self._restarted(started, follow, START_WAIT_S, _START_POLL_S,
+                                         new_key=self._brings_new_key(own_backup))
+        if answer is None:
+            return "restart" if staged else "not_back"
+        backup_key = _api_key_in(own_backup)
+        if answer == 401 and backup_key:  # it redirects (MOVED) only a key it takes
+            self.session.headers["X-Api-Key"] = backup_key  # the restored config.xml's
+        self.backup_started = False
+        try:
+            self._close_database()
+            self.restart()
+        except Exception as exc:  # noqa: BLE001 - the backup is in: only this step is left to the user
+            logger.warning("%s: %s couldn't be restarted once more after the restore: %s", self.name, self.label,
+                           _reason(exc))
+            if self.backup_started:
+                logger.warning("%s: a backup %s made to finish the restore can still be in its System > Backup",
+                               self.name, self.label)
+            return "restart"
+        return "restart" if self.restart_unanswered else None
+
+    def _close_database(self):
+        """Has the app close the database connections it keeps open for
+        reuse: only making a backup does that (Radarr's MakeDatabaseBackup;
+        a restart without it often left them open). Deletes that backup if
+        this call started it and it didn't take the place of a listed one,
+        as download_new()'s copies. backup_started: whether one can be left
+        when this raises."""
+        before = self.copies_now()
+        marker = "Backuparr/" + secrets.token_urlsafe(24)
+        command = self.trigger_backup(timeout_s=BACKUP_WAIT_S,
+                                      request_headers={"UserAgent": marker, "User-Agent": marker})
+        if _started_by(command) != marker:
+            self.backup_started = False
+            return
+        try:
+            copy = self.new_backup(before)
+            if copy["name"] not in {listed["name"] for listed in before}:
+                self.delete_backup(copy["id"])
+            self.backup_started = False
+        except (requests.RequestException, AppError) as exc:
+            logger.warning("%s: the backup %s made to finish the restore stays in %s: %s", self.name, self.label,
+                           self.label, _reason(exc))
 
     def _wait_for_container(self, started, follow, new_key=True):
         """For an app whose own restart would loop (#325): asks the user to
@@ -925,9 +985,8 @@ class ServarrApp(postgres.AppDatabase):
                 self.restart()
             except (requests.RequestException, AppError) as exc:
                 # The database and settings are in: the restart is all that's left.
-                # A request error's text can hold the URL: only its kind is logged.
                 logger.warning("%s: %s's restart request failed after the restore: %s", self.name, self.label,
-                               str(exc) if isinstance(exc, AppError) else type(exc).__name__)
+                               _reason(exc))
                 return {**changed, "settings": "restart_failed"}
             return {**changed, "settings": "restored", "restart_unanswered": self.restart_unanswered}
 
@@ -959,6 +1018,12 @@ class ServarrApp(postgres.AppDatabase):
             self.restart_unanswered = True
             logger.warning("%s: %s didn't answer its restart request within %d s", self.name, self.label,
                            RESTART_TIMEOUT_S)
+
+
+def _reason(exc):
+    """An error as the log may show it: a request error's text can hold the
+    URL, so only its kind."""
+    return str(exc) if isinstance(exc, AppError) else type(exc).__name__
 
 
 def _on_postgresql(status):

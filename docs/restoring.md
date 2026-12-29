@@ -110,7 +110,7 @@ Every restore also checks the file itself:
 
 | App | What happens |
 |---|---|
-| Radarr, Sonarr, Lidarr, Whisparr and Prowlarr | The app restarts. Sonarr 4 and Whisparr in a container restart when you restart the container, which Backuparr waits up to 15 minutes for. On PostgreSQL, the database comes first, with the app's own database login from its card: see [PostgreSQL databases](postgresql.md#restoring). See the [Radarr, Sonarr, Lidarr, Whisparr and Prowlarr note](apps/servarr.md#restoring). |
+| Radarr, Sonarr, Lidarr, Whisparr and Prowlarr | The app restarts: Radarr, Lidarr, Prowlarr and Sonarr 5 twice, so they let go of the old database. Sonarr 4 and Whisparr in a container restart when you restart the container, which Backuparr waits up to 15 minutes for. On PostgreSQL, the database comes first, with the app's own database login from its card: see [PostgreSQL databases](postgresql.md#restoring). See the [Radarr, Sonarr, Lidarr, Whisparr and Prowlarr note](apps/servarr.md#restoring). |
 | Bookshelf | Bookshelf restarts, in a container when you restart the container, then Backuparr checks the API key on the card. Restore onto the same image type. See the [Bookshelf note](apps/bookshelf.md#restoring). |
 | Bazarr | Needs Bazarr's config/backup folder mounted into Backuparr. Enter it under **Bazarr backup folder** unless it's set in Settings. Bazarr restarts itself; Backuparr waits up to 5 minutes for it, then checks the API key in Settings. On PostgreSQL, the database comes first. See the [Bazarr note](apps/bazarr.md#restoring). |
 | Tdarr | Wipes each database collection before refilling it; you're asked to confirm. |

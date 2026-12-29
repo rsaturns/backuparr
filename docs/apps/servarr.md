@@ -94,8 +94,13 @@ PostgreSQL, the database is restored first: see
   of themselves, which loops in a container, as the image starts the app
   again too. So Backuparr doesn't ask them to: the log says to restart the
   app's container, and Backuparr waits up to 15 minutes. Until you do, the
-  app runs as before and its backups fail. Radarr, Lidarr, Prowlarr and
-  Sonarr 5 restart themselves.
+  app runs as before and its backups fail.
+- **Radarr, Lidarr, Prowlarr and Sonarr 5** restart themselves, twice on
+  SQLite. After the first restart, Radarr 7 and Prowlarr 3 can still show the
+  data from before the restore. So Backuparr waits up to 15 minutes for the
+  app, asks it for a backup, which makes it let go of the old database,
+  deletes that backup and asks for the second restart. If one of these steps
+  fails, Backuparr says to stop the app and start it again.
 - **The API key:** the restored `config.xml` brings back the key the backup
   was made with. If that isn't the key on the card, Backuparr says so: put it
   on the card.
