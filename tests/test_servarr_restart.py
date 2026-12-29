@@ -208,10 +208,10 @@ def test_outside_a_container_sonarr_4_restarts_itself_once(sonarr, tmp_path):
 
 @pytest.mark.parametrize("status", [IN_PROCESS, {"isContainerized": False}])
 def test_an_app_that_restarts_in_the_same_process_makes_a_backup_and_restarts_again(sonarr, tmp_path, status):
-    """#381: Radarr 7 can go on using the database file the restore replaced,
-    through connections it keeps open. Only a backup makes it close them,
-    asked for once it's back from the first restart; a second restart alone
-    often left them."""
+    """#381: these apps can go on using the database file the restore replaced,
+    through connections they keep open. A backup makes them close those,
+    asked for once the app is back from the first restart; a second restart
+    alone often left them."""
     url, state = sonarr
     state["status"] = status
     result, message = restore(url, tmp_path)

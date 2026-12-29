@@ -847,10 +847,11 @@ class ServarrApp(postgres.AppDatabase):
         then asks it to restart once more (#381). Its first start can go
         on using the database file the restore replaced, through
         connections it kept open: it then shows the old data, and what it
-        saves is lost. Seen on Radarr 7 and Prowlarr 3 shortly after they
-        had started. Never raises, as the backup is in. Returns None,
-        "restart" if it has to be stopped and started by hand, or
-        "not_back" if it didn't answer after the first restart."""
+        saves is lost. Seen on all four (Radarr 7, Lidarr 3 and 4, Prowlarr
+        3, Sonarr 5), mostly shortly after they had started. Never raises,
+        as the backup is in. Returns None, "restart" if it has to be stopped
+        and started by hand, or "not_back" if it didn't answer after the
+        first restart."""
         logger.info("%s: waiting for %s to restart, to restart it once more...", self.name, self.label)
         answer, staged = self._restarted(started, follow, START_WAIT_S, _START_POLL_S,
                                          new_key=self._brings_new_key(own_backup))
@@ -874,11 +875,14 @@ class ServarrApp(postgres.AppDatabase):
 
     def _close_database(self):
         """Has the app close the database connections it keeps open for
-        reuse: only making a backup does that (Radarr's MakeDatabaseBackup;
-        a restart without it often left them open). Deletes that backup if
-        this call started it and it didn't take the place of a listed one,
-        as download_new()'s copies. backup_started: whether one can be left
-        when this raises."""
+        reuse: making a backup is the one thing it can be asked for that
+        does it (Radarr's MakeDatabaseBackup). They also go when .NET
+        collects its garbage, as the pool holds them by weak references, but
+        a quiet app that has just started may not have done that yet, and a
+        restart without a backup often left them open. Deletes that backup
+        if this call started it and it didn't take the place of a listed
+        one, as download_new()'s copies. backup_started: whether one can be
+        left when this raises."""
         before = self.copies_now()
         marker = "Backuparr/" + secrets.token_urlsafe(24)
         command = self.trigger_backup(timeout_s=BACKUP_WAIT_S,
