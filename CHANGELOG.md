@@ -3,7 +3,9 @@
 All notable changes to this project are documented in this file. The
 format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [3.5.0-beta.1] - 2026-12-25
+## [Unreleased]
+
+**Action needed if one of these apps keeps its data in PostgreSQL:** after the update, backups of Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bazarr and Seerr fail until you add the database's login on the app's card in Settings, as Backuparr now backs up the database too. Until now they held only the app's settings, or Seerr's old SQLite database. Seerr and Vaultwarden also have a PostgreSQL switch to turn on: until then, Vaultwarden's backups only warn and still hold its old SQLite database. PostgreSQL 16 or older has to be upgraded first (#301). What to enter for each app: https://docs.backuparr.com/getting-started/updating/#updating-to-350
 
 **"He's making a list, and checking it twice..."** 🎄 A backup is a list you check twice, so Backuparr couldn't let Christmas go by without one. 3.5.0 is the biggest release since 3.0 - a sleigh-load of new things to back up and new places to keep them.
 
@@ -14,8 +16,6 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 **Databases wrapped up too:** back up and restore the PostgreSQL database of Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf, Bazarr, Seerr and Vaultwarden, each with the app's own database login.
 
 **And a stocking full of polish:** restores that pick up where they left off, errors that never carry a key, and backups that keep going when a disk fills up - with dozens more fixes in the list below.
-
-**Unwrapping it early:** this is a beta, so `latest` stays on 3.0.6 and nothing updates itself. Pull `rsaturns/backuparr:3.5.0-beta.1` only if you'd like to help test it, and let me know how it goes. See https://docs.backuparr.com/getting-started/updating/
 
 - Back up to S3-compatible Cloud Storage, including AWS S3, Backblaze B2, Cloudflare R2, Wasabi, and MinIO (#268). Thanks to @sschadwick for the contribution (#295).
 - Back up to Proton Drive (#299). You sign in on Proton's own page, so Backuparr never sees your password. See https://docs.backuparr.com/destinations/#proton-drive.
@@ -28,7 +28,6 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A key, password or header with a character that can't be sent, such as a line break or a curly quote, now gets a message that says so. Before, one saved in Settings could also make a restore that had worked look like it failed.
 - Restoring Backuparr from its own backup brings its saved cloud connections back as settings only. A backup file altered to hide a command in them can no longer make it run.
 - Back up and restore the PostgreSQL 17, 18 or 19 database of Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf, Bazarr, Seerr and Vaultwarden, beside the app's own backup, with the app's own database login on its card. Restores replace the database first, with the app stopped, using the same login, and only backups recorded with the app's version when they were made are restored (#301). See https://docs.backuparr.com/postgresql/
-- Radarr, Sonarr, Lidarr, Whisparr, Prowlarr and Bazarr on PostgreSQL: backups fail until the database's login is added on the app's card, and on PostgreSQL 16 or older until PostgreSQL is upgraded. Until now they held only the app's settings, without its database (#301).
 - Bazarr on PostgreSQL: a restore brings back its settings too. Before, Bazarr restored nothing from them while Backuparr said the restore had started (#301).
 - Bazarr: a backup without Bazarr's database fails instead of being uploaded with its settings alone, as when Bazarr's own SQLite backup fails (#301).
 - Bazarr: a restore waits for Bazarr to answer again, checks the API key in Settings, and deletes the copy it gave Bazarr (#301).
@@ -42,6 +41,7 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Restore to a different target: with another URL, enter that app's Data folder too (Jellyfin's Backups folder, Bazarr's backup folder), as the saved one only goes to the app's own URL (#301).
 - Google Drive: the Setup guide gives the redirect URI Backuparr sends Google. When Backuparr sees the page at another address, as behind an HTTPS reverse proxy without BACKUPARR_FORCE_HTTPS=true, it gives none and says what to change. Before, it showed the browser's address, and Google refused the sign-in with redirect_uri_mismatch (#330).
 - Sonarr 4, Whisparr and Bookshelf in a container: a restore asks you to restart the app's container and waits up to 15 minutes for it, instead of asking the app to restart itself, which started a second copy that kept failing to bind its port until the container was restarted. Until then, the app's backups fail. Radarr, Lidarr, Prowlarr and Sonarr 5 still restart themselves, now on PostgreSQL in Docker too (#325).
+- Radarr, Lidarr, Prowlarr and Sonarr 5: a restore restarts the app twice, with a backup in between that it deletes again. Before, Radarr 7, and rarely Prowlarr 3, could go on with the data from before the restore until it was stopped and started, mostly when it had just started, and lost what was saved meanwhile (#381).
 - Radarr, Sonarr, Lidarr, Whisparr and Prowlarr: a restore says when the backup brings back another API key than the one in Settings, which then needs that one (#325).
 - Back up Dispatcharr 0.20.0 or newer over its API, with the key of an Admin-level user (#292). With its /data folder mounted as the Data folder, backups also hold its logos, uploaded and watched M3U and EPG files, plugins and scripts. Its backups are always encrypted, and only backups Backuparr recorded when it made them are restored, after Dispatcharr makes a backup of its own. See https://docs.backuparr.com/apps/dispatcharr/
 - Back up a self-hosted GitLab 15.2 or newer, installed with the Linux package or the Docker image (#269). GitLab makes its own backups from cron, and Backuparr copies the newest one and GitLab's configuration backup from its backups folder, mounted into Backuparr. Its backups are always encrypted, and they're restored by hand with GitLab's own restore. See https://docs.backuparr.com/apps/gitlab/
