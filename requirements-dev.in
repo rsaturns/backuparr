@@ -4,4 +4,4 @@
 -c requirements.txt
 pytest>=9.2.0
 pytest-xdist>=3.9.0
-ruff>=0.17.7
+ruff>=0.17.8
