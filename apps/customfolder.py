@@ -317,7 +317,8 @@ class CustomFolderApp:
         def failed(exc):
             # What's gone since it was listed is left out; a restore only
             # needs to read what it replaces.
-            if mounted.gone(exc.filename) or (restoring and exc.filename != self.data_dir):
+            went = isinstance(exc, FileNotFoundError) and exc.filename != self.data_dir  # it may be back by now
+            if went or mounted.gone(exc.filename) or (restoring and exc.filename != self.data_dir):
                 return
             relative = os.path.relpath(exc.filename, self.data_dir)
             raise self._cant_read("" if relative == "." else relative, exc)
@@ -399,8 +400,8 @@ class CustomFolderApp:
         try:
             info = os.lstat(path)
         except OSError as exc:
-            if restoring or mounted.gone(path):
-                return
+            if restoring or isinstance(exc, FileNotFoundError) or mounted.gone(path):
+                return  # one that comes and goes, as a journal does, may be back by now
             raise self._cant_read(relative, exc) from None
         if (info.st_dev, info.st_ino) in own_files:
             raise self._refused("holds", "Backuparr's own files", mounted.shown(relative))

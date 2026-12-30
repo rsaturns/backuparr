@@ -1403,3 +1403,21 @@ def test_a_journals_own_journal_isnt_taken_for_an_encrypted_databases(folder, tm
     made = names(make(folder, tmp_path))
     assert {"a.db", "a.db-journal-journal", "a.db-wal-journal"} <= made
 
+
+@pytest.mark.parametrize("what", ["a journal", "a folder"])
+def test_what_comes_and_goes_is_no_error(folder, tmp_path, monkeypatch, what):
+    """Gone when it's looked at, and back when it's asked whether it's gone: an app writing all the time."""
+    path = folder / "zz-journal"
+    path.mkdir() if what == "a folder" else path.write_text("")
+    name = "scandir" if what == "a folder" else "lstat"
+    real, asked = getattr(os, name), []
+
+    def at_first_not(where=".", *args, **kwargs):
+        if str(where) == str(path) and (what == "a folder" or sys._getframe(1).f_code.co_name == "_see"):
+            asked.append(where)
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(where))
+        return real(where, *args, **kwargs)
+    monkeypatch.setattr(os, name, at_first_not)
+    CustomFolderApp(str(folder)).test_connection()
+    assert asked
+
