@@ -17,7 +17,7 @@ from apps import cert_pin, portainer
 from apps.multipart import MultipartFile
 from apps.portainer import PortainerApp, PortainerError, check_backup, decrypt, password_protected
 from apps.servarr import SameHostSession, UnsendableError
-from backups import archive_check, backup, manifest_backfill, restore_actions, restore_version
+from backups import archive_check, backup, manifest_backfill, restore_actions
 from core.config_store import always_encrypted, app_meta, restore_supported
 
 TOKEN = "ptr_SKC7UM68qAsfSCHxx2h6e36+kBIroElS8JTTSnVhWZk="
@@ -638,7 +638,6 @@ def test_portainer_is_set_up_like_its_decisions_say():
     assert meta["manual_restore"]["alongside_restore"] is True
     assert meta["restore_warning"] == {"lead": "Restore within 5 minutes of starting the new Portainer.", "text": ""}
     assert [f["name"] for f in meta["restore_fields"]] == ["setup_token"]
-    assert "portainer" in restore_version.RECORDED_ONLY
     assert meta["multi_instance"] and meta["key_label"] == "Access token"
 
 
@@ -731,12 +730,12 @@ def test_the_check_shows_a_new_installs_certificate(authed_client, monkeypatch):
 
 
 @pytest.mark.version_check
-def test_an_unrecorded_backup_points_to_manual_restore(authed_client):
+def test_an_unrecorded_backup_is_refused_before_portainer_is_asked(authed_client, monkeypatch):
     _save(authed_client)
+    monkeypatch.setattr(PortainerApp, "_status", lambda self, session=None: pytest.fail("Portainer was asked"))
     answer = authed_client.post("/api/restore/local/portainer/check",
                                 json={"file": "portainer_20261216_030000.tar.gz.enc"}).get_json()
-    assert answer == {"status": "refused", "message": "this backup wasn't recorded when Backuparr made it, so Backuparr "
-                                                      "doesn't restore it: use Manual restore below."}
+    assert answer["status"] == "refused" and "has no record of making this backup" in answer["message"]
 
 
 @pytest.mark.version_check

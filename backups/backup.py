@@ -76,8 +76,8 @@ from apps.truenas import TrueNASApp
 from apps.qnap import QnapApp
 from apps.unraid import UnraidApp
 from core.secrets_crypto import SecretsKeyError
-from core.config_store import (ConfigError, app_label, app_meta, enabled_apps, enabled_destinations, encrypts, instance_type, retention_days,
-                               self_backup_on)
+from core.config_store import (ConfigError, app_label, app_meta, enabled_apps, enabled_destinations, encrypts, instance_type,
+                               restore_supported, retention_days, self_backup_on)
 from webui.version import VERSION
 
 LOG_DIR = os.environ.get("BACKUPARR_LOG_DIR", "/var/log/backuparr")
@@ -500,12 +500,6 @@ class RunCancelled(Exception):
     pass
 
 
-def _restored_only_with_record(name):
-    """Whether an app is restored only from a backup recorded when it was made."""
-    from backups import restore_version  # here: it imports this module
-    return restore_version.recorded_only(name)
-
-
 def _utc_now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -668,16 +662,18 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
                 archive_check.check(name, archive_path, own_file=own_file)
                 metadata = manifest_backfill.read_metadata(instance_type(name), archive_path)
                 postgresql = not own_file and archive_check.holds_postgresql(archive_path)
-                app_version = run["app_version"] = _app_version(app, name, app_cfg.get("url"))
-                if postgresql and not app_version:
-                    # A PostgreSQL backup is only restored with its app's
-                    # version (#301): the archive's, when the app can't say.
-                    app_version = run["app_version"] = manifest.normalise_version(
-                        instance_type(name), manifest_backfill.read_version(instance_type(name), archive_path))
-                    if not app_version:
-                        raise AppError(f"{name}: couldn't read {app_label(name, app_cfg)}'s version, and a PostgreSQL "
-                                       "backup is only restored with it, so this one isn't uploaded: the next run "
-                                       "tries again.")
+                # A backup is only restored with its app's version (#386):
+                # the archive's, when the app can't say.
+                app_version = run["app_version"] = (
+                    _app_version(app, name, app_cfg.get("url")) or manifest.normalise_version(
+                        instance_type(name), manifest_backfill.read_version(instance_type(name), archive_path)))
+                if not app_version and postgresql:
+                    raise AppError(f"{name}: couldn't read {app_label(name, app_cfg)}'s version, and a PostgreSQL "
+                                   "backup is only restored with it, so this one isn't uploaded: the next run "
+                                   "tries again.")
+                if not app_version and restore_supported(name):
+                    log.warning("%s: couldn't read %s's version, so this backup can't be restored from the web UI",
+                                name, app_label(name, app_cfg))
                 encrypted = encrypts(cfg, name)
                 if encrypted:
                     # The check reads the whole encrypted file, so it gives its SHA-256 too.
@@ -721,7 +717,7 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
                     except OSError as exc:
                         # The backup itself is uploaded; only its record is missing.
                         log.warning("%s: couldn't write the backup record: %s", name, exc.strerror or type(exc).__name__)
-                        if postgresql or _restored_only_with_record(name):
+                        if restore_supported(name):
                             unrecorded = f"uploaded, but the record its restore needs couldn't be saved: {humanize_error(exc)}"
                     if not unrecorded:
                         confirmed = True

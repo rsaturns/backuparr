@@ -4519,7 +4519,7 @@ async function renderRestoreExtra() {
     return;
   }
   block.textContent = sentence(result.message);
-  block.classList.add(result.status === "match" ? "ok" : "warn");
+  block.classList.add("ok");
   // What the driver says about this backup (#283: Portainer's encrypted database).
   (result.notices || []).forEach((text) => {
     const note = document.createElement("div");
@@ -4557,6 +4557,20 @@ function restoreMetadataNote(appId, metadata) {
   return note;
 }
 
+// A message naming a page of Backuparr's docs, as nodes: "see the docs", with
+// the page linked. Only the docs' own address, so no other text makes a link.
+function withDocsLink(text) {
+  return text.split(/(https:\/\/docs\.backuparr\.com\/[^\s]*[^\s.])/).map((part, i) => {
+    if (i % 2 === 0) return part;
+    const link = document.createElement("a");
+    link.href = part;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = "the docs";
+    return link;
+  });
+}
+
 function showRestoreCheckFailure(block, message) {
   block.textContent = "";
   block.classList.add("fail");
@@ -4565,7 +4579,7 @@ function showRestoreCheckFailure(block, message) {
   again.className = "btn btn-ghost btn-sm";
   again.textContent = "Check again";
   again.addEventListener("click", renderRestoreExtra);
-  block.append(sentence(message), " ", again);
+  block.append(...withDocsLink(sentence(message)), " ", again);
 }
 
 // A new install's own certificate (#283): shown with Trust, which reads it
@@ -4829,7 +4843,7 @@ function renderRestoreState(state) {
   if (!state.running && state.finished_at) {
     if (state.key_needed) showRestoreKeyField(true);
     if (state.error) {
-      resultEl.textContent = sentence(state.error);
+      resultEl.replaceChildren(...withDocsLink(sentence(state.error)));
       resultEl.className = "save-result fail";
     } else {
       const s = state.summary;
@@ -4885,7 +4899,7 @@ function initRestoreEvents() {
   document.getElementById("r-override").addEventListener("change", () => {
     const meta = appMeta(document.getElementById("r-app").value);
     if (meta?.restore_needs_own_key || (meta?.restore_fields || []).some((f) => f.asked)
-      || !document.querySelector("#r-extra .restore-version.ok, #r-extra .restore-version.warn")) renderRestoreExtra();
+      || !document.querySelector("#r-extra .restore-version.ok")) renderRestoreExtra();
   });
   document.getElementById("restore-btn").addEventListener("click", doRestore);
 }

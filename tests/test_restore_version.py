@@ -14,6 +14,7 @@ from urllib3.exceptions import MaxRetryError, NewConnectionError
 from apps.base import AppError
 from backups import manifest, restore_actions
 from backups import restore_version as rv
+from core import config_store
 
 pytestmark = pytest.mark.version_check
 
@@ -47,6 +48,8 @@ def installed(monkeypatch):
 
 
 DOWNLOAD = b"backup"  # what the fake download below writes
+DOCS = "https://docs.backuparr.com/restoring/#backups-without-a-record"
+RESTORED = sorted(meta["id"] for meta in config_store.APP_META if config_store.restore_supported(meta["id"]))
 
 
 def record(app, file, version, sha256=hashlib.sha256(DOWNLOAD).hexdigest()):
@@ -55,16 +58,41 @@ def record(app, file, version, sha256=hashlib.sha256(DOWNLOAD).hexdigest()):
 
 # ---------------------------------------------------------------- check ----
 
-def test_a_postgresql_backup_without_a_recorded_version_is_refused(installed):
-    """#332's review: its version is the only check the dump suits the app's
-    schema, so "unknown" isn't enough for one."""
-    installed["radarr"] = "6.4.4.10685"
-    manifest.record("radarr", "radarr_1.zip", ["local"], app_version=None, sha256="a", size=1,
-                    backuparr_version="3.5.0", postgresql=True)
-    with pytest.raises(rv.RestoreVersionError) as exc:
-        rv.check("radarr", "radarr_1.zip", {"url": "http://radarr:7878"})
-    assert str(exc.value) == ("radarr: this backup holds a PostgreSQL database and its record doesn't say which "
-                              "Radarr version made it, so it isn't restored.")
+def test_every_restorable_app_is_here():
+    """A new app follows the rule without being added anywhere (#386)."""
+    assert RESTORED == sorted(restore_actions.RESTORES) and len(RESTORED) == 30
+
+
+@pytest.mark.parametrize("app", RESTORED)
+def test_a_backup_backuparr_didnt_record_is_refused_for_every_app(installed, app):
+    """#386: with no record, or only what the startup backfill read from the
+    file itself, whose checksum matches whatever the file holds. The app
+    isn't asked anything first."""
+    says = (f"{app}: Backuparr has no record of making this backup, so it isn't restored. To get its records back or "
+            f"restore by hand, see {DOCS}")
+    for file in (f"{app}_1.zip", f"{app}_2.zip.enc"):
+        with pytest.raises(rv.BackupRefused) as refused:
+            rv.check(app, file, {"url": "http://app"})
+        assert str(refused.value) == says
+        manifest.add_found(app, file, "local", app_version="1.0", sha256="a" * 64, size=1,
+                           expected_generation=manifest.generation())
+        with pytest.raises(rv.BackupRefused) as refused:
+            rv.check(app, file, {"url": "http://app"})
+        assert str(refused.value) == says
+
+
+@pytest.mark.parametrize("postgresql", [False, True])
+@pytest.mark.parametrize("app", ["radarr-4k", "sabnzbd", "tdarr", "bazarr", "immich"])
+def test_a_backup_recorded_without_the_apps_version_is_refused(installed, app, postgresql):
+    """Its version is the only check that the backup suits the installed app
+    (#332's review, and #386 for every backup)."""
+    installed[app] = "1.0"
+    manifest.record(app, f"{app}_1.zip", ["local"], app_version=None, sha256="a", size=1,
+                    backuparr_version="3.5.0", postgresql=postgresql)
+    with pytest.raises(rv.BackupRefused) as refused:
+        rv.check(app, f"{app}_1.zip", {"url": "http://app"})
+    assert str(refused.value) == (f"{app}: this backup's record doesn't say which {rv.app_label(app)} version made it, "
+                                  f"so it isn't restored. To restore by hand, see {DOCS}")
 
 
 class TargetApp(FakeApp):
@@ -123,18 +151,6 @@ def test_the_driver_is_asked_about_the_backup_before_its_target(monkeypatch):
     assert app.checked == 1  # the target isn't checked for a backup the driver refused
 
 
-def test_an_unrecorded_backup_points_to_manual_restore_only_where_its_steps_are_shown(monkeypatch):
-    """#294: an app's Manual restore can be for some of its backups only."""
-    from core import config_store
-    meta = dict(config_store.app_meta("portainer"))
-    meta["manual_restore"] = {**meta["manual_restore"], "files": r"\.zip(?:\.enc)?$"}
-    monkeypatch.setattr(config_store, "app_meta", lambda name: meta)
-    assert rv._not_recorded("portainer", "Portainer", "portainer_1.zip.enc").endswith("use Manual restore below.")
-    assert rv._not_recorded("portainer", "Portainer", "portainer_1.json.enc") == (
-        "portainer: this backup wasn't recorded when Backuparr made it, so it isn't restored: restore it by hand in "
-        "Portainer (see its page in the docs).")
-
-
 def test_an_app_can_be_restored_stopped_for_only_some_of_its_backups(monkeypatch):
     """#294: AdGuard Home's folder backups (zips) are restored while it's
     stopped, its API backups while it runs."""
@@ -173,7 +189,6 @@ def test_the_check_says_whether_a_media_servers_backup_holds_metadata(installed)
                     backuparr_version="3.0.0", metadata=False)
     assert rv.check("emby", "emby_1.zip", {})["metadata"] is True
     assert rv.check("emby", "emby_2.zip", {})["metadata"] is False
-    assert rv.check("emby", "emby_3.zip", {})["metadata"] is None  # not read yet
     manifest.record("emby", "emby_4.zip", ["local"], app_version="4.10.2.0", sha256="c", size=1,
                     backuparr_version="3.0.0-beta")  # recorded before the switch existed
     assert rv.check("emby", "emby_4.zip", {})["metadata"] is False
@@ -211,20 +226,6 @@ def test_lazylibrarian_commits_of_different_lengths_match(installed):
     assert rv.check("lazylibrarian", "lazylibrarian_1.tgz", {})["status"] == "match"
 
 
-def test_a_backup_without_a_version_is_allowed_with_a_warning(installed):
-    installed["sabnzbd"] = "5.1.3"
-    record("sabnzbd", "sabnzbd_1.zip", None)
-    result = rv.check("sabnzbd", "sabnzbd_1.zip", {})
-    assert result["status"] == "unknown"
-    assert result["message"] == "This backup doesn't record SABnzbd's version, so it can't be checked against the installed SABnzbd 5.1.3."
-
-
-def test_a_backup_not_read_yet_is_allowed_with_a_warning(installed):
-    installed["tdarr"] = "2.94.03"
-    result = rv.check("tdarr", "tdarr_1.zip", {})
-    assert result["status"] == "unknown" and result["message"].startswith("This backup's version hasn't been read yet")
-
-
 def test_an_app_that_cannot_be_asked_stops_the_check(installed):
     record("plex", "plex_1.zip", "1.43")
     with pytest.raises(rv.RestoreVersionError, match="couldn't ask Plex for its version.*Plex must be running for the check"):
@@ -247,12 +248,28 @@ def test_the_reason_keeps_its_own_ending(installed, failure, says):
 def test_the_checksum_is_verified(tmp_path):
     archive = tmp_path / "radarr_1.zip"
     archive.write_bytes(b"backup")
-    assert rv.verify_checksum("radarr", "radarr_1.zip", str(archive)) is False  # nothing recorded
     record("radarr", "radarr_1.zip", "6.4", sha256=manifest.file_sha256(archive))
-    assert rv.verify_checksum("radarr", "radarr_1.zip", str(archive)) is True
+    rv.verify_checksum("radarr", "radarr_1.zip", str(archive))
     archive.write_bytes(b"backup, changed")
     with pytest.raises(rv.RestoreVersionError, match="doesn't match the checksum"):
         rv.verify_checksum("radarr", "radarr_1.zip", str(archive))
+
+
+def test_a_download_without_its_record_or_checksum_is_refused(tmp_path):
+    """Its record can go between the check and the download, as when it's
+    deleted in History. One that's back from the startup backfill has the
+    file's own checksum, which proves nothing."""
+    archive = tmp_path / "radarr_1.zip"
+    archive.write_bytes(b"backup")
+    with pytest.raises(rv.BackupRefused, match="has no record of making this backup"):
+        rv.verify_checksum("radarr", "radarr_1.zip", str(archive))
+    manifest.add_found("radarr", "radarr_1.zip", "local", app_version="6.4", sha256=manifest.file_sha256(archive), size=6,
+                       expected_generation=manifest.generation())
+    with pytest.raises(rv.BackupRefused, match="has no record of making this backup"):
+        rv.verify_checksum("radarr", "radarr_1.zip", str(archive))
+    record("radarr", "radarr_2.zip", "6.4", sha256=None)
+    with pytest.raises(rv.BackupRefused, match="has no record of making this backup"):
+        rv.verify_checksum("radarr", "radarr_2.zip", str(archive))
 
 
 # --------------------------------------------------------------- web UI ----
@@ -330,9 +347,10 @@ def test_a_download_that_does_not_match_its_checksum_is_not_restored(authed_clie
 
 def test_without_a_file_the_newest_backup_is_checked_and_restored(authed_client, restores, installed):
     installed["sabnzbd"] = "5.1.3"
+    record("sabnzbd", "sabnzbd_2.zip", "5.1.3")
     state = restore_result(authed_client, "sabnzbd")
     assert state["ok"] is True and state["file"] == "sabnzbd_2.zip"
-    assert any("hasn't been read yet" in line for line in state["log"])
+    assert any("This backup is from SABnzbd 5.1.3, the installed version." in line for line in state["log"])
 
 
 def test_a_stopped_app_restores_after_the_tab_checked_it_while_running(authed_client, restores, installed):
@@ -433,15 +451,19 @@ def test_a_check_for_another_backup_does_not_count(authed_client, restores, inst
     assert restore_result(authed_client, "plex", file="plex_1.zip")["ok"] is False
 
 
-def test_a_stopped_app_hears_why_a_backup_without_a_version_isnt_restored(authed_client, restores, installed):
+@pytest.mark.parametrize("app, label", [("radarr", "Radarr"), ("plex", "Plex")])
+def test_a_stopped_app_hears_why_a_backup_isnt_restored(authed_client, restores, installed, app, label):
     """#332's second review: not "pick it on the Restore tab", which then
-    refuses it anyway, but the reason, at once."""
-    manifest.record("radarr", "radarr_1.zip", ["local"], app_version=None, sha256="a", size=1,
-                    backuparr_version="3.5.0", postgresql=True)
-    state = restore_result(authed_client, "radarr", file="radarr_1.zip")  # Radarr stopped: it doesn't answer
+    refuses it anyway, but the reason, at once. The app doesn't answer here."""
+    state = restore_result(authed_client, app, file=f"{app}_1.zip")
     assert state["ok"] is False and restores == []
-    assert state["error"] == ("Radarr: this backup holds a PostgreSQL database and its record doesn't say which Radarr "
-                              "version made it, so it isn't restored.")
+    assert state["error"] == (f"{label}: Backuparr has no record of making this backup, so it isn't restored. To get "
+                              f"its records back or restore by hand, see {DOCS}")
+    record(app, f"{app}_1.zip", None)
+    state = restore_result(authed_client, app, file=f"{app}_1.zip")
+    assert state["ok"] is False and restores == []
+    assert state["error"] == (f"{label}: this backup's record doesn't say which {label} version made it, so it isn't restored. To "
+                              f"restore by hand, see {DOCS}")
 
 
 def test_a_check_of_another_folder_at_the_same_url_does_not_count(authed_client, restores, installed):
@@ -468,47 +490,37 @@ def test_a_stopped_app_still_running_with_another_version_is_refused(authed_clie
 
 # ------------------------------------------------------- recorded only ----
 
-@pytest.fixture
-def recorded_only(monkeypatch):
-    """Radarr as an app whose backups are restored only when recorded as
-    they were made (RECORDED_ONLY: Dispatcharr's rule, #292)."""
-    monkeypatch.setattr(rv, "RECORDED_ONLY", {"radarr"})
-
-
-def test_a_recorded_only_apps_backup_needs_its_record_and_version(installed, recorded_only):
+def test_the_tab_and_the_log_give_the_same_reason(authed_client, restores, installed):
     installed["radarr"] = "6.4"
-    manifest.add_found("radarr", "radarr_1.zip", "local", app_version="6.4", sha256="a" * 64, size=1,
-                       expected_generation=manifest.generation())
-    with pytest.raises(rv.BackupRefused) as exc:
-        rv.check("radarr", "radarr_1.zip", {"url": "http://radarr:7878"})  # found on a destination at startup
-    assert str(exc.value) == ("radarr: this backup wasn't recorded when Backuparr made it, so it isn't restored: "
-                              "restore it by hand in Radarr (see its page in the docs).")
-    with pytest.raises(rv.BackupRefused):
-        rv.check("radarr", "radarr_9.zip", {"url": "http://radarr:7878"})  # no record at all
-    record("radarr", "radarr_2.zip", None)
-    with pytest.raises(rv.BackupRefused) as exc:
-        rv.check("radarr", "radarr_2.zip", {"url": "http://radarr:7878"})
-    assert str(exc.value) == "radarr: this backup's record doesn't say which Radarr version made it, so it isn't restored."
-    record("radarr", "radarr_3.zip", "6.4")
-    assert rv.check("radarr", "radarr_3.zip", {"url": "http://radarr:7878"})["status"] == "match"
-
-
-def test_a_recorded_only_backup_without_its_checksum_isnt_restored(authed_client, restores, installed, recorded_only):
-    installed["radarr"] = "6.4"
-    record("radarr", "radarr_1.zip", "6.4", sha256=None)
+    says = f"Backuparr has no record of making this backup, so it isn't restored. To get its records back or restore by hand, see {DOCS}"
+    answer = authed_client.post("/api/restore/local/radarr/check", json={"file": "radarr_1.zip"}).get_json()
+    assert answer == {"status": "refused", "message": says}
     state = restore_result(authed_client, "radarr", file="radarr_1.zip")
-    assert state["ok"] is False and "wasn't recorded when Backuparr made it" in state["error"]
-    assert restores == [("fetch", "radarr", "radarr_1.zip")]
-    record("radarr", "radarr_2.zip", "6.4")
-    state = restore_result(authed_client, "radarr", file="radarr_2.zip")
-    assert state["ok"] is True and restores[-1] == ("restore", "radarr")
+    assert state["ok"] is False and state["error"] == f"Radarr: {says}" and restores == []
+    assert any(says in line for line in state["log"])
 
 
-def test_require_recorded_without_a_dump_holds_the_same_record_version_and_checksum(recorded_only):
+def test_a_check_made_before_the_record_was_lost_does_not_count(authed_client, restores, installed):
+    """Plex, checked while it ran, then stopped: its restore looks at the
+    record again, not only at that check."""
+    record("plex", "plex_1.zip", "1.43")
+    installed["plex"] = "1.43"
+    assert authed_client.post("/api/restore/local/plex/check", json={"file": "plex_1.zip"}).get_json()["status"] == "match"
+    del installed["plex"]
+    manifest.clear()
+    state = restore_result(authed_client, "plex", file="plex_1.zip")
+    assert state["ok"] is False and "has no record of making this backup" in state["error"] and restores == []
+
+
+def test_a_record_lost_during_the_download_stops_the_restore(authed_client, restores, installed, monkeypatch):
+    installed["radarr"] = "6.4"
     record("radarr", "radarr_1.zip", "6.4")
-    rv.require_recorded("radarr", "radarr_1.zip", True, postgresql=False)
-    with pytest.raises(rv.RestoreVersionError, match="wasn't recorded when Backuparr made it"):
-        rv.require_recorded("radarr", "radarr_1.zip", False, postgresql=False)
-    record("radarr", "radarr_2.zip", None)
-    with pytest.raises(rv.BackupRefused, match="doesn't say which Radarr version made it"):
-        rv.require_recorded("radarr", "radarr_2.zip", True, postgresql=False)
+    fetch = restore_actions.fetch_backup
+
+    def deleted_meanwhile(*args, **kwargs):
+        manifest.remove("radarr", "radarr_1.zip", "local")
+        return fetch(*args, **kwargs)
+    monkeypatch.setattr(restore_actions, "fetch_backup", deleted_meanwhile)
+    state = restore_result(authed_client, "radarr", file="radarr_1.zip")
+    assert state["ok"] is False and "has no record of making this backup" in state["error"]
+    assert restores == [("fetch", "radarr", "radarr_1.zip")]

@@ -595,7 +595,6 @@ def test_technitium_is_set_up_like_its_decisions_say():
     assert always_encrypted("technitium") and meta["pins_certificate"] and meta["restore_trusts_certificate"]
     assert meta["restore_needs_own_key"] and restore_supported("technitium")
     assert "technitium" in restore_actions.RESTORES and "technitium" in backup.DRIVERS
-    assert "technitium" in restore_version.RECORDED_ONLY
     assert meta["multi_instance"] and meta["key_label"] == "API token" and "manual_restore" not in meta
     assert [(f["name"], f["type"], f.get("default"), f.get("option")) for f in meta["extra_fields"]] == [
         ("include_logs", "switch", False, True)]
@@ -717,5 +716,5 @@ def test_an_unrecorded_backup_is_refused(authed_client, server):
     _save(authed_client)
     answer = authed_client.post("/api/restore/local/technitium/check", json={
         "file": "technitium_20261218_030000.zip.enc", "override": {"url": "", "api_key": ONE_OFF}}).get_json()
-    assert answer["status"] == "refused" and "wasn't recorded when Backuparr made it" in answer["message"]
+    assert answer["status"] == "refused" and "has no record of making this backup" in answer["message"]
     assert not server.sent

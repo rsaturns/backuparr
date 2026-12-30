@@ -760,7 +760,7 @@ def test_a_backup_goes_back_where_it_came_from(app, running, server, tmp_path):
 @pytest.mark.version_check
 def test_its_checked_while_it_runs_and_only_recorded_backups_go_back(running, server, monkeypatch):
     file = "navidrome_20261222_030000.zip"
-    assert restore_version.stopped_for_restore("navidrome", file) and restore_version.recorded_only("navidrome")
+    assert restore_version.stopped_for_restore("navidrome", file)
     cfg = {"url": URL, "data_dir": str(running)}
     entry = {"app_version": "0.66.0", "backuparr_version": "3.5.0"}
     monkeypatch.setattr(restore_version.manifest, "get", lambda app, name: entry)
@@ -770,7 +770,7 @@ def test_its_checked_while_it_runs_and_only_recorded_backups_go_back(running, se
                                                                   "installed. Install Navidrome 0.65.0, then restore."):
         restore_version.check("navidrome", file, cfg)
     entry = None
-    with pytest.raises(restore_version.BackupRefused, match="wasn't recorded when Backuparr made it"):
+    with pytest.raises(restore_version.BackupRefused, match="has no record of making this backup"):
         restore_version.check("navidrome", file, cfg)
 
 

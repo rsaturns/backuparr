@@ -187,30 +187,55 @@ def test_nothing_is_recorded_when_no_upload_worked(run):
     assert manifest.backups() == {}
 
 
-def test_a_version_lookup_that_fails_records_unknown_and_keeps_the_backup(run, caplog):
+def test_a_version_the_app_doesnt_give_is_read_from_the_backup(run, caplog):
+    """#386: a backup recorded without its version is never restored."""
+    def backup_with_info(dest_dir):
+        return make_zip(os.path.join(dest_dir, "out.zip"), {"INFO": "v6.4.4.10685\n", "radarr.db": ""})
+    for run.app in (FakeApp(requests.exceptions.ConnectionError("refused")), FakeApp("?")):
+        caplog.clear()
+        run.app.backup = backup_with_info
+        ok, failed = run.go()
+        assert ok == ["radarr"] and failed == []
+        [entry] = manifest.backups().values()
+        assert entry["app_version"] == "6.4.4.10685" and runlog.latest()["radarr"]["app_version"] == "6.4.4.10685"
+        assert "can't be restored" not in caplog.text
+        manifest.clear()
+
+
+@pytest.mark.parametrize("app, label", [("bazarr", "Bazarr"), ("sabnzbd", "SABnzbd"), ("tdarr", "Tdarr"), ("immich", "Immich"),
+                                        ("profilarr", None)])
+def test_a_backup_whose_version_nobody_knows_is_kept_with_a_warning(run, monkeypatch, caplog, app, label):
+    """Uploaded, and the run succeeds. An app only restored by hand gets no
+    warning: its backup never is from the web UI."""
+    monkeypatch.setattr(backup, "enabled_apps", lambda cfg: [app])
+    run.cfg["apps"] = {app: {"url": "http://app", "api_key": "k", "encrypt": False}}
     run.app = FakeApp(requests.exceptions.ConnectionError("refused"))
     ok, failed = run.go()
-    assert ok == ["radarr"]
+    assert ok == [app] and failed == []
     [entry] = manifest.backups().values()
     assert entry["app_version"] is None
     assert "couldn't read its version" in caplog.text
+    warning = f"{app}: couldn't read {label}'s version, so this backup can't be restored from the web UI"
+    assert (warning in caplog.text) == (label is not None) and ("web UI" in caplog.text) == (label is not None)
 
 
-def test_a_manifest_that_cannot_be_written_does_not_fail_the_backup(run, monkeypatch, caplog):
+def test_a_manifest_that_cannot_be_written_does_not_fail_a_backup_restored_by_hand(run, monkeypatch, caplog):
     def full(*args, **kwargs):
         raise OSError(28, "No space left on device")
 
+    monkeypatch.setattr(backup, "enabled_apps", lambda cfg: ["profilarr"])
+    run.cfg["apps"] = {"profilarr": {"url": "http://profilarr", "api_key": "k", "encrypt": False}}
     monkeypatch.setattr(manifest.atomic_file, "write_private", full)
     ok, failed = run.go()
-    assert ok == ["radarr"] and failed == []
+    assert ok == ["profilarr"] and failed == []
     assert "couldn't write the backup record" in caplog.text
 
 
-@pytest.mark.parametrize("app, dump", [("audiobookshelf", False), ("sonarr-4k", True)])
+@pytest.mark.parametrize("app, dump", [("audiobookshelf", False), ("radarr", False), ("sabnzbd", False), ("sonarr-4k", True)])
 def test_a_backup_that_cant_be_restored_without_its_record_isnt_ok_without_it(run, monkeypatch, app, dump):
-    """An app restored only from a backup recorded when it was made, and any
-    backup with a PostgreSQL dump: the copy in the app is then the only one a
-    restore could use, so it stays there."""
+    """Every app Backuparr restores is restored only from a backup with its
+    record (#386): the copy in the app is then the only one a restore could
+    use, so it stays there."""
     copies = []
     write = manifest.atomic_file.write_private
 

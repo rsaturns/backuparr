@@ -283,35 +283,17 @@ def record(file, **changes):
     manifest.record("radarr", file, ["local"], **values)
 
 
-def test_only_backups_recorded_when_made_with_a_matching_checksum_are_restored():
+def test_a_dump_its_record_doesnt_mention_isnt_restored():
+    """An app's own file that holds what looks like a dump of Backuparr's is
+    recorded, but never marked as one (#326's review)."""
     record("radarr_1.zip")
-    restore_version.require_recorded("radarr", "radarr_1.zip", True)
-    with pytest.raises(restore_version.RestoreVersionError) as exc:
-        restore_version.require_recorded("radarr", "radarr_1.zip", False)
-    assert str(exc.value) == ("radarr: this backup holds a PostgreSQL database and wasn't recorded when it was made, so "
-                              "it isn't restored, as a restore can run code from it.")
-    manifest.add_found("radarr", "radarr_2.zip", "local", app_version="6.4.4.10685", sha256="b" * 64, size=1,
-                       expected_generation=manifest.generation())
-    with pytest.raises(restore_version.RestoreVersionError):
-        restore_version.require_recorded("radarr", "radarr_2.zip", True)  # found at startup
-    with pytest.raises(restore_version.RestoreVersionError):
-        restore_version.require_recorded("radarr", "radarr_3.zip", False)  # no record at all
-    # Recorded when made, but not as a dump Backuparr made itself (#326's review).
-    record("radarr_4.zip", postgresql=False)
-    with pytest.raises(restore_version.RestoreVersionError):
-        restore_version.require_recorded("radarr", "radarr_4.zip", True)
-
-
-def test_a_postgresql_backup_recorded_without_the_apps_version_isnt_restored():
-    """#332's review: a run records no version when it can't read it after
-    the backup, and the version is the only check the dump suits the app's
-    schema."""
-    record("radarr_5.zip", app_version=None)
-    says = ("radarr: this backup holds a PostgreSQL database and its record doesn't say which Radarr version made it, "
-            "so it isn't restored.")
-    with pytest.raises(restore_version.RestoreVersionError) as exc:
-        restore_version.require_recorded("radarr", "radarr_5.zip", True)
-    assert str(exc.value) == says
+    restore_version.require_recorded_dump("radarr", "radarr_1.zip")
+    record("radarr_2.zip", postgresql=False)
+    for file in ("radarr_2.zip", "radarr_3.zip"):  # not marked, and gone meanwhile
+        with pytest.raises(restore_version.RestoreVersionError) as exc:
+            restore_version.require_recorded_dump("radarr", file)
+        assert str(exc.value) == ("radarr: this backup holds a PostgreSQL database its record doesn't mention, so it "
+                                  "isn't restored, as a restore can run code from it.")
 
 
 def test_a_postgresql_backup_is_restored_with_the_app_stopped():

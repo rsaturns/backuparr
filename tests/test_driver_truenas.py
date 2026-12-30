@@ -19,7 +19,7 @@ from truenas_backup import make_backup
 
 from apps import base, cert_pin, truenas
 from apps.truenas import TrueNASApp, TrueNASError, check_backup
-from backups import archive_check, backup, restore_actions, restore_version
+from backups import archive_check, backup, restore_actions
 from core.config_store import MULTI_INSTANCE_APPS, always_encrypted, app_meta, restore_supported
 
 URL = "https://truenas.lan"
@@ -297,7 +297,6 @@ def test_the_card_is_an_always_encrypted_pinned_https_only_server_app():
     assert [f["name"] for f in meta["extra_fields"]] == ["username"] and meta["extra_fields"][0]["required"]
     # Backuparr's restore and TrueNAS's own Upload File, side by side.
     assert meta["manual_restore"]["alongside_restore"] and restore_supported("truenas")
-    assert restore_version.recorded_only("truenas")
     assert "truenas" in restore_actions.RESTORES and backup.DRIVERS["truenas"] is TrueNASApp
 
 

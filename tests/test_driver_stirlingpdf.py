@@ -637,9 +637,6 @@ def test_it_is_registered_as_always_encrypted_productivity_with_its_own_restore(
     assert docs_page("stirlingpdf") == "stirling-pdf"
     assert meta["restore_warning"]["lead"] == "Replaces Stirling-PDF's whole database"
     assert "users, teams, API keys, shares, signing requests and settings" in meta["restore_warning"]["text"]
-    # Only backups recorded when made, with their checksum (#285's review): a
-    # plain script left at a destination could otherwise add an admin.
-    assert restore_version.recorded_only("stirlingpdf") and restore_version.recorded_only("stirlingpdf-office")
     assert stirlingpdf.MIN_VERSION == (2, 4, 0)
 
 
@@ -651,5 +648,5 @@ def test_a_backup_without_its_record_isnt_restored(monkeypatch):
     from backups import manifest
     monkeypatch.setattr(manifest, "get", lambda app, file: None)
     monkeypatch.setattr(restore_version, "installed_version", lambda *a: pytest.fail("Stirling-PDF was asked"))
-    with pytest.raises(restore_version.BackupRefused, match="wasn't recorded when Backuparr made it, so it isn't restored"):
+    with pytest.raises(restore_version.BackupRefused, match="has no record of making this backup"):
         restore_version.check("stirlingpdf", "stirlingpdf_20261215_220000.sql", {"url": "http://stirling-pdf:8080"})

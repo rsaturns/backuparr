@@ -1137,8 +1137,8 @@ a.help-tip-link:focus::after { left: auto; right: -6px; transform: none; }
 .extra-field-block > .hint:only-child { margin: 0; }
 .danger-text { color: var(--danger); }
 .restore-version.ok { color: var(--ok); }
-.restore-version.warn { color: var(--warn); }
 .restore-version.fail { color: var(--danger); }
+.restore-version a, .save-result a { color: inherit; }
 .restore-version .btn { margin-left: 6px; }
 
 /* A self-signed certificate to trust (#153), and links to a card from a failure. */

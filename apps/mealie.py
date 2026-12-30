@@ -20,7 +20,7 @@ Backuparr's archive is Mealie's zip unchanged: database.json (every table)
 and data/ (its files, .secret included).
 
 RESTORE: only backups recorded when made, from the installed version
-(restore_version.RECORDED_ONLY): a restore drops every table before it
+(restore_version): a restore drops every table before it
 loads the backup, and nothing in Mealie checks the backup's schema first.
 The archive is checked again, then, on PostgreSQL, the database login: the
 app's own (postgres.check_app_database()), holding this install's users,

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import record_made
 from backups import backup, restore_actions
 from core import config_store, secrets_crypto
 from apps.radarr import RadarrApp
@@ -308,6 +309,8 @@ def test_history_lists_instances_including_removed_ones_with_backups_left(authed
 def test_an_instance_restores_from_its_own_folder_with_its_own_connection(inline, authed_client, monkeypatch, tmp_path):
     calls, work = [], tmp_path / "work"  # removed after the restore
     work.mkdir()
+    (work / "b.zip").write_bytes(b"backup")
+    record_made("radarr-4k", "radarr-4k_1.zip", work / "b.zip")
     monkeypatch.setattr(restore_actions, "list_backups", lambda root, app, wait=None: [f"{app}_1.zip"])
     monkeypatch.setattr(restore_actions, "fetch_backup",
                         lambda root, app, filename=None, wait=None: calls.append(("fetch", app)) or (str(work), str(work / "b.zip"), f"{app}_1.zip"))

@@ -568,10 +568,7 @@ def _version_gate(app_name, file, app_cfg):
                     f"backup on the Restore tab so its version is checked, then stop {label} and restore.") from None
         else:
             raise  # It answered, so the mismatch is real.
-    if result["status"] == "unknown":
-        log.warning("restore: %s", result["message"])
-    else:
-        log.info("restore: %s", result["message"])
+    log.info("restore: %s", result["message"])
     return result
 
 
@@ -583,17 +580,14 @@ def _restore_work(app_name, root, app_cfg, data, bazarr_backup_dir, card_key=Non
         check = _version_gate(app_name, filename, app_cfg)
         log.info("restore: fetching %s backup...", app_name)
         tmp_dir, local_zip, filename = ra.fetch_backup(root, app_name, filename)
-        checksum_matched = rv.verify_checksum(app_name, filename, local_zip)
-        if checksum_matched:
-            log.info("restore: the download matches the backup's checksum")
-        else:
-            log.warning("restore: no checksum is recorded for this backup, so the download couldn't be verified")
+        rv.verify_checksum(app_name, filename, local_zip)
+        log.info("restore: the download matches the backup's checksum")
         if archive_crypto.is_encrypted(local_zip):
             log.info("restore: decrypting the backup...")
         local_zip = ra.decrypted(tmp_dir, local_zip, _key(data))
         postgresql = archive_check.holds_postgresql(local_zip)
-        if postgresql or rv.recorded_only(app_name):
-            rv.require_recorded(app_name, filename, checksum_matched, postgresql=postgresql)
+        if postgresql:
+            rv.require_recorded_dump(app_name, filename)
 
         passwords = data.get("passwords", {})
 

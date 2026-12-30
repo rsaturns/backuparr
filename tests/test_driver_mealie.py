@@ -591,11 +591,11 @@ def test_the_restore_tab_checks_the_database_login_while_mealie_runs(server, mon
 
 # How it's wired in ------------------------------------------------------
 
-def test_mealie_is_restored_by_backuparr_always_encrypted_and_recorded_only():
+def test_mealie_is_restored_by_backuparr_while_it_runs_and_always_encrypted():
     meta = app_meta("mealie")
     assert restore_supported("mealie") and always_encrypted("mealie") and meta["pins_certificate"]
     assert meta["postgres"] and meta["multi_instance"]
-    assert "mealie" in restore_version.RECORDED_ONLY and "mealie" not in restore_version.STOPPED_FOR_RESTORE
+    assert "mealie" not in restore_version.STOPPED_FOR_RESTORE
     assert backup.DRIVERS["mealie"] is MealieApp
 
 

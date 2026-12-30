@@ -1800,15 +1800,6 @@ def restore_warning_for(name, file):
     return warning
 
 
-def manual_restore_for(name, file):
-    """The app's manual_restore if it's offered for this backup: one with
-    "files" only for the backups whose names match it (#294)."""
-    manual = (app_meta(name) or {}).get("manual_restore")
-    if manual and manual.get("files") and not re.search(manual["files"], file or ""):
-        return None
-    return manual
-
-
 def has_metadata_option(name):
     """Whether the app's card has Include metadata (#196): Jellyfin, Emby, Plex."""
     return any(f["name"] == "metadata" for f in (app_meta(name) or {}).get("extra_fields", []))

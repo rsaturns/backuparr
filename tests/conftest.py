@@ -134,6 +134,13 @@ def skip_version_check(request, monkeypatch):
             "status": "match", "backup_version": "1", "installed_version": "1", "message": "versions match"})
 
 
+def record_made(app, file, path, **fields):
+    """Records the sample backup at path as one Backuparr made itself: a
+    restore takes no other (#386)."""
+    manifest.record(app, file, ["local"], **{"app_version": "1", "size": os.path.getsize(path), "backuparr_version": "3.5.0",
+                                             "sha256": manifest.file_sha256(path), **fields})
+
+
 @pytest.fixture(autouse=True)
 def skip_self_backup(request, monkeypatch):
     """run_backup tests are about the apps, so a run skips Backuparr's own
