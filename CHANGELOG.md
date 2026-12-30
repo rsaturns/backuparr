@@ -9,7 +9,7 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 **"He's making a list, and checking it twice..."** 🎄 A backup is a list you check twice, so Backuparr couldn't let Christmas go by without one. 3.5.0 is the biggest release since 3.0 - a sleigh-load of new things to back up and new places to keep them.
 
-**Thirteen more apps under the tree, forty in all:** Bookshelf, Dispatcharr, GitLab, Reactive Resume, Mealie, Stirling-PDF, Portainer, TrueNAS, AdGuard Home, Technitium DNS Server, Audiobookshelf, Navidrome and Jellystat.
+**Fourteen more apps under the tree, forty-one in all:** Bookshelf, Dispatcharr, GitLab, Reactive Resume, Mealie, Stirling-PDF, SilverBullet, Portainer, TrueNAS, AdGuard Home, Technitium DNS Server, Audiobookshelf, Navidrome and Jellystat.
 
 **Two new places to keep your backups:** Proton Drive, where you sign in on Proton's own page so Backuparr never sees your password, and S3-compatible Cloud Storage - AWS S3, Backblaze B2, Cloudflare R2, Wasabi and MinIO.
 
