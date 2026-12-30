@@ -1,5 +1,6 @@
 """Snapshots of a database in a folder whose name means something in a URI,
 and the quick check that every SQLite database Backuparr copies goes through."""
+import errno
 import os
 import sqlite3
 import time
@@ -847,10 +848,59 @@ def test_a_folder_copy_fails_when_the_whole_folder_goes_away(tmp_path, any_app):
     files = sqlite_snapshot.folder_files(str(root), "plugins", str(tmp_path / "work"), "app", "App", CopyFailed, any_app=any_app)
     assert next(files)[0] == "plugins/a"
     root.rename(tmp_path / "elsewhere")
-    with pytest.raises(CopyFailed, match="data went away while it was copied"):
+    with pytest.raises(CopyFailed, match="data went away, or was emptied, while it was copied"):
         list(files)
 
 
 def test_a_folder_copy_of_nothing_is_nothing(tmp_path):
     for root, folder in ((tmp_path / "none", "plugins"), (tmp_path, "plugins")):
         assert not list(sqlite_snapshot.folder_files(str(root), folder, str(tmp_path / "work"), "app", "App", CopyFailed))
+
+
+def _plugins(tmp_path, *names):
+    root = tmp_path / "data"
+    (root / "plugins").mkdir(parents=True)
+    for name in names:
+        (root / "plugins" / name).write_text(name)
+    return root, sqlite_snapshot.folder_files(str(root), "plugins", str(tmp_path / "work"), "app", "App", CopyFailed)
+
+
+def test_a_folder_that_cant_be_opened_at_first_isnt_copied_unwatched(tmp_path, monkeypatch):
+    root, files = _plugins(tmp_path, "a")
+    real = os.open
+
+    def once(path, *args, **kwargs):
+        if path == str(root):
+            raise OSError(errno.ESTALE, os.strerror(errno.ESTALE), path)
+        return real(path, *args, **kwargs)
+    monkeypatch.setattr(os, "open", once)
+    with pytest.raises(OSError, match="Stale"):
+        list(files)
+
+
+def test_a_folder_replaced_on_its_server_is_still_there(tmp_path, monkeypatch):
+    """NFS: what's open of the old one is stale, but its path leads to the new one."""
+    root, files = _plugins(tmp_path, "a", "b")
+    assert next(files)[0] == "plugins/a"
+    real, old = os.fstat, os.stat(root).st_ino
+    root.rename(tmp_path / "old")
+    (root / "plugins").mkdir(parents=True)
+
+    def stale(fd):
+        info = real(fd)
+        if info.st_ino == old:
+            raise OSError(errno.ESTALE, os.strerror(errno.ESTALE))
+        return info
+    monkeypatch.setattr(os, "fstat", stale)
+    assert list(files) == []
+
+
+def test_a_folder_its_app_empties_for_a_moment_is_still_there(tmp_path, monkeypatch):
+    root = tmp_path / "exports"
+    root.mkdir()
+    (root / "old.zip").write_text("old")
+    files = sqlite_snapshot.folder_files(str(root), "", str(tmp_path / "work"), "app", "App", CopyFailed)
+    assert next(files)[0] == "old.zip"
+    (root / "old.zip").unlink()
+    monkeypatch.setattr(sqlite_snapshot.time, "sleep", lambda seconds: (root / "new.zip").write_text("new"))
+    assert list(files) == []

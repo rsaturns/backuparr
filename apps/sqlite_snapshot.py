@@ -679,7 +679,7 @@ def _unreadable(error, app, label, root, relative, exc):
 
 
 # How the error ends when the app's whole folder isn't there any more.
-WENT_AWAY = "went away while it was copied - check that it's still mounted"
+WENT_AWAY = "went away, or was emptied, while it was copied - check that it's still mounted"
 
 
 class _Root:
@@ -687,15 +687,13 @@ class _Root:
     mounted when it's needed stays mounted."""
 
     def __init__(self, path):
-        self.path = path
-        self.fd = self._open()
-        self.held = self._holds()
-
-    def _open(self):
+        self.path, self.fd = path, None
         try:
-            return os.open(self.path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
-        except OSError:
-            return None
+            self.fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        except (FileNotFoundError, NotADirectoryError, PermissionError):
+            return  # nothing to copy, or it can be entered and not listed
+        self.disk = os.fstat(self.fd).st_dev
+        self.held = self._holds()
 
     def _holds(self):
         """Whether there's anything in it: a listing can be an old one."""
@@ -711,17 +709,21 @@ class _Root:
         Not by its inode: a pooled share can give a folder another one."""
         if self.fd is None:
             return False
-        now = self._open()
-        if now is None:
+        try:
+            now = os.open(self.path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        except OSError:
             return True
         try:
-            if os.fstat(now).st_dev != os.fstat(self.fd).st_dev:
+            if os.fstat(now).st_dev != self.disk:
                 return True
         except OSError:
             return True
         finally:
             os.close(now)
-        return self.held and not self._holds()
+        if not self.held or self._holds():
+            return False
+        time.sleep(BUSY_WAIT_S)  # its app may be replacing what was in it
+        return not self._holds()
 
     def close(self):
         if self.fd is not None:

@@ -1376,7 +1376,7 @@ def test_the_whole_folder_going_away_fails_the_backup(folder, tmp_path, monkeypa
         return done
     monkeypatch.setattr(mounted, "zip_steady_file", zip_it)
     said = refusal(lambda: app.backup(str(tmp_path / "made")))
-    assert said == f"customfolder: {folder} went away while it was copied - check that it's still mounted"
+    assert said == f"customfolder: {folder} went away, or was emptied, while it was copied - check that it's still mounted"
 
 
 def test_an_automounted_share_stays_mounted_and_isnt_taken_for_another(folder, tmp_path, monkeypatch):
