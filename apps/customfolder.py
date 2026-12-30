@@ -49,16 +49,20 @@ _MIB = 1024 * 1024
 # A file in the folder of each database server, there from its first start
 # (checked with PostgreSQL 18, MariaDB LTS, MySQL 8.4 and MongoDB 8, #338).
 SERVERS = {"PG_VERSION": "PostgreSQL", "ibdata1": "MySQL or MariaDB", "WiredTiger": "MongoDB"}
-# How far into a folder in Leave out a server's is looked for, to say it isn't
-# in the backup: PostgreSQL 18's image keeps its data in 18/docker.
+# How far into a folder in Leave out it's looked for a server's, to say that
+# isn't in the backup (PostgreSQL 18's image keeps its data in 18/docker), and
+# for Backuparr's own.
 _PEEK_DEPTH = 3
 _SYSTEM = ("/app", "/bin", "/boot", "/dev", "/etc", "/lib", "/proc", "/run", "/sbin", "/sys", "/usr")
 # The host's system folders, mounted here under another path.
 _SYSTEM_TYPES = {"proc", "sysfs", "devtmpfs", "devpts", "cgroup", "cgroup2", "debugfs", "tracefs", "securityfs",
                  "configfs", "mqueue", "bpf", "pstore", "efivarfs", "fusectl", "hugetlbfs"}
-# What Backuparr keeps in its own folder, and in the Local Storage folder
-# (destination_util.WAKE_FILE).
-_OWN_FILES = {"secrets.key", "rclone.conf"}
+# What Backuparr keeps in its own folder: a folder with three of these is one.
+# Not all are always there: the keys can be kept in environment variables.
+_OWN_FILES = {"config.json", "auth.json", "secrets.key", "secret_key", "sessions.json", "rclone.conf", "rclone.pass",
+              "manifest.json", "run_logs.json"}
+_OWN_FILES_NEEDED = 3
+# And in the Local Storage folder (destination_util.WAKE_FILE).
 _LOCAL_FILE = ".backuparr-wake"
 # Left free on the disk of the temporary files, for the other programs on it.
 ROOM_KEPT = 50_000_000
@@ -265,7 +269,7 @@ class CustomFolderApp:
         Backuparr's by its device and inode (own) or by what's in it."""
         where, how = relative or self.data_dir, "holds" if relative else "is"
         found = own.get(_identity(here))
-        if found is None and _OWN_FILES <= set(files):
+        if found is None and len(_OWN_FILES.intersection(files)) >= _OWN_FILES_NEEDED:
             found = "a Backuparr folder"
         if found is None and _LOCAL_FILE in files:
             found = "a Local Storage folder"
@@ -289,13 +293,13 @@ class CustomFolderApp:
 
     def _look(self, restoring=False):
         """Goes through the folder without opening a file, and refuses one that
-        can't be backed up, or restored to (all of it, Leave out too). Returns what's there: files, their
+        can't be backed up, or restored to. Leave out is for backups: what's in
+        it can be in an older one, so a restore looks for a database in use
+        there too, but refuses nothing there the backup didn't. Returns what's there: files, their
         size, links and names a backup can't keep, servers (the database
         servers' folders in Leave out), missing (what's in Leave out and isn't
         there), and in_use, the databases with a -shm, which one in WAL mode
         has while it's open."""
-        if restoring:
-            self._skip = set()  # it's for backups: what's in it now can be in an older one
         seen = SimpleNamespace(files=0, size=0, links=0, names=0, servers=[], missing=[], in_use=[])
         own = {_identity(path): what for what, path in _own_folders()}
         own_files = {_identity(path) for path in _own_files()} - {None}
@@ -313,14 +317,19 @@ class CustomFolderApp:
         for here, dirs, files in os.walk(self.data_dir, onerror=failed):
             relative = os.path.relpath(here, self.data_dir)
             relative = "" if relative == "." else relative
-            self._refuse_own(relative, here, files, own)
-            self._refuse_system(relative, here, devices)
+            deep = self._depth_left_out(relative)
+            if deep is None:
+                self._refuse_system(relative, here, devices)
+            if deep is None or deep <= _PEEK_DEPTH:
+                self._refuse_own(relative, here, files, own)
             server = next((kind for marker, kind in SERVERS.items() if marker in files), None)
             if server and not restoring:
                 raise self._a_servers(relative, server)
-            dirs[:] = [name for name in sorted(dirs) if self._enters(sqlite_snapshot.under(relative, name), seen, own)]
+            dirs[:] = [name for name in sorted(dirs)
+                       if self._enters(sqlite_snapshot.under(relative, name), seen, own, restoring)]
             for name in files:
-                self._see(sqlite_snapshot.under(relative, name), seen, own_files, restoring)
+                if deep is None:
+                    self._see(sqlite_snapshot.under(relative, name), seen, own_files, restoring)
                 if name.endswith("-shm") and name.removesuffix("-shm") in files:
                     seen.in_use.append(sqlite_snapshot.under(relative, name.removesuffix("-shm")))
         seen.missing = sorted(path for path in self._skip if not os.path.lexists(self._path(path)))
@@ -345,21 +354,29 @@ class CustomFolderApp:
             if sqlite_snapshot.filesystem_type(here) in _SYSTEM_TYPES:
                 raise self._refused("holds" if relative else "is", "a system folder", mounted.shown(relative or self.data_dir))
 
-    def _enters(self, relative, seen, own):
-        """Whether the folder at relative is backed up. One of Backuparr's is
-        refused even in Leave out."""
+    def _depth_left_out(self, relative):
+        """How deep relative is in a folder in Leave out, 0 for that folder
+        itself; None when it isn't in one."""
+        return next((relative[len(path):].count("/") for path in self._skip
+                     if relative == path or relative.startswith(f"{path}/")), None)
+
+    def _enters(self, relative, seen, own, restoring):
+        """Whether the folder at relative is backed up, or for a restore looked
+        through. One of Backuparr's is refused even in Leave out."""
         path = self._path(relative)
         if os.path.islink(path):
             seen.links += not self._left_out(relative)
             return False
+        if restoring:
+            return True
         if self._left_out(relative):
             for here, dirs, files in os.walk(path):
-                depth = os.path.relpath(here, path).count("/") + (here != path)
-                if depth == 0:
-                    self._refuse_own(relative, here, files, own)
+                inner = os.path.relpath(here, self.data_dir)
+                depth = self._depth_left_out(inner)
+                self._refuse_own(inner, here, files, own)
                 server = next((kind for marker, kind in SERVERS.items() if marker in files), None)
                 if server:
-                    seen.servers.append(f"{os.path.relpath(here, self.data_dir)} ({server})")
+                    seen.servers.append(f"{inner} ({server})")
                 if server or depth >= _PEEK_DEPTH:
                     dirs.clear()
             return False

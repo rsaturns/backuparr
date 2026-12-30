@@ -163,14 +163,23 @@ def _open_file(folder, name, read_only=False):
     except PermissionError:
         if not read_only:
             raise
-    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=folder)
+    _open_up(name, folder, stat.S_ISREG, stat.S_IWUSR)
+    return os.open(name, flags, dir_fd=folder), False
+
+
+def _open_up(name, folder, kind, needed):
+    """Gives name in the open folder the permissions needed, if it lacks them
+    and is Backuparr's own user's. Never through a link, and without having to
+    read it (O_PATH), as its mode can keep even its owner out. Returns whether
+    it's what kind (stat.S_ISREG or stat.S_ISDIR) says."""
+    fd = os.open(name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=folder)
     try:
         info = os.fstat(fd)
-        if stat.S_ISREG(info.st_mode):
-            os.fchmod(fd, stat.S_IMODE(info.st_mode) | stat.S_IWUSR)
+        if kind(info.st_mode) and info.st_uid == os.geteuid() and info.st_mode & needed != needed:
+            os.chmod(f"/proc/self/fd/{fd}", stat.S_IMODE(info.st_mode) | needed)
+        return kind(info.st_mode)
     finally:
         os.close(fd)
-    return os.open(name, flags, dir_fd=folder), False
 
 
 def write_in_place(src, root, name, error, app, mode=None, new_mode=0o644, new_folder_mode=0o755,
@@ -231,15 +240,18 @@ def _set_time(fd, mtime):
 def make_folder(root, name, error, app):
     """Makes the folder name ("/"-separated) in the app's folder at root if
     it isn't there, never through a link, and one of Backuparr's own user's
-    that it couldn't write in is opened up for the restore: finish_folder()
-    gives it its mode. Its parents have to be there already."""
-    folder = _open_folder(root, name.split("/"), error, app)
+    that it couldn't write in is opened up for the restore. A new one is
+    private until finish_folder() gives it its mode, once what's in it is
+    written. Its parents have to be there already."""
+    parts = name.split("/")
+    parent = _open_folder(root, parts[:-1], error, app)
     try:
-        info = os.fstat(folder)
-        if info.st_uid == os.geteuid() and info.st_mode & stat.S_IRWXU != stat.S_IRWXU:
-            os.fchmod(folder, stat.S_IMODE(info.st_mode) | stat.S_IRWXU)
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(parts[-1], 0o700, dir_fd=parent)
+        if not _open_up(parts[-1], parent, stat.S_ISDIR, stat.S_IRWXU):
+            raise refusal(error, app, root, parts, "folder")
     finally:
-        os.close(folder)
+        os.close(parent)
 
 
 def finish_folder(root, name, mode, mtime, app):

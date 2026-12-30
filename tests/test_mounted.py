@@ -757,7 +757,10 @@ def test_a_folder_is_made_opened_up_and_finished(tmp_path):
         mounted.make_folder(str(tmp_path), "link", Boom, "app")
     with pytest.raises(OSError):
         mounted.finish_folder(str(tmp_path), "link", 0o777, None, "app")
-    assert stat.S_IMODE(os.stat(tmp_path / "new").st_mode) == 0o755
+    assert stat.S_IMODE(os.stat(tmp_path / "new").st_mode) == 0o700  # private until it's finished
+    (tmp_path / "file").write_text("x")
+    with pytest.raises(Boom, match="isn't a folder"):
+        mounted.make_folder(str(tmp_path), "file", Boom, "app")
 
 
 def test_an_entry_taken_back_leaves_no_trace(tmp_path):

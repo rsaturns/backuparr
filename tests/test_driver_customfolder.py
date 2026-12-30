@@ -104,9 +104,12 @@ def test_unzip_puts_the_times_back_too(folder, tmp_path):
     """A backup downloaded from History and unzipped by hand, in another time zone."""
     made = make(folder, tmp_path)
     try:
-        subprocess.run(["unzip", "-q", made, "-d", str(tmp_path / "by-hand")], check=True, env={**os.environ, "TZ": "Asia/Tokyo"})
+        about = subprocess.run(["unzip", "-v"], capture_output=True, text=True).stdout
     except FileNotFoundError:
-        pytest.skip("no unzip here")
+        about = ""
+    if "Info-ZIP" not in about:  # Alpine's own knows only zip's local time
+        pytest.skip("no Info-ZIP unzip here")
+    subprocess.run(["unzip", "-q", made, "-d", str(tmp_path / "by-hand")], check=True, env={**os.environ, "TZ": "Asia/Tokyo"})
     assert os.stat(tmp_path / "by-hand" / "config.yml").st_mtime == OLD
 
 
@@ -424,14 +427,19 @@ def test_the_same_folder_mounted_twice_is_noticed(own, folder, tmp_path, monkeyp
         again.rmdir()
 
 
-def test_backuparrs_folders_are_known_by_whats_in_them(folder, tmp_path):
+@pytest.mark.parametrize("files", [
+    ["config.json", "secrets.key", "rclone.conf"],
+    ["config.json", "auth.json", "rclone.conf", "secret_key"]])  # with BACKUPARR_SECRETS_KEY and RCLONE_CONFIG_PASS set
+def test_backuparrs_folders_are_known_by_whats_in_them(files, folder, tmp_path):
     """Where one folder has two devices, as Unraid's /mnt/user beside a disk's path."""
     (folder / "backuparr").mkdir()
-    for name in ("secrets.key", "rclone.conf"):
+    for name in files:
         (folder / "backuparr" / name).write_text("x")
     assert "holds a Backuparr folder (backuparr)" in refused_everywhere(folder, tmp_path)
     assert "is a Backuparr folder" in refused_everywhere(folder / "backuparr", tmp_path)
-    (folder / "backuparr" / "secrets.key").unlink()
+    for name in files[2:]:
+        (folder / "backuparr" / name).unlink()
+    CustomFolderApp(str(folder)).test_connection()  # another app can have a config.json and an auth.json
     from destinations import destination_util
     (folder / "backuparr" / destination_util.WAKE_FILE).write_text("x")
     assert "holds a Local Storage folder (backuparr)" in refused_everywhere(folder, tmp_path)
@@ -960,3 +968,49 @@ def test_a_folder_whose_journals_cant_be_removed_is_refused_first(folder, tmp_pa
     said = refusal(lambda: restore(made, folder))
     assert "can't write" in said and str(folder / "data") in said
     assert (folder / "config.yml").read_text() == "changed\n"
+
+
+def test_what_backs_up_can_be_restored_whatever_is_deep_in_leave_out(folder, tmp_path):
+    """A backup looks only so far into a folder in Leave out, and a restore no further."""
+    from destinations import destination_util
+    near, far = folder / "tools" / "a" / "store", folder / "tools" / "a" / "b" / "c" / "store"
+    for store in (far, near):
+        store.mkdir(parents=True)
+        (store / destination_util.WAKE_FILE).write_text("x")
+        app = CustomFolderApp(str(folder), "tools")
+        if store is far:
+            app.test_connection()
+            made = make(folder, tmp_path, leave_out="tools")
+            app.check_restore_target()
+            restore(made, folder, leave_out="tools")
+        else:
+            assert "holds a Local Storage folder (tools/a/store)" in refused_everywhere(folder, tmp_path, leave_out="tools")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads everything")
+def test_a_file_with_no_permissions_can_be_restored_over(folder, tmp_path):
+    made = make(folder, tmp_path)
+    (folder / "config.yml").write_text("changed\n")
+    (folder / "run.sh").chmod(0o000)
+    (folder / "data" / "deep").chmod(0o300)  # it can be entered but not listed
+    restore(made, folder)
+    assert (folder / "run.sh").read_text() == "#!/bin/sh\n" and stat.S_IMODE(os.stat(folder / "run.sh").st_mode) == 0o755
+    assert stat.S_IMODE(os.stat(folder / "data" / "deep").st_mode) == 0o755
+    assert (folder / "config.yml").read_text() == "port: 80\n"
+
+
+def test_a_private_folder_is_private_while_its_restored(folder, tmp_path, monkeypatch):
+    (folder / "private").mkdir(mode=0o700)
+    (folder / "private" / "token").write_text("t")
+    made = make(folder, tmp_path)
+    new = tmp_path / "new"
+    new.mkdir()
+    real, modes = mounted.write_in_place, []
+
+    def write(src, root, name, *args, **kwargs):
+        modes.extend(stat.S_IMODE(p.stat().st_mode) for p in new.rglob("*") if p.is_dir())
+        return real(src, root, name, *args, **kwargs)
+    monkeypatch.setattr(mounted, "write_in_place", write)
+    restore(made, new)
+    assert modes and set(modes) == {0o700}
+    assert stat.S_IMODE((new / "private").stat().st_mode) == 0o700 and stat.S_IMODE((new / "data").stat().st_mode) == 0o755

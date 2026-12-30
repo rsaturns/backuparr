@@ -151,6 +151,7 @@ Good to know:
 2. Stop the app.
 3. If its folder has a SQLite database, delete the files beside it that end in
    `-wal`, `-shm` or `-journal`.
-4. Unzip the backup into the folder. `unzip` puts the permissions and times
-   back.
+4. Unzip the backup into the folder. The `unzip` most systems have
+   ([Info-ZIP's](https://infozip.sourceforge.net/UnZip.html)) puts the
+   permissions and times back.
 5. Make sure the app's user owns the files, then start the app.

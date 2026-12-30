@@ -526,8 +526,12 @@ _JOURNAL_HEADERS = (b"\x37\x7f\x06\x82", b"\x37\x7f\x06\x83", b"\xd9\xd5\x05\xf9
 
 def is_journal(root, relative):
     """Whether the file at relative in the app's folder at root is a journal
-    SQLite made, by its first bytes. False for a link, or when it's gone."""
-    src = mounted.open_in_place(root, relative)
+    SQLite made, by its first bytes. False for a link, or when it's gone or
+    can't be read."""
+    try:
+        src = mounted.open_in_place(root, relative)
+    except PermissionError:
+        src = None
     if src is None:
         return False
     with src:
