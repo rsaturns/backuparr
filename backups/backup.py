@@ -12,7 +12,7 @@ WebSocket API). A few need their folder mounted into this container:
 Jellyfin's and LazyLibrarian's APIs can't download the backup they create,
 so it's picked up from the mounted folder; Emby, Seerr, Vaultwarden,
 Navidrome and Bitwarden have no backup API, so their files are read from their mounted
-folders, as are the backups GitLab makes itself; and Plex's settings and server identity come from its mounted data
+folders, as is Custom folder's, for an app Backuparr doesn't know, as are the backups GitLab makes itself; and Plex's settings and server identity come from its mounted data
 folder. Settings come from config_store, not environment variables.
 """
 import json
@@ -37,6 +37,7 @@ from apps.audiobookshelf import AudiobookshelfApp
 from apps.base import AppError, DAMAGED_ARCHIVE, DISK_ERRORS, url_host, where
 from apps.bazarr import BazarrApp
 from apps.bookshelf import BookshelfApp
+from apps.customfolder import CustomFolderApp
 from apps.emby import EmbyApp
 from apps.gitlab import GitLabApp
 from apps.homeassistant import HomeAssistantApp
@@ -76,8 +77,8 @@ from apps.truenas import TrueNASApp
 from apps.qnap import QnapApp
 from apps.unraid import UnraidApp
 from core.secrets_crypto import SecretsKeyError
-from core.config_store import (ConfigError, app_label, app_meta, enabled_apps, enabled_destinations, encrypts, instance_type,
-                               restore_supported, retention_days, self_backup_on)
+from core.config_store import (ConfigError, app_label, app_meta, enabled_apps, enabled_destinations, encrypts, has_version, instance_type,
+                               needs_url, restore_supported, retention_days, self_backup_on)
 from webui.version import VERSION
 
 LOG_DIR = os.environ.get("BACKUPARR_LOG_DIR", "/var/log/backuparr")
@@ -253,13 +254,16 @@ def log_failure(logger, summary, exc, url=None, app=None, hint=""):
 
 def build_app(name, app_cfg):
     """`name` is an app or an instance id - radarr-4k builds a Radarr."""
+    if not needs_url(name):  # nothing to send headers to
+        return _build_app(instance_type(name), app_cfg)
     return note_refusals(configure_app_headers(_build_app(instance_type(name), app_cfg),
                                                app_cfg.get("request_headers", [])))
 
 
 # Every app type's driver. Each takes (url, api_key, **extra fields) - the
 # extra fields being its APP_META extra_fields - or, for an app with
-# no_api_key, (url, **extra fields).
+# no_api_key, (url, **extra fields). One with no_url (Custom folder, #338) takes
+# its extra fields, and whether its backups are encrypted, for the room they need.
 DRIVERS = {
     "radarr": RadarrApp,
     "sonarr": SonarrApp,
@@ -301,6 +305,7 @@ DRIVERS = {
     "audiobookshelf": AudiobookshelfApp,
     "navidrome": NavidromeApp,
     "jellystat": JellystatApp,
+    "customfolder": CustomFolderApp,
 }
 
 
@@ -319,6 +324,8 @@ def _build_app(name, app_cfg):
         extras["trusted_cert"] = app_cfg.get("trusted_cert") or None
     if meta.get("postgres"):
         extras["db_trusted_cert"] = app_cfg.get("db_trusted_cert") or None
+    if meta.get("no_url"):
+        return DRIVERS[name](**extras, encrypted=app_cfg.get("encrypt", True) is not False)
     if meta.get("no_api_key"):
         return DRIVERS[name](app_cfg["url"], **extras)
     return DRIVERS[name](app_cfg["url"], app_cfg.get("api_key", ""), **extras)
@@ -661,14 +668,14 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
                 postgresql = not own_file and archive_check.holds_postgresql(archive_path)
                 # A backup is only restored with its app's version (#386):
                 # the archive's, when the app can't say.
-                app_version = run["app_version"] = (
+                app_version = run["app_version"] = None if not has_version(name) else (
                     _app_version(app, name, app_cfg.get("url")) or manifest.normalise_version(
                         instance_type(name), manifest_backfill.read_version(instance_type(name), archive_path)))
                 if not app_version and postgresql:
                     raise AppError(f"{name}: couldn't read {app_label(name, app_cfg)}'s version, and a PostgreSQL "
                                    "backup is only restored with it, so this one isn't uploaded: the next run "
                                    "tries again.")
-                if not app_version and restore_supported(name):
+                if not app_version and has_version(name) and restore_supported(name):
                     log.warning("%s: couldn't read %s's version, so this backup can't be restored from the web UI",
                                 name, app_label(name, app_cfg))
                 encrypted = encrypts(cfg, name)

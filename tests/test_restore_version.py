@@ -60,7 +60,7 @@ def record(app, file, version, sha256=hashlib.sha256(DOWNLOAD).hexdigest()):
 
 def test_every_restorable_app_is_here():
     """A new app follows the rule without being added anywhere (#386)."""
-    assert RESTORED == sorted(restore_actions.RESTORES) and len(RESTORED) == 30
+    assert RESTORED == sorted(restore_actions.RESTORES) and len(RESTORED) == 31
 
 
 @pytest.mark.parametrize("app", RESTORED)

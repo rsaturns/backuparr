@@ -137,6 +137,10 @@ def sound_archives(tmp_path):
         "navidrome": navidrome_backup(tmp_path / "navidrome.zip"),
         # Jellystat's own SQLite file, as it makes it (#291).
         "jellystat-family": jellystat_backup(tmp_path / "jellystat.bac"),
+        # Backuparr's zip of a whole mounted folder (#338): what's a database
+        # goes by its header, not its name.
+        "customfolder-paperless": customfolder_backup(tmp_path / "customfolder.zip", {
+            "config.yml": b"port: 80\n", "data/": None, "data/state": db, "data/Thumbs.db": b"not SQLite"}),
     }
 
 
@@ -148,6 +152,16 @@ def dispatcharr_backup(tmp_path, db, name="dispatcharr-backup-2026.12.10.03.00.1
         name: open(inner, "rb").read(), "data/logos/a.png": b"png", "data/plugins/_data/x/kv.db": db,
         "backuparr-dispatcharr.json": json.dumps({"dispatcharr_version": "0.34.1", "backup": name,
                                                   "data_folder": True, "files": 2})})
+
+
+def customfolder_backup(path, members):
+    """A Custom folder's zip: each folder and file with its kind and mode."""
+    with zipfile.ZipFile(path, "w") as zf:
+        for name, data in members.items():
+            info = zipfile.ZipInfo(name)
+            info.external_attr = (0o040755 if data is None else 0o100644) << 16
+            zf.writestr(info, data or b"")
+    return str(path)
 
 
 def synology_backup(path, **kwargs):
