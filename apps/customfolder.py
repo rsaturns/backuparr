@@ -40,7 +40,7 @@ from types import SimpleNamespace
 
 from apps import mounted, sqlite_snapshot
 from apps.base import AppError
-from core import auth_store, config_store, secrets_crypto
+from core import auth_store, config_store, secrets_crypto, session_store
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
@@ -57,10 +57,11 @@ _SYSTEM = ("/app", "/bin", "/boot", "/dev", "/etc", "/lib", "/proc", "/run", "/s
 # The host's system folders, mounted here under another path.
 _SYSTEM_TYPES = {"proc", "sysfs", "devtmpfs", "devpts", "cgroup", "cgroup2", "debugfs", "tracefs", "securityfs",
                  "configfs", "mqueue", "bpf", "pstore", "efivarfs", "fusectl", "hugetlbfs"}
-# What Backuparr keeps in its own folder: a folder with three of these is one.
-# Not all are always there: the keys can be kept in environment variables.
-_OWN_FILES = {"config.json", "auth.json", "secrets.key", "secret_key", "sessions.json", "rclone.conf", "rclone.pass",
-              "manifest.json", "run_logs.json"}
+# What Backuparr keeps in its own folder: a folder with three of these is one,
+# if one of them has a name of Backuparr's own. Not all are always there: the
+# keys can be kept in environment variables.
+_OWN_NAMES = {"secrets.key", "secret_key", "rclone.pass", "run_logs.json"}
+_OWN_FILES = {"config.json", "auth.json", "sessions.json", "rclone.conf", "manifest.json"} | _OWN_NAMES
 _OWN_FILES_NEEDED = 3
 # And in the Local Storage folder (destination_util.WAKE_FILE).
 _LOCAL_FILE = ".backuparr-wake"
@@ -71,6 +72,7 @@ _CHECK_ROOM_EVERY = 64  # reads of 1 MiB
 # deflate would make it smaller.
 _SAMPLE = 64 * 1024
 _REPORT_EVERY_S = 30
+_LONGEST_NAME = 255  # bytes, on every disk Linux uses
 
 
 class CustomFolderError(AppError):
@@ -125,8 +127,10 @@ def _own_folders():
 
 def _own_files():
     """Backuparr's keys and logins, wherever they're kept."""
-    return [secrets_crypto.KEY_PATH, auth_store.AUTH_PATH,
-            os.environ.get("RCLONE_CONFIG", "/config/backuparr/rclone.conf")]
+    return [secrets_crypto.KEY_PATH, auth_store.AUTH_PATH, session_store.SESSIONS_PATH,
+            *(os.environ.get(name) or f"/config/backuparr/{file}" for name, file in (
+                ("BACKUPARR_SECRET_KEY_PATH", "secret_key"), ("RCLONE_CONFIG", "rclone.conf"),
+                ("RCLONE_CONFIG_PASS_FILE", "rclone.pass")))]
 
 
 def _identity(path):
@@ -151,9 +155,8 @@ class _Reader:
     check() is called at the start and every 64 MiB."""
 
     def __init__(self, src, check):
-        # Never from Python's own buffer: that could give a changed file's old
-        # bytes again when it's copied a second time.
-        self.src, self.check, self.left, self.reads = src.raw, check, None, 0
+        self.src, self.check, self.left, self.reads = src, check, None, 0
+        src.seek(0)
 
     def fileno(self):
         return self.src.fileno()
@@ -183,7 +186,8 @@ def _compression(src):
     if size < _SAMPLE:
         return zipfile.ZIP_DEFLATED
     for at in (0, size // 2):
-        sample = os.pread(src.fileno(), _SAMPLE, at)
+        src.seek(at)
+        sample = src.read(_SAMPLE)
         if len(zlib.compress(sample, 1)) < 0.95 * len(sample):
             return zipfile.ZIP_DEFLATED
     return zipfile.ZIP_STORED
@@ -237,6 +241,7 @@ class CustomFolderApp:
         # An encrypted copy is made beside the zip, which then needs its size again.
         self.encrypted = encrypted
         self._skip = set()
+        self._largest = 0  # the size of the largest database in the backup so far
 
     def _path(self, relative):
         return os.path.join(self.data_dir, *relative.split("/"))
@@ -269,7 +274,8 @@ class CustomFolderApp:
         Backuparr's by its device and inode (own) or by what's in it."""
         where, how = relative or self.data_dir, "holds" if relative else "is"
         found = own.get(_identity(here))
-        if found is None and len(_OWN_FILES.intersection(files)) >= _OWN_FILES_NEEDED:
+        if (found is None and len(_OWN_FILES.intersection(files)) >= _OWN_FILES_NEEDED
+                and not _OWN_NAMES.isdisjoint(files)):
             found = "a Backuparr folder"
         if found is None and _LOCAL_FILE in files:
             found = "a Local Storage folder"
@@ -284,9 +290,9 @@ class CustomFolderApp:
         return _optional(f"{NAME}: can't read {mounted.shown(relative)} in {self.data_dir} ({reason}) - run Backuparr with "
                          "the app's PUID:PGID, or give it read access to the app's files")
 
-    def _left_out(self, relative):
-        """Whether relative is in Leave out, or is the journal of a database
-        that is: alone, it would be replayed over another."""
+    def _file_left_out(self, relative):
+        """Whether the file relative is in Leave out, or is the journal of a
+        database that is: alone, it would be replayed over another."""
         return relative in self._skip or any(
             relative.endswith(suffix) and relative.removesuffix(suffix) in self._skip
             for suffix in sqlite_snapshot.JOURNALS)
@@ -365,11 +371,11 @@ class CustomFolderApp:
         through. One of Backuparr's is refused even in Leave out."""
         path = self._path(relative)
         if os.path.islink(path):
-            seen.links += not self._left_out(relative)
+            seen.links += relative not in self._skip
             return False
         if restoring:
             return True
-        if self._left_out(relative):
+        if relative in self._skip:
             for here, dirs, files in os.walk(path):
                 inner = os.path.relpath(here, self.data_dir)
                 depth = self._depth_left_out(inner)
@@ -396,7 +402,7 @@ class CustomFolderApp:
             raise self._cant_read(relative, exc) from None
         if (info.st_dev, info.st_ino) in own_files:
             raise self._refused("holds", "Backuparr's own files", mounted.shown(relative))
-        if restoring or self._left_out(relative):
+        if restoring or self._file_left_out(relative):
             return
         if stat.S_ISLNK(info.st_mode):
             seen.links += 1
@@ -442,13 +448,14 @@ class CustomFolderApp:
     def _check_room(self, zf, folder, copied=0, needed=0):
         """Stops the backup before it fills the disk it's made on, once it's
         certain it can't be finished there: an encrypted copy needs the size
-        of the zip so far again. copied: the size of the copy of a database
-        that's there now and goes before then. needed: what the next one
-        takes."""
+        of the zip so far again, and the check before that its largest
+        database's, which it copies out of the zip. copied: the size of the
+        copy of a database that's there now and goes before then. needed:
+        what the next one takes."""
         disk = os.statvfs(folder)
         free, written = disk.f_bavail * disk.f_frsize, zf.fp.tell()
-        if disk.f_blocks and (free < needed + ROOM_KEPT
-                              or free + copied < (written if self.encrypted else 0) + ROOM_KEPT):
+        after = max(written if self.encrypted else 0, self._largest)
+        if disk.f_blocks and (free < needed + ROOM_KEPT or free + copied < after + ROOM_KEPT):
             raise CustomFolderError(f"{NAME}: there isn't room to make this backup: {_size(free)} is left in Backuparr's "
                                     f"temporary folder ({tempfile.gettempdir()}) after {_size(written)} of it - free some "
                                     "space, or add what you don't need to Leave out")
@@ -477,7 +484,7 @@ class CustomFolderApp:
         """Writes the folder into the open zip. Returns (files, their size)."""
         files = size = 0
         reported = time.monotonic()
-        shared = {}  # by device: whether another computer may write there
+        self._largest = 0
         database = None  # the last one copied
 
         def add_folder(relative):
@@ -488,7 +495,10 @@ class CustomFolderApp:
             mounted.zip_folder(zf, relative, info)
 
         def skips(relative):
-            return self._left_out(relative) or mounted.cant_keep(relative, NAME)
+            return self._file_left_out(relative) or mounted.cant_keep(relative, NAME)
+
+        def skips_folder(relative):
+            return relative in self._skip or mounted.cant_keep(relative, NAME)
 
         def add_database(relative):
             nonlocal database
@@ -499,22 +509,24 @@ class CustomFolderApp:
                 except OSError:
                     pass  # no such journal
             self._check_room(zf, dest_dir, needed=needed)
+            self._largest = max(self._largest, needed)
 
         for relative, src, mode in sqlite_snapshot.folder_files(
-                self.data_dir, "", work, NAME, "the app", _optional, leave_out=skips, leave_out_folder=skips,
+                self.data_dir, "", work, NAME, "the app", _optional, leave_out=skips, leave_out_folder=skips_folder,
                 on_folder=add_folder, on_database=add_database, any_app=True):
-            info = os.fstat(src.fileno())
-            reader, device = _Reader(src, lambda copied=info.st_size if relative == database else 0: self._check_room(
-                zf, dest_dir, copied)), info.st_dev
-            if device not in shared:
-                shared[device] = sqlite_snapshot.may_be_shared(os.readlink(f"/proc/self/fd/{src.fileno()}"))
-            copied, steady = mounted.zip_steady_file(zf, relative, reader, mode, _compression(src), shared[device])
+            # Never from Python's own buffer: that could give a changed file's
+            # old bytes again when it's copied a second time.
+            src = getattr(src, "raw", src)
+            there = os.fstat(src.fileno()).st_size if relative == database else 0
+            kind, reader = _compression(src), _Reader(src, lambda there=there: self._check_room(zf, dest_dir, there))
+            copied, steady = mounted.zip_steady_file(zf, relative, reader, mode, kind)
             if not steady:
                 logger.warning("%s: %s kept changing while it was copied, so its copy may not be whole", NAME, relative)
             files, size = files + 1, size + copied
             if time.monotonic() - reported >= _REPORT_EVERY_S:
                 reported = time.monotonic()
                 logger.info("%s: copied %s of %s so far, %s...", NAME, f"{files:,}", _count(expected, "file"), _size(size))
+        self._check_room(zf, dest_dir)
         return files, size
 
     # Restore ----------------------------------------------------------------
@@ -541,7 +553,13 @@ class CustomFolderApp:
                                  NAME)
         for name in names:
             if name.endswith("/.") and os.path.isdir(self._path(name)):
-                continue  # nothing to make there: the files in it say whether they can be written
+                # Nothing to make there: the files in it say whether they can
+                # be written, once it can be opened.
+                folder = os.path.dirname(self._path(name))
+                if os.lstat(folder).st_uid != os.geteuid() and not os.access(folder, os.R_OK | os.X_OK):
+                    raise CustomFolderError(f"{NAME}: can't open {folder} - run Backuparr with the app's PUID:PGID, or give it "
+                                            "read access to the app's files")
+                continue
             blocked = mounted.unwritable(self.data_dir, [name])
             if name in cleared and os.path.lexists(self._path(name)):
                 folder = os.path.dirname(self._path(name))  # removing a file takes write access to its folder
@@ -617,10 +635,23 @@ class CustomFolderApp:
         names = {info.filename for info in files}
         journals = []
         for name in sorted(names):
-            beside = [f"{name}{suffix}" for suffix in sqlite_snapshot.JOURNALS]
-            if name in databases or any(sqlite_snapshot.is_journal(self.data_dir, journal) for journal in beside):
+            beside = [f"{name}{suffix}" for suffix in sqlite_snapshot.JOURNALS
+                      if len(os.fsencode(os.path.basename(f"{name}{suffix}"))) <= _LONGEST_NAME]
+            if name in databases or any(self._is_journal(journal) for journal in beside):
                 journals += [journal for journal in beside if journal not in names]
         return journals
+
+    def _is_journal(self, name):
+        try:
+            return sqlite_snapshot.is_journal(self.data_dir, name)
+        except PermissionError:
+            raise CustomFolderError(f"{NAME}: can't read {name} in {self.data_dir}, so Backuparr can't tell whether it would "
+                                    "damage the restored files - give Backuparr read access to it") from None
+
+    def _other_owner(self, name, owner):
+        """The user a new file or folder belongs to, None when it's owner."""
+        user = os.lstat(self._path(name)).st_uid
+        return user if user != owner else None
 
     def _write(self, archive, files, folders, journals):
         owner = os.stat(self.data_dir).st_uid
@@ -628,7 +659,10 @@ class CustomFolderApp:
         folders = [(info, info.filename.removesuffix("/")) for info in folders]
         folder_modes = {name: self._mode(info, name) for info, name in folders}
         for _info, name in folders:
+            new = not os.path.lexists(self._path(name))
             mounted.make_folder(self.data_dir, name, CustomFolderError, NAME)
+            if new and new_owner is None:
+                new_owner = self._other_owner(name, owner)
         for number, info in enumerate(files, 1):
             name = info.filename
             new = not os.path.lexists(self._path(name))
@@ -640,8 +674,7 @@ class CustomFolderApp:
                 if f"{name}{suffix}" in journals:
                     mounted.remove_in_place(self.data_dir, f"{name}{suffix}")
             if new and new_owner is None:
-                user = os.lstat(self._path(name)).st_uid
-                new_owner = user if user != owner else None
+                new_owner = self._other_owner(name, owner)
             if time.monotonic() - reported >= _REPORT_EVERY_S:
                 reported = time.monotonic()
                 logger.info("%s: wrote %s of %s so far...", NAME, f"{number:,}", _count(len(files), "file"))

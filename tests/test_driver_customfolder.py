@@ -945,7 +945,7 @@ def test_a_file_read_again_is_read_from_the_disk(tmp_path):
     path = tmp_path / "f"
     path.write_bytes(b"a" * 100)
     with mounted.open_in_place(str(tmp_path), "f") as src:
-        reader = customfolder._Reader(src, lambda: None)
+        reader = customfolder._Reader(src.raw, lambda: None)
         real = reader.size
         reader.size = lambda: (real(), path.write_bytes(b"b" * 150))[0]  # it grows just after its size is looked at
         reader.read(1000)
@@ -1014,3 +1014,156 @@ def test_a_private_folder_is_private_while_its_restored(folder, tmp_path, monkey
     restore(made, new)
     assert modes and set(modes) == {0o700}
     assert stat.S_IMODE((new / "private").stat().st_mode) == 0o700 and stat.S_IMODE((new / "data").stat().st_mode) == 0o755
+
+
+# ---- found in the third review, and over SMB ------------------------------------------
+
+def test_a_folder_named_as_a_journal_of_whats_left_out_is_backed_up(folder, tmp_path):
+    (folder / "sync").mkdir()
+    (folder / "sync-journal").mkdir()
+    for name in ("sync/a", "sync-journal/b"):
+        (folder / name).write_text("x")
+    CustomFolderApp(str(folder), "sync").test_connection()
+    made = names(make(folder, tmp_path, leave_out="sync"))
+    assert "sync-journal/b" in made and not {name for name in made if name.startswith("sync/")}
+
+
+@pytest.mark.parametrize("title", ["Б" * 125, "x" * 250])
+def test_very_long_names_come_back(title, folder, tmp_path):
+    """A journal beside one would have a longer name than a disk takes."""
+    (folder / title).write_text("long")
+    database(folder / "db.db", wal=False).close()
+    (folder / "db.db").rename(folder / f"{title[:-1]}y")
+    made = make(folder, tmp_path)
+    new = tmp_path / "new"
+    new.mkdir()
+    for _again in range(2):
+        restore(made, new)
+    assert (new / title).read_text() == "long" and rows(str(new / f"{title[:-1]}y")) == [42]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads everything")
+def test_another_users_folder_that_cant_be_listed_is_refused_first(folder, tmp_path, monkeypatch):
+    made = make(folder, tmp_path)
+    (folder / "config.yml").write_text("changed\n")
+    (folder / "data" / "deep").chmod(0o311)
+    monkeypatch.setattr(os, "geteuid", lambda: 12345)
+    try:
+        said = refusal(lambda: restore(made, folder))
+    finally:
+        (folder / "data" / "deep").chmod(0o755)
+    assert "can't open" in said and "data/deep" in said and (folder / "config.yml").read_text() == "changed\n"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads everything")
+def test_a_journal_that_cant_be_read_stops_the_restore_first(folder, tmp_path):
+    (folder / "secret.db").write_bytes(b"\x8f" * 5000)
+    made = make(folder, tmp_path)
+    (folder / "config.yml").write_text("changed\n")
+    (folder / "secret.db-wal").write_bytes(WAL)
+    (folder / "secret.db-wal").chmod(0o000)
+    said = refusal(lambda: restore(made, folder))
+    assert "secret.db-wal" in said and "can't tell" in said and (folder / "config.yml").read_text() == "changed\n"
+
+
+def test_room_is_kept_for_the_check_of_the_largest_database(folder, tmp_path, small_disk, monkeypatch):
+    """The archive check copies each database out of the zip, which can be many times larger there."""
+    monkeypatch.setattr(customfolder, "ROOM_KEPT", 0)
+    db = sqlite3.connect(folder / "large.db")
+    db.execute("CREATE TABLE t(a)")
+    db.executemany("INSERT INTO t VALUES(?)", (("the same again " * 4000,) for _ in range(80)))
+    db.commit()
+    db.close()
+    (folder / "zz-video").write_bytes(os.urandom(2_000_000))  # after it, so it takes the room
+    large = os.path.getsize(folder / "large.db")
+    for number, (size, fits) in enumerate(((large + 1_500_000, False), (large + 2_500_000, True))):
+        work = tmp_path / f"work{number}"
+        work.mkdir()
+        small_disk(work, size)
+        app = CustomFolderApp(str(folder), encrypted=False)
+        if fits:
+            app.backup(str(work))
+        else:
+            assert "there isn't room" in refusal(lambda app=app, work=work: app.backup(str(work)))
+
+
+def test_ordinary_file_names_dont_make_a_folder_backuparrs(folder, tmp_path):
+    (folder / "ext").mkdir()
+    for name in ("config.json", "auth.json", "manifest.json", "sessions.json"):
+        (folder / "ext" / name).write_text("{}")
+    assert "ext/auth.json" in names(make(folder, tmp_path))
+    (folder / "ext" / "run_logs.json").write_text("{}")
+    assert "holds a Backuparr folder (ext)" in refusal(CustomFolderApp(str(folder)).test_connection)
+
+
+def test_a_new_folder_of_another_owner_is_said_too(folder, tmp_path, monkeypatch):
+    made = make(folder, tmp_path)
+    (folder / "empty").rmdir()
+    real = os.stat
+
+    def owned(path, *args, **kwargs):
+        info = real(path, *args, **kwargs)
+        return os.stat_result((*info[:4], 4321, *info[5:])) if str(path) == str(folder) else info
+    monkeypatch.setattr(os, "stat", owned)
+    assert restore(made, folder)["new_owner"] == os.geteuid()
+
+
+@pytest.mark.parametrize("name", ["BACKUPARR_SECRET_KEY_PATH", "RCLONE_CONFIG_PASS_FILE", "sessions"])
+def test_each_of_backuparrs_secrets_is_refused_wherever_its_kept(name, folder, tmp_path, monkeypatch):
+    from core import session_store
+    kept = folder / "keys" / "one"
+    kept.parent.mkdir()
+    kept.write_text("secret")
+    if name == "sessions":
+        monkeypatch.setattr(session_store, "SESSIONS_PATH", str(kept))
+    else:
+        monkeypatch.setenv(name, str(kept))
+    assert "holds Backuparr's own files" in refused_everywhere(folder, tmp_path)
+
+
+class Share:
+    """What Linux's SMB client can do with a file that grew on the server (kernel 7.4, 75 of 75 times): an ordinary read
+    gives zeros where it grew, and only one past the cache (O_DIRECT) asks the server."""
+
+    def __init__(self, monkeypatch, takes_direct=True):
+        self.direct, self.opened, real_open, real_read = set(), 0, os.open, os.preadv
+        monkeypatch.setattr(sqlite_snapshot, "may_be_shared", lambda path: True)
+
+        def opening(path, flags, *args, **kwargs):
+            if flags & os.O_DIRECT:
+                self.opened += 1
+                if takes_direct == "never":
+                    raise OSError(22, "Invalid argument")
+                fd = real_open(path, flags & ~os.O_DIRECT, *args, **kwargs)
+                self.direct.add(fd)
+                return fd
+            return real_open(path, flags, *args, **kwargs)
+
+        def reading(fd, buffers, offset, *args):
+            if fd in self.direct and takes_direct == "not to read":
+                raise OSError(22, "Invalid argument")
+            return real_read(fd, buffers, offset, *args)
+        monkeypatch.setattr(os, "open", opening)
+        monkeypatch.setattr(os, "preadv", reading)
+
+
+@pytest.mark.parametrize("takes_direct", [True, "never", "not to read"])
+def test_a_share_is_read_past_this_machines_cache(folder, tmp_path, monkeypatch, takes_direct):
+    (folder / "video").write_bytes(os.urandom(3 * 1024 * 1024 + 123))
+    share = Share(monkeypatch, takes_direct)
+    made = make(folder, tmp_path)
+    assert share.opened >= 2 * 7  # each file: its first bytes, then all of it
+    with zipfile.ZipFile(made) as archive:
+        for name in ("video", "config.yml", "cache/big"):
+            assert archive.read(name) == (folder / name).read_bytes()
+    new = tmp_path / "new"
+    new.mkdir()
+    restore(made, new)
+    assert rows(new / "data" / "app.db") == [42]
+
+
+def test_a_local_folder_is_read_as_usual(folder, tmp_path, monkeypatch):
+    share = Share(monkeypatch)
+    monkeypatch.setattr(sqlite_snapshot, "may_be_shared", lambda path: False)
+    make(folder, tmp_path)
+    assert share.opened == 0

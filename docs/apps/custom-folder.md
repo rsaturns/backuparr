@@ -103,7 +103,8 @@ Good to know:
 ### The room it needs
 
 There's no size limit. While it runs, a backup needs its own size free in the
-container's temporary folder, and twice that when it's encrypted. It stops
+container's temporary folder, and twice that when it's encrypted. A large
+SQLite database needs its full size there too, for a moment. The backup stops
 before the disk is full if there isn't enough.
 
 As a guide, 20 GB of mostly video files took 6 minutes to back up on a desktop

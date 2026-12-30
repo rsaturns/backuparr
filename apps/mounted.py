@@ -15,6 +15,7 @@ import contextlib
 import errno
 import fcntl
 import logging
+import mmap
 import os
 import shutil
 import sqlite3
@@ -346,6 +347,51 @@ def as_it_is(path, folder=None):
     return info.st_ino, info.st_size, info.st_mtime_ns
 
 
+class FromServer:
+    """An open file on a share another computer can write to, read as its
+    server has it now. Linux keeps what it read of one, and where the file
+    grew on the server since, an ordinary read can give zeros without asking
+    (its SMB client, kernel 7.4: every time in #338's tests). So it's read past
+    that (O_DIRECT), or where a share doesn't take that, as usual once what's
+    kept is dropped."""
+
+    def __init__(self, src):
+        self._src, self._at, self._direct = src, 0, None
+        with contextlib.suppress(OSError):
+            self._direct = os.open(f"/proc/self/fd/{src.fileno()}", os.O_RDONLY | os.O_DIRECT | os.O_CLOEXEC)
+        # Memory at the start of a page, as some shares ask for.
+        self._buffer = mmap.mmap(-1, _MIB) if self._direct is not None else None
+
+    def fileno(self):
+        return self._src.fileno()
+
+    def seek(self, position):
+        self._at = position
+        return position
+
+    def read(self, size):
+        data = None
+        if self._direct is not None:
+            try:
+                data = self._buffer[:min(os.preadv(self._direct, [self._buffer], self._at), size)]
+            except OSError as exc:
+                if exc.errno != errno.EINVAL:
+                    raise
+                self.close()
+        if data is None:
+            forget_cached(self._src.fileno())
+            data = os.pread(self._src.fileno(), size, self._at)
+        self._at += len(data)
+        return data
+
+    def close(self):
+        """Closes what this opened, not the file it was given."""
+        if self._direct is not None:
+            os.close(self._direct)
+            self._buffer.close()
+            self._direct = self._buffer = None
+
+
 def forget_cached(fd):
     """Has what's read next from an open file on a network share come from its
     server, not from what this machine kept of it."""
@@ -458,19 +504,16 @@ _JUST_WRITTEN_S = 1
 _MOMENT_S = 0.1
 
 
-def zip_steady_file(zf, arcname, src, mode, compress_type=zipfile.ZIP_DEFLATED, shared=False):
+def zip_steady_file(zf, arcname, src, mode, compress_type=zipfile.ZIP_DEFLATED):
     """zip_open_file(), again when the file changed while it was copied, so
-    the zip doesn't hold half of a change (#338). shared: it's where another
-    computer may write to it (sqlite_snapshot.may_be_shared()). Returns (its
-    size, whether the copy is of a file that kept still): after _COPY_TRIES
-    the last copy stays."""
+    the zip doesn't hold half of a change (#338). Returns (its size, whether
+    the copy is of a file that kept still): after _COPY_TRIES the last copy
+    stays."""
     for left in reversed(range(_COPY_TRIES)):
         before, start = as_it_is(src.fileno()), zf.start_dir
         if abs(time.time() - before[2] / 1e9) < _JUST_WRITTEN_S:
             time.sleep(_MOMENT_S)
             before = as_it_is(src.fileno())
-        if shared:
-            forget_cached(src.fileno())
         size = zip_open_file(zf, arcname, src, mode, compress_type)
         if as_it_is(src.fileno()) == before:
             return size, True

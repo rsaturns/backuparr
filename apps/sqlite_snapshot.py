@@ -3,6 +3,7 @@ for the drivers that read an app's mounted data folder (Emby, Plex, Seerr,
 LazyLibrarian, Vaultwarden, Navidrome), and of a whole folder that can hold
 such databases among other files (folder_files(): Dispatcharr's and
 Navidrome's plugin data, and Custom folder's whole folder)."""
+import contextlib
 import errno
 import logging
 import os
@@ -353,6 +354,10 @@ def _as_it_is(name, folder):
         return mounted.as_it_is(name, folder)
     except FileNotFoundError:
         return None
+    except OSError as exc:
+        if exc.errno == errno.ENAMETOOLONG:  # a journal of such a name can't be there
+            return None
+        raise
 
 
 # Between two looks at a file, so a write after the second has another time
@@ -360,14 +365,14 @@ def _as_it_is(name, folder):
 _TICK_S = 0.02
 
 
-def _copy_at_rest(name, folder, dest):
+def _copy_at_rest(name, folder, dest, shared):
     """Copies the database name in the open folder, and the journal beside it,
     to dest as plain files while nothing writes to them, then has SQLite take
     what the journal holds into the copy, as it does after a crash. SQLite
     itself never opens the app's files: with the app's lock out of sight it
     would take the database for one nobody has open, and empty the -shm the
-    app is using, which stops the app (#338's tests). Returns the copy's
-    quick_check problems, or None when name is a link or isn't a file. Raises
+    app is using, which stops the app (#338's tests). shared: it's where
+    may_be_shared() says. Returns the copy's quick_check problems, or None when name is a link or isn't a file. Raises
     _Changed when something was written meanwhile."""
     names = [name, *(name + suffix for suffix in ("-wal", "-journal"))]
 
@@ -392,8 +397,13 @@ def _copy_at_rest(name, folder, dest):
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 return None
             mounted.forget_cached(fd)
-            with open(dest + each.removeprefix(name), "wb") as copy:
-                shutil.copyfileobj(src, copy, 1024 * 1024)
+            reader = mounted.FromServer(src) if shared else src
+            try:
+                with open(dest + each.removeprefix(name), "wb") as copy:
+                    shutil.copyfileobj(reader, copy, 1024 * 1024)
+            finally:
+                if shared:
+                    reader.close()
     if now() != before or _of_several(f"{dest}-journal"):
         raise _Changed()
     db = sqlite3.connect(dest, isolation_level=None)
@@ -476,8 +486,9 @@ def _snapshot_in_place(root, relative, dest, any_app=False, at_rest=False):
         for leftover in (dest, *(dest + suffix for suffix in JOURNALS)):
             if os.path.exists(leftover):
                 os.remove(leftover)
-        if at_rest or any_app and not _locks_seen(os.path.join(os.readlink(f"/proc/self/fd/{folder}"), parts[-1]), wal):
-            problems = _copy_at_rest(parts[-1], folder, dest)
+        real = os.path.join(os.readlink(f"/proc/self/fd/{folder}"), parts[-1])
+        if at_rest or any_app and not _locks_seen(real, wal):
+            problems = _copy_at_rest(parts[-1], folder, dest, may_be_shared(real))
             if problems is None:
                 return None
             os.utime(dest, ns=(before.st_atime_ns, before.st_mtime_ns))
@@ -526,11 +537,13 @@ _JOURNAL_HEADERS = (b"\x37\x7f\x06\x82", b"\x37\x7f\x06\x83", b"\xd9\xd5\x05\xf9
 
 def is_journal(root, relative):
     """Whether the file at relative in the app's folder at root is a journal
-    SQLite made, by its first bytes. False for a link, or when it's gone or
-    can't be read."""
+    SQLite made, by its first bytes. False for a link, or when it's gone.
+    Raises PermissionError for one that's there and can't be read."""
     try:
         src = mounted.open_in_place(root, relative)
     except PermissionError:
+        if not mounted.gone(os.path.join(root, *relative.split("/"))):
+            raise
         src = None
     if src is None:
         return False
@@ -538,14 +551,29 @@ def is_journal(root, relative):
         return src.read(8).startswith(_JOURNAL_HEADERS)
 
 
-def _is_database(root, relative):
+def _is_database(root, relative, shared=None):
     """Whether the file at relative in the app's folder at root starts with
-    SQLite's header, read without following a link (False for one)."""
+    SQLite's header, read without following a link (False for one). shared:
+    as in folder_files()."""
     src = mounted.open_in_place(root, relative)
     if src is None:
         return False
-    with src:
-        return src.read(len(HEADER)) == HEADER
+    with src, _reader(src, shared) as reader:
+        return reader.read(len(HEADER)) == HEADER
+
+
+@contextlib.contextmanager
+def _reader(src, shared):
+    """The open file src, to read as its server has it when shared(src) says
+    another computer can write to it (mounted.FromServer)."""
+    if not (shared and shared(src)):
+        yield src
+        return
+    reader = mounted.FromServer(src)
+    try:
+        yield reader
+    finally:
+        reader.close()
 
 
 def _kind(path):
@@ -674,9 +702,18 @@ def folder_files(root, folder, work_dir, app, label, error, leave_out=None, leav
     too (a Navidrome plugin's storage folder, #290). on_folder(relative) is
     called for each folder before its files, but not for root, and
     on_database(relative) for each database before it's copied. any_app: as
-    for copy_database(). Each file is closed (and a copy deleted) once the
+    for copy_database(), and a file on a share another computer can write to
+    is read as its server has it (mounted.FromServer). Each file is closed (and a copy deleted) once the
     caller asks for the next, so one is open at a time."""
     os.makedirs(work_dir, exist_ok=True)
+    disks = {}  # by device: whether another computer may write there
+
+    def shared(src):
+        device = os.fstat(src.fileno()).st_dev
+        if device not in disks:
+            disks[device] = may_be_shared(os.readlink(f"/proc/self/fd/{src.fileno()}"))
+        return disks[device]
+    shared = shared if any_app else None
     copy = os.path.join(work_dir, "sqlite-copy")
     listing = _listed(root, folder, app, leave_out_folder)
     while True:
@@ -695,7 +732,7 @@ def folder_files(root, folder, work_dir, app, label, error, leave_out=None, leav
             if as_is and as_is(under(here, name)):
                 continue
             try:
-                if _is_database(root, under(here, name)):
+                if _is_database(root, under(here, name), shared):
                     databases.add(name)
             except PermissionError as exc:
                 raise _unreadable(error, app, label, root, under(here, name), exc) from None
@@ -712,8 +749,8 @@ def folder_files(root, folder, work_dir, app, label, error, leave_out=None, leav
                 if src is None:
                     _gone(app, relative)
                     continue
-                with src:
-                    yield relative, src, stat.S_IMODE(os.fstat(src.fileno()).st_mode)
+                with src, _reader(src, shared) as reader:
+                    yield relative, reader, stat.S_IMODE(os.fstat(src.fileno()).st_mode)
                 continue
             if on_database:
                 on_database(relative)
