@@ -620,3 +620,187 @@ def test_a_rollback_journal_database_is_read_under_its_shared_lock(tmp_path):
     copy = tmp_path / "copy.db"
     copy.write_bytes(given["plugins/kv.db"][0])
     assert _rows(copy) == [("marker",)]
+
+
+def test_a_folder_copy_skips_sockets_and_pipes_and_can_be_of_the_whole_folder(tmp_path, monkeypatch, caplog):
+    """#338: a socket in a plugin's folder stopped Dispatcharr's and Navidrome's backups too."""
+    import socket
+    root = tmp_path / "data"
+    (root / "plugins" / "empty").mkdir(parents=True)
+    (root / "plugins" / "x.py").write_text("x")
+    (root / "top").write_text("x")
+    os.mkfifo(root / "plugins" / "pipe")
+    monkeypatch.chdir(root / "plugins")  # a socket's path has to be short
+    with socket.socket(socket.AF_UNIX) as listening:
+        listening.bind("s")
+        caplog.set_level("INFO", logger="backuparr.apps.sqlite_snapshot")
+        assert list(_given(root, "plugins", tmp_path / "work")) == ["plugins/x.py"]
+        folders = []
+        assert list(_given(root, "", tmp_path / "work", on_folder=folders.append)) == ["top", "plugins/x.py"]
+    assert folders == ["plugins", "plugins/empty"]
+    assert "app: skipped plugins/s - it's a socket, pipe or device" in caplog.text and "skipped plugins/pipe" in caplog.text
+
+
+def test_a_databases_copy_has_its_time(tmp_path):
+    root = tmp_path / "data"
+    root.mkdir()
+    _database(root / "app.db", wal=True).close()
+    os.utime(root / "app.db", (1_600_000_001, 1_600_000_001))
+    sqlite_snapshot.copy_database(str(root), "app.db", str(tmp_path / "copy.db"), "app", CopyFailed)
+    assert os.stat(tmp_path / "copy.db").st_mtime == 1_600_000_001
+
+
+def test_a_schema_only_the_app_can_read_is_an_error_unless_told(tmp_path):
+    root = tmp_path / "data"
+    root.mkdir()
+    db = sqlite3.connect(root / "app.db")
+    db.create_collation("theirs", lambda a, b: 0)
+    db.execute("CREATE TABLE t (v TEXT COLLATE theirs)")
+    db.execute("CREATE INDEX i ON t (v)")
+    db.commit()
+    db.close()
+    dest = str(tmp_path / "copy.db")
+    with pytest.raises(CopyFailed, match="no such collation sequence"):
+        sqlite_snapshot.copy_database(str(root), "app.db", dest, "app", CopyFailed)
+    assert sqlite_snapshot.copy_database(str(root), "app.db", dest, "app", CopyFailed, any_app=True) == 0o644
+
+
+@pytest.mark.parametrize("busy, copied", [(1, True), (4, True), (5, False)])
+def test_a_database_with_a_journal_of_an_unseen_writer_is_copied_again(tmp_path, monkeypatch, busy, copied):
+    """#338: over a network share the app's lock isn't seen, so its journal looks left behind by a crash."""
+    root = tmp_path / "data"
+    root.mkdir()
+    path = root / "app.db"
+    _database(path, wal=False).close()
+    writer = sqlite3.connect(path, isolation_level=None)
+    writer.execute("PRAGMA cache_size=1")  # so the journal is on the disk before the commit
+    writer.execute("BEGIN")
+    writer.execute("CREATE TABLE more (v)")
+    writer.executemany("INSERT INTO more VALUES (?)", ((b"x" * 4000,) for _ in range(50)))
+    before, journal = path.read_bytes(), (root / "app.db-journal").read_bytes()
+    writer.execute("ROLLBACK")
+    writer.close()
+    path.write_bytes(before)
+    (root / "app.db-journal").write_bytes(journal)  # hot, and nothing holds a lock
+    waits = []
+
+    def wait(seconds):
+        waits.append(seconds)
+        if len(waits) == busy:
+            sqlite3.connect(path).execute("SELECT * FROM t").fetchall()  # its writer finished
+    monkeypatch.setattr(sqlite_snapshot.time, "sleep", wait)
+    dest = str(tmp_path / "copy.db")
+    if copied:
+        assert sqlite_snapshot.copy_database(str(root), "app.db", dest, "app", CopyFailed, any_app=True) == 0o644
+        assert _rows(dest) == [("marker",)] and len(waits) == busy
+    else:
+        with pytest.raises(CopyFailed, match="couldn't copy the SQLite database app.db"):
+            sqlite_snapshot.copy_database(str(root), "app.db", dest, "app", CopyFailed, any_app=True)
+        assert len(waits) == 4
+
+
+# ---- where the app's locks can't be seen (#338) ---------------------------------
+
+@pytest.fixture
+def on_a_share(monkeypatch, tmp_path):
+    """The app's folder is where another computer can write to it. SQLite may
+    only open the copy there: it would empty a -shm it thinks nobody uses."""
+    monkeypatch.setattr(sqlite_snapshot, "may_be_shared", lambda path: True)
+    monkeypatch.setattr(sqlite_snapshot, "BUSY_WAIT_S", 0)
+    real, copy = sqlite3.connect, str(tmp_path / "copy.db")
+
+    def connect(path, *args, **kwargs):
+        assert str(path) == copy, f"SQLite opened {path}"
+        return real(path, *args, **kwargs)
+    monkeypatch.setattr(sqlite_snapshot.sqlite3, "connect", connect)
+    return real, copy
+
+
+def _copy_any(root, copy):
+    return sqlite_snapshot.copy_database(str(root), "app.db", copy, "app", CopyFailed, any_app=True)
+
+
+@pytest.mark.parametrize("wal", [True, False])
+def test_on_a_share_the_apps_own_files_are_only_read(tmp_path, on_a_share, wal):
+    connect, copy = on_a_share
+    root = tmp_path / "data"
+    root.mkdir()
+    db = connect(root / "app.db")
+    db.execute(f"PRAGMA journal_mode={'WAL' if wal else 'DELETE'}")
+    db.execute("CREATE TABLE t (v TEXT)")
+    db.execute("INSERT INTO t VALUES ('marker')")
+    db.commit()  # with WAL, in the -wal alone, and the app has it open
+    was = {p.name: (p.read_bytes(), p.stat().st_mtime_ns, p.stat().st_ino) for p in root.iterdir()}
+    assert ("app.db-shm" in was) is wal
+    assert _copy_any(root, copy) == 0o644
+    assert {p.name: (p.read_bytes(), p.stat().st_mtime_ns, p.stat().st_ino) for p in root.iterdir()} == was
+    assert not os.path.exists(f"{copy}-wal") and connect(copy).execute("SELECT v FROM t").fetchall() == [("marker",)]
+    db.execute("INSERT INTO t VALUES ('goes on')")
+    db.close()
+
+
+def test_on_a_share_a_change_the_app_didnt_finish_isnt_in_the_copy(tmp_path, on_a_share):
+    connect, copy = on_a_share
+    root = tmp_path / "data"
+    root.mkdir()
+    db = connect(root / "app.db", isolation_level=None)
+    db.execute("CREATE TABLE t (v TEXT)")
+    db.execute("INSERT INTO t VALUES ('marker')")
+    db.execute("PRAGMA cache_size=1")  # so half of it is in the database already
+    db.execute("BEGIN")
+    db.executemany("INSERT INTO t VALUES (?)", (("x" * 4000,) for _ in range(50)))
+    assert (root / "app.db-journal").stat().st_size
+    assert _copy_any(root, copy) == 0o644
+    assert connect(copy).execute("SELECT v FROM t").fetchall() == [("marker",)]
+    db.close()
+
+
+@pytest.mark.parametrize("name", ["app.db", "app.db-wal"])
+@pytest.mark.parametrize("changes, copied", [(1, True), (4, True), (5, False)])
+def test_on_a_share_a_write_meanwhile_means_another_copy(tmp_path, on_a_share, monkeypatch, name, changes, copied):
+    connect, copy = on_a_share
+    root = tmp_path / "data"
+    root.mkdir()
+    db = connect(root / "app.db")
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("CREATE TABLE t (v TEXT)")
+    db.commit()
+    real, copies = sqlite_snapshot.shutil.copyfileobj, []
+
+    def copying(src, dst, *args):
+        real(src, dst, *args)
+        if dst.name == copy:
+            copies.append(1)
+            if len(copies) <= changes:
+                os.utime(root / name, ns=(0, len(copies)))  # as a write by the server shows
+    monkeypatch.setattr(sqlite_snapshot.shutil, "copyfileobj", copying)
+    if copied:
+        assert _copy_any(root, copy) == 0o644
+    else:
+        with pytest.raises(CopyFailed, match="app.db kept changing while it was copied, 5 times"):
+            _copy_any(root, copy)
+    db.close()
+
+
+def test_on_a_share_a_journal_thats_a_link_is_never_followed(tmp_path, on_a_share):
+    connect, copy = on_a_share
+    root = tmp_path / "data"
+    root.mkdir()
+    db = connect(root / "app.db")
+    db.execute("CREATE TABLE t (v TEXT)")
+    db.close()
+    (tmp_path / "secret").write_text("Backuparr's")
+    (root / "app.db-wal").symlink_to(tmp_path / "secret")
+    assert _copy_any(root, copy) is None
+
+
+def test_which_locks_can_be_relied_on(tmp_path, monkeypatch):
+    kinds = {"ext4": False, "btrfs": False, "tmpfs": False, "overlay": False, "fuse.shfs": False, "fuse.mergerfs": False,
+             "cifs": True, "smb3": True, "nfs4": True, "9p": True, "fuse.sshfs": True, None: True}
+    for kind, shared in kinds.items():
+        monkeypatch.setattr(sqlite_snapshot, "filesystem_type", lambda path, kind=kind: kind)
+        assert sqlite_snapshot.may_be_shared("x") is shared, kind
+        for held in (True, False, None):
+            monkeypatch.setattr(sqlite_snapshot, "held_open", lambda path, held=held: held)
+            assert sqlite_snapshot._locks_seen("x", True) is (not shared and held is True)
+            assert sqlite_snapshot._locks_seen("x", False) is (not shared)
