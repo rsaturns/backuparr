@@ -1403,7 +1403,7 @@ function removeInstanceCard(card) {
   const scoped = Array.from(document.querySelectorAll(".request-header-row")).find((row) =>
     (row.querySelector(".header-name").value.trim() || row.querySelector(".header-value").value)
     && !row.querySelector(".header-scope-all").checked
-    && row.querySelector(`.header-scope-app[value="${appId}"]`).checked);
+    && row.querySelector(`.header-scope-app[value="${appId}"]`)?.checked); // Custom folder has none (#338)
   if (scoped) {
     const name = scoped.querySelector(".header-name").value.trim() || "unnamed";
     toast(`The ${name} request header is limited to ${label} - change the apps it goes to first.`, "fail");

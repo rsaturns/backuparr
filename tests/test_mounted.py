@@ -807,3 +807,20 @@ def test_a_files_state_is_asked_of_its_server(tmp_path, monkeypatch):
             mounted.as_it_is("gone", folder)
     finally:
         os.close(folder)
+
+
+def test_a_file_just_written_is_given_a_moment_first(tmp_path, monkeypatch):
+    """Two writes within a tick of the kernel's clock have one time, so the first look waits for the second."""
+    path, waits = tmp_path / "f", []
+    path.write_bytes(b"")  # emptied, and about to be filled
+
+    def wait(seconds):
+        waits.append(seconds)
+        path.write_bytes(b"filled")
+    monkeypatch.setattr(mounted.time, "sleep", wait)
+    with _zipped(tmp_path / "b.zip", lambda zf: mounted.zip_steady_file(zf, "f", open(path, "rb"), 0o644)) as zf:
+        assert zf.read("f") == b"filled"
+    assert waits == [mounted._MOMENT_S]
+    os.utime(path, (0, 0))
+    with _zipped(tmp_path / "c.zip", lambda zf: mounted.zip_steady_file(zf, "f", open(path, "rb"), 0o644)):
+        assert len(waits) == 1

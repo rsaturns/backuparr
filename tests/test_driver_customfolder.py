@@ -395,6 +395,11 @@ def test_backuparrs_own_folders_are_refused_for_backups_and_restores(own, tmp_pa
     assert "is Backuparr's own folder" in refused_everywhere(link, tmp_path)
 
 
+def test_a_local_storage_folder_that_isnt_there_yet_is_refused_by_its_path(folder, tmp_path, monkeypatch):
+    monkeypatch.setattr(config_store, "stored_setting", lambda key: {"local": {"path": str(folder / "backups" / "here")}})
+    assert "holds the Local Storage folder" in refused_everywhere(folder, tmp_path)
+
+
 @pytest.mark.parametrize("path", ["/", "/proc", "/proc/self", "/sys", "/etc", "/dev/shm", "/usr/share"])
 def test_system_folders_are_refused(path, tmp_path):
     if os.path.isdir(path):
@@ -473,6 +478,7 @@ def test_what_backuparr_cant_read_is_named(folder, tmp_path):
                                                    (False, 50_100_000, True), (False, 49_000_000, False)])
 def test_a_backup_stops_before_it_fills_the_disk(encrypted, free, fits, folder, tmp_path, monkeypatch):
     """An encrypted copy is made beside the zip, so it needs its size again."""
+    (folder / "data" / "app.db").unlink()  # the room for a database is looked at on its own
     for number in range(3):
         (folder / f"video{number}").write_bytes(os.urandom(100_000))
     monkeypatch.setattr(os, "statvfs", lambda path: os.statvfs_result(
@@ -808,3 +814,149 @@ def test_the_logs_name_no_file_twice(folder, tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="backuparr")
     make(folder, tmp_path)
     assert "customfolder: copying 7 files" in caplog.text and "customfolder: backed up 7 files" in caplog.text
+
+
+# ---- found in review --------------------------------------------------------------
+
+def test_leave_out_never_hides_a_database_in_use_from_a_restore(folder, tmp_path):
+    """The folder was put in Leave out after the backup was made."""
+    made = make(folder, tmp_path)
+    app = sqlite3.connect(folder / "data" / "app.db")
+    app.execute("INSERT INTO t VALUES(43)")
+    app.commit()
+    for leave_out in ("data", "data/app.db"):
+        assert refusal(lambda leave_out=leave_out: restore(made, folder, leave_out=leave_out)) == \
+            "customfolder: stop the app before restoring - data/app.db is in use"
+    assert app.execute("SELECT count(*) FROM t").fetchone() == (2,)
+    app.close()
+
+
+def test_a_journal_a_crash_left_is_rolled_back_in_the_copy(folder, tmp_path):
+    """The app was killed in the middle of a change and not started since."""
+    path = folder / "crashed.db"
+    database(path, wal=False, rows=["old" * 1000] * 50).close()
+    code = ("import os, sqlite3, sys; d = sqlite3.connect(sys.argv[1], isolation_level=None); d.execute('PRAGMA cache_size=1'); "
+            "d.execute('BEGIN'); d.execute('UPDATE t SET a = ?', ('new' * 1000,)); os._exit(1)")
+    subprocess.run([sys.executable, "-c", code, str(path)], check=False)
+    before = {name: (folder / name).read_bytes() for name in ("crashed.db", "crashed.db-journal")}
+    new = tmp_path / "new"
+    new.mkdir()
+    restore(make(folder, tmp_path), new)
+    assert set(rows(new / "crashed.db")) == {"old" * 1000}
+    assert {name: (folder / name).read_bytes() for name in before} == before
+
+
+@pytest.fixture
+def small_disk(monkeypatch):
+    """small_disk(folder, size): a disk with that many bytes free but for what's in folder."""
+    def make_it(folder, size):
+        def free(path):
+            used = sum(os.path.getsize(os.path.join(here, name)) for here, _dirs, files in os.walk(folder) for name in files)
+            left = max(size - used, 0)
+            most.append(used)
+            return os.statvfs_result((4096, 1, 10**9, left, left, 0, 0, 0, 0, 255))
+        monkeypatch.setattr(os, "statvfs", free)
+        return most
+    most = []
+    return make_it
+
+
+@pytest.mark.parametrize("room, fits", [(2.2, True), (1.8, False)])
+def test_a_large_database_needs_the_room_the_docs_say(folder, tmp_path, small_disk, monkeypatch, room, fits):
+    """Twice the backup's size: the copy a database is zipped from goes before it's encrypted."""
+    monkeypatch.setattr(customfolder, "ROOM_KEPT", 0)
+    monkeypatch.setattr(customfolder, "_CHECK_ROOM_EVERY", 1)
+    db = sqlite3.connect(folder / "large.db")
+    db.execute("CREATE TABLE t(a)")
+    db.executemany("INSERT INTO t VALUES(?)", ((os.urandom(50_000),) for _ in range(80)))
+    db.commit()
+    db.close()
+    work = tmp_path / "work"
+    work.mkdir()
+    small_disk(work, room * os.path.getsize(folder / "large.db"))
+    app = CustomFolderApp(str(folder))
+    if fits:
+        app.backup(str(work))
+    else:
+        assert "there isn't room to make this backup" in refusal(lambda: app.backup(str(work)))
+
+
+def test_a_database_is_never_copied_to_a_disk_without_room_for_it(folder, tmp_path, small_disk):
+    db = sqlite3.connect(folder / "large.db")
+    db.execute("CREATE TABLE t(a)")
+    db.executemany("INSERT INTO t VALUES(?)", ((os.urandom(50_000),) for _ in range(80)))
+    db.commit()
+    db.close()
+    work = tmp_path / "work"
+    work.mkdir()
+    most = small_disk(work, customfolder.ROOM_KEPT + 1_000_000)
+    assert "there isn't room" in refusal(lambda: CustomFolderApp(str(folder)).backup(str(work)))
+    assert max(most) < 1_000_000
+
+
+WAL, JOURNAL = b"\x37\x7f\x06\x82" + b"w" * 60, b"\xd9\xd5\x05\xf9\x20\xa1\x63\xd7" + b"j" * 60
+
+
+def test_a_journal_beside_a_database_that_doesnt_look_like_one_goes_too(folder, tmp_path):
+    """An encrypted SQLite database (SQLCipher) has no header, but its journals do."""
+    (folder / "secret.db").write_bytes(b"\x8f" * 5000)
+    (folder / "notes").write_text("notes")
+    made = make(folder, tmp_path)
+    for name, data in (("secret.db-wal", WAL), ("secret.db-shm", b"index"), ("secret.db-journal", JOURNAL),
+                       ("notes-wal", b"not SQLite's"), ("notes-shm", b"mine"), ("other-wal", WAL)):
+        (folder / name).write_bytes(data)
+    restore(made, folder)
+    left = {p.name for p in folder.iterdir()}
+    assert not {name for name in left if name.startswith("secret.db-")}
+    assert {"notes-wal", "notes-shm", "other-wal"} <= left
+
+
+def test_a_journal_in_the_backup_is_put_back(folder, tmp_path):
+    """One of a database only its app can read, copied as the file it is."""
+    (folder / "secret.db").write_bytes(b"\x8f" * 5000)
+    (folder / "secret.db-wal").write_bytes(WAL)
+    made = make(folder, tmp_path)
+    (folder / "secret.db-wal").write_bytes(WAL + b"newer")
+    restore(made, folder)
+    assert (folder / "secret.db-wal").read_bytes() == WAL
+
+
+def test_a_sticky_folder_stays_sticky(folder, tmp_path):
+    (folder / "tmp").mkdir()
+    (folder / "tmp").chmod(0o1777)
+    made = make(folder, tmp_path)
+    restore(made, folder)
+    assert stat.S_IMODE(os.stat(folder / "tmp").st_mode) == 0o1777
+    new = tmp_path / "new"
+    new.mkdir()
+    restore(made, new)
+    assert stat.S_IMODE(os.stat(new / "tmp").st_mode) == 0o1775
+
+
+def test_a_file_read_again_is_read_from_the_disk(tmp_path):
+    path = tmp_path / "f"
+    path.write_bytes(b"a" * 100)
+    with mounted.open_in_place(str(tmp_path), "f") as src:
+        reader = customfolder._Reader(src, lambda: None)
+        real = reader.size
+        reader.size = lambda: (real(), path.write_bytes(b"b" * 150))[0]  # it grows just after its size is looked at
+        reader.read(1000)
+        reader.size = real
+        path.write_bytes(b"c" * 150)
+        reader.seek(0)
+        assert reader.read(1000) == b"c" * 150
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes everywhere")
+def test_a_folder_whose_journals_cant_be_removed_is_refused_first(folder, tmp_path, monkeypatch):
+    """Removing a journal takes write access to its folder, not to it."""
+    made = make(folder, tmp_path)
+    (folder / "data" / "app.db-wal").write_bytes(b"left")
+    (folder / "config.yml").write_text("changed\n")
+    real = os.access
+    monkeypatch.setattr(os, "access", lambda path, mode: not (str(path).rstrip("/.") == str(folder / "data") and mode & os.W_OK)
+                        and real(path, mode))
+    monkeypatch.setattr(os, "geteuid", lambda: 12345)
+    said = refusal(lambda: restore(made, folder))
+    assert "can't write" in said and str(folder / "data") in said
+    assert (folder / "config.yml").read_text() == "changed\n"

@@ -147,10 +147,15 @@ class _Reader:
     check() is called at the start and every 64 MiB."""
 
     def __init__(self, src, check):
-        self.src, self.check, self.left, self.reads = src, check, None, 0
+        # Never from Python's own buffer: that could give a changed file's old
+        # bytes again when it's copied a second time.
+        self.src, self.check, self.left, self.reads = src.raw, check, None, 0
 
     def fileno(self):
         return self.src.fileno()
+
+    def size(self):
+        return os.fstat(self.src.fileno()).st_size
 
     def seek(self, position):
         self.left = None
@@ -158,7 +163,7 @@ class _Reader:
 
     def read(self, size):
         if self.left is None:
-            self.left, self.reads = os.fstat(self.src.fileno()).st_size, 0
+            self.left, self.reads = self.size(), 0
         if self.reads % _CHECK_ROOM_EVERY == 0:
             self.check()
         self.reads += 1
@@ -284,11 +289,13 @@ class CustomFolderApp:
 
     def _look(self, restoring=False):
         """Goes through the folder without opening a file, and refuses one that
-        can't be backed up, or restored to. Returns what's there: files, their
+        can't be backed up, or restored to (all of it, Leave out too). Returns what's there: files, their
         size, links and names a backup can't keep, servers (the database
         servers' folders in Leave out), missing (what's in Leave out and isn't
         there), and in_use, the databases with a -shm, which one in WAL mode
         has while it's open."""
+        if restoring:
+            self._skip = set()  # it's for backups: what's in it now can be in an older one
         seen = SimpleNamespace(files=0, size=0, links=0, names=0, servers=[], missing=[], in_use=[])
         own = {_identity(path): what for what, path in _own_folders()}
         own_files = {_identity(path) for path in _own_files()} - {None}
@@ -400,7 +407,7 @@ class CustomFolderApp:
             said.append(f"Leave out lists {', '.join(seen.missing)}, which {'is' if len(seen.missing) == 1 else 'are'}n't in "
                         "the folder")
         if seen.servers:
-            said.append(f"Not in the backup, as Leave out lists it: {', '.join(seen.servers)}")
+            said.append(f"Not in the backup, as Leave out lists it: {mounted.shown(', '.join(seen.servers))}")
         if seen.links:
             said.append(f"{_count(seen.links, 'link')} left out, as Backuparr doesn't follow links")
         if seen.names:
@@ -415,13 +422,16 @@ class CustomFolderApp:
 
     # Backup -----------------------------------------------------------------
 
-    def _check_room(self, zf, folder):
+    def _check_room(self, zf, folder, copied=0, needed=0):
         """Stops the backup before it fills the disk it's made on, once it's
         certain it can't be finished there: an encrypted copy needs the size
-        of the zip so far again."""
+        of the zip so far again. copied: the size of the copy of a database
+        that's there now and goes before then. needed: what the next one
+        takes."""
         disk = os.statvfs(folder)
         free, written = disk.f_bavail * disk.f_frsize, zf.fp.tell()
-        if disk.f_blocks and free < (written if self.encrypted else 0) + ROOM_KEPT:
+        if disk.f_blocks and (free < needed + ROOM_KEPT
+                              or free + copied < (written if self.encrypted else 0) + ROOM_KEPT):
             raise CustomFolderError(f"{NAME}: there isn't room to make this backup: {_size(free)} is left in Backuparr's "
                                     f"temporary folder ({tempfile.gettempdir()}) after {_size(written)} of it - free some "
                                     "space, or add what you don't need to Leave out")
@@ -451,6 +461,7 @@ class CustomFolderApp:
         files = size = 0
         reported = time.monotonic()
         shared = {}  # by device: whether another computer may write there
+        database = None  # the last one copied
 
         def add_folder(relative):
             try:
@@ -462,10 +473,22 @@ class CustomFolderApp:
         def skips(relative):
             return self._left_out(relative) or mounted.cant_keep(relative, NAME)
 
+        def add_database(relative):
+            nonlocal database
+            database, needed = relative, 0
+            for name in (relative, *(relative + suffix for suffix in sqlite_snapshot.JOURNALS)):
+                try:
+                    needed += os.lstat(self._path(name)).st_size
+                except OSError:
+                    pass  # no such journal
+            self._check_room(zf, dest_dir, needed=needed)
+
         for relative, src, mode in sqlite_snapshot.folder_files(
                 self.data_dir, "", work, NAME, "the app", _optional, leave_out=skips, leave_out_folder=skips,
-                on_folder=add_folder, any_app=True):
-            reader, device = _Reader(src, lambda: self._check_room(zf, dest_dir)), os.fstat(src.fileno()).st_dev
+                on_folder=add_folder, on_database=add_database, any_app=True):
+            info = os.fstat(src.fileno())
+            reader, device = _Reader(src, lambda copied=info.st_size if relative == database else 0: self._check_room(
+                zf, dest_dir, copied)), info.st_dev
             if device not in shared:
                 shared[device] = sqlite_snapshot.may_be_shared(os.readlink(f"/proc/self/fd/{src.fileno()}"))
             copied, steady = mounted.zip_steady_file(zf, relative, reader, mode, _compression(src), shared[device])
@@ -490,11 +513,12 @@ class CustomFolderApp:
             raise CustomFolderError(f"{NAME}: Backuparr can't write in {self.data_dir} - mount it read-write, and run "
                                     "Backuparr with the app's PUID:PGID")
 
-    def _check_writable(self, names):
+    def _check_writable(self, names, cleared):
         """Refuses, before anything is written, a restore that would stop
         halfway: at a link, at a folder where it has a file (or the other way),
         or at what it can't write. What's only read-only and Backuparr's own
-        can be written: it's made writable for the restore."""
+        can be written: it's made writable for the restore. cleared: the names
+        it removes, if they're there."""
         mounted.refuse_links(self.data_dir, names, CustomFolderError, NAME)
         mounted.refuse_not_files(self.data_dir, [name for name in names if not name.endswith("/.")], CustomFolderError,
                                  NAME)
@@ -502,6 +526,9 @@ class CustomFolderApp:
             if name.endswith("/.") and os.path.isdir(self._path(name)):
                 continue  # nothing to make there: the files in it say whether they can be written
             blocked = mounted.unwritable(self.data_dir, [name])
+            if name in cleared and os.path.lexists(self._path(name)):
+                folder = os.path.dirname(self._path(name))  # removing a file takes write access to its folder
+                blocked = None if os.access(folder, os.W_OK | os.X_OK) else folder
             if not blocked:
                 continue
             if os.statvfs(blocked).f_flag & os.ST_RDONLY:
@@ -529,7 +556,7 @@ class CustomFolderApp:
     def _mode(self, info, name):
         """The mode a file or folder had when it was backed up, never writable
         by everyone (nor with setuid) unless what's there already is."""
-        mode = (info.external_attr >> 16) & (0o2777 if info.is_dir() else 0o777)
+        mode = (info.external_attr >> 16) & (0o3777 if info.is_dir() else 0o777)
         if mode & stat.S_IWOTH:
             try:
                 open_to_all = os.lstat(self._path(name)).st_mode & stat.S_IWOTH
@@ -554,17 +581,31 @@ class CustomFolderApp:
                 with archive.open(info) as src:
                     if src.read(len(sqlite_snapshot.HEADER)) == sqlite_snapshot.HEADER:
                         databases.append(info.filename)
-            journals = [f"{name}{suffix}" for name in databases for suffix in sqlite_snapshot.JOURNALS]
+            journals = set(self._journals(files, set(databases)))
             # "/.": a folder's own path has to be a folder too.
-            self._check_writable([*(f"{info.filename}." for info in folders), *(info.filename for info in files), *journals])
+            self._check_writable([*(f"{info.filename}." for info in folders), *(info.filename for info in files), *journals],
+                                 journals)
             mounted.require_room([(self.data_dir, {info.filename: info.file_size for info in files})], CustomFolderError, NAME)
             self._claim(seen, databases)
             with mounted.writing(CustomFolderError, NAME, "the app"):
-                result = self._write(archive, files, folders, set(databases))
+                result = self._write(archive, files, folders, journals)
         logger.info("%s: restored %s into %s", NAME, _count(len(files), "file"), self.data_dir)
         return result
 
-    def _write(self, archive, files, folders, databases):
+    def _journals(self, files, databases):
+        """The journals a restore removes: replayed over the database it puts
+        back, they'd damage it. Those of each database, and what's a SQLite
+        journal by its first bytes beside any other file: one its app encrypts
+        doesn't look like a database. Never one the backup holds."""
+        names = {info.filename for info in files}
+        journals = []
+        for name in sorted(names):
+            beside = [f"{name}{suffix}" for suffix in sqlite_snapshot.JOURNALS]
+            if name in databases or any(sqlite_snapshot.is_journal(self.data_dir, journal) for journal in beside):
+                journals += [journal for journal in beside if journal not in names]
+        return journals
+
+    def _write(self, archive, files, folders, journals):
         owner = os.stat(self.data_dir).st_uid
         kept, new_owner, reported = 0, None, time.monotonic()
         folders = [(info, info.filename.removesuffix("/")) for info in folders]
@@ -578,9 +619,8 @@ class CustomFolderApp:
                 as_asked = mounted.write_in_place(src, self.data_dir, name, CustomFolderError, NAME, mode=self._mode(info, name),
                                                   mtime=mounted.zipped_time(info), read_only=True)
             kept += not as_asked
-            if name in databases:
-                # Replayed over the new database, they'd damage it.
-                for suffix in sqlite_snapshot.JOURNALS:
+            for suffix in sqlite_snapshot.JOURNALS:
+                if f"{name}{suffix}" in journals:
                     mounted.remove_in_place(self.data_dir, f"{name}{suffix}")
             if new and new_owner is None:
                 user = os.lstat(self._path(name)).st_uid

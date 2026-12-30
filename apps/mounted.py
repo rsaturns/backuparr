@@ -439,8 +439,9 @@ def zip_open_file(zf, arcname, src, mode, compress_type=zipfile.ZIP_DEFLATED):
 # Times a file is copied again when it changes meanwhile, and the wait before.
 _COPY_TRIES = 3
 SETTLE_S = 1
-# A file written to less than this long ago may be written to right now, by less
-# than its time shows: it's looked at again a moment later.
+# A file written to less than this long ago may be half-written, or written to
+# again within the same tick of the kernel's clock, which its time wouldn't
+# show: it's given a moment first.
 _JUST_WRITTEN_S = 1
 _MOMENT_S = 0.1
 
@@ -453,11 +454,12 @@ def zip_steady_file(zf, arcname, src, mode, compress_type=zipfile.ZIP_DEFLATED, 
     the last copy stays."""
     for left in reversed(range(_COPY_TRIES)):
         before, start = as_it_is(src.fileno()), zf.start_dir
+        if abs(time.time() - before[2] / 1e9) < _JUST_WRITTEN_S:
+            time.sleep(_MOMENT_S)
+            before = as_it_is(src.fileno())
         if shared:
             forget_cached(src.fileno())
         size = zip_open_file(zf, arcname, src, mode, compress_type)
-        if abs(time.time() - before[2] / 1e9) < _JUST_WRITTEN_S:
-            time.sleep(_MOMENT_S)
         if as_it_is(src.fileno()) == before:
             return size, True
         if left:

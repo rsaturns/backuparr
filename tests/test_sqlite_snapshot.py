@@ -665,40 +665,6 @@ def test_a_schema_only_the_app_can_read_is_an_error_unless_told(tmp_path):
     assert sqlite_snapshot.copy_database(str(root), "app.db", dest, "app", CopyFailed, any_app=True) == 0o644
 
 
-@pytest.mark.parametrize("busy, copied", [(1, True), (4, True), (5, False)])
-def test_a_database_with_a_journal_of_an_unseen_writer_is_copied_again(tmp_path, monkeypatch, busy, copied):
-    """#338: over a network share the app's lock isn't seen, so its journal looks left behind by a crash."""
-    root = tmp_path / "data"
-    root.mkdir()
-    path = root / "app.db"
-    _database(path, wal=False).close()
-    writer = sqlite3.connect(path, isolation_level=None)
-    writer.execute("PRAGMA cache_size=1")  # so the journal is on the disk before the commit
-    writer.execute("BEGIN")
-    writer.execute("CREATE TABLE more (v)")
-    writer.executemany("INSERT INTO more VALUES (?)", ((b"x" * 4000,) for _ in range(50)))
-    before, journal = path.read_bytes(), (root / "app.db-journal").read_bytes()
-    writer.execute("ROLLBACK")
-    writer.close()
-    path.write_bytes(before)
-    (root / "app.db-journal").write_bytes(journal)  # hot, and nothing holds a lock
-    waits = []
-
-    def wait(seconds):
-        waits.append(seconds)
-        if len(waits) == busy:
-            sqlite3.connect(path).execute("SELECT * FROM t").fetchall()  # its writer finished
-    monkeypatch.setattr(sqlite_snapshot.time, "sleep", wait)
-    dest = str(tmp_path / "copy.db")
-    if copied:
-        assert sqlite_snapshot.copy_database(str(root), "app.db", dest, "app", CopyFailed, any_app=True) == 0o644
-        assert _rows(dest) == [("marker",)] and len(waits) == busy
-    else:
-        with pytest.raises(CopyFailed, match="couldn't copy the SQLite database app.db"):
-            sqlite_snapshot.copy_database(str(root), "app.db", dest, "app", CopyFailed, any_app=True)
-        assert len(waits) == 4
-
-
 # ---- where the app's locks can't be seen (#338) ---------------------------------
 
 @pytest.fixture
@@ -745,13 +711,13 @@ def test_on_a_share_a_change_the_app_didnt_finish_isnt_in_the_copy(tmp_path, on_
     root.mkdir()
     db = connect(root / "app.db", isolation_level=None)
     db.execute("CREATE TABLE t (v TEXT)")
-    db.execute("INSERT INTO t VALUES ('marker')")
+    db.executemany("INSERT INTO t VALUES (?)", (("old" * 1000,) for _ in range(50)))
     db.execute("PRAGMA cache_size=1")  # so half of it is in the database already
     db.execute("BEGIN")
-    db.executemany("INSERT INTO t VALUES (?)", (("x" * 4000,) for _ in range(50)))
+    db.execute("UPDATE t SET v = ?", ("new" * 1000,))
     assert (root / "app.db-journal").stat().st_size
     assert _copy_any(root, copy) == 0o644
-    assert connect(copy).execute("SELECT v FROM t").fetchall() == [("marker",)]
+    assert set(connect(copy).execute("SELECT v FROM t")) == {("old" * 1000,)}
     db.close()
 
 

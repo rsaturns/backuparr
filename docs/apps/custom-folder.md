@@ -76,6 +76,7 @@ A zip of the folder, as it is on the disk:
 | What's in **Leave out** | No |
 | Links | No: Backuparr never follows one. Test connection counts them, and the run's log names each one |
 | Sockets, pipes and devices | No: they hold no data |
+| Who owns each file, and any ACLs or extended attributes | No |
 | Files whose name isn't UTF-8 or has a backslash | No: the log names them. Rename them to back them up |
 
 Its backups are encrypted with your
