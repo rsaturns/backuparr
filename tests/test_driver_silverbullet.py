@@ -13,6 +13,7 @@ import requests
 
 from apps import mounted
 from apps.silverbullet import MANIFEST, SPACES, SilverbulletApp, SilverbulletError, check_backup
+from backups import restore_actions
 
 URL = "http://silverbullet:3000"
 STAMP = "3.0.1-0-g1a4e3ad6-2026-11-26T10-51-36Z"
@@ -796,6 +797,21 @@ def test_a_restore_replaces_a_git_file_with_the_archives_git(app, server, data, 
     assert sorted(p.name for p in outside.iterdir()) == ["HEAD"]
     assert (outside / "HEAD").read_text() == "ref: refs/heads/main\n"
     assert (work / "note.md").read_text() == "live note\n"
+
+
+def test_a_backup_goes_back_where_it_came_from_through_restore_actions(app, server, tmp_path):
+    path = app.backup(str(tmp_path / "work"))
+    stop(server)
+    target = target_folder(tmp_path)
+    found = contents(path)
+    result = restore_actions.restore_app("silverbullet", {"url": URL, "data_dir": str(target)}, str(tmp_path), path)
+    assert result["kind"] == "silverbullet" and result["attention"] is False
+    assert result["files_restored"] == len(found) - 1
+    assert restore_actions.restore_message("silverbullet", result) == (
+        "silverbullet restore complete, start SilverBullet again to load it")
+    want = {name: body for name, body in found.items() if name != MANIFEST}
+    got = {str(p.relative_to(target)): p.read_bytes() for p in target.rglob("*") if p.is_file()}
+    assert got == want
 
 
 def git(args, cwd, env, data=None, check=True):

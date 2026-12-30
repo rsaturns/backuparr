@@ -384,6 +384,15 @@ def _navidrome_done(result):
     return "{name} restore complete, check its music is there, then start Navidrome again to load it"
 
 
+def _silverbullet(app, tmp_dir, local_zip, options):
+    result = app.restore_from_file(local_zip)
+    return {**result, "attention": False}
+
+
+def _silverbullet_done(result):
+    return "{name} restore complete, start SilverBullet again to load it"
+
+
 def _nzbget(app, tmp_dir, local_zip, options):
     return {"reloaded": app.restore_from_file(local_zip)}
 
@@ -799,6 +808,7 @@ RESTORES = {
                               _audiobookshelf, _audiobookshelf_done),
     "jellystat": Restore("restoring {name}: Jellystat adds the backup's data to its own", _jellystat, _jellystat_done),
     "navidrome": Restore("writing the backup into {name}'s data folder", _navidrome, _navidrome_done),
+    "silverbullet": Restore("writing the backup into {name}'s data folder", _silverbullet, _silverbullet_done),
 }
 
 

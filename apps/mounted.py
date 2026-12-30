@@ -1,6 +1,6 @@
 """Helpers for the drivers that work on an app's folder mounted into this
 container (Jellyfin, Emby, Plex, Seerr, LazyLibrarian, Vaultwarden,
-Navidrome, and Bazarr's backup folder).
+Navidrome, SilverBullet, and Bazarr's backup folder).
 
 A restore writes into that folder, which the app controls: it never writes
 through a symbolic link there, or into a linked folder. Such a link could

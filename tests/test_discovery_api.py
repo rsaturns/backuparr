@@ -201,7 +201,7 @@ def test_prowlarr_and_discovered_apps_lead_their_category(webui):
         "adguardhome", "technitium", "pihole", "opnsense", "pfsense", "unifi",
         "bitwarden", "vaultwarden",
         "homeassistant",
-        "gitlab", "mealie", "reactiveresume", "stirlingpdf",
+        "gitlab", "mealie", "reactiveresume", "stirlingpdf", "silverbullet",
         "portainer", "qnap", "synology", "truenas", "unraid"]
     assert html.count('id="discover-btn"') == 1
     assert html.index('data-app="prowlarr"') < html.index('id="discover-btn"') < html.index('class="help-tip"') < html.index('data-app="profilarr"')
