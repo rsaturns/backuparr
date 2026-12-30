@@ -290,8 +290,9 @@ def open_in_place(root, name):
     """The file name ("/"-separated) in the app's folder at root, open for
     reading, each folder on its way and the file opened without following a
     link; None when one of them is a link, the file isn't a regular one (ENXIO:
-    a socket), or it's gone. A file listed for a backup and swapped for a link before it's
-    read can't take Backuparr's own files into the backup (#301's review)."""
+    a socket), or it's gone, or can't be there (ENAMETOOLONG). A file listed
+    for a backup and swapped for a link before it's read can't take
+    Backuparr's own files into the backup (#301's review)."""
     parts = name.split("/")
     folder = os.open(os.path.realpath(root), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     try:
@@ -302,7 +303,7 @@ def open_in_place(root, name):
         # O_NONBLOCK: a FIFO there can't hold the backup up; it isn't a regular file.
         fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=folder)
     except OSError as exc:
-        if exc.errno in (errno.ELOOP, errno.ENOTDIR, errno.ENOENT, errno.ENXIO):
+        if exc.errno in (errno.ELOOP, errno.ENOTDIR, errno.ENOENT, errno.ENXIO, errno.ENAMETOOLONG):
             return None
         raise
     finally:

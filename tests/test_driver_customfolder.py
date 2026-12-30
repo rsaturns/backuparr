@@ -1,4 +1,5 @@
 """Custom folder (#338): any one mounted folder, backed up and restored whole."""
+import errno
 import logging
 import os
 import re
@@ -7,7 +8,6 @@ import sqlite3
 import stat
 import subprocess
 import sys
-import threading
 import time
 import zipfile
 
@@ -231,23 +231,24 @@ def test_a_file_that_keeps_changing_keeps_its_last_copy(folder, tmp_path, monkey
 
 
 def test_a_file_that_keeps_growing_doesnt_hold_the_backup_up(folder, tmp_path, monkeypatch):
+    """It's written to as fast as it's read, so one read to its end would go on for as long as that does."""
     monkeypatch.setattr(mounted, "SETTLE_S", 0)
-    log, stop = folder / "app.log", threading.Event()
-    log.write_bytes(b"line\n" * 200_000)
+    log, lines, real = folder / "app.log", b"line\n" * 250_000, customfolder._Reader.read
+    log.write_bytes(lines)
 
-    def grow():
-        with open(log, "ab", buffering=0) as f:
-            while not stop.is_set() and f.tell() < 200_000_000:
-                f.write(b"line\n" * 20_000)
-    thread = threading.Thread(target=grow)
-    thread.start()
-    try:
-        made = make(folder, tmp_path)
-    finally:
-        stop.set()
-        thread.join()
-    with zipfile.ZipFile(made) as archive:
-        assert set(archive.read("app.log").split(b"\n")) == {b"line", b""}
+    def read(reader, size):
+        data = real(reader, size)
+        if os.fstat(reader.fileno()).st_ino == log.stat().st_ino and log.stat().st_size < 50 * len(lines):
+            with open(log, "ab") as f:
+                f.write(lines)
+        return data
+    monkeypatch.setattr(customfolder._Reader, "read", read)
+    size = 0
+    with zipfile.ZipFile(make(folder, tmp_path)) as archive, archive.open("app.log") as copied:
+        while part := copied.read(len(lines)):
+            assert part == lines[:len(part)]
+            size += len(part)
+    assert len(lines) <= size < 20 * len(lines) and size % len(b"line\n") == 0
 
 
 def test_images_and_archives_are_stored_and_text_is_compressed(folder, tmp_path):
@@ -1028,9 +1029,10 @@ def test_a_folder_named_as_a_journal_of_whats_left_out_is_backed_up(folder, tmp_
     assert "sync-journal/b" in made and not {name for name in made if name.startswith("sync/")}
 
 
-@pytest.mark.parametrize("title", ["Б" * 125, "x" * 250])
-def test_very_long_names_come_back(title, folder, tmp_path):
+@pytest.mark.parametrize("title, shared", [("Б" * 125, False), ("x" * 250, False), ("x" * 250, True)])
+def test_very_long_names_come_back(title, shared, folder, tmp_path, monkeypatch):
     """A journal beside one would have a longer name than a disk takes."""
+    monkeypatch.setattr(sqlite_snapshot, "may_be_shared", lambda path: shared)
     (folder / title).write_text("long")
     database(folder / "db.db", wal=False).close()
     (folder / "db.db").rename(folder / f"{title[:-1]}y")
@@ -1152,7 +1154,7 @@ def test_a_share_is_read_past_this_machines_cache(folder, tmp_path, monkeypatch,
     (folder / "video").write_bytes(os.urandom(3 * 1024 * 1024 + 123))
     share = Share(monkeypatch, takes_direct)
     made = make(folder, tmp_path)
-    assert share.opened >= 2 * 7  # each file: its first bytes, then all of it
+    assert share.opened == 2 * 8  # each file, the database too: its first bytes, then all of it
     with zipfile.ZipFile(made) as archive:
         for name in ("video", "config.yml", "cache/big"):
             assert archive.read(name) == (folder / name).read_bytes()
@@ -1167,3 +1169,69 @@ def test_a_local_folder_is_read_as_usual(folder, tmp_path, monkeypatch):
     monkeypatch.setattr(sqlite_snapshot, "may_be_shared", lambda path: False)
     make(folder, tmp_path)
     assert share.opened == 0
+
+
+def test_a_journal_on_a_share_is_known_by_what_its_server_has(folder, tmp_path, monkeypatch):
+    """An ordinary read can give zeros for one that just grew, and a journal missed is replayed over the restored file."""
+    (folder / "secret.db").write_bytes(b"\x8f" * 5000)
+    made = make(folder, tmp_path)
+    (folder / "secret.db-wal").write_bytes(WAL)
+    share = Share(monkeypatch)
+    restore(made, folder)
+    assert share.opened == 1 and not (folder / "secret.db-wal").exists()
+
+
+def short_names(monkeypatch, longest):
+    """A disk whose names are shorter than most disks' 255 bytes (143 on an encrypted folder of a Synology NAS)."""
+    def limited(real):
+        def call(path, *args, **kwargs):
+            if isinstance(path, (str, os.PathLike)) and len(os.fsencode(os.path.basename(path))) > longest:
+                raise OSError(errno.ENAMETOOLONG, os.strerror(errno.ENAMETOOLONG), path)
+            return real(path, *args, **kwargs)
+        return call
+    for name in ("lstat", "stat", "open", "unlink"):
+        monkeypatch.setattr(os, name, limited(getattr(os, name)))
+
+
+def test_a_disk_with_shorter_names_takes_its_own_backup_back(folder, tmp_path, monkeypatch):
+    title = "x" * 140
+    (folder / title).write_text("long")
+    database(folder / f"{title[:-1]}y", wal=False).close()
+    made = make(folder, tmp_path)
+    (folder / title).write_text("changed")
+    short_names(monkeypatch, 143)
+    restore(made, folder)
+    assert (folder / title).read_text() == "long" and rows(folder / f"{title[:-1]}y") == [42]
+
+
+@pytest.mark.parametrize("leave_out", [None, "plain.db-shm"])
+def test_a_folder_named_as_a_databases_journal_isnt_one(folder, tmp_path, leave_out):
+    database(folder / "plain.db", wal=False).close()
+    (folder / "plain.db-shm").mkdir()
+    (folder / "plain.db-shm" / "mine").write_text("mine")
+    made = make(folder, tmp_path, leave_out=leave_out)
+    new = tmp_path / "new"
+    new.mkdir()
+    for there in (folder, new):
+        restore(made, there)
+        assert rows(there / "plain.db") == [42]
+    assert (folder / "plain.db-shm" / "mine").read_text() == "mine"
+    assert (new / "plain.db-shm" / "mine").exists() is (leave_out is None)
+
+
+def test_a_databases_large_wal_doesnt_hold_room_after_its_copied(folder, tmp_path, small_disk, monkeypatch):
+    """The copy in the backup is the database alone, which is what the archive check copies out again."""
+    monkeypatch.setattr(customfolder, "ROOM_KEPT", 0)
+    db = database(folder / "busy.db")
+    db.execute("PRAGMA wal_autocheckpoint=0")
+    for again in range(80):
+        db.execute("UPDATE t SET a = ?", (str(again % 10) * 50_000,))
+        db.commit()
+    wal = os.path.getsize(folder / "busy.db-wal")
+    assert wal > 4_000_000
+    (folder / "zz-video").write_bytes(os.urandom(2_000_000))  # after it, so it takes the room
+    work = tmp_path / "work"
+    work.mkdir()
+    small_disk(work, wal + 1_000_000)
+    CustomFolderApp(str(folder), encrypted=False).backup(str(work))
+    db.close()

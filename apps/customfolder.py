@@ -72,7 +72,6 @@ _CHECK_ROOM_EVERY = 64  # reads of 1 MiB
 # deflate would make it smaller.
 _SAMPLE = 64 * 1024
 _REPORT_EVERY_S = 30
-_LONGEST_NAME = 255  # bytes, on every disk Linux uses
 
 
 class CustomFolderError(AppError):
@@ -509,7 +508,6 @@ class CustomFolderApp:
                 except OSError:
                     pass  # no such journal
             self._check_room(zf, dest_dir, needed=needed)
-            self._largest = max(self._largest, needed)
 
         for relative, src, mode in sqlite_snapshot.folder_files(
                 self.data_dir, "", work, NAME, "the app", _optional, leave_out=skips, leave_out_folder=skips_folder,
@@ -518,6 +516,7 @@ class CustomFolderApp:
             # old bytes again when it's copied a second time.
             src = getattr(src, "raw", src)
             there = os.fstat(src.fileno()).st_size if relative == database else 0
+            self._largest = max(self._largest, there)
             kind, reader = _compression(src), _Reader(src, lambda there=there: self._check_room(zf, dest_dir, there))
             copied, steady = mounted.zip_steady_file(zf, relative, reader, mode, kind)
             if not steady:
@@ -616,7 +615,7 @@ class CustomFolderApp:
                 with archive.open(info) as src:
                     if src.read(len(sqlite_snapshot.HEADER)) == sqlite_snapshot.HEADER:
                         databases.append(info.filename)
-            journals = set(self._journals(files, set(databases)))
+            journals = set(self._journals(files, folders, set(databases)))
             # "/.": a folder's own path has to be a folder too.
             self._check_writable([*(f"{info.filename}." for info in folders), *(info.filename for info in files), *journals],
                                  journals)
@@ -627,19 +626,27 @@ class CustomFolderApp:
         logger.info("%s: restored %s into %s", NAME, _count(len(files), "file"), self.data_dir)
         return result
 
-    def _journals(self, files, databases):
+    def _journals(self, files, folders, databases):
         """The journals a restore removes: replayed over the database it puts
         back, they'd damage it. Those of each database, and what's a SQLite
         journal by its first bytes beside any other file: one its app encrypts
         doesn't look like a database. Never one the backup holds."""
         names = {info.filename for info in files}
+        held = names | {info.filename.removesuffix("/") for info in folders}
         journals = []
         for name in sorted(names):
-            beside = [f"{name}{suffix}" for suffix in sqlite_snapshot.JOURNALS
-                      if len(os.fsencode(os.path.basename(f"{name}{suffix}"))) <= _LONGEST_NAME]
+            beside = [f"{name}{suffix}" for suffix in sqlite_snapshot.JOURNALS]
             if name in databases or any(self._is_journal(journal) for journal in beside):
-                journals += [journal for journal in beside if journal not in names]
+                journals += [journal for journal in beside if journal not in held and self._can_be_journal(journal)]
         return journals
+
+    def _can_be_journal(self, name):
+        """False for a folder, which SQLite never makes, and for a name too
+        long for the disk: a restore has nothing to remove there."""
+        try:
+            return not stat.S_ISDIR(os.lstat(self._path(name)).st_mode)
+        except OSError as exc:
+            return exc.errno != errno.ENAMETOOLONG
 
     def _is_journal(self, name):
         try:

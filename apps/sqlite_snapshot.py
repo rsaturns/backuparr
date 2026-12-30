@@ -538,7 +538,8 @@ _JOURNAL_HEADERS = (b"\x37\x7f\x06\x82", b"\x37\x7f\x06\x83", b"\xd9\xd5\x05\xf9
 def is_journal(root, relative):
     """Whether the file at relative in the app's folder at root is a journal
     SQLite made, by its first bytes. False for a link, or when it's gone.
-    Raises PermissionError for one that's there and can't be read."""
+    Raises PermissionError for one that's there and can't be read. On a share
+    it's read as its server has it (_reader())."""
     try:
         src = mounted.open_in_place(root, relative)
     except PermissionError:
@@ -547,8 +548,8 @@ def is_journal(root, relative):
         src = None
     if src is None:
         return False
-    with src:
-        return src.read(8).startswith(_JOURNAL_HEADERS)
+    with src, _reader(src, _on_share) as reader:
+        return reader.read(8).startswith(_JOURNAL_HEADERS)
 
 
 def _is_database(root, relative, shared=None):
@@ -560,6 +561,11 @@ def _is_database(root, relative, shared=None):
         return False
     with src, _reader(src, shared) as reader:
         return reader.read(len(HEADER)) == HEADER
+
+
+def _on_share(src):
+    """may_be_shared() of an open file."""
+    return may_be_shared(os.readlink(f"/proc/self/fd/{src.fileno()}"))
 
 
 @contextlib.contextmanager
@@ -711,7 +717,7 @@ def folder_files(root, folder, work_dir, app, label, error, leave_out=None, leav
     def shared(src):
         device = os.fstat(src.fileno()).st_dev
         if device not in disks:
-            disks[device] = may_be_shared(os.readlink(f"/proc/self/fd/{src.fileno()}"))
+            disks[device] = _on_share(src)
         return disks[device]
     shared = shared if any_app else None
     copy = os.path.join(work_dir, "sqlite-copy")
