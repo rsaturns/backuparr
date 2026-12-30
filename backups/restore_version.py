@@ -16,9 +16,9 @@ says which database the app uses: a PostgreSQL backup is refused onto an
 app now on SQLite. As a restore can run code from the dump, the record must
 also say the backup holds one (require_recorded_dump).
 
-An app whose driver has check_restore_target() (Seerr, Vaultwarden, Navidrome) also
-has the folder and database a restore will replace checked here, while it
-still runs: a restore then refuses while that app answers. A driver with
+An app whose driver has check_restore_target() (Seerr, Vaultwarden, Navidrome,
+SilverBullet) also has the folder and database a restore will replace checked
+here, while it still runs: a restore then refuses while that app answers. A driver with
 check_restore_backup(file, details) is asked whether it can restore this
 backup there, from its name and what was recorded when it was made
 (AdGuard Home's two kinds of backup, #294).
@@ -39,7 +39,7 @@ from core.config_store import DOCS_URL, app_meta, instance_type, recorded_metada
 
 # Restored while stopped: they can't be asked their version at restore time,
 # so the check runs on the Restore tab first, while they're still running.
-STOPPED_FOR_RESTORE = {"emby", "plex", "seerr", "lazylibrarian", "vaultwarden", "navidrome"}
+STOPPED_FOR_RESTORE = {"emby", "plex", "seerr", "lazylibrarian", "vaultwarden", "navidrome", "silverbullet"}
 # The same for only some of an app's backups: app type -> a compiled pattern
 # of those backups' names. AdGuard Home's folder backups (zips); its API
 # backups are restored while it runs (#294).
@@ -110,12 +110,24 @@ def _nothing_answered(exc):
     return False
 
 
+def _driver(app, app_cfg):
+    """build_app(), or SilverBullet's adapter until its card is registered
+    (its restore checks land before its registration)."""
+    try:
+        return build_app(app, app_cfg)
+    except ValueError:
+        if app != "silverbullet":
+            raise
+        from apps.silverbullet import SilverbulletApp
+        return SilverbulletApp(app_cfg["url"], data_dir=app_cfg.get("data_dir"))
+
+
 def installed_version(app, app_cfg):
     """The running app's version, normalised. Raises RestoreVersionError,
     saying why, when the app can't be asked."""
     label = app_label(app)
     try:
-        version = build_app(app, app_cfg).app_version()
+        version = _driver(app, app_cfg).app_version()
     except Exception as exc:
         detail = humanize_error(exc, app_cfg.get("url"), app=app)
         if getattr(exc, "refusal", False):
@@ -140,7 +152,7 @@ def _database(app, app_cfg):
     if not (app_meta(instance_type(app)) or {}).get("postgres"):
         return None
     try:
-        driver = build_app(app, app_cfg)
+        driver = _driver(app, app_cfg)
         return driver.database_type() if hasattr(driver, "database_type") else None
     except Exception as exc:
         detail = humanize_error(exc, app_cfg.get("url"), app=app)
@@ -162,7 +174,7 @@ def _check_target(app, app_cfg, file=None, entry=None):
     backup, #294), and the folder and database a restore will replace
     belong to the app at this URL (#301), or Portainer is a new install
     (#283)."""
-    driver = build_app(app, app_cfg)
+    driver = _driver(app, app_cfg)
     checks = [getattr(driver, "check_restore_target", None)]
     check_backup = getattr(driver, "check_restore_backup", None)
     if check_backup is not None:
@@ -180,7 +192,7 @@ def _asks(app, app_cfg, entry):
     """The restore_fields the driver's restore_asks() names for this backup
     and target (Technitium's cluster tick, #288): the Restore tab shows only
     those of its "asked" fields."""
-    asks = getattr(build_app(app, app_cfg), "restore_asks", None)
+    asks = getattr(_driver(app, app_cfg), "restore_asks", None)
     if asks is None:
         return []
     try:
@@ -193,7 +205,7 @@ def _asks(app, app_cfg, entry):
 
 def _notices(app, app_cfg, entry):
     """The driver's restore_notices() for this backup's recorded details."""
-    notices = getattr(build_app(app, app_cfg), "restore_notices", None)
+    notices = getattr(_driver(app, app_cfg), "restore_notices", None)
     return notices((entry or {}).get("details") or {}) if notices else []
 
 

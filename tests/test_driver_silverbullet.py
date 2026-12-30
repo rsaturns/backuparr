@@ -5,11 +5,13 @@ import json
 import os
 import re
 import stat
+import subprocess
 import zipfile
 
 import pytest
 import requests
 
+from apps import mounted
 from apps.silverbullet import MANIFEST, SPACES, SilverbulletApp, SilverbulletError, check_backup
 
 URL = "http://silverbullet:3000"
@@ -33,6 +35,7 @@ def data(tmp_path):
     (root / "spaces/work/start.md").write_text("# Work\n")
     (root / "spaces/work/start.md.tmp").write_text("a nested tmp file\n")
     (root / "spaces/work/.git/objects/ab/cdef").write_bytes(b"git object")
+    (root / "spaces/work/.git/objects/ab/cdef").chmod(0o444)
     (root / SPACES).write_text(json.dumps({
         "root": {"name": "Root", "binding": {"prefix": ""}, "access": "read"},
         "work": {"name": "Work", "binding": {"prefix": "/work"}, "access": "write"},
@@ -101,6 +104,11 @@ def write_spaces(data, spaces):
 def answer_versions(server, version):
     server.routes["/.instance"] = (200, json.dumps({"instance": INSTANCE, "version": version}),
                                    {"Content-Type": "application/json"})
+
+
+def stop(server):
+    """A proxy in front of a stopped SilverBullet."""
+    server.routes["/.instance"] = (502, "Bad Gateway")
 
 
 def contents(path):
@@ -479,3 +487,348 @@ def test_the_archive_check_refuses_what_isnt_a_sound_zip(tmp_path):
         archive.writestr("users.json", "other")
     with pytest.raises(SilverbulletError, match=r"users\.json in it isn't a file Backuparr backs up"):
         check_backup(twice)
+
+
+# --- restore ----------------------------------------------------------------
+
+def target_folder(tmp_path, name="target"):
+    target = tmp_path / name
+    target.mkdir()
+    return target
+
+
+def test_check_restore_target_checks_the_running_server_and_its_folder(app, server):
+    app.check_restore_target()
+    assert [r.url for r in server.sent] == [f"{URL}/.instance", f"{URL}/.ping", f"{URL}/work/.ping"]
+    server.routes["/work/.ping"] = (200, "OK", {"X-Space-Path": "/data/spaces/other"})
+    with pytest.raises(SilverbulletError, match=r'space "Work"'):
+        app.check_restore_target()
+
+
+def test_a_running_silverbullet_refuses_a_restore_before_anything_is_written(app, server, data, tmp_path):
+    path = app.backup(str(tmp_path / "work"))
+    target = target_folder(tmp_path)
+    before = sorted(str(p.relative_to(data)) for p in data.rglob("*"))
+    with pytest.raises(SilverbulletError, match="^silverbullet: stop SilverBullet before restoring - it's still "
+                                                "answering at its URL$") as exc:
+        SilverbulletApp(URL, data_dir=str(target)).restore_from_file(path)
+    assert exc.value.refusal is True
+    assert list(target.iterdir()) == [] and sorted(str(p.relative_to(data)) for p in data.rglob("*")) == before
+
+
+def test_a_restore_that_cant_tell_silverbullet_is_stopped_is_refused(app, server, tmp_path):
+    path = app.backup(str(tmp_path / "work"))
+    target = target_folder(tmp_path)
+    server.routes["/.instance"] = requests.ReadTimeout("slow")
+    with pytest.raises(SilverbulletError, match=r"^silverbullet: SilverBullet gave no clear answer in 3 tries, so "
+                                                r"Backuparr can't tell it's stopped: stop it, then restore again$") as exc:
+        SilverbulletApp(URL, data_dir=str(target)).restore_from_file(path)
+    assert exc.value.refusal is True
+    assert list(target.iterdir()) == []
+
+
+def test_a_live_link_on_a_members_path_refuses_a_restore(app, server, tmp_path):
+    path = app.backup(str(tmp_path / "work"))
+    stop(server)
+    target = target_folder(tmp_path)
+    (target / "spaces/root").mkdir(parents=True)
+    outside = tmp_path / "outside.md"
+    outside.write_text("outside SilverBullet's folder")
+    (target / "spaces/root/index.md").symlink_to(outside)
+    with pytest.raises(SilverbulletError, match=r"spaces/root/index\.md in .* is a link - Backuparr won't write "
+                                                "through it$"):
+        SilverbulletApp(URL, data_dir=str(target)).restore_from_file(path)
+    assert outside.read_text() == "outside SilverBullet's folder"
+    assert sorted(p.name for p in target.rglob("*") if p.is_file() or p.is_symlink()) == ["index.md"]
+
+
+def test_a_folder_in_the_way_of_a_member_refuses_a_restore(app, server, tmp_path):
+    path = app.backup(str(tmp_path / "work"))
+    stop(server)
+    target = target_folder(tmp_path)
+    (target / "spaces/root/index.md").mkdir(parents=True)
+    with pytest.raises(SilverbulletError, match=r"spaces/root/index\.md in .* isn't a file - Backuparr won't write "
+                                                "over it$"):
+        SilverbulletApp(URL, data_dir=str(target)).restore_from_file(path)
+    assert (target / "spaces/root/index.md").is_dir()
+    assert not (target / "spaces/work").exists() and not (target / "users.json").exists()
+
+
+def test_a_read_only_file_in_the_way_refuses_a_restore(app, server, tmp_path):
+    if os.geteuid() == 0:
+        pytest.skip("root writes every file")
+    path = app.backup(str(tmp_path / "work"))
+    stop(server)
+    target = target_folder(tmp_path)
+    (target / "spaces/root").mkdir(parents=True)
+    existing = target / "spaces/root/index.md"
+    existing.write_text("not writable")
+    existing.chmod(0o444)
+    try:
+        with pytest.raises(SilverbulletError, match=r"spaces/root/index\.md is read-only - make it writable, then "
+                                                    "restore again$"):
+            SilverbulletApp(URL, data_dir=str(target)).restore_from_file(path)
+        assert existing.read_text() == "not writable"
+    finally:
+        existing.chmod(0o644)
+
+
+def test_a_read_only_mount_refuses_a_restore(app, server, tmp_path, monkeypatch):
+    path = app.backup(str(tmp_path / "work"))
+    stop(server)
+    target = target_folder(tmp_path)
+    monkeypatch.setattr(mounted.os, "access", lambda path, mode: not mode & os.W_OK)
+    with pytest.raises(SilverbulletError, match=r"Backuparr can't write .* - mount the data folder read-write to "
+                                                "restore, and run SilverBullet as Backuparr's user$"):
+        SilverbulletApp(URL, data_dir=str(target)).restore_from_file(path)
+    assert list(target.iterdir()) == []
+
+
+@pytest.mark.parametrize("folder, says", [
+    ("/mnt/external/notes", 'space "Notes"\'s folder /mnt/external/notes is outside the data folder'),
+    ("../escape", 'space "Notes"\'s folder ../escape isn\'t a safe path inside')])
+def test_a_restore_refuses_a_space_outside_the_target_before_writing(server, tmp_path, folder, says):
+    stop(server)
+    spaces = {"notes": {"name": "Notes", "folder": folder, "binding": {"prefix": "/notes"}}}
+    path = make_backup(tmp_path / "b.zip", {SPACES: json.dumps(spaces).encode()})
+    target = target_folder(tmp_path)
+    with pytest.raises(SilverbulletError, match=re.escape(says)) as exc:
+        SilverbulletApp(URL, data_dir=str(target)).restore_from_file(path)
+    assert exc.value.refusal is True
+    assert list(target.iterdir()) == []
+
+
+def test_a_file_that_isnt_a_sound_backup_refuses_a_restore(server, tmp_path):
+    target = target_folder(tmp_path)
+    bad = tmp_path / "bad.zip"
+    bad.write_bytes(b"not a zip")
+    with pytest.raises(SilverbulletError, match=r"^silverbullet: this backup can't be restored: it can't be opened "
+                                                r"\(BadZipFile\)$"):
+        SilverbulletApp(URL, data_dir=str(target)).restore_from_file(bad)
+    missing = make_backup(tmp_path / "missing.zip", {SPACES: None})
+    with pytest.raises(SilverbulletError, match=r"^silverbullet: this backup can't be restored: spaces\.json is "
+                                                r"missing from it$"):
+        SilverbulletApp(URL, data_dir=str(target)).restore_from_file(missing)
+    assert list(target.iterdir()) == []
+
+
+def test_a_backup_goes_back_where_it_came_from(app, server, data, tmp_path):
+    path = app.backup(str(tmp_path / "work"))
+    stop(server)
+    target = target_folder(tmp_path)
+    restored = SilverbulletApp(URL, data_dir=str(target))
+    found = contents(path)
+    want = {name: body for name, body in found.items() if name != MANIFEST}
+    assert restored.restore_from_file(path) == {"files_restored": len(want)}
+    got = {str(p.relative_to(target)): p.read_bytes() for p in target.rglob("*") if p.is_file()}
+    assert got == want
+    assert (target / SPACES).read_text() == (data / SPACES).read_text()
+
+
+def test_a_restore_replaces_each_spaces_git_wholesale(app, server, data, tmp_path):
+    path = app.backup(str(tmp_path / "work"))
+    stop(server)
+    target = target_folder(tmp_path)
+    work, root_dir = target / "spaces/work", target / "spaces/root"
+    for folder in (work / ".git/objects/zz", root_dir / ".git"):
+        folder.mkdir(parents=True)
+    (work / ".git/old-marker").write_text("from a commit the backup doesn't have\n")
+    (work / ".git/objects/zz/old").write_text("old object")
+    (work / "live-only.md").write_text("not in the backup\n")
+    (root_dir / ".git/HEAD").write_text("ref: refs/heads/main\n")
+    SilverbulletApp(URL, data_dir=str(target)).restore_from_file(path)
+    assert not (work / ".git/old-marker").exists()
+    assert not (work / ".git/objects/zz").exists()
+    assert not (root_dir / ".git").exists()
+    obj = work / ".git/objects/ab/cdef"
+    assert obj.read_bytes() == b"git object"
+    assert stat.S_IMODE(obj.stat().st_mode) & 0o200
+    assert (work / "live-only.md").read_text() == "not in the backup\n"
+
+
+def source_without_git(tmp_path):
+    """A small SilverBullet data folder whose notes have no .git."""
+    source = tmp_path / "source"
+    (source / "spaces/work").mkdir(parents=True)
+    (source / SPACES).write_text(json.dumps({"work": {"name": "Work", "binding": {"prefix": "/work"}}}))
+    (source / "users.json").write_text("{}")
+    (source / "spaces/work/start.md").write_text("# Work\n")
+    return source
+
+
+def test_a_restore_removes_a_git_holding_a_linked_directory(app, server, tmp_path):
+    source = source_without_git(tmp_path)
+    path = SilverbulletApp(URL, data_dir=str(source)).backup(str(tmp_path / "work"))
+    stop(server)
+    target = target_folder(tmp_path)
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "key.bin").write_bytes(b"foreign git data")
+    work = target / "spaces/work"
+    (work / ".git/objects/ab").mkdir(parents=True)
+    (work / ".git/old-file").write_text("old")
+    (work / ".git/objects/ab/old").write_bytes(b"old object")
+    (work / ".git/linked").symlink_to(outside)
+    (work / "note.md").write_text("live note\n")
+    SilverbulletApp(URL, data_dir=str(target)).restore_from_file(path)
+    assert not os.path.lexists(work / ".git")
+    assert (outside / "key.bin").read_bytes() == b"foreign git data"
+    assert (work / "note.md").read_text() == "live note\n"
+
+
+def test_a_restore_removes_a_git_file(app, server, tmp_path):
+    source = source_without_git(tmp_path)
+    path = SilverbulletApp(URL, data_dir=str(source)).backup(str(tmp_path / "work"))
+    stop(server)
+    target = target_folder(tmp_path)
+    outside = tmp_path / "elsewhere" / "repo.git"
+    outside.mkdir(parents=True)
+    (outside / "HEAD").write_text("ref: refs/heads/main\n")
+    work = target / "spaces/work"
+    work.mkdir(parents=True)
+    (work / ".git").write_text(f"gitdir: {outside}\n")
+    (work / "note.md").write_text("live note\n")
+    SilverbulletApp(URL, data_dir=str(target)).restore_from_file(path)
+    assert not os.path.lexists(work / ".git")
+    assert (outside / "HEAD").read_text() == "ref: refs/heads/main\n"
+    assert (work / "note.md").read_text() == "live note\n"
+
+
+def test_a_restore_removes_a_linked_git_without_touching_its_target(app, server, tmp_path):
+    source = source_without_git(tmp_path)
+    path = SilverbulletApp(URL, data_dir=str(source)).backup(str(tmp_path / "work"))
+    stop(server)
+    target = target_folder(tmp_path)
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "config").write_text("foreign gitdir\n")
+    work = target / "spaces/work"
+    work.mkdir(parents=True)
+    (work / ".git").symlink_to(outside)
+    (work / "note.md").write_text("live note\n")
+    SilverbulletApp(URL, data_dir=str(target)).restore_from_file(path)
+    assert not os.path.lexists(work / ".git")
+    assert (outside / "config").read_text() == "foreign gitdir\n"
+    assert (work / "note.md").read_text() == "live note\n"
+
+
+def test_a_restore_replaces_a_git_holding_a_linked_directory(app, server, data, tmp_path):
+    path = app.backup(str(tmp_path / "work"))
+    stop(server)
+    target = target_folder(tmp_path)
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "store.db").write_text("foreign\n")
+    work = target / "spaces/work"
+    (work / ".git/objects/zz").mkdir(parents=True)
+    (work / ".git/foreign").symlink_to(outside)
+    (work / ".git/objects/zz/old").write_text("old object")
+    (work / "note.md").write_text("live note\n")
+    SilverbulletApp(URL, data_dir=str(target)).restore_from_file(path)
+    assert not os.path.lexists(work / ".git/foreign")
+    assert not (work / ".git/objects/zz").exists()
+    obj = work / ".git/objects/ab/cdef"
+    assert obj.read_bytes() == b"git object"
+    assert stat.S_IMODE(obj.stat().st_mode) & 0o200
+    assert (outside / "store.db").read_text() == "foreign\n"
+    assert (work / "note.md").read_text() == "live note\n"
+    assert not (target / "spaces/root/.git").exists()
+
+
+def test_a_restore_replaces_a_linked_git_root_with_the_archives_git(app, server, data, tmp_path):
+    path = app.backup(str(tmp_path / "work"))
+    stop(server)
+    target = target_folder(tmp_path)
+    outside = tmp_path / "elsewhere"
+    (outside / "objects/ab/cdef").mkdir(parents=True)
+    (outside / "objects/ab/cdef/keep.txt").write_text("foreign\n")
+    work = target / "spaces/work"
+    work.mkdir(parents=True)
+    (work / ".git").symlink_to(outside)
+    (work / "note.md").write_text("live note\n")
+    SilverbulletApp(URL, data_dir=str(target)).restore_from_file(path)
+    assert (work / ".git").is_dir() and not (work / ".git").is_symlink()
+    obj = work / ".git/objects/ab/cdef"
+    assert obj.is_file() and obj.read_bytes() == b"git object"
+    assert stat.S_IMODE(obj.stat().st_mode) & 0o200
+    assert sorted(str(p.relative_to(outside)) for p in outside.rglob("*")) == [
+        "objects", "objects/ab", "objects/ab/cdef", "objects/ab/cdef/keep.txt"]
+    assert (work / "note.md").read_text() == "live note\n"
+
+
+def test_a_linked_objects_inside_a_live_git_still_refuses_a_restore(app, server, data, tmp_path):
+    path = app.backup(str(tmp_path / "work"))
+    stop(server)
+    target = target_folder(tmp_path)
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "foreign.bin").write_text("foreign\n")
+    work = target / "spaces/work"
+    (work / ".git").mkdir(parents=True)
+    (work / ".git/objects").symlink_to(outside)
+    (work / "note.md").write_text("live note\n")
+    sent = len(server.sent)
+    says = (r"spaces/work/\.git/objects in .* is a link - Backuparr won't write through it$")
+    with pytest.raises(SilverbulletError, match=says):
+        SilverbulletApp(URL, data_dir=str(target)).restore_from_file(path)
+    assert len(server.sent) == sent
+    assert sorted(p.name for p in outside.iterdir()) == ["foreign.bin"]
+    assert not (target / "users.json").exists() and not (work / "start.md").exists()
+    assert (work / "note.md").read_text() == "live note\n"
+
+
+def test_a_restore_replaces_a_git_file_with_the_archives_git(app, server, data, tmp_path):
+    path = app.backup(str(tmp_path / "work"))
+    stop(server)
+    target = target_folder(tmp_path)
+    outside = tmp_path / "elsewhere" / "repo.git"
+    outside.mkdir(parents=True)
+    (outside / "HEAD").write_text("ref: refs/heads/main\n")
+    work = target / "spaces/work"
+    work.mkdir(parents=True)
+    (work / ".git").write_text(f"gitdir: {outside}\n")
+    (work / "note.md").write_text("live note\n")
+    SilverbulletApp(URL, data_dir=str(target)).restore_from_file(path)
+    assert (work / ".git").is_dir() and not (work / ".git").is_symlink()
+    obj = work / ".git/objects/ab/cdef"
+    assert obj.read_bytes() == b"git object"
+    assert stat.S_IMODE(obj.stat().st_mode) & 0o200
+    assert sorted(p.name for p in outside.iterdir()) == ["HEAD"]
+    assert (outside / "HEAD").read_text() == "ref: refs/heads/main\n"
+    assert (work / "note.md").read_text() == "live note\n"
+
+
+def git(args, cwd, env, data=None, check=True):
+    return subprocess.run(
+        ["git", "-c", "user.name=Backuparr Tests", "-c", "user.email=backuparr@example.com", *args],
+        cwd=cwd, env=env, input=data, capture_output=True, text=True, check=check)
+
+
+def test_a_mid_commit_backup_passes_git_fsck_after_restore(server, tmp_path):
+    """A backup taken between git's object write and its commit: the staged
+    index, its loose blob and a stray temporary object in .git/objects."""
+    source = tmp_path / "source"
+    repo = source / "spaces/notes"
+    repo.mkdir(parents=True)
+    (source / SPACES).write_text(json.dumps({"notes": {"name": "Notes", "binding": {"prefix": "/notes"}}}))
+    (source / "users.json").write_text("{}")
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {**os.environ, "HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1"}
+    git(["init", "-q"], repo, env)
+    (repo / "page.md").write_text("# first\n")
+    git(["add", "page.md"], repo, env)
+    git(["commit", "-q", "-m", "first"], repo, env)
+    blob = git(["hash-object", "-w", "--stdin"], repo, env, data="# staged second change\n").stdout.strip()
+    git(["update-index", "--add", "--cacheinfo", "100644", blob, "second.md"], repo, env)
+    (repo / ".git/objects/tmp_obj_4f2a1c").write_text("mid-write leftover")
+    assert git(["diff", "--cached", "--name-only"], repo, env).stdout.strip() == "second.md"
+    path = SilverbulletApp(URL, data_dir=str(source)).backup(str(tmp_path / "work"))
+    stop(server)
+    restored = target_folder(tmp_path, "restored")
+    SilverbulletApp(URL, data_dir=str(restored)).restore_from_file(path)
+    restored_repo = restored / "spaces/notes"
+    assert (restored_repo / ".git/objects/tmp_obj_4f2a1c").exists()
+    fsck = subprocess.run(["git", "fsck"], cwd=restored_repo, env=env, capture_output=True, text=True)
+    assert fsck.returncode == 0, fsck.stdout + fsck.stderr
+    assert git(["diff", "--cached", "--name-only"], restored_repo, env).stdout.strip() == "second.md"

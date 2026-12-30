@@ -74,9 +74,29 @@ equals the locally resolved absolute path. Host-bound spaces can't be
 pinged through Backuparr's URL (the server matches the Host header), so
 they are covered by the on-disk checks alone.
 
-A restore writes the backup's files back only while SilverBullet is
-stopped, and only from a version-recorded backup, replacing each space's
-.git wholesale (git objects are read-only 0444)."""
+A restore writes the backup's files back only while SilverBullet is stopped
+and only from a version-recorded backup (the recorded-only gate is
+repo-wide, restore_version.recorded(), #386/#387). Before anything is written
+it checks the backup and validates the archive's own spaces.json against the
+target data folder, refusing a space whose folder would be outside it; then
+it checks every member's path for links, files in the way, writability and
+free space, and asks /.instance (served before space dispatch, so it answers
+on any host) that SilverBullet has stopped. Each space in the archive's
+spaces.json has its live .git removed wholesale before any member is
+written, in whatever form it is (directory tree, gitfile or link: a link is
+unlinked itself, never followed, and a directory is emptied through
+O_NOFOLLOW descriptors), then the archive's .git is written from scratch:
+removing read-only 0444 git objects and writing new ones avoids a
+half-merged repository, and a space whose .git the archive lacks ends with
+none, whether or not the archive holds .git members. Live files outside
+.git are never touched. Pre-write checks exempt that root .git component
+for its members (it is removed before anything is written, never followed
+or trusted), while still refusing a link or non-folder at any deeper hop
+inside a live real .git; a read-only file already at a .git member's path
+can refuse a restore conservatively. Restored files get the owner-write bit
+(restored_mode() | 0o200). Links inside the data folder aren't recreated:
+the backup stores content where it really lives and leaves links out."""
+import errno
 import json
 import logging
 import os
@@ -88,7 +108,7 @@ import zipfile
 
 from apps import mounted, sqlite_snapshot
 from apps.base import AppError
-from apps.servarr import SameHostSession
+from apps.servarr import SameHostSession, stopped
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
@@ -96,6 +116,9 @@ MIN_VERSION = (3, 0, 0)
 MANIFEST = "backuparr-silverbullet.json"
 SPACES = "spaces.json"
 _EXCLUDED_DIRS = ("search", ".chrome-data")
+# A restore asks this often before saying it can't tell SilverBullet is stopped.
+_STATUS_TRIES = 3
+_STATUS_TIMEOUT_S = 5
 # A release built at its tag (build/version.ts): git describe --tags --long
 # gives X.Y.Z-0-g<sha>, then the build's UTC time with "-" for ":"; an
 # off-tag build has N >= 1, one without git no -g, and 0.0.0 means no
@@ -117,6 +140,63 @@ def _refusal(message):
 def _inside(path, root):
     """Whether path is root or under it, as plain path strings."""
     return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+_NOFOLLOW_FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def _unlink_entry(parent_fd, name):
+    """Removes one entry of the open folder parent_fd, whatever it is: a link
+    is unlinked itself (never its target), a real folder is emptied through
+    O_NOFOLLOW descriptors and removed, and other files are unlinked."""
+    try:
+        mode = os.lstat(name, dir_fd=parent_fd).st_mode
+    except FileNotFoundError:
+        return
+    if not stat.S_ISDIR(mode):
+        os.unlink(name, dir_fd=parent_fd)
+        return
+    try:
+        child = os.open(name, _NOFOLLOW_FOLDER, dir_fd=parent_fd)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        if exc.errno not in (errno.ELOOP, errno.ENOTDIR):
+            raise
+        try:
+            mode = os.lstat(name, dir_fd=parent_fd).st_mode
+        except FileNotFoundError:
+            return
+        if stat.S_ISDIR(mode):
+            raise
+        os.unlink(name, dir_fd=parent_fd)
+        return
+    try:
+        for entry in os.listdir(child):
+            _unlink_entry(child, entry)
+    finally:
+        os.close(child)
+    os.rmdir(name, dir_fd=parent_fd)
+
+
+def _remove_tree(root, name):
+    """Removes name ("/"-separated) in the mounted folder at root, whether it
+    is a file, a link or a directory tree, without following a link: each
+    folder on the way is opened with O_NOFOLLOW and a link is unlinked
+    itself. A missing name or folder on the way is fine."""
+    parts = name.split("/")
+    fd = os.open(os.path.realpath(root), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        for part in parts[:-1]:
+            try:
+                child = os.open(part, _NOFOLLOW_FOLDER, dir_fd=fd)
+            except FileNotFoundError:
+                return
+            os.close(fd)
+            fd = child
+        _unlink_entry(fd, parts[-1])
+    finally:
+        os.close(fd)
 
 
 # What a backup holds --------------------------------------------------------
@@ -221,8 +301,6 @@ class SilverbulletApp:
         Refuses a build that isn't a release, one older than MIN_VERSION, and
         one that doesn't give its version."""
         res = self.session.get(f"{self.url}/.instance", timeout=10)
-        if res.status_code != 404:
-            res.raise_for_status()
         try:
             info = res.json() if res.status_code == 200 else None
         except ValueError:
@@ -327,9 +405,11 @@ class SilverbulletApp:
                                  f"{self.data_dir} ({exc.strerror or type(exc).__name__}) - run SilverBullet and "
                                  "Backuparr as the same user")
 
-    def _space_folder(self, label, rel, parts, real_root):
-        """The real path of a space's folder, refusing a link that leaves the
-        data folder and a folder that is missing, isn't one, or is empty."""
+    def _space_folder(self, label, rel, parts, real_root, require_folders=True):
+        """The resolved path of a space's folder, refusing a link that leaves
+        the data folder and (require_folders) a folder that is missing, isn't
+        one, or is empty. A restore checks paths that don't exist yet: a
+        missing component is allowed when require_folders is False."""
         where = rel or "."
         current = real_root
         for part in parts:
@@ -337,6 +417,8 @@ class SilverbulletApp:
             try:
                 mode = os.lstat(candidate).st_mode
             except FileNotFoundError:
+                if not require_folders:
+                    break
                 raise self._missing(label, where) from None
             except OSError as exc:
                 raise self._cant_read(label, where, exc) from None
@@ -348,6 +430,8 @@ class SilverbulletApp:
                 try:
                     target_mode = os.lstat(target).st_mode
                 except FileNotFoundError:
+                    if not require_folders:
+                        break
                     raise self._missing(label, where) from None
                 except OSError as exc:
                     raise self._cant_read(label, where, exc) from None
@@ -361,6 +445,8 @@ class SilverbulletApp:
         if not _inside(current, real_root):
             raise _refusal(f"silverbullet: space {label}'s folder {where} is outside the data folder {self.data_dir} - "
                            "move the space's folder inside it")
+        if not require_folders:
+            return current
         try:
             names = os.listdir(current)
         except OSError as exc:
@@ -370,14 +456,15 @@ class SilverbulletApp:
                            f"fix the space's folder in {SPACES}")
         return current
 
-    def _spaces(self):
-        """Every space in spaces.json checked against the data folder, as
-        dicts with its id, label, folder relative to the data root, locally
-        resolved paths, clientIdentityPath and URL prefix (None when
-        host-bound)."""
-        spaces = []
+    def _spaces(self, spaces=None, require_folders=True):
+        """Every space in spaces.json (or the given parsed object) checked
+        against the data folder, as dicts with its id, label, folder relative
+        to the data root, locally resolved paths, clientIdentityPath and URL
+        prefix (None when host-bound)."""
+        entries = []
         real_root = os.path.realpath(self.data_dir)
-        for space_id, config in self._read_spaces().items():
+        parsed = self._read_spaces() if spaces is None else spaces
+        for space_id, config in parsed.items():
             if not isinstance(config, dict):
                 raise _refusal(f'silverbullet: space "{space_id}" in {SPACES} isn\'t a JSON object')
             label = self._label(space_id, config)
@@ -406,7 +493,7 @@ class SilverbulletApp:
                     raise _refusal(f"silverbullet: space {label}'s id can't be a folder name - fix its entry in "
                                    f"{SPACES}")
             rel = "/".join(parts)
-            resolved = self._space_folder(label, rel, parts, real_root)
+            resolved = self._space_folder(label, rel, parts, real_root, require_folders)
             lexical_root = os.path.normpath(os.path.abspath(self.data_dir))
             lexical = os.path.normpath(os.path.join(lexical_root, *parts))
             if not _inside(resolved, real_root) or not _inside(lexical, lexical_root):
@@ -415,7 +502,7 @@ class SilverbulletApp:
             identity = config.get("clientIdentityPath")
             if identity is not None and (not isinstance(identity, str) or not identity.strip()):
                 raise _refusal(f"silverbullet: space {label}'s clientIdentityPath in {SPACES} isn't a path")
-            spaces.append({
+            entries.append({
                 "id": space_id,
                 "label": label,
                 "rel": rel,
@@ -424,7 +511,7 @@ class SilverbulletApp:
                 "identity": identity,
                 "prefix": prefix,
             })
-        return spaces
+        return entries
 
     def _ping_matches(self, space, reported):
         """Whether X-Space-Path names this space's folder. A folder inside the
@@ -463,13 +550,25 @@ class SilverbulletApp:
 
     # What the card checks ---------------------------------------------------
 
-    def test_connection(self):
+    def _validated(self):
+        """The version, data folder, spaces and pings Test connection and the
+        Restore tab check against the running server."""
         version = self._version()
         self._require_folder()
         for space in self._spaces():
             if space["prefix"] is not None:
                 self._check_ping(space)
-        return f"silverbullet {version} reachable, data folder OK"
+        return version
+
+    def test_connection(self):
+        return f"silverbullet {self._validated()} reachable, data folder OK"
+
+    def check_restore_target(self):
+        """The Restore tab's check, while SilverBullet still runs: its
+        version, data folder, every space in spaces.json and every
+        prefix-bound space's ping at this URL belong to the folder a restore
+        will replace."""
+        self._validated()
 
     # Backup -----------------------------------------------------------------
 
@@ -499,3 +598,140 @@ class SilverbulletApp:
             return path
         finally:
             shutil.rmtree(work, ignore_errors=True)
+
+    # Restore ----------------------------------------------------------------
+
+    def _require_stopped(self):
+        """Refuses a restore unless SilverBullet is stopped: /.instance is
+        served on any host before space dispatch, so it answers while the
+        server runs. A busy one that times out still runs."""
+        state = stopped(self.session, f"{self.url}/.instance", _STATUS_TRIES, _STATUS_TIMEOUT_S)
+        if state is None:
+            raise _refusal(f"silverbullet: SilverBullet gave no clear answer in {_STATUS_TRIES} tries, so Backuparr "
+                           "can't tell it's stopped: stop it, then restore again")
+        if not state:
+            raise _refusal("silverbullet: stop SilverBullet before restoring - it's still answering at its URL")
+
+    def _cant_write(self, blocked):
+        """The refusal for a path a restore can't write: read-only when it's
+        Backuparr's own file without the owner-write bit, else mount advice."""
+        info = os.stat(blocked)
+        if info.st_uid == os.geteuid() and not info.st_mode & 0o200:
+            return SilverbulletError(f"silverbullet: {os.path.normpath(blocked)} is read-only - make it writable, "
+                                     "then restore again")
+        return SilverbulletError(f"silverbullet: Backuparr can't write {os.path.normpath(blocked)} - mount the data "
+                                 "folder read-write to restore, and run SilverBullet as Backuparr's user")
+
+    def _check_git_member(self, member, git_relative):
+        """The pre-write checks for one member under an archived space's root
+        .git, mirroring mounted's refuse_links/refuse_not_files/unwritable
+        with that root .git component exempt: it is removed wholesale before
+        writing, so a missing, file or linked root .git is never inspected.
+        When the live root .git is a real directory, each deeper hop is
+        lstat'ed without following a link: a symlink or non-folder mid-path is
+        refused, a non-file last component is refused, and the nearest
+        existing ancestor must be writable."""
+        parts = member.split("/")
+        git_depth = len(git_relative.split("/"))
+        current = os.path.realpath(self.data_dir)
+        for index in range(1, git_depth + 1):
+            path = os.path.join(current, parts[index - 1])
+            try:
+                mode = os.lstat(path).st_mode
+            except (FileNotFoundError, NotADirectoryError):
+                return
+            if index == git_depth:
+                if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode):
+                    return
+                current = path
+                continue
+            if stat.S_ISLNK(mode):
+                raise mounted.refusal(SilverbulletError, "silverbullet", self.data_dir, parts[:index], "folder")
+            if not stat.S_ISDIR(mode):
+                raise mounted.refusal(SilverbulletError, "silverbullet", self.data_dir, parts[:index], "folder")
+            current = path
+        for index in range(git_depth, len(parts)):
+            path = os.path.join(current, parts[index])
+            last = index == len(parts) - 1
+            try:
+                mode = os.lstat(path).st_mode
+            except FileNotFoundError:
+                if not (os.access(current, os.W_OK) and os.access(current, os.X_OK)):
+                    raise self._cant_write(current)
+                return
+            except NotADirectoryError:
+                return
+            if stat.S_ISLNK(mode):
+                raise mounted.refusal(SilverbulletError, "silverbullet", self.data_dir, parts[:index + 1], "folder")
+            if not last:
+                if not stat.S_ISDIR(mode):
+                    raise mounted.refusal(SilverbulletError, "silverbullet", self.data_dir, parts[:index + 1], "folder")
+                current = path
+                continue
+            if not stat.S_ISREG(mode):
+                raise mounted.refusal(SilverbulletError, "silverbullet", self.data_dir, parts, "file")
+            if not os.access(path, os.W_OK):
+                raise self._cant_write(path)
+
+    def _write(self, archive, info):
+        """Writes one member in place: one already there keeps SilverBullet's
+        owner and mode, a new one gets the mode it was backed up with, never
+        group- or world-writable and always writable by its owner, so a
+        second restore can replace it (git objects are read-only 0444)."""
+        mode = mounted.restored_mode(info) | 0o200
+        with archive.open(info) as src:
+            mounted.write_in_place(src, self.data_dir, info.filename, SilverbulletError, "silverbullet", new_mode=mode)
+
+    def restore_from_file(self, local_zip_path):
+        """Writes the backup's files over SilverBullet's data folder while
+        it's stopped. The archive's spaces.json is checked against the target
+        first, and each archived space's live .git is replaced wholesale.
+        Returns {"files_restored"}."""
+        try:
+            check_backup(local_zip_path)
+        except SilverbulletError as exc:
+            raise SilverbulletError(
+                f"silverbullet: this backup can't be restored: {str(exc).partition(': ')[2]}") from None
+        self._require_folder()
+        with zipfile.ZipFile(local_zip_path) as archive:
+            try:
+                archived = json.loads(archive.read(SPACES))
+            except ValueError:
+                raise SilverbulletError(f"silverbullet: this backup's {SPACES} isn't valid JSON") from None
+            if not isinstance(archived, dict):
+                raise SilverbulletError(f"silverbullet: this backup's {SPACES} isn't a JSON object")
+            spaces = self._spaces(archived, require_folders=False)
+            members = sorted((info for info in archive.infolist() if not info.is_dir() and info.filename != MANIFEST),
+                             key=lambda info: info.filename)
+            names = sorted(info.filename for info in members)
+            space_folders = [space["rel"] or "." for space in spaces]
+            git_roots = [f"{space['rel']}/.git" if space["rel"] else ".git" for space in spaces]
+            plain_names = [name for name in names if not any(name.startswith(f"{root}/") for root in git_roots)]
+            checked = [*plain_names, *sorted(space_folders)]
+            # Checked before anything is written or removed, so a restore
+            # never stops halfway for these. Members under an archived
+            # space's root .git are checked by _check_git_member(): that root
+            # .git is removed wholesale below, so it is exempt (a link there
+            # is unlinked, not refused), while deeper live hops are still
+            # checked; the space folders cover the hops above .git.
+            blocked = mounted.unwritable(self.data_dir, checked)
+            if blocked:
+                raise self._cant_write(blocked)
+            mounted.refuse_links(self.data_dir, checked, SilverbulletError, "silverbullet")
+            mounted.refuse_not_files(self.data_dir, plain_names, SilverbulletError, "silverbullet")
+            for name in names:
+                git_root = next((root for root in git_roots if name.startswith(f"{root}/")), None)
+                if git_root is not None:
+                    self._check_git_member(name, git_root)
+            mounted.require_room([(self.data_dir, {info.filename: info.file_size for info in members})],
+                                 SilverbulletError, "silverbullet")
+            self._require_stopped()
+            with mounted.writing(SilverbulletError, "silverbullet", "SilverBullet"):
+                for space in spaces:
+                    rel = space["rel"]
+                    _remove_tree(self.data_dir, f"{rel}/.git" if rel else ".git")
+                for info in members:
+                    self._write(archive, info)
+        logger.info("silverbullet: restored %d files into %s - start SilverBullet to load them", len(members),
+                    self.data_dir)
+        return {"files_restored": len(members)}
