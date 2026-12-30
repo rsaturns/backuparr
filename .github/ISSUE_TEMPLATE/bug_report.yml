@@ -56,6 +56,7 @@ body:
         - Synology DSM
         - QNAP QuTS hero
         - TrueNAS
+        - Custom folder
         - Web UI / general
         - Not app-specific
     validations:

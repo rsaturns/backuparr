@@ -63,6 +63,9 @@ services:
       # Needed to back up GitLab - its backups folder (/var/opt/gitlab/backups,
       # in Docker its data volume's backups). Read-only is enough.
       # - /share/Container/gitlab/data/backups:/mnt/gitlab-backups:ro
+      # For an app Backuparr has no card for (Custom folder) - the folder it keeps
+      # its data in. Read-only is enough for backups; read-write to restore.
+      # - /share/Container/myapp/data:/mnt/myapp:ro
     # Optional: the private network of a PostgreSQL database that Radarr,
     # Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf, Bazarr, Seerr or
     # Vaultwarden use, so Backuparr can back it up, or Mealie, to restore it

@@ -61,6 +61,8 @@ services:
       #- /share/Container/dispatcharr/data:/mnt/dispatcharr:ro
       # Needed to back up GitLab - its backups folder (see the GitLab note).
       #- /share/Container/gitlab/data/backups:/mnt/gitlab-backups:ro
+      # Any other app - its data folder, for a Custom folder (see the Custom folder note).
+      #- /share/Container/myapp/data:/mnt/myapp:ro
     # Optional: a PostgreSQL database's private network - see PostgreSQL
     # databases.
     #networks: [default, db]
@@ -96,7 +98,8 @@ Good to know:
   [Emby](../apps/emby.md), [Plex](../apps/plex.md), [Seerr](../apps/seerr.md),
   [LazyLibrarian](../apps/lazylibrarian.md), [Navidrome](../apps/navidrome.md),
   [Bitwarden](../apps/bitwarden.md),
-  [Vaultwarden](../apps/vaultwarden.md), [GitLab](../apps/gitlab.md) and
-  [AdGuard Home](../apps/adguardhome.md).
+  [Vaultwarden](../apps/vaultwarden.md), [GitLab](../apps/gitlab.md),
+  [AdGuard Home](../apps/adguardhome.md) and
+  [Custom folder](../apps/custom-folder.md).
 
 Then go through the [first run](first-run.md).

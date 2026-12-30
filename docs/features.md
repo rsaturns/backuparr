@@ -53,6 +53,8 @@ Backuparr backs up 40 apps:
 
 See [Apps](apps/index.md) for how each one is backed up and restored.
 
+- **Any other app's folder,** with [Custom folder](apps/custom-folder.md): mount
+  it, and it's backed up, checked, encrypted, kept and restored like the rest.
 - **Through each app's own API,** for most apps. Jellyfin, Emby, Plex, Seerr,
   LazyLibrarian, Navidrome, Bitwarden, Vaultwarden and GitLab also need a folder
   mounted into Backuparr, and Dispatcharr can take one for its files. AdGuard Home is
@@ -123,10 +125,12 @@ See [Backups and history](backups.md).
 - **The exact app version:** a backup is only restored onto the version it
   came from. When the versions differ, the message names the version to
   install.
+  [Custom folder](apps/custom-folder.md) can't say its app's version, so it
+  isn't checked.
 - **Only backups Backuparr made:** each download must match the checksum
   recorded when the backup was made, and one without a record isn't restored.
-- **Restore to a different target**: a one-off URL and key, for a rebuilt
-  server or a trial restore.
+- **Restore to a different target**: a one-off URL and key (for a Custom folder,
+  another folder), for a rebuilt server or a trial restore.
 
 See [Restoring](restoring.md).
 

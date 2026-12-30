@@ -63,6 +63,7 @@ Backuparr needs none of them changed.
 | **GitLab backups folder** | Optional | Needed to back up [GitLab](../apps/gitlab.md): its backups folder, `backups` in its data folder (`/var/opt/gitlab/backups` in GitLab). Read only is enough. |
 | **AdGuard Home config folder** and **AdGuard Home work folder** | Optional | Needed to back up [AdGuard Home](../apps/adguardhome.md) from its folders: its `/opt/adguardhome/conf` and `/opt/adguardhome/work`, by the same paths its container uses. Read only; set **Read/Write** to restore from the web UI. Not needed for its API method. |
 | **Dispatcharr data folder** | Optional | For [Dispatcharr](../apps/dispatcharr.md): its `/data` folder, for the files its own backups leave out. Read only; set **Read/Write** to restore them from the web UI. |
+| **Custom folder** | Optional | For an app Backuparr has no card for: [its data folder](../apps/custom-folder.md), by the same path its container uses. Read only; set **Read/Write** to restore from the web UI. For more folders, use **Add another Path** with a container path of your own, such as `/mnt/myapp2`. |
 | **Bazarr backup folder** | Optional | Needed only to restore [Bazarr](../apps/bazarr.md): its backup folder. Read/write. Its backups don't need it. |
 
 Most folders' descriptions on the install page give an example path.

@@ -251,6 +251,8 @@ Backuparr keeps `manifest.json` up to date: don't edit it.
   from the backup itself. Those of Bazarr, SABnzbd, Tdarr and Immich, among
   others, don't hold it: the backup is still uploaded, and the run's log warns
   that it can't be restored from the web UI.
+- **A [Custom folder](apps/custom-folder.md)'s backups** have no app version, and
+  are restored without one.
 
 **Backups Backuparr has no record of,** such as those made before 2.5.0, are
 added in the background at startup, so History and the Restore tab can show
