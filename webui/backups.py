@@ -103,7 +103,7 @@ def api_history(dest_id):
         entries = destination_util.list_backups(root, wait=storage.PAGE_WAIT, fresh=False)
     except storage.StorageError as exc:
         return jsonify({"error": humanize_error(exc)}), 502
-    recorded = manifest.backups()
+    recorded = manifest.known()
     for entry in entries:
         # Only Backuparr's archives directly in an app's folder: never another
         # file kept there, or one in a subfolder, which Download and Delete
@@ -234,7 +234,7 @@ def api_history_delete(dest_id, app_name, filename):
     except storage.StorageError as exc:
         return jsonify({"error": humanize_error(exc)}), 500
     manifest.remove(app_name, filename, dest_id)
-    if manifest.get(app_name, filename) is None:
+    if not manifest.held(app_name, filename):
         runlog.forget_file(app_name, filename)  # gone from every destination
     return jsonify({"ok": True})
 
@@ -379,7 +379,7 @@ def api_history_bulk_delete(dest_id):
             failed.append({"app": app_name, "file": filename, "error": humanize_error(error)})
             continue
         manifest.remove(app_name, filename, dest_id)
-        if manifest.get(app_name, filename) is None:
+        if not manifest.held(app_name, filename):
             runlog.forget_file(app_name, filename)  # gone from every destination
         deleted.append({"app": app_name, "file": filename})
     for run in runs:
@@ -670,7 +670,7 @@ def api_restore_backups(dest_id, app_name):
         return jsonify({"error": humanize_error(exc)}), 500
     # Each backup's recorded app version: a manual restore's panel names it,
     # as the app's own restore needs that version installed.
-    recorded = manifest.backups()
+    recorded = manifest.known()
     versions = {name: details["app_version"] for name in files
                 if (details := recorded.get(manifest.key(app_name, name))) and details.get("app_version")}
     return jsonify({"files": list(reversed(files)), "versions": versions})

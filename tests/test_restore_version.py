@@ -256,9 +256,8 @@ def test_the_checksum_is_verified(tmp_path):
 
 
 def test_a_download_without_its_record_or_checksum_is_refused(tmp_path):
-    """Its record can go between the check and the download, as when it's
-    deleted in History. One that's back from the startup backfill has the
-    file's own checksum, which proves nothing."""
+    """Its record can go between the check and the download. One the startup
+    backfill made has the file's own checksum, which proves nothing."""
     archive = tmp_path / "radarr_1.zip"
     archive.write_bytes(b"backup")
     with pytest.raises(rv.BackupRefused, match="has no record of making this backup"):
@@ -517,10 +516,10 @@ def test_a_record_lost_during_the_download_stops_the_restore(authed_client, rest
     record("radarr", "radarr_1.zip", "6.4")
     fetch = restore_actions.fetch_backup
 
-    def deleted_meanwhile(*args, **kwargs):
-        manifest.remove("radarr", "radarr_1.zip", "local")
+    def lost_meanwhile(*args, **kwargs):
+        manifest.clear()
         return fetch(*args, **kwargs)
-    monkeypatch.setattr(restore_actions, "fetch_backup", deleted_meanwhile)
+    monkeypatch.setattr(restore_actions, "fetch_backup", lost_meanwhile)
     state = restore_result(authed_client, "radarr", file="radarr_1.zip")
     assert state["ok"] is False and "has no record of making this backup" in state["error"]
     assert restores == [("fetch", "radarr", "radarr_1.zip")]

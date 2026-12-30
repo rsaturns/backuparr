@@ -448,8 +448,8 @@ def apply_retention(root, retention_days, now=None, only=None, dest_id=None):
     timestamp in the name, written in this container's local time. only,
     if given, limits it to that one app or instance's backups.
 
-    dest_id, if given, is the destination's id: the manifest drops what
-    retention deletes, and any entry for a file the listing didn't find."""
+    dest_id, if given, is the destination's id: the manifest follows what the
+    destination holds, once retention has deleted from it."""
     cutoff = (now or datetime.now()) - timedelta(days=int(retention_days))
     try:
         destination_util.wait_for_storage(dest_id, root)
@@ -467,8 +467,6 @@ def apply_retention(root, retention_days, now=None, only=None, dest_id=None):
         if only is not None and app != only:
             continue
         per_app.setdefault(app, []).append(name)
-    if dest_id is not None:
-        manifest.reconcile(dest_id, present)
     expired = {}  # its path: (app, name)
     for app, names in per_app.items():
         names.sort()  # The timestamp makes name order oldest-first.
@@ -480,17 +478,16 @@ def apply_retention(root, retention_days, now=None, only=None, dest_id=None):
             if stamp >= cutoff:
                 break
             expired[f"{root}/{app}/{name}"] = (app, name)
-    removed = []
     for path, error in storage.delete_files(list(expired)):
         if error:
             log.warning("retention: couldn't remove %s/%s: %s", *expired[path], error.detail)
         else:
             log.info("retention: removed %s/%s", *expired[path])
-            removed.append(expired[path])
-    if dest_id is not None and removed:
-        # One write for all of them (#231); a run stopped before it leaves
-        # entries the next listing's reconcile() drops.
-        manifest.remove_all(dest_id, removed)
+            present.discard(manifest.key(*expired[path]))
+    if dest_id is not None:
+        # One write for everything it deleted or didn't find (#231); a run
+        # stopped before it leaves entries the next listing puts right.
+        manifest.reconcile(dest_id, present)
 
 
 CANCELLED = "run cancelled"  # in a run's failed list
@@ -685,6 +682,7 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
                 checked = True
                 uploaded = []
                 dest_failures = []
+                recorded = False
                 unrecorded = None  # why this backup can't be restored, though it's uploaded
                 stopped = False
                 for dest_id, root in dest_roots.items():
@@ -708,17 +706,23 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
                         log.error("%s: upload to %s failed: %s", name, dest_id, detail)
                         dest_failures.append(f"{dest_id}: {detail}")
                         run["destinations"][dest_id] = {"ok": False, "error": detail}
-
-                if uploaded:
+                        continue
                     try:
+                        # At once: without its record it's never restored (#386),
+                        # and Backuparr could be stopped during the next upload.
                         manifest.record(name, archive_name, uploaded, app_version=app_version, sha256=sha256,
                                         size=size, backuparr_version=VERSION, encrypted=encrypted,
                                         metadata=metadata, postgresql=postgresql, details=_made_details(app))
+                        recorded = True
                     except OSError as exc:
                         # The backup itself is uploaded; only its record is missing.
                         log.warning("%s: couldn't write the backup record: %s", name, exc.strerror or type(exc).__name__)
                         if restore_supported(name):
                             unrecorded = f"uploaded, but the record its restore needs couldn't be saved: {humanize_error(exc)}"
+
+                if uploaded:
+                    if recorded:  # for one destination is enough
+                        unrecorded = None
                     if not unrecorded:
                         confirmed = True
                         app_copies.confirmed(app, name, app_label(name, app_cfg), _made_copy(app),
@@ -772,6 +776,10 @@ def run_backup(cfg, on_progress=None, should_cancel=None, only=None):
             apply_retention(root, keep[dest_id], now=since, only=only, dest_id=dest_id)
         # A run's log stays while any destination still keeps its backup.
         runlog.prune(max(keep.values()), now=since)
+        # The record of a backup that isn't on any stays as long as the
+        # longest of all of them would keep it, on or off, in case that one's
+        # disk comes back (#386).
+        manifest.prune(max(retention_days(cfg, dest_id) for dest_id in {*cfg["destinations"], *keep}), now=since)
     except Exception as exc:  # the backups are made: Backuparr's own comes next all the same
         log_failure(log, "old backups couldn't be removed", exc)
         failed.append(f"old backups couldn't be removed: {run_problem(exc)}")

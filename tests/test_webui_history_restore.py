@@ -251,6 +251,21 @@ def test_sabnzbd_preview_failure_is_explained_and_cleaned_up(authed_client, monk
     assert not work.exists()
 
 
+def test_records_that_cant_be_read_dont_hide_the_backups(authed_client, rclone, monkeypatch, caplog):
+    """#386: each is still listed, downloaded and deleted. None is restored."""
+    names = ["radarr_20260101_030000.zip", "radarr_20260102_030000.zip"]
+    rclone["entries"], rclone["names"] = [entry(f"radarr/{name}") for name in names], names
+    monkeypatch.setattr(manifest, "_load", lambda: (_ for _ in ()).throw(PermissionError(13, "Permission denied")))
+    listed = authed_client.get("/api/history/local").get_json()["radarr"]
+    assert [(e["name"], e["app_version"], e["recorded"]) for e in listed] == [(name, None, False) for name in names]
+    assert authed_client.get("/api/restore/local/radarr/backups").get_json() == {"files": names[::-1], "versions": {}}
+    assert authed_client.get("/api/storage").status_code == 200
+    answer = authed_client.post("/api/history/local/delete", json={"backups": [{"app": "radarr", "file": n} for n in names]}).get_json()
+    assert len(answer["deleted"]) == 2 and answer["failed"] == []
+    assert authed_client.delete(f"/api/history/local/radarr/{names[0]}").status_code == 200
+    assert "the backup records couldn't be read" in caplog.text and "Permission denied" in caplog.text
+
+
 # --- restore: guards --------------------------------------------------------
 
 def configure(client, **apps):
