@@ -68,3 +68,10 @@ primary's passwords and its DHCP settings.
 The [version check](../restoring.md#the-version-check) compares Pi-hole's FTL
 version, which is shown at the bottom of Pi-hole's web page (for example
 `FTL v6.8`).
+
+**To restore by hand,** as for a [backup without a record](../restoring.md#backups-without-a-record):
+
+1. Download the backup from History (it comes back decrypted).
+2. In Pi-hole, open **Settings > Teleporter**.
+3. Under **Import previously exported configuration**, pick the `.zip` and
+   import it.

@@ -70,6 +70,9 @@ Good to know:
   (they hold `whisparr3.db`, but it only accepts `whisparr.db`) and still
   reports success. Backuparr renames the file when it uploads the backup, so
   the database is restored too.
+- **A [backup without a record](../restoring.md#backups-without-a-record)** is
+  restored by hand: see [Restoring](servarr.md#restoring), as v3's needs a
+  file renamed first.
 - **Restoring in a container:** Whisparr is restored when you restart its
   container, which Backuparr waits up to 15 minutes for: see
   [Restoring](servarr.md#restoring).

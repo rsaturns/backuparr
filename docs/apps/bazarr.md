@@ -88,6 +88,17 @@ Good to know:
   warning, and is refused onto Bazarr on SQLite, or onto a different target
   when those settings name a database.
 
+**To restore by hand,** as for a [backup without a record](../restoring.md#backups-without-a-record):
+
+1. Download the backup from History (it comes back decrypted), and rename it
+   to `bazarr_backup_v1.zip`: Bazarr only lists names that start with
+   `bazarr_backup_v`.
+2. Put it in Bazarr's backup folder.
+3. In Bazarr, open **System > Backups** and restore it from the list.
+
+On PostgreSQL, the backup holds Bazarr's own `.zip` and its database: see
+[Restoring by hand](../postgresql.md#restoring-by-hand).
+
 Bazarr's own guides: [Backups](https://wiki.bazarr.media/Additional-Configuration/Settings/Application/#backups)
 in its Application settings, and
 [PostgreSQL Database](https://wiki.bazarr.media/Additional-Configuration/PostgreSQL-Database/).

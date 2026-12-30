@@ -43,3 +43,11 @@ Backups are encrypted unless you turn off **Encrypt backup** on the card.
 
 Restore only while LazyLibrarian is stopped. A restore replaces the database
 and settings, the API key included.
+
+**To restore by hand,** as for a [backup without a record](../restoring.md#backups-without-a-record):
+
+1. Download the backup from History (it comes back decrypted).
+2. Stop LazyLibrarian.
+3. Extract the `.tgz` into its data folder, and delete any
+   `lazylibrarian.db-wal` and `lazylibrarian.db-shm` there.
+4. Start LazyLibrarian.

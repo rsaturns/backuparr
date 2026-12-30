@@ -82,6 +82,15 @@ reads Home Assistant's own result, and deletes the uploaded copy.
   copy is then left in Home Assistant, under **Settings > System > Backups**,
   for you to delete.
 
+**To restore by hand,** as for a [backup without a record](../restoring.md#backups-without-a-record):
+
+1. Download the backup from History (it comes back decrypted).
+2. In Home Assistant, open **Settings > System > Backups** and choose **Upload
+   backup** from the menu.
+3. Pick the file, then restore it from the list ([Home Assistant's
+   guide](https://www.home-assistant.io/common-tasks/general/backups/#restoring-a-backup)).
+   It has no encryption key of its own.
+
 ### Onto a new install
 
 A new Home Assistant that hasn't been set up yet needs no token: Backuparr

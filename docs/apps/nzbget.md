@@ -50,3 +50,11 @@ are kept.
 - **Paths come back as they were,** so keep NZBGet's volume mounts the same.
 - **The backup's username and password come back too:** update the card if
   they differ.
+
+**To restore by hand,** as for a [backup without a record](../restoring.md#backups-without-a-record):
+
+1. Download the backup from History (it comes back decrypted) and unzip it.
+2. In NZBGet, open **Settings > System > Restore settings** and pick
+   `nzbget.conf` ([NZBGet's
+   guide](https://nzbget.com/documentation/backup-and-restore-settings/)).
+3. Save the settings and reload NZBGet.

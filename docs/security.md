@@ -187,7 +187,8 @@ that isn't as **Not encrypted**.
   readable anywhere have no option. Their card says "Always encrypted for
   safety".
 - **Older backups:** backups made before encryption, or with it off, stay as
-  they are and still restore.
+  they are. They still restore, unless Backuparr has
+  [no record of them](restoring.md#backups-without-a-record).
 - **Checks:** each backup is checked before encryption (see
   [The check before upload](backups.md#the-check-before-upload)), and the
   encrypted file is checked to decrypt back to it before it's uploaded.
@@ -200,8 +201,8 @@ that isn't as **Not encrypted**.
   is (still encrypted), ready for
   [Restoring Backuparr itself](restoring.md#restoring-backuparr-itself).
 - **Restoring** decrypts the backup for you. A backup made with another key -
-  say, from an install whose key you saved - asks for that key on the Restore
-  tab.
+  say, before you changed `BACKUPARR_SECRETS_KEY` - asks for that key on the
+  Restore tab.
 
 ### Decrypting without Backuparr
 

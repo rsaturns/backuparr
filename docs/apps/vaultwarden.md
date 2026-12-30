@@ -129,7 +129,7 @@ database is that Vaultwarden's, as for a backup.
   with **Vaultwarden uses PostgreSQL** on is refused, and the other way
   round.
 
-**To restore by hand:**
+**To restore by hand,** as for a [backup without a record](../restoring.md#backups-without-a-record):
 
 1. Download the backup from History (it comes back decrypted) and unzip it.
 2. Stop Vaultwarden.

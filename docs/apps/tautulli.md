@@ -61,3 +61,10 @@ API, and no version takes an upload over 1 GB. Backuparr then restores the
 config and says so. Import `tautulli.db` by hand in Tautulli's **Settings >
 Import & Backups > Import Database**, as Tautulli's FAQ describes for
 [moving or reinstalling Tautulli](https://docs.tautulli.com/support/frequently-asked-questions#general-q11).
+
+**To restore by hand,** as for a [backup without a record](../restoring.md#backups-without-a-record):
+
+1. Download the backup from History (it comes back decrypted) and unzip it.
+2. In Tautulli, open **Settings > Import & Backups**.
+3. Import `config.ini` as the configuration, then `tautulli.db` as the
+   database.

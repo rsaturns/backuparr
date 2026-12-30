@@ -182,13 +182,9 @@ the app's login is PostgreSQL's superuser, as in the Servarr wiki's setup,
 any superuser's login works. Into a database without tables yet, the app's
 login is the one that owns the backup's objects.
 
-{: .warning }
-Only backups recorded when they were made, with the app's version, and
-still matching their checksum, are restored, as a restore can run code from
-the dump. If
-Backuparr's records are lost, those backups can't be restored here.
-Restoring [Backuparr's own backup](restoring.md#restoring-backuparr-itself)
-brings the records back.
+A restore can run code from the dump, so, as for every app, only a backup
+Backuparr recorded when it made it is restored. See
+[Backups without a record](restoring.md#backups-without-a-record).
 
 Good to know:
 
@@ -212,3 +208,26 @@ Good to know:
 - **SQLite and PostgreSQL don't mix:** a SQLite backup onto an app now on
   PostgreSQL is refused, and the other way round. A backup from 3.0.x holds
   only the app's settings, and restores them with a warning.
+
+### Restoring by hand
+
+As for a [backup without a record](restoring.md#backups-without-a-record).
+[Seerr](apps/seerr.md#restoring) and [Vaultwarden](apps/vaultwarden.md#restoring)
+have their own steps. For the others:
+
+1. Download the backup from History (it comes back decrypted) and unzip it. It
+   holds the app's own backup, a `.zip`, and `postgresql.dump`.
+2. Stop the app.
+3. Restore the dump with the app's own database login and the `pg_restore` of
+   the PostgreSQL version that `backuparr-postgresql.json` names:
+
+   ```sh
+   pg_restore --clean --if-exists --single-transaction -h <host> -U <login> -d <database> postgresql.dump
+   ```
+
+4. Start the app and restore its own `.zip` in it: **System > Backup >
+   Restore Backup**.
+
+Bazarr doesn't restore its own backup on PostgreSQL: instead of step 4, put
+`config.yaml` from its `.zip` in the `config` folder inside Bazarr's config
+folder, then start it.

@@ -76,3 +76,10 @@ backup has it. Jellyfin then restarts to apply them, as in Jellyfin's guide,
 - **API keys come back too.** After rebuilding Jellyfin, enter the new
   install's key under **Restore to a different target**, not in Settings: the
   key from the backup works again afterwards.
+
+**To restore by hand,** as for a [backup without a record](../restoring.md#backups-without-a-record):
+
+1. Download the backup from History (it comes back decrypted).
+2. Put the `.zip` in Jellyfin's backups folder (`/config/data/backups` in the
+   official image).
+3. In Jellyfin's dashboard, open **Backups** and restore it from the list.
