@@ -5,10 +5,10 @@ Researched against SilverBullet's source at its 3.0.0 (2026-11-24) and
 no backup API: its data folder (/data in the official image, SB_FOLDER)
 holds the server's configuration and, by default, its notes
 (docs/Configuration.md). So that folder is mounted into Backuparr as
-data_dir, and a backup is Backuparr's zip of the whole folder, leaving out
-only what SilverBullet rebuilds or rewrites for itself: top-level search/,
-.chrome-data/, update-check.json and *.tmp. Backups are always encrypted:
-users.json holds password hashes, API tokens, SSO secrets and git keys.
+data_dir, and a backup is Backuparr's zip of the whole folder with an
+exclusion list only (no include list). Backups are always encrypted:
+users.json holds password hashes and other files hold API tokens, SSO
+secrets and git keys.
 
 The data folder holds spaces.json, users.json, server.json, spaces/ (the
 spaces made in the Dashboard), search/, .chrome-data/, update-check.json
@@ -26,6 +26,20 @@ an absolute folder entry: in-root folders are stored relative, so one is a
 hand-edit or an external mount. Absolute entries are refused outright, as
 are a relative path that escapes the data root, a link that leaves it, and
 a missing or empty folder, always naming the space (its name, else its id).
+
+A backup copies that folder whole, leaving out only four top-level entries
+(decided on the first path component, no include list): search/ (rebuilt
+search indexes), .chrome-data/ (the Runtime API's browser profiles),
+update-check.json (update-check state) and top-level *.tmp files (the
+transient siblings of files SilverBullet writes atomically). A search/
+inside a space's notes and a nested *.tmp are kept. Everything else is
+backed up, including spaces.json, users.json, server.json,
+authentication.json, .silverbullet.browser-sessions.json, git-keys/,
+git-drafts/, git-connections/, lua-cache/, nodejs-runtime/ and every
+space's .git directory wholesale (a restore replaces .git with it). Each
+backup checks the data folder, the version and every space in the on-disk
+spaces.json it is about to copy, naming an offending space; the .ping
+right-folder check asks the running server and stays with Test connection.
 
 The version comes from the unauthenticated GET /.instance
 (server/src/multi/dispatch.rs build_main_router): registered before host
@@ -67,16 +81,21 @@ import json
 import logging
 import os
 import re
+import shutil
 import stat
+import tempfile
+import zipfile
 
-from apps import mounted
+from apps import mounted, sqlite_snapshot
 from apps.base import AppError
 from apps.servarr import SameHostSession
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
 MIN_VERSION = (3, 0, 0)
+MANIFEST = "backuparr-silverbullet.json"
 SPACES = "spaces.json"
+_EXCLUDED_DIRS = ("search", ".chrome-data")
 # A release built at its tag (build/version.ts): git describe --tags --long
 # gives X.Y.Z-0-g<sha>, then the build's UTC time with "-" for ":"; an
 # off-tag build has N >= 1, one without git no -g, and 0.0.0 means no
@@ -98,6 +117,84 @@ def _refusal(message):
 def _inside(path, root):
     """Whether path is root or under it, as plain path strings."""
     return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+# What a backup holds --------------------------------------------------------
+
+def _member(relative):
+    """A file's name in the zip: folder_files() from the data folder root
+    prefixes top-level entries with "./"."""
+    return relative[2:] if relative.startswith("./") else relative
+
+
+def _excluded(relative):
+    """Whether relative is one of the four top-level exclusions: search/,
+    .chrome-data/, update-check.json, or a top-level *.tmp file."""
+    parts = _member(relative).split("/")
+    if len(parts) > 1 and parts[0] in _EXCLUDED_DIRS:
+        return True
+    return len(parts) == 1 and (parts[0] == "update-check.json" or parts[0].endswith(".tmp"))
+
+
+def _left_out_folder(relative):
+    """Whether a folder of the data folder isn't opened: top-level search/
+    or .chrome-data/ only."""
+    return _member(relative) in _EXCLUDED_DIRS
+
+
+def _left_out(relative):
+    """Whether a file of the data folder isn't backed up: the four top-level
+    exclusions, or a name a backup can't hold (mounted.cant_keep)."""
+    name = _member(relative)
+    return _excluded(name) or mounted.cant_keep(name, "silverbullet")
+
+
+def _as_is(_relative):
+    """Every file is copied as it is: SilverBullet has no database of its
+    own to snapshot, and only the four exclusions are left out."""
+    return True
+
+
+def _is_member(name):
+    """Whether name is a file Backuparr backs up: a plain path that isn't
+    one of the four exclusions."""
+    if name == MANIFEST:
+        return True
+    return mounted.safe_parts(name.split("/")) and not _excluded(name)
+
+
+def check_backup(path):
+    """The archive check (archive_check's _SINGLE_FILE), for a backup and
+    again before a restore: Backuparr's zip reads back intact, holds
+    backuparr-silverbullet.json with SilverBullet's version and spaces.json,
+    and every member is a file Backuparr backs up. Returns the manifest."""
+    try:
+        archive = zipfile.ZipFile(path)
+    except (OSError, zipfile.BadZipFile) as exc:
+        raise SilverbulletError(f"silverbullet: it can't be opened ({type(exc).__name__})") from None
+    try:
+        with archive:
+            bad = archive.testzip()
+            if bad:
+                raise SilverbulletError(f"silverbullet: {bad} in it is damaged")
+            names = [info.filename for info in archive.infolist() if not info.is_dir()]
+            for needed in (MANIFEST, SPACES):
+                if needed not in names:
+                    raise SilverbulletError(f"silverbullet: {needed} is missing from it")
+            try:
+                manifest = json.loads(archive.read(MANIFEST))
+            except ValueError:
+                raise SilverbulletError(f"silverbullet: {MANIFEST} in it isn't valid JSON") from None
+            if not isinstance(manifest, dict) or not isinstance(manifest.get("silverbullet_version"), str):
+                raise SilverbulletError(f"silverbullet: {MANIFEST} in it doesn't say SilverBullet's version")
+            stray = next((name for name in names if name != MANIFEST and not _is_member(name)), None)
+            if stray is None and len(names) != len(set(names)):
+                stray = next(name for name in names if names.count(name) > 1)
+            if stray is not None:
+                raise SilverbulletError(f"silverbullet: {stray} in it isn't a file Backuparr backs up")
+            return manifest
+    except zipfile.BadZipFile as exc:
+        raise SilverbulletError(f"silverbullet: it's damaged ({exc})") from None
 
 
 class SilverbulletApp:
@@ -373,3 +470,32 @@ class SilverbulletApp:
             if space["prefix"] is not None:
                 self._check_ping(space)
         return f"silverbullet {version} reachable, data folder OK"
+
+    # Backup -----------------------------------------------------------------
+
+    def backup(self, dest_dir):
+        """Backuparr's zip of the whole data folder, less the four top-level
+        exclusions, after checking the folder, the version and every space in
+        spaces.json. Returns the zip's path."""
+        self._made_version = None
+        version = self._version()
+        self._require_folder()
+        self._spaces()
+        os.makedirs(dest_dir, exist_ok=True)
+        work = tempfile.mkdtemp(prefix="silverbullet-", dir=dest_dir)
+        try:
+            path = os.path.join(dest_dir, "silverbullet.zip")
+            count = size = 0
+            with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as zf:
+                for relative, src, mode in sqlite_snapshot.folder_files(
+                        self.data_dir, "", work, "silverbullet", "SilverBullet", SilverbulletError,
+                        leave_out=_left_out, leave_out_folder=_left_out_folder, as_is=_as_is):
+                    name = _member(relative)
+                    size += mounted.zip_open_file(zf, name, src, mode)
+                    count += 1
+                zf.writestr(MANIFEST, json.dumps({"silverbullet_version": version}, indent=2))
+            self._made_version = version
+            logger.info("silverbullet: backed up %d files (%.1f MB) from SilverBullet %s", count, size / 1e6, version)
+            return path
+        finally:
+            shutil.rmtree(work, ignore_errors=True)

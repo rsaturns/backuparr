@@ -4,11 +4,13 @@ import io
 import json
 import os
 import re
+import stat
+import zipfile
 
 import pytest
 import requests
 
-from apps.silverbullet import SPACES, SilverbulletApp, SilverbulletError
+from apps.silverbullet import MANIFEST, SPACES, SilverbulletApp, SilverbulletError, check_backup
 
 URL = "http://silverbullet:3000"
 STAMP = "3.0.1-0-g1a4e3ad6-2026-11-26T10-51-36Z"
@@ -23,19 +25,30 @@ def data(tmp_path):
     """A SilverBullet data folder: a root-bound space and a prefix-bound one,
     both in spaces/<id>, plus the rest of the folder's files."""
     root = tmp_path / "silverbullet"
-    for sub in ("spaces/root", "spaces/work", "search", ".chrome-data"):
+    for sub in ("spaces/root/search", "spaces/work/.git/objects/ab", "search", ".chrome-data/profile",
+                "git-keys", "lua-cache"):
         (root / sub).mkdir(parents=True)
     (root / "spaces/root/index.md").write_text("# Root\n")
+    (root / "spaces/root/search/note.md").write_text("# A note in a search/ folder\n")
     (root / "spaces/work/start.md").write_text("# Work\n")
+    (root / "spaces/work/start.md.tmp").write_text("a nested tmp file\n")
+    (root / "spaces/work/.git/objects/ab/cdef").write_bytes(b"git object")
     (root / SPACES).write_text(json.dumps({
         "root": {"name": "Root", "binding": {"prefix": ""}, "access": "read"},
         "work": {"name": "Work", "binding": {"prefix": "/work"}, "access": "write"},
     }))
     (root / SPACES).chmod(0o600)
+    (root / "spaces.json.tmp").write_text("transient")
     (root / "users.json").write_text(json.dumps({"alice": {"password": "hash"}}))
     (root / "server.json").write_text("{}")
+    (root / "authentication.json").write_text("{}")
+    (root / ".silverbullet.browser-sessions.json").write_text("{}")
+    (root / "git-keys/id_ed25519").write_text("PRIVATE KEY\n")
+    (root / "lua-cache/compiled.lua").write_text("return 1\n")
     (root / "update-check.json").write_text("{}")
+    (root / "update-check.json.tmp").write_text("transient")
     (root / "search/index.db").write_bytes(b"index")
+    (root / ".chrome-data/profile/Preferences").write_text("{}")
     return root
 
 
@@ -88,6 +101,30 @@ def write_spaces(data, spaces):
 def answer_versions(server, version):
     server.routes["/.instance"] = (200, json.dumps({"instance": INSTANCE, "version": version}),
                                    {"Content-Type": "application/json"})
+
+
+def contents(path):
+    with zipfile.ZipFile(path) as archive:
+        return {name: archive.read(name) for name in archive.namelist()}
+
+
+def make_backup(path, members=None):
+    """A minimal SilverBullet backup zip; members overrides or removes the
+    defaults (a None value removes a name)."""
+    entries = {
+        MANIFEST: json.dumps({"silverbullet_version": "3.0.1"}).encode(),
+        SPACES: b'{"root": {"name": "Root", "binding": {"prefix": ""}}}',
+        "users.json": b"{}",
+    }
+    for name, data in (members or {}).items():
+        if data is None:
+            entries.pop(name, None)
+        else:
+            entries[name] = data
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, data in entries.items():
+            archive.writestr(name, data)
+    return path
 
 
 # --- SilverBullet's version -------------------------------------------------
@@ -351,3 +388,94 @@ def test_a_data_root_space_ping_must_match_its_identity_or_path(app, server, dat
 def test_header_names_are_case_insensitive(app, server):
     server.routes["/work/.ping"] = (200, "OK", {"x-space-path": f"{REMOTE}/spaces/work"})
     assert app.test_connection() == "silverbullet 3.0.1 reachable, data folder OK"
+
+
+# --- backup -----------------------------------------------------------------
+
+def test_a_backup_holds_the_whole_data_folder_less_only_the_exclusions(app, server, data, tmp_path):
+    path = app.backup(str(tmp_path / "work"))
+    assert path == str(tmp_path / "work" / "silverbullet.zip")
+    found = contents(path)
+    assert sorted(found) == sorted([
+        MANIFEST, SPACES, "authentication.json", ".silverbullet.browser-sessions.json",
+        "git-keys/id_ed25519", "lua-cache/compiled.lua", "server.json", "users.json",
+        "spaces/root/index.md", "spaces/root/search/note.md", "spaces/work/start.md",
+        "spaces/work/start.md.tmp", "spaces/work/.git/objects/ab/cdef"])
+    for gone in ("search/index.db", ".chrome-data/profile/Preferences", "update-check.json",
+                 "update-check.json.tmp", "spaces.json.tmp"):
+        assert gone not in found
+    assert found["spaces/root/search/note.md"] == b"# A note in a search/ folder\n"
+    assert found["spaces/work/start.md.tmp"] == b"a nested tmp file\n"
+    assert found["spaces/work/.git/objects/ab/cdef"] == b"git object"
+    assert json.loads(found[MANIFEST]) == {"silverbullet_version": "3.0.1"}
+    assert os.listdir(tmp_path / "work") == ["silverbullet.zip"]
+    with zipfile.ZipFile(path) as archive:
+        assert stat.S_IMODE(archive.getinfo(SPACES).external_attr >> 16) == 0o600
+
+
+@pytest.mark.parametrize("folder, says", [
+    ("/mnt/external/notes", 'space "Notes"\'s folder /mnt/external/notes is outside the data folder'),
+    ("../outside", 'space "Notes"\'s folder ../outside isn\'t a safe path inside'),
+    ("spaces/nowhere", 'space "Notes"\'s folder spaces/nowhere is missing from')])
+def test_backup_refuses_an_offending_space_naming_it(app, server, data, tmp_path, folder, says):
+    write_spaces(data, {"notes": {"name": "Notes", "folder": folder, "binding": {"prefix": "/notes"}}})
+    with pytest.raises(SilverbulletError, match=re.escape(says)) as exc:
+        app.backup(str(tmp_path / "work"))
+    assert exc.value.refusal is True
+    assert not (tmp_path / "work" / "silverbullet.zip").exists()
+    assert app._made_version is None
+
+
+@pytest.mark.parametrize("stamp, version", [
+    (STAMP, "3.0.1"),
+    ("3.2.0-0-gabcdef12-2026-12-01T00-00-00Z", "3.2.0")])
+def test_the_record_gets_the_version_the_backup_was_made_from(app, server, data, tmp_path, stamp, version):
+    answer_versions(server, stamp)
+    app.backup(str(tmp_path / "work"))
+    assert app._made_version == version
+    answer_versions(server, "4.9.0-0-gdeadbeef-2030-01-01T00-00-00Z")
+    assert app.app_version() == version
+    assert json.loads(contents(tmp_path / "work" / "silverbullet.zip")[MANIFEST]) == {
+        "silverbullet_version": version}
+    assert [r.url for r in server.sent] == [f"{URL}/.instance"]
+
+
+# --- the archive check ------------------------------------------------------
+
+def test_a_sound_backup_passes_the_check(app, server, data, tmp_path):
+    path = app.backup(str(tmp_path / "work"))
+    assert check_backup(path) == {"silverbullet_version": "3.0.1"}
+
+
+@pytest.mark.parametrize("members, says", [
+    ({SPACES: None}, "spaces.json is missing from it"),
+    ({MANIFEST: None}, "backuparr-silverbullet.json is missing from it"),
+    ({MANIFEST: b"{"}, "backuparr-silverbullet.json in it isn't valid JSON"),
+    ({MANIFEST: b"{}"}, "backuparr-silverbullet.json in it doesn't say SilverBullet's version"),
+    ({MANIFEST: b'{"silverbullet_version": 3}'}, "doesn't say SilverBullet's version"),
+    ({"../x": b"x"}, "../x in it isn't a file Backuparr backs up"),
+    ({"/etc/passwd": b"x"}, "/etc/passwd in it isn't a file Backuparr backs up"),
+    ({"search/index.db": b"x"}, "search/index.db in it isn't a file Backuparr backs up"),
+    ({"spaces.json.tmp": b"x"}, "spaces.json.tmp in it isn't a file Backuparr backs up"),
+    ({"spaces/work/a\\b.md": b"x"}, "spaces/work/a\\b.md in it isn't a file Backuparr backs up")])
+def test_the_archive_check_says_whats_wrong(tmp_path, members, says):
+    path = make_backup(tmp_path / "b.zip", members)
+    with pytest.raises(SilverbulletError, match=re.escape(says)):
+        check_backup(path)
+
+
+def test_the_archive_check_refuses_what_isnt_a_sound_zip(tmp_path):
+    not_zip = tmp_path / "x.zip"
+    not_zip.write_bytes(b"not a zip")
+    with pytest.raises(SilverbulletError, match=r"^silverbullet: it can't be opened \(BadZipFile\)$"):
+        check_backup(not_zip)
+    whole = make_backup(tmp_path / "whole.zip")
+    cut = tmp_path / "cut.zip"
+    cut.write_bytes(whole.read_bytes()[:-30])
+    with pytest.raises(SilverbulletError, match=r"^silverbullet: it can't be opened \(BadZipFile\)$"):
+        check_backup(cut)
+    twice = make_backup(tmp_path / "twice.zip")
+    with pytest.warns(UserWarning, match="Duplicate name"), zipfile.ZipFile(twice, "a") as archive:
+        archive.writestr("users.json", "other")
+    with pytest.raises(SilverbulletError, match=r"users\.json in it isn't a file Backuparr backs up"):
+        check_backup(twice)
