@@ -372,9 +372,15 @@ def _copy_at_rest(name, folder, dest, shared):
     itself never opens the app's files: with the app's lock out of sight it
     would take the database for one nobody has open, and empty the -shm the
     app is using, which stops the app (#338's tests). shared: it's where
-    may_be_shared() says. Returns the copy's quick_check problems, or None when name is a link or isn't a file. Raises
-    _Changed when something was written meanwhile."""
-    names = [name, *(name + suffix for suffix in ("-wal", "-journal"))]
+    may_be_shared() says. Returns the copy's quick_check problems, or None
+    when name is a link, isn't a file or is gone. Raises _Changed when
+    something was written meanwhile. Known limit: once a folder on an SMB share
+    was listed, this machine can go on saying a file made on the server since
+    isn't there, whatever it's asked, so a journal can be missed (kernel 7.4,
+    Samba 4.23)."""
+    # The database last: an app deletes its journal once a change is whole, so
+    # with no journal there, and the database as it was, no change was halfway.
+    names = [*(name + suffix for suffix in ("-wal", "-journal")), name]
 
     def now():
         return [_as_it_is(each, folder) for each in names]
@@ -382,6 +388,8 @@ def _copy_at_rest(name, folder, dest, shared):
     time.sleep(_TICK_S)
     if now() != before:
         raise _Changed()
+    if before[-1] is None:
+        return None
     for each, state in zip(names, before):
         if state is None:
             continue

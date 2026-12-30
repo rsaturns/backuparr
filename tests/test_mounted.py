@@ -796,11 +796,12 @@ def test_a_files_state_is_asked_of_its_server(tmp_path, monkeypatch):
                 real = os.statx
                 monkeypatch.setattr(os, "statx", lambda *a, **k: asked.append(k["flags"]) or real(*a, **k))
             assert mounted.as_it_is(f.fileno()) == mounted.as_it_is("f", folder) == want
-            assert asked == ([os.AT_STATX_FORCE_SYNC] * 2 if hasattr(os, "statx") else [])
+            # Without the second flag, SMB's client says for a second that a new file isn't there (#338).
+            assert asked == ([os.AT_STATX_FORCE_SYNC | os.AT_NO_AUTOMOUNT] * 2 if hasattr(os, "statx") else [])
 
             def refused(*args, **kwargs):  # an old kernel, or Docker's filter
                 raise OSError(38, "Function not implemented")
-            for name in ("AT_STATX_FORCE_SYNC", "STATX_BASIC_STATS"):
+            for name in ("AT_STATX_FORCE_SYNC", "AT_NO_AUTOMOUNT", "STATX_BASIC_STATS"):
                 monkeypatch.setattr(os, name, 0, raising=False)
             monkeypatch.setattr(os, "statx", refused, raising=False)
             assert mounted.as_it_is(f.fileno()) == mounted.as_it_is("f", folder) == want

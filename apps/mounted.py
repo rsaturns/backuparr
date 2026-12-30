@@ -333,12 +333,13 @@ def as_it_is(path, folder=None):
     """(inode, size, time in nanoseconds) of a file as it is now, to tell
     whether something wrote to it. A network share answers for its server:
     what this machine remembers of the file can be seconds old, and hide a
-    write (#338). path: an open file, or a name in the open folder, not
-    followed if it's a link."""
+    write (#338). AT_NO_AUTOMOUNT, or an SMB share says for a second that a
+    file made on the server isn't there. path: an open file, or a name in the
+    open folder, not followed if it's a link."""
     where = {} if folder is None else {"dir_fd": folder, "follow_symlinks": False}
     if hasattr(os, "statx"):  # Python 3.15
         try:
-            info = os.statx(path, os.STATX_BASIC_STATS, flags=os.AT_STATX_FORCE_SYNC, **where)
+            info = os.statx(path, os.STATX_BASIC_STATS, flags=os.AT_STATX_FORCE_SYNC | os.AT_NO_AUTOMOUNT, **where)
             return info.stx_ino, info.stx_size, info.stx_mtime_ns
         except FileNotFoundError:
             raise

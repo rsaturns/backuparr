@@ -94,8 +94,11 @@ Good to know:
   copied half-written. Have the app export its own backup into a folder, and
   back that folder up instead.
 - **A SQLite database on a network share** is only copied while nothing writes
-  to it. One that's always being written to fails the backup, which names it:
-  run Backuparr on the computer the app runs on.
+  to it. One that's always being written to fails the backup, which names it.
+- **An app that runs on another computer,** such as your NAS: if it crashes in
+  the middle of a change while Backuparr copies its database over the share, the
+  backup can hold half of that change, with no error. Run Backuparr on the
+  computer the app runs on, or stop the app for the backup.
 - **On Unraid,** use the path the app's container uses, `/mnt/user/...` or a
   disk's. With one of each, a SQLite database counts as being on a network
   share.

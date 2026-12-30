@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from apps import sqlite_snapshot
+from apps import mounted, sqlite_snapshot
 
 
 @pytest.mark.parametrize("folder", ["media#2", "50%off", "what?", "plain", "spaces in it"])
@@ -791,3 +791,45 @@ def test_on_a_share_a_change_to_two_databases_at_once_isnt_guessed_at(tmp_path, 
     os.truncate(root / "app.db-journal", 5)  # nor does one too short to say
     assert sqlite_snapshot._of_several(str(root / "app.db-journal")) is False
     db.close()
+
+
+def test_a_change_finished_between_two_looks_isnt_missed(tmp_path, monkeypatch):
+    """An app writes its journal, the database, then deletes the journal. Copied halfway, a look at the database first and
+    the journal after would find neither changed: the one before the change ended, the other after it."""
+    path = tmp_path / "app.db"
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE t(a)")
+    db.execute("INSERT INTO t VALUES('half')")
+    db.commit()
+    db.close()
+    looks, real = [], mounted.as_it_is
+
+    def as_it_is(name, folder=None):
+        looks.append(name)
+        try:
+            return real(name, folder)
+        finally:
+            if len(looks) == 7:  # the first question after the copy: the app finishes its change just after it
+                with sqlite3.connect(path) as app:
+                    app.execute("UPDATE t SET a = 'whole'")
+                app.close()
+    monkeypatch.setattr(mounted, "as_it_is", as_it_is)
+    monkeypatch.setattr(sqlite_snapshot, "may_be_shared", lambda path: True)
+    monkeypatch.setattr(sqlite_snapshot, "BUSY_WAIT_S", 0)
+    assert sqlite_snapshot.copy_database(str(tmp_path), "app.db", str(tmp_path / "copy"), "x", ValueError, any_app=True)
+    copy = sqlite3.connect(tmp_path / "copy")
+    assert copy.execute("SELECT a FROM t").fetchall() == [("whole",)]
+    copy.close()
+
+
+def test_a_database_that_goes_as_its_copied_isnt_an_empty_one(tmp_path, monkeypatch):
+    path = tmp_path / "app.db"
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE t(a)")
+    db.close()
+
+    def as_it_is(name, folder=None):
+        raise FileNotFoundError(2, "No such file or directory", name)
+    monkeypatch.setattr(mounted, "as_it_is", as_it_is)
+    monkeypatch.setattr(sqlite_snapshot, "may_be_shared", lambda path: True)
+    assert sqlite_snapshot.copy_database(str(tmp_path), "app.db", str(tmp_path / "copy"), "x", ValueError, any_app=True) is None
