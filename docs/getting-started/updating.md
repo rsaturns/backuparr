@@ -44,6 +44,12 @@ card and add its database's login. A Vaultwarden moved to PostgreSQL keeps
 its old SQLite database, which its backups hold: Test connection and backups
 now warn about it, and restores are refused, until the switch is on.
 
+**Only backups Backuparr recorded** when it made them are restored, for every
+app. Those made since 2.5.0 are, so most installs notice nothing. Before,
+one without a record was restored after a warning: a backup from before 2.5.0,
+from another Backuparr, or from before a reset. See
+[Backups without a record](../restoring.md#backups-without-a-record).
+
 ## Updating to 3.0.6
 
 **With `BACKUPARR_DISABLE_AUTH` behind a proxy**, set `BACKUPARR_ALLOWED_HOSTS`
@@ -88,7 +94,8 @@ move. Nothing else changes - your settings, login and backups stay.
   including apps you set up before; Backuparr says so once. Turn it off for
   an app on its card in Settings. See
   [Encrypted backups](../security.md#encrypted-backups).
-- **Backups made before stay as they are** and still restore.
+- **Backups made before stay as they are,** and still restore if Backuparr
+  [recorded them](../backups.md#the-backup-record), as it does since 2.5.0.
 - **Backuparr backs itself up** in the background on the first start of 3.0
   (if its own backup is on and a destination is set up). 3.0 can't restore
   Backuparr's own 2.5.x backups: restore one on 2.5.7 first, then update.

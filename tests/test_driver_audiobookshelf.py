@@ -684,7 +684,6 @@ def test_it_is_registered_as_an_always_encrypted_media_server():
     warning = meta["restore_warning"]
     assert f"{warning['lead']} {warning['text']}" == (
         "Restore onto the same installation method and operating system: Audiobookshelf can't move a backup between them.")
-    assert restore_version.recorded_only("audiobookshelf") and restore_version.recorded_only("audiobookshelf-family")
     assert not restore_version.stopped_for_restore("audiobookshelf", "audiobookshelf_20261222_030000.zip.enc")
     assert audiobookshelf.MIN_VERSION == (2, 26, 0)
 
@@ -694,7 +693,7 @@ def test_a_backup_without_its_record_isnt_restored(monkeypatch):
     from backups import manifest
     monkeypatch.setattr(manifest, "get", lambda app, file: None)
     monkeypatch.setattr(restore_version, "installed_version", lambda *a: pytest.fail("Audiobookshelf was asked"))
-    with pytest.raises(restore_version.BackupRefused, match="restore it by hand in Audiobookshelf"):
+    with pytest.raises(restore_version.BackupRefused, match="has no record of making this backup"):
         restore_version.check("audiobookshelf", "audiobookshelf_20261222_030000.zip.enc", {"url": "http://abs"})
 
 

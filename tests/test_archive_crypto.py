@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from cryptography.fernet import Fernet
 
+from conftest import record_made
 from backups import archive_crypto, backup, manifest, manifest_backfill, restore_actions, self_backup
 from core import config_store, secrets_crypto
 from destinations import rclone_util
@@ -229,8 +230,10 @@ def encrypted_restore(inline, authed_client, monkeypatch, tmp_path):
     def fetch(root, app, filename=None, wait=None):
         work = tmp_path / "work"
         work.mkdir(exist_ok=True)
-        (work / "radarr_20260101_030000.zip.enc").write_bytes(encrypt(b"PK radarr", seen.get("made_with")))
-        return str(work), str(work / "radarr_20260101_030000.zip.enc"), "radarr_20260101_030000.zip.enc"
+        archive = work / "radarr_20260101_030000.zip.enc"
+        archive.write_bytes(encrypt(b"PK radarr", seen.get("made_with")))
+        record_made("radarr", archive.name, archive)
+        return str(work), str(archive), archive.name
 
     def restore_app(app_name, app_cfg, tmp_dir, local_zip, **kwargs):
         seen["restored"] = (os.path.basename(local_zip), Path(local_zip).read_bytes())

@@ -6,7 +6,7 @@ import zipfile
 
 import pytest
 
-from conftest import PASSWORD
+from conftest import PASSWORD, record_made
 import requests
 
 from backups import manifest, restore_actions
@@ -251,6 +251,21 @@ def test_sabnzbd_preview_failure_is_explained_and_cleaned_up(authed_client, monk
     assert not work.exists()
 
 
+def test_records_that_cant_be_read_dont_hide_the_backups(authed_client, rclone, monkeypatch, caplog):
+    """#386: each is still listed, downloaded and deleted. None is restored."""
+    names = ["radarr_20260101_030000.zip", "radarr_20260102_030000.zip"]
+    rclone["entries"], rclone["names"] = [entry(f"radarr/{name}") for name in names], names
+    monkeypatch.setattr(manifest, "_load", lambda: (_ for _ in ()).throw(PermissionError(13, "Permission denied")))
+    listed = authed_client.get("/api/history/local").get_json()["radarr"]
+    assert [(e["name"], e["app_version"], e["recorded"]) for e in listed] == [(name, None, False) for name in names]
+    assert authed_client.get("/api/restore/local/radarr/backups").get_json() == {"files": names[::-1], "versions": {}}
+    assert authed_client.get("/api/storage").status_code == 200
+    answer = authed_client.post("/api/history/local/delete", json={"backups": [{"app": "radarr", "file": n} for n in names]}).get_json()
+    assert len(answer["deleted"]) == 2 and answer["failed"] == []
+    assert authed_client.delete(f"/api/history/local/radarr/{names[0]}").status_code == 200
+    assert "the backup records couldn't be read" in caplog.text and "Permission denied" in caplog.text
+
+
 # --- restore: guards --------------------------------------------------------
 
 def configure(client, **apps):
@@ -268,7 +283,9 @@ def configure(client, **apps):
 
 @pytest.fixture
 def restore(inline, authed_client, monkeypatch, tmp_path):
-    """Stub fetch/restore; returns a recorder with the calls and the temp dir used."""
+    """Stub fetch/restore; returns a recorder with the calls and the temp dir
+    used. What's fetched, a file the test put there or a made-up one, is
+    recorded as a backup Backuparr made, unless the test recorded it."""
     recorder = {"calls": [], "tmp": tmp_path / "work", "results": {}, "fail": None, "fetch_fail": None}
 
     def fetch(root, app, filename=None, wait=None):
@@ -276,7 +293,12 @@ def restore(inline, authed_client, monkeypatch, tmp_path):
             raise recorder["fetch_fail"]
         recorder["tmp"].mkdir(exist_ok=True)
         recorder["calls"].append(("fetch", root, app, filename))
-        return str(recorder["tmp"]), str(recorder["tmp"] / "backup.zip"), filename or f"{app}_latest.zip"
+        archive, name = recorder["tmp"] / "backup.zip", filename or f"{app}_latest.zip"
+        if not archive.exists():
+            archive.write_bytes(b"backup")
+        if manifest.get(app, name) is None:
+            record_made(app, name, archive)
+        return str(recorder["tmp"]), str(archive), name
 
     def restore_app(app_name, app_cfg, tmp_dir, local_zip, **kwargs):
         recorder["calls"].append(("restore", app_name, dict(app_cfg), kwargs))
@@ -843,12 +865,14 @@ def postgresql_backup(path):
         z.writestr("backuparr-postgresql.json", '{"server_version": "17.12", "client_version": "17.12"}')
 
 
-def test_a_postgresql_backup_not_recorded_when_made_is_never_restored(restore, authed_client):
+def test_a_postgresql_backup_not_recorded_as_one_is_never_restored(restore, authed_client):
+    """An app's own file can hold what looks like a dump: it's recorded, but
+    not as one (#326's review)."""
     restore["tmp"].mkdir(exist_ok=True)
     postgresql_backup(restore["tmp"] / "backup.zip")
     assert start(authed_client).status_code == 200
     state = result(authed_client)
-    assert "wasn't recorded when it was made, so it isn't restored" in state["error"]
+    assert "holds a PostgreSQL database its record doesn't mention, so it isn't restored" in state["error"]
     assert [call[0] for call in restore["calls"]] == ["fetch"]
 
 
@@ -857,8 +881,7 @@ def test_a_recorded_postgresql_backup_is_restored_with_the_saved_login(restore, 
                        "db_host": "db", "db_name": "radarr-main", "db_username": "radarr", "db_password": "pw"}}})
     restore["tmp"].mkdir(exist_ok=True)
     postgresql_backup(restore["tmp"] / "backup.zip")
-    manifest.record("radarr", "radarr_latest.zip", ["local"], app_version="1", size=1, backuparr_version="3.5.0",
-                    sha256=manifest.file_sha256(restore["tmp"] / "backup.zip"), postgresql=True)
+    record_made("radarr", "radarr_latest.zip", restore["tmp"] / "backup.zip", postgresql=True)
     # A login in the request isn't one: only the override's is (Restore to a different target).
     assert start(authed_client, db_login={"username": "other", "password": "other"}).status_code == 200
     assert result(authed_client)["error"] is None

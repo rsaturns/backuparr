@@ -395,7 +395,7 @@ def test_a_restart_request_answered_late_doesnt_fail_the_restore(server, tmp_pat
 def test_the_restore_tabs_version_check_names_the_wrong_app(server, monkeypatch, status, says):
     url, state = server
     state["status"].update(status)
-    monkeypatch.setattr(restore_version.manifest, "get", lambda app, file: {"app_version": "0.4.21.182"})
+    monkeypatch.setattr(restore_version.manifest, "get", lambda app, file: {"app_version": "0.4.21.182", "backuparr_version": "3.5.0"})
     with pytest.raises(restore_version.RestoreVersionError) as refused:
         restore_version.check("bookshelf-audio", "bookshelf-audio_20261203_152723.zip.enc",
                               {"url": url, "api_key": "card-key"})

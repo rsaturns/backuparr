@@ -76,7 +76,8 @@ folder's files, if the backup has them), then you start Plex.
 
 Never run the original and the restored server at the same time.
 
-**To restore by hand,** follow Plex's guides to [restoring the
+**To restore by hand,** as for a [backup without a record](../restoring.md#backups-without-a-record),
+follow Plex's guides to [restoring the
 database](https://support.plex.tv/articles/202485658-restore-a-database-backed-up-via-scheduled-tasks/)
 and [moving a server](https://support.plex.tv/articles/201370363-move-an-install-to-another-system/):
 

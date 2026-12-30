@@ -4,13 +4,18 @@ version of the app that made it, Backuparr's version, its size, its
 SHA-256 (of the file as stored, so of the encrypted file when it's
 encrypted), whether it's encrypted (#147), for Jellyfin, Emby and Plex,
 whether it holds the app's metadata (#196, "metadata"; absent for other
-apps), and for a backup with a PostgreSQL dump, "postgresql": true (#301:
-only those recorded when they were made are restored).
+apps), and for a backup with a PostgreSQL dump, "postgresql": true (#301).
+
+Only a backup recorded when it was made is restored (#386,
+restore_version): one the backfill found on a destination has no
+"backuparr_version".
 
 The destinations stay the truth for which backups exist: History and
-retention list them, and read only those details from here. An entry for
-a file that's no longer on a destination is dropped the next time
-retention lists that destination."""
+retention list them, and read only those details from here. An entry
+follows a destination's files each time retention lists it. One for a
+backup Backuparr made is kept when no destination holds it any more, as a
+disk that wasn't mounted for a run comes back: prune() drops it once it's
+older than any destination, on or off, keeps a backup."""
 import copy
 import hashlib
 import json
@@ -18,6 +23,7 @@ import logging
 import os
 import re
 import threading
+from datetime import timedelta
 
 from core import atomic_file, config_store, file_cache
 
@@ -72,16 +78,18 @@ def _load():
             data = json.load(f)
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError) as exc:
-        # Keep the unreadable file for a look, and start again: the backfill
-        # rebuilds what's on the destinations.
+    except ValueError as exc:
+        # Damaged: kept for a look, and started again. An error in reading it
+        # is raised instead, as only these records let the backups made until
+        # now be restored (#386).
         bad = path() + ".bad"
         try:
             os.replace(path(), bad)
         except OSError:
             pass
-        log.warning("manifest: %s couldn't be read (%s), moved to %s and started again",
-                    path(), getattr(exc, "strerror", None) or type(exc).__name__, bad)
+        log.error("manifest: %s is damaged (%s), moved to %s and started again: the backups in it can't be restored from "
+                  "the web UI until its records are back, see %srestoring/#backups-without-a-record",
+                  path(), type(exc).__name__, bad, config_store.DOCS_URL)
         return {}
     backups = data.get("backups") if isinstance(data, dict) else None
     return backups if isinstance(backups, dict) else {}
@@ -110,6 +118,16 @@ def backups():
     read it, don't change it."""
     with _lock:
         return _read()
+
+
+def known():
+    """backups() for what only shows them: {} when the file can't be read, so
+    the backups themselves are still listed. None is restored until it can."""
+    try:
+        return backups()
+    except OSError as exc:
+        log.warning("manifest: the backup records couldn't be read (%s)", exc.strerror or type(exc).__name__)
+        return {}
 
 
 def get(app, file):
@@ -179,44 +197,82 @@ def add_found(app, file, dest_id, *, app_version, sha256, size, expected_generat
 
 
 def remove(app, file, dest_id):
-    """The file was deleted from dest_id; the entry goes once no destination
-    holds it."""
-    remove_all(dest_id, [(app, file)])
+    """The file was deleted from dest_id in History. It's gone whether or not
+    that can be noted here: the next run's listing sees it too."""
+    try:
+        with _lock:
+            entries = _read()
+            if _leave(entries, key(app, file), dest_id):
+                _write(entries)
+    except OSError as exc:
+        log.warning("manifest: couldn't note that %s was deleted: %s", file, exc.strerror or type(exc).__name__)
 
 
-def remove_all(dest_id, files):
-    """Each (app, file) in files was deleted from dest_id, as remove() but
-    in one write: retention can delete thousands at once (#231)."""
-    with _lock:
-        entries = _read()
-        changed = False
-        for app, file in files:
-            entry = entries.get(key(app, file))
-            if entry is None or dest_id not in entry.get("destinations", []):
-                continue
-            entry["destinations"] = [d for d in entry["destinations"] if d != dest_id]
-            if not entry["destinations"]:
-                del entries[key(app, file)]
-            changed = True
-        if changed:
-            _write(entries)
+def held(app, file):
+    """Whether any destination holds this backup, as far as is known."""
+    return bool(known().get(key(app, file), {}).get("destinations"))
+
+
+def _leave(entries, entry_key, dest_id):
+    """Takes dest_id out of an entry's destinations; whether it was there. An
+    entry the backfill made goes with its last one, as it only says what that
+    file held. One for a backup Backuparr made waits for prune()."""
+    entry = entries.get(entry_key) or {}
+    if dest_id not in entry.get("destinations", []):
+        return False
+    entry["destinations"] = [d for d in entry["destinations"] if d != dest_id]
+    if not entry["destinations"] and not entry.get("backuparr_version"):
+        del entries[entry_key]
+    return True
 
 
 def reconcile(dest_id, present):
-    """present: every "<app>/<file>" key a full listing of dest_id found.
-    Entries claiming dest_id for any other file lose it."""
+    """present: every "<app>/<file>" key dest_id holds, from a full listing.
+    Every other entry loses it, and one for a file that's back gets it
+    again."""
     with _lock:
         entries = _read()
         changed = False
         for entry_key in list(entries):
             entry = entries[entry_key]
-            if dest_id in entry.get("destinations", []) and entry_key not in present:
-                entry["destinations"] = [d for d in entry["destinations"] if d != dest_id]
-                if not entry["destinations"]:
-                    del entries[entry_key]
+            if entry_key not in present:
+                changed = _leave(entries, entry_key, dest_id) or changed
+            elif dest_id not in entry.get("destinations", []):
+                entry["destinations"] = sorted([*entry.get("destinations", []), dest_id])
                 changed = True
         if changed:
             _write(entries)
+
+
+def prune(days, now):
+    """Drops each entry no destination holds once its backup is older than
+    days, the longest any destination keeps one. An app's newest stays, as
+    retention keeps the backup itself."""
+    cutoff = (now - timedelta(days=int(days))).strftime("%Y%m%d_%H%M%S")
+    with _lock:
+        entries = _read()
+        newest = {}
+        for app, _, file in (k.partition("/") for k in entries):
+            newest[app] = max(file, newest.get(app, ""))
+        gone = [k for k, entry in entries.items() for app, _, file in [k.partition("/")]
+                if not entry.get("destinations") and file != newest[app] and file[len(app) + 1:] < cutoff]
+        for entry_key in gone:
+            del entries[entry_key]
+        if gone:
+            _write(entries)
+
+
+def restore(data):
+    """data: manifest.json from Backuparr's own backup, or None. Its records
+    take the place of this install's, but for those of the backups this one
+    made: without its record, one made since would never be restored (#386).
+    A startup backfill still running stops."""
+    global _generation
+    with _lock:
+        _generation += 1
+        made_here = {name: entry for name, entry in known().items() if entry.get("backuparr_version")}
+        entries = json.loads(data).get("backups") if data else None
+        _write({**(entries if isinstance(entries, dict) else {}), **made_here})
 
 
 def clear():

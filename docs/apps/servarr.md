@@ -105,6 +105,19 @@ PostgreSQL, the database is restored first: see
   was made with. If that isn't the key on the card, Backuparr says so: put it
   on the card.
 
+**To restore by hand,** as for a [backup without a record](../restoring.md#backups-without-a-record):
+
+1. Download the backup from History (it comes back decrypted).
+2. Whisparr v3 only: unzip it, rename `whisparr3.db` to `whisparr.db` and zip
+   the files again. Its restore skips the database under the first name, and
+   doesn't say so.
+3. In the app, open **System > Backup** and choose **Restore Backup**. Pick
+   the file, then **Restore**.
+4. Stop the app and start it again, as it can keep the old database open.
+
+On PostgreSQL, the backup holds the app's own `.zip` and its database: see
+[Restoring by hand](../postgresql.md#restoring-by-hand).
+
 ## Option 1: enter the app's login
 
 Type the username and password you use to sign in to the app, then click

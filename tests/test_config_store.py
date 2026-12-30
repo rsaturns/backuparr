@@ -300,20 +300,15 @@ def test_a_field_with_show_if_is_shown_only_while_one_condition_holds():
     assert not config_store.field_shown(FIELDS, work, {"method": "api"})
 
 
-def test_an_app_with_two_kinds_of_backup_gets_each_ones_warning_and_steps(monkeypatch):
+def test_an_app_with_two_kinds_of_backup_gets_each_ones_warning(monkeypatch):
     meta = {"restore_warning": [{"files": r"\.zip(\.enc)?$", "lead": "Stop it first", "text": "a"},
-                                {"files": r"\.json(\.enc)?$", "lead": "Replaces its settings", "text": "b"}],
-            "manual_restore": {"alongside_restore": True, "files": r"\.zip(\.enc)?$", "docs": "x", "steps": []}}
+                                {"files": r"\.json(\.enc)?$", "lead": "Replaces its settings", "text": "b"}]}
     monkeypatch.setattr(config_store, "app_meta", lambda name: meta)
     assert config_store.restore_warning_for("radarr", "radarr_20261216_030000.zip.enc")["lead"] == "Stop it first"
     assert config_store.restore_warning_for("radarr", "radarr_20261216_030000.json.enc")["lead"] == "Replaces its settings"
     assert config_store.restore_warning_for("radarr", "radarr_20261216_030000.tar") is None
-    assert config_store.manual_restore_for("radarr", "radarr_20261216_030000.zip") is meta["manual_restore"]
-    assert config_store.manual_restore_for("radarr", "radarr_20261216_030000.json.enc") is None
 
 
-def test_an_app_with_one_warning_and_steps_gets_them_for_every_backup():
+def test_an_app_with_one_warning_gets_it_for_every_backup():
     assert config_store.restore_warning_for("truenas", "truenas_20261216_030000.tar.enc")["lead"].startswith(
         "Replaces TrueNAS's whole configuration")
-    assert config_store.manual_restore_for("truenas", "anything")["alongside_restore"] is True
-    assert config_store.manual_restore_for("radarr", "radarr_1.zip") is None

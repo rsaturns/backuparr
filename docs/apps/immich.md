@@ -91,6 +91,15 @@ If the restore fails:
   link to its [maintenance page](https://docs.immich.app/administration/maintenance-mode/),
   where you can end maintenance mode or restore the uploaded backup again.
 
+**To restore by hand,** as for a [backup without a record](../restoring.md#backups-without-a-record):
+
+1. Download the backup from History (it comes back decrypted).
+2. In Immich, open **Administration > Maintenance** and expand **Restore
+   database backup**.
+3. Choose **Select from computer**, pick the `.sql.gz`, then **Restore** beside
+   it ([Immich's
+   guide](https://docs.immich.app/administration/backup-and-restore/)).
+
 ### Onto a new install
 
 Restoring onto a new Immich that has no admin yet needs no API key: Backuparr

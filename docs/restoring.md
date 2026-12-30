@@ -77,32 +77,71 @@ port, name and login: the saved database and its login are never used. See
 A backup is only restored onto the **exact** app version it came from, so a
 restore never leaves an app half-migrated.
 
-When you pick a backup, Backuparr asks the running app for its version. If the
-versions differ, the restore is refused, and the message names the version to
-install. Install it, restore, then update the app as usual.
+When you pick a backup, Backuparr looks up its record: a backup it has
+[no record](#backups-without-a-record) of making isn't restored. It then asks
+the running app for its version. If the versions differ, the restore is
+refused, and the message names the version to install. Install it, restore,
+then update the app as usual.
+
+This is the same for every app. A few have something of their own:
 
 | Apps | How the check works for them |
 |---|---|
 | LazyLibrarian | It has no release numbers, so the message names the commit that its Docker image tag starts with. |
 | Pi-hole | The version is its FTL version, shown at the bottom of Pi-hole's web page (for example `FTL v6.8`). |
-| Bazarr, SABnzbd and Tdarr | Backups made before 2.5.0 don't record a version. They restore with a warning. |
-| Dispatcharr, Mealie, Stirling-PDF, Audiobookshelf, Jellystat and Navidrome | Only backups Backuparr recorded when it made them are restored. See [Dispatcharr's](apps/dispatcharr.md#by-hand), [Mealie's](apps/mealie.md#by-hand), [Stirling-PDF's](apps/stirling-pdf.md#by-hand), [Audiobookshelf's](apps/audiobookshelf.md#by-hand), [Jellystat's](apps/jellystat.md#by-hand) and [Navidrome's](apps/navidrome.md#by-hand) By hand for others. |
-| Portainer | The same, onto a new install: the check asks it for its version without a sign-in. [Manual restore](apps/portainer.md#manual-restore) takes any backup. |
-| TrueNAS | The same: its configuration doesn't record TrueNAS's version, so the check uses the one Backuparr recorded. [Manual restore](apps/truenas.md#manual-restore) takes any backup. |
-| AdGuard Home | The same; for a folder backup, [Manual restore](apps/adguardhome.md#a-folder-backup) takes any backup. A folder backup's check also refuses while AdGuard Home's DHCP server is on there. |
-| Technitium DNS Server | The same: its backup doesn't record Technitium's version, so the check uses the one Backuparr recorded. Technitium leaves off a final `.0`: the message names the Docker tag. Restore any other backup in Technitium's own **Restore Settings**. |
+| Portainer | Only onto a new install: the check asks it for its version without a sign-in. |
+| AdGuard Home | A folder backup's check also refuses while AdGuard Home's DHCP server is on there. |
+| Technitium DNS Server | Technitium leaves off a final `.0`: the message names the Docker tag. |
 | Emby, Plex, Seerr, LazyLibrarian, Navidrome, Vaultwarden, and AdGuard Home's folder backups | They must be stopped to restore. Pick the backup while the app is still running, then stop it and restore within 6 hours, without restarting Backuparr meanwhile. |
-| Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf and Bazarr on PostgreSQL | The same: they're stopped while their database is restored. See [PostgreSQL databases](postgresql.md#restoring). |
+| Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf and Bazarr on PostgreSQL | They're stopped too, while their database is restored. See [PostgreSQL databases](postgresql.md#restoring). |
 
 Every restore also checks the file itself:
 
-- **Checksum:** each download is checked against the checksum recorded when
-  the backup was made. A backup with a PostgreSQL database, and any
-  Dispatcharr, Mealie, Stirling-PDF, Portainer, TrueNAS, AdGuard Home, Technitium, Audiobookshelf, Jellystat or Navidrome backup, is only
-  restored when it was recorded, with the app's version, and matches.
+- **Checksum:** each download must match the checksum recorded when the backup
+  was made, or nothing is restored.
 - **Encryption:** an [encrypted backup](security.md#encrypted-backups) is
   decrypted after that check. One made with another encryption key asks for
   that key on the Restore tab: enter it and restore again.
+
+## Backups without a record
+
+Backuparr records each backup when it makes it, with the app's version and a
+checksum ([The backup record](backups.md#the-backup-record)). Without that,
+nothing shows that the file is the one Backuparr made, or that it suits the
+installed version, so it isn't restored from the web UI. History still lists
+it, downloads it and deletes it.
+
+| The backup | Why it isn't restored |
+|---|---|
+| Made before Backuparr 2.5.0 | Backuparr didn't record backups yet |
+| Made before a reset, or before Backuparr was rebuilt | Its record was lost with Backuparr's settings |
+| Made by another Backuparr | Its record is in the other one |
+| Recorded without the app's version | The app didn't give it during the backup, and the file doesn't hold it. That run's log says so |
+
+### Getting the records back
+
+Backuparr's own backup holds the records: follow
+[Restoring Backuparr itself](#restoring-backuparr-itself), then restore the app
+from the Restore tab as usual.
+
+- **Before you move or rebuild Backuparr, run a full backup.** Its own backup
+  is made at the end of each full run. A run of a single app doesn't make a new
+  one, so that app's backup wouldn't be in it.
+- **Backups made since then** keep their records when you restore it on the
+  install that made them.
+
+### Restoring by hand
+
+1. Download the backup from **History**, which decrypts it. One made with
+   another encryption key opens with the
+   [`decrypt` command](security.md#decrypting-without-backuparr) and that key.
+2. Install the app version the backup came from.
+3. Restore it in the app: its page under [Apps](apps/index.md) has the steps.
+
+{: .note }
+[SABnzbd](apps/sabnzbd.md#restoring) and [Tdarr](apps/tdarr.md#restoring) have
+no restore by hand: their backup is a list of settings Backuparr reads over
+their API, which only Backuparr can write back.
 
 ## What each restore does
 

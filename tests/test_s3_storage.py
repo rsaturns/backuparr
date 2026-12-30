@@ -593,10 +593,10 @@ def test_bulk_delete_keeps_the_record_unless_the_backup_is_really_gone(authed_cl
     assert calls == [("deletefile", f"{root}/radarr/{BACKUP}"), ("lsf", f"{root}/radarr/")]
     if error is None:
         assert body == {"deleted": [{"app": "radarr", "file": BACKUP}], "failed": []}
-        assert backup.manifest.get("radarr", BACKUP) is None
+        assert not backup.manifest.held("radarr", BACKUP)
     else:
         assert body["deleted"] == [] and error in body["failed"][0]["error"]
-        assert backup.manifest.get("radarr", BACKUP) is not None
+        assert backup.manifest.held("radarr", BACKUP)
 
 
 def test_cloud_storage_space_is_unknown_without_calling_about(authed_client, monkeypatch):

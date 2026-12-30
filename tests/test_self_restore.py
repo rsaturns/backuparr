@@ -77,6 +77,51 @@ def test_a_run_this_install_couldnt_save_goes_with_the_restore(old_install, monk
     assert [run["id"] for run in runlog.all_runs()["radarr"]] == ["radarr_20261101_030000"]
 
 
+def made_since(file):
+    manifest.record("radarr", file, ["local"], app_version="6.5", sha256="b", size=2, backuparr_version="3.5.0")
+
+
+def test_backups_made_since_keep_their_records(old_install):
+    """#386: Sunday's backup restored on Friday. A record the startup backfill
+    made here never stands in for the one that comes back."""
+    archive, key = old_install
+    made_since("radarr_2.zip")
+    for file in ("radarr_1.zip", "radarr_3.zip"):
+        manifest.add_found("radarr", file, "local", app_version="6.4", sha256="c", size=3, expected_generation=manifest.generation())
+    before = manifest.generation()
+    self_restore.apply(self_restore.prepare(archive, key), key)
+    assert {name: (e["backuparr_version"], e["sha256"]) for name, e in manifest.backups().items()} == {
+        "radarr/radarr_1.zip": ("2.5.0", "a"), "radarr/radarr_2.zip": ("3.5.0", "b")}
+    # A backfill still running stops, as it read the backups for the old settings.
+    assert not manifest.add_found("radarr", "radarr_4.zip", "local", app_version="6.4", sha256="d", size=4, expected_generation=before)
+
+
+def test_a_restore_done_again_still_keeps_them(old_install, monkeypatch):
+    archive, key = old_install
+    made_since("radarr_2.zip")
+    write = self_restore.atomic_file.write_private
+
+    def full(path, data):
+        if path == config_store.CONFIG_PATH:
+            raise OSError(28, "No space left on device")
+        return write(path, data)
+    with monkeypatch.context() as patch, pytest.raises(OSError):
+        patch.setattr(self_restore.atomic_file, "write_private", full)
+        self_restore.apply(self_restore.prepare(archive, key), key)
+    self_restore.apply(self_restore.prepare(archive, key), key)
+    assert set(manifest.backups()) == {"radarr/radarr_1.zip", "radarr/radarr_2.zip"}
+
+
+def test_records_that_cant_be_read_dont_stop_the_restore(old_install, monkeypatch, caplog):
+    archive, key = old_install
+    made_since("radarr_2.zip")
+    manifest._cache.forget()
+    with monkeypatch.context() as patch:
+        patch.setattr(manifest, "_load", lambda: (_ for _ in ()).throw(OSError(5, "Input/output error")))
+        self_restore.apply(self_restore.prepare(archive, key), key)
+    assert set(manifest.backups()) == {"radarr/radarr_1.zip"} and "couldn't be read" in caplog.text
+
+
 def test_a_wrong_or_malformed_key_or_a_damaged_file_changes_nothing(old_install):
     archive, key = old_install
     with pytest.raises(self_restore.SelfRestoreError, match="isn't a Backuparr backup made with this key"):

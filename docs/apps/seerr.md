@@ -78,7 +78,7 @@ the data folder and database are that Seerr's, as for a backup.
 - **SQLite and PostgreSQL don't mix:** a SQLite backup onto a Seerr with
   **Uses PostgreSQL** on is refused, and the other way round.
 
-**To restore by hand:**
+**To restore by hand,** as for a [backup without a record](../restoring.md#backups-without-a-record):
 
 1. Stop Seerr.
 2. Put `db/db.sqlite3` in its `db` folder, and delete any `db.sqlite3-wal` and

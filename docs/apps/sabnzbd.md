@@ -44,3 +44,7 @@ A restore writes the settings back over the API.
 - **Not restored:** categories, RSS feeds and sorters. Set them up again in
   SABnzbd.
 - **SABnzbd's API key and NZB key** stay as they are.
+
+**A [backup without a record](../restoring.md#backups-without-a-record)** can't be
+restored by hand either: it's a list of settings read over SABnzbd's API, which
+SABnzbd can't import. Download it from History to look a setting up.

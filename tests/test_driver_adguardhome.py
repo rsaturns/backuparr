@@ -740,14 +740,12 @@ def test_adguard_home_is_a_network_app_backed_up_two_ways():
     assert "adguardhome" in config_store.MULTI_INSTANCE_APPS and "adguardhome" in config_store.PASSWORD_APPS
     assert config_store.always_encrypted("adguardhome") and meta["pins_certificate"] and meta["no_api_key"]
     assert config_store.restore_supported("adguardhome-pi")
-    assert "adguardhome" in restore_version.RECORDED_ONLY
     assert restore_version.stopped_for_restore("adguardhome-pi", "adguardhome-pi_20261216_030000.zip.enc")
     assert not restore_version.stopped_for_restore("adguardhome-pi", "adguardhome-pi_20261216_030000.json.enc")
     assert config_store.restore_warning_for("adguardhome", "adguardhome_1.zip.enc")["lead"] == "Stop AdGuard Home first"
     assert config_store.restore_warning_for("adguardhome", "adguardhome_1.json.enc")["lead"] == \
         "Replaces AdGuard Home's settings"
-    assert config_store.manual_restore_for("adguardhome", "adguardhome_1.zip.enc")["alongside_restore"]
-    assert config_store.manual_restore_for("adguardhome", "adguardhome_1.json.enc") is None
+    assert meta["manual_restore"]["alongside_restore"] and meta["manual_restore"]["files"] == adguardhome.FOLDER_FILES
     assert meta["restore_warning"][0]["files"] == adguardhome.FOLDER_FILES
     assert meta["restore_warning"][1]["files"] == adguardhome.API_FILES
     assert meta["manual_restore"]["files"] == adguardhome.FOLDER_FILES
@@ -791,14 +789,9 @@ def test_two_instances_cant_share_a_folder_of_either_kind(authed_client, folders
 @pytest.mark.version_check
 def test_an_unrecorded_backup_of_either_kind_is_refused(authed_client, folders):
     assert _save(authed_client, config_dir=str(folders[0]), work_dir=str(folders[1])).status_code == 200
-    folder = authed_client.post("/api/restore/local/adguardhome/check",
-                                json={"file": "adguardhome_20261216_030000.zip.enc"}).get_json()
-    assert folder == {"status": "refused", "message": "this backup wasn't recorded when Backuparr made it, so "
-                                                      "Backuparr doesn't restore it: use Manual restore below."}
-    api = authed_client.post("/api/restore/local/adguardhome/check",
-                             json={"file": "adguardhome_20261216_030000.json.enc"}).get_json()
-    assert api == {"status": "refused", "message": "this backup wasn't recorded when Backuparr made it, so it isn't "
-                                                   "restored: restore it by hand in AdGuard Home (see its page in the docs)."}
+    for file in ("adguardhome_20261216_030000.zip.enc", "adguardhome_20261216_030000.json.enc"):
+        answer = authed_client.post("/api/restore/local/adguardhome/check", json={"file": file}).get_json()
+        assert answer["status"] == "refused" and "has no record of making this backup" in answer["message"]
 
 
 @pytest.mark.version_check

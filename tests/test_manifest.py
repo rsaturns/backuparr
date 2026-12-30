@@ -1,6 +1,7 @@
 """The backup manifest (#106): what each backup run records, how retention,
 History delete and Reset keep it in step, and the backfill that adds backups
 made before it existed."""
+import errno
 import hashlib
 import io
 import json
@@ -13,12 +14,15 @@ from datetime import datetime
 import pytest
 import requests
 
-from backups import backup, manifest, manifest_backfill, runlog
+from backups import backup, manifest, manifest_backfill, restore_version, runlog
 from core.secrets_crypto import SecretsKeyError
 from destinations import destination_util, rclone_util
 from apps.bazarr import BazarrApp
 from apps.sabnzbd import SabnzbdApp
 from apps.tautulli import TautulliApp
+
+
+REAL_RETENTION = backup.apply_retention
 
 
 def sha(data):
@@ -54,8 +58,9 @@ def test_record_merges_destinations_and_remove_drops_the_entry_with_the_last():
     assert entry["type"] == "radarr" and entry["backuparr_version"] == "2.5.0"
     manifest.remove("radarr", "radarr_1.zip", "local")
     assert manifest.get("radarr", "radarr_1.zip")["destinations"] == ["gdrive"]
+    assert manifest.held("radarr", "radarr_1.zip")
     manifest.remove("radarr", "radarr_1.zip", "gdrive")
-    assert manifest.get("radarr", "radarr_1.zip") is None
+    assert not manifest.held("radarr", "radarr_1.zip") and not manifest.held("radarr", "radarr_9.zip")
 
 
 def test_an_instance_entry_keeps_its_app_type():
@@ -63,23 +68,109 @@ def test_an_instance_entry_keeps_its_app_type():
     assert manifest.get("radarr-4k", "radarr-4k_1.zip")["type"] == "radarr"
 
 
-def test_reconcile_drops_only_that_destinations_missing_files():
+def test_reconcile_follows_what_that_destination_holds():
     manifest.record("radarr", "radarr_1.zip", ["local", "gdrive"], app_version=None, sha256="a", size=1, backuparr_version="x")
     manifest.record("radarr", "radarr_2.zip", ["local"], app_version=None, sha256="b", size=1, backuparr_version="x")
     manifest.record("sonarr", "sonarr_1.zip", ["local"], app_version=None, sha256="c", size=1, backuparr_version="x")
+    manifest.add_found("radarr", "radarr_3.zip", "local", app_version="1", sha256="d", size=1,
+                       expected_generation=manifest.generation())
     manifest.reconcile("local", {"sonarr/sonarr_1.zip"})
     assert manifest.get("radarr", "radarr_1.zip")["destinations"] == ["gdrive"]
-    assert manifest.get("radarr", "radarr_2.zip") is None
+    # Only its record lets it be restored if it comes back (#386).
+    assert manifest.get("radarr", "radarr_2.zip")["destinations"] == []
+    assert manifest.get("radarr", "radarr_3.zip") is None  # not made by Backuparr: the backfill reads it again
     assert manifest.get("sonarr", "sonarr_1.zip")["destinations"] == ["local"]
+    manifest.reconcile("local", {"sonarr/sonarr_1.zip", "radarr/radarr_1.zip", "radarr/radarr_2.zip", "radarr/radarr_9.zip"})
+    assert manifest.get("radarr", "radarr_1.zip")["destinations"] == ["gdrive", "local"]
+    assert manifest.get("radarr", "radarr_2.zip")["destinations"] == ["local"]
+    assert manifest.get("radarr", "radarr_9.zip") is None  # listed, never recorded
 
 
-def test_the_file_is_private_and_an_unreadable_one_is_set_aside(manifest_in_tmp):
+def test_the_record_of_a_backup_no_destination_holds_goes_once_its_too_old():
+    """As retention would have deleted the backup itself: an app's newest stays."""
+    def made(app, day, *dests):
+        manifest.record(app, f"{app}_202610{day:02}_030000.zip", list(dests), app_version="1", sha256="a", size=1, backuparr_version="x")
+    for day in (1, 20, 29):
+        made("radarr", day, "local")
+        made("sonarr-4k", day)
+    made("plex", 1)  # switched off since: its last backup
+    manifest.prune(14, now=datetime(2026, 10, 29, 3, 1))
+    assert sorted(manifest.backups()) == [
+        "plex/plex_20261001_030000.zip",
+        "radarr/radarr_20261001_030000.zip", "radarr/radarr_20261020_030000.zip", "radarr/radarr_20261029_030000.zip",
+        "sonarr-4k/sonarr-4k_20261020_030000.zip", "sonarr-4k/sonarr-4k_20261029_030000.zip"]
+
+
+@pytest.mark.version_check
+def test_backups_on_a_disk_that_wasnt_mounted_for_a_run_can_still_be_restored(run, monkeypatch):
+    """#386: Docker shows the container an empty folder then. Each older
+    backup used to lose its record, so none was restored once the disk was
+    back. gdrive keeps its copies for less long here."""
+    disk, drive, days = {}, {}, {"local": 30, "gdrive": 7}
+    mounted = {"local": disk, "gdrive": drive}
+
+    def split(path):
+        dest, _, name = path.partition(":/")
+        return mounted[dest], name
+    monkeypatch.setattr(rclone_util, "copyto", lambda src, dst: split(dst)[0].update({split(dst)[1]: open(src, "rb").read()}))
+    monkeypatch.setattr(backup.destination_util, "list_backups", lambda root: [
+        {"Path": name, "IsDir": False} for name in mounted[root.rstrip(":")]])
+    monkeypatch.setattr(backup.storage, "delete_files", lambda paths: [(p, split(p)[0].pop(split(p)[1]) and None) for p in paths])
+    monkeypatch.setattr(backup, "retention_days", lambda cfg, dest_id: days[dest_id])
+    monkeypatch.setattr(backup, "apply_retention", REAL_RETENTION)
+    monkeypatch.setattr(restore_version, "build_app", lambda app, cfg: FakeApp())
+    monkeypatch.setattr(restore_version, "_database", lambda *args: None)
+
+    def run_on(day):
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls(2026, 12, day, 3, 0, 5, tzinfo=tz)
+        monkeypatch.setattr(backup, "datetime", Clock)
+        assert run.go() == (["radarr"], [])
+
+    for day in range(1, 12):
+        run_on(day)
+    mounted["local"] = {}
+    run_on(12)
+    mounted["local"] = disk
+    for day in (13, 14):
+        run_on(day)
+    assert sorted(disk) == [f"radarr/radarr_202612{day:02}_030005.zip" for day in range(1, 15) if day != 12]
+    for name in disk:
+        assert restore_version.check("radarr", name.split("/")[1], {})["status"] == "match", name
+    # What nothing holds any more is forgotten in the end.
+    monkeypatch.setitem(days, "local", 1)
+    run_on(28)
+    assert sorted(manifest.backups()) == ["radarr/radarr_20261228_030005.zip"]
+
+
+def test_a_record_that_cant_be_read_for_a_moment_is_kept(manifest_in_tmp, monkeypatch):
+    """#386: only these records let the backups be restored, so an error of
+    the disk never starts them again."""
+    manifest.record("radarr", "radarr_1.zip", ["local"], app_version="1", sha256="a", size=1, backuparr_version="x")
+    manifest._cache.forget()
+    from conftest import io_error_once
+    io_error_once(monkeypatch, manifest_in_tmp)
+    with pytest.raises(OSError):
+        manifest.backups()
+    assert manifest.get("radarr", "radarr_1.zip")["backuparr_version"] == "x"
+    manifest._cache.forget()
+    with monkeypatch.context() as patch, pytest.raises(OSError):
+        patch.setattr(manifest.json, "load", lambda f: (_ for _ in ()).throw(OSError(errno.EIO, "Input/output error")))
+        manifest.record("radarr", "radarr_2.zip", ["local"], app_version="1", sha256="b", size=1, backuparr_version="x")
+    assert "radarr/radarr_1.zip" in json.loads(open(manifest_in_tmp).read())["backups"]
+    assert not os.path.exists(manifest_in_tmp + ".bad")
+
+
+def test_the_file_is_private_and_a_damaged_one_is_set_aside(manifest_in_tmp, caplog):
     manifest.record("radarr", "radarr_1.zip", ["local"], app_version=None, sha256="a", size=1, backuparr_version="x")
     assert os.stat(manifest_in_tmp).st_mode & 0o777 == 0o600
     with open(manifest_in_tmp, "w") as f:
         f.write("{not json")
     assert manifest.backups() == {}
     assert open(manifest_in_tmp + ".bad").read() == "{not json"
+    assert "https://docs.backuparr.com/restoring/#backups-without-a-record" in caplog.text
     assert not os.path.exists(manifest_in_tmp)
 
 
@@ -187,30 +278,55 @@ def test_nothing_is_recorded_when_no_upload_worked(run):
     assert manifest.backups() == {}
 
 
-def test_a_version_lookup_that_fails_records_unknown_and_keeps_the_backup(run, caplog):
+def test_a_version_the_app_doesnt_give_is_read_from_the_backup(run, caplog):
+    """#386: a backup recorded without its version is never restored."""
+    def backup_with_info(dest_dir):
+        return make_zip(os.path.join(dest_dir, "out.zip"), {"INFO": "v6.4.4.10685\n", "radarr.db": ""})
+    for run.app in (FakeApp(requests.exceptions.ConnectionError("refused")), FakeApp("?")):
+        caplog.clear()
+        run.app.backup = backup_with_info
+        ok, failed = run.go()
+        assert ok == ["radarr"] and failed == []
+        [entry] = manifest.backups().values()
+        assert entry["app_version"] == "6.4.4.10685" and runlog.latest()["radarr"]["app_version"] == "6.4.4.10685"
+        assert "can't be restored" not in caplog.text
+        manifest.clear()
+
+
+@pytest.mark.parametrize("app, label", [("bazarr", "Bazarr"), ("sabnzbd", "SABnzbd"), ("tdarr", "Tdarr"), ("immich", "Immich"),
+                                        ("profilarr", None)])
+def test_a_backup_whose_version_nobody_knows_is_kept_with_a_warning(run, monkeypatch, caplog, app, label):
+    """Uploaded, and the run succeeds. An app only restored by hand gets no
+    warning: its backup never is from the web UI."""
+    monkeypatch.setattr(backup, "enabled_apps", lambda cfg: [app])
+    run.cfg["apps"] = {app: {"url": "http://app", "api_key": "k", "encrypt": False}}
     run.app = FakeApp(requests.exceptions.ConnectionError("refused"))
     ok, failed = run.go()
-    assert ok == ["radarr"]
+    assert ok == [app] and failed == []
     [entry] = manifest.backups().values()
     assert entry["app_version"] is None
     assert "couldn't read its version" in caplog.text
+    warning = f"{app}: couldn't read {label}'s version, so this backup can't be restored from the web UI"
+    assert (warning in caplog.text) == (label is not None) and ("web UI" in caplog.text) == (label is not None)
 
 
-def test_a_manifest_that_cannot_be_written_does_not_fail_the_backup(run, monkeypatch, caplog):
+def test_a_manifest_that_cannot_be_written_does_not_fail_a_backup_restored_by_hand(run, monkeypatch, caplog):
     def full(*args, **kwargs):
         raise OSError(28, "No space left on device")
 
+    monkeypatch.setattr(backup, "enabled_apps", lambda cfg: ["profilarr"])
+    run.cfg["apps"] = {"profilarr": {"url": "http://profilarr", "api_key": "k", "encrypt": False}}
     monkeypatch.setattr(manifest.atomic_file, "write_private", full)
     ok, failed = run.go()
-    assert ok == ["radarr"] and failed == []
+    assert ok == ["profilarr"] and failed == []
     assert "couldn't write the backup record" in caplog.text
 
 
-@pytest.mark.parametrize("app, dump", [("audiobookshelf", False), ("sonarr-4k", True)])
+@pytest.mark.parametrize("app, dump", [("audiobookshelf", False), ("radarr", False), ("sabnzbd", False), ("sonarr-4k", True)])
 def test_a_backup_that_cant_be_restored_without_its_record_isnt_ok_without_it(run, monkeypatch, app, dump):
-    """An app restored only from a backup recorded when it was made, and any
-    backup with a PostgreSQL dump: the copy in the app is then the only one a
-    restore could use, so it stays there."""
+    """Every app Backuparr restores is restored only from a backup with its
+    record (#386): the copy in the app is then the only one a restore could
+    use, so it stays there."""
     copies = []
     write = manifest.atomic_file.write_private
 
@@ -253,6 +369,70 @@ def test_retention_drops_what_it_deletes_and_entries_for_missing_files(monkeypat
     assert recorded["radarr/radarr_20261001_030000.zip"]["destinations"] == ["gdrive"]  # deleted by retention
     assert recorded["radarr/radarr_20261015_030000.zip"]["destinations"] == ["gdrive"]  # not on local any more
     assert recorded["radarr/radarr_20261029_030000.zip"]["destinations"] == ["gdrive", "local"]
+    # The other's copy goes too: the record waits for the longest retention.
+    backup.apply_retention("dest:", 7, now=datetime(2026, 10, 29, 3), dest_id="gdrive")
+    assert manifest.get("radarr", "radarr_20261001_030000.zip")["destinations"] == []
+
+
+def test_deleting_one_copy_in_history_keeps_the_record_for_one_on_a_disk_thats_away():
+    """#386: the disk wasn't mounted for a run, so the record had only gdrive."""
+    manifest.record("radarr", "radarr_1.zip", ["local", "gdrive"], app_version="1", sha256="a", size=1, backuparr_version="x")
+    manifest.reconcile("local", set())
+    manifest.remove("radarr", "radarr_1.zip", "gdrive")
+    manifest.reconcile("local", {"radarr/radarr_1.zip"})
+    entry = manifest.get("radarr", "radarr_1.zip")
+    assert entry["destinations"] == ["local"] and entry["backuparr_version"] == "x"
+    # One the backfill read from the file goes with it.
+    manifest.add_found("radarr", "radarr_2.zip", "local", app_version="1", sha256="a", size=1,
+                       expected_generation=manifest.generation())
+    manifest.remove("radarr", "radarr_2.zip", "local")
+    assert manifest.get("radarr", "radarr_2.zip") is None
+
+
+@pytest.mark.parametrize("off", ["switched off", "unavailable"])
+def test_a_record_waits_for_the_longest_retention_of_a_destination_thats_away_too(run, monkeypatch, off):
+    """#386: Local keeps its backups for a year, and isn't there for this run."""
+    monkeypatch.setattr(backup, "retention_days", lambda cfg, dest_id: {"local": 365, "gdrive": 7}[dest_id])
+    if off == "switched off":
+        monkeypatch.setattr(backup, "enabled_destinations", lambda cfg: ["gdrive"])
+    else:
+        def root(dest_id, cfg):
+            if dest_id == "local":
+                raise destination_util.DestinationError("the storage didn't respond")
+            return f"{dest_id}:"
+        monkeypatch.setattr(destination_util, "remote_root", root)
+    manifest.record("radarr", "radarr_20261101_030000.zip", [], app_version="1", sha256="a", size=1, backuparr_version="x")
+    run.go()
+    assert manifest.get("radarr", "radarr_20261101_030000.zip") is not None
+
+
+def test_a_backup_is_recorded_as_soon_as_a_destination_has_it(run, monkeypatch):
+    """#386: Backuparr stopped during the next upload, as by an update."""
+    def copyto(src, dst):
+        if dst.startswith("gdrive"):
+            raise SystemExit
+    monkeypatch.setattr(rclone_util, "copyto", copyto)
+    with pytest.raises(SystemExit):
+        run.go()
+    [entry] = manifest.backups().values()
+    assert entry["destinations"] == ["local"] and entry["backuparr_version"] == backup.VERSION
+
+
+def test_a_record_saved_for_one_destination_is_enough(run, monkeypatch, caplog):
+    """The disk fills up before the second one's: the backup can be restored."""
+    writes, write = [], manifest.atomic_file.write_private
+
+    def full(path, *args, **kwargs):
+        if path == manifest.path():
+            writes.append(path)
+            if len(writes) > 1:
+                raise OSError(28, "No space left on device")
+        return write(path, *args, **kwargs)
+    monkeypatch.setattr(manifest.atomic_file, "write_private", full)
+    ok, failed = run.go()
+    assert ok == ["radarr"] and failed == [] and "couldn't write the backup record" in caplog.text
+    [entry] = manifest.backups().values()
+    assert entry["destinations"] == ["local"]
 
 
 # ------------------------------------------------- versions in archives ----
@@ -589,7 +769,7 @@ def test_history_shows_each_backups_version_and_delete_updates_the_manifest(auth
 
     response = authed_client.delete("/api/history/local/radarr/radarr_20261102_030000.zip")
     assert response.status_code == 200 and len(deleted) == 1
-    assert manifest.get("radarr", "radarr_20261102_030000.zip") is None
+    assert not manifest.held("radarr", "radarr_20261102_030000.zip")
 
 
 def test_history_says_which_backups_hold_metadata(authed_client, isolated_webui, monkeypatch):

@@ -43,3 +43,7 @@ you're asked to confirm first.
 
 The backup must come from the same Tdarr version, so a Tdarr 3 backup doesn't
 go onto Tdarr 2.
+
+**A [backup without a record](../restoring.md#backups-without-a-record)** can't be
+restored by hand either: it's a list of settings read over Tdarr's API, which
+Tdarr can't import. Download it from History to look a setting up.

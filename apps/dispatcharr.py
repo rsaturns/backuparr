@@ -33,7 +33,7 @@ online backup (sqlite_snapshot.folder_files()). Never db (PostgreSQL's
 files), jwt (the secret key), cache, models, logs, backups or recordings.
 
 RESTORE: only backups Backuparr recorded when it made them, from the
-installed version (restore_version.RECORDED_ONLY). The archive and the
+installed version (restore_version). The archive and the
 whole dump are checked first (pg_restore reads it, without a database).
 Dispatcharr then makes a backup of its own, kept, and if that fails
 nothing is restored. The backup's zip is uploaded (POST upload/, which

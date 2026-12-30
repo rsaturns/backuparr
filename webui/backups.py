@@ -103,7 +103,7 @@ def api_history(dest_id):
         entries = destination_util.list_backups(root, wait=storage.PAGE_WAIT, fresh=False)
     except storage.StorageError as exc:
         return jsonify({"error": humanize_error(exc)}), 502
-    recorded = manifest.backups()
+    recorded = manifest.known()
     for entry in entries:
         # Only Backuparr's archives directly in an app's folder: never another
         # file kept there, or one in a subfolder, which Download and Delete
@@ -234,7 +234,7 @@ def api_history_delete(dest_id, app_name, filename):
     except storage.StorageError as exc:
         return jsonify({"error": humanize_error(exc)}), 500
     manifest.remove(app_name, filename, dest_id)
-    if manifest.get(app_name, filename) is None:
+    if not manifest.held(app_name, filename):
         runlog.forget_file(app_name, filename)  # gone from every destination
     return jsonify({"ok": True})
 
@@ -379,7 +379,7 @@ def api_history_bulk_delete(dest_id):
             failed.append({"app": app_name, "file": filename, "error": humanize_error(error)})
             continue
         manifest.remove(app_name, filename, dest_id)
-        if manifest.get(app_name, filename) is None:
+        if not manifest.held(app_name, filename):
             runlog.forget_file(app_name, filename)  # gone from every destination
         deleted.append({"app": app_name, "file": filename})
     for run in runs:
@@ -568,10 +568,7 @@ def _version_gate(app_name, file, app_cfg):
                     f"backup on the Restore tab so its version is checked, then stop {label} and restore.") from None
         else:
             raise  # It answered, so the mismatch is real.
-    if result["status"] == "unknown":
-        log.warning("restore: %s", result["message"])
-    else:
-        log.info("restore: %s", result["message"])
+    log.info("restore: %s", result["message"])
     return result
 
 
@@ -583,17 +580,14 @@ def _restore_work(app_name, root, app_cfg, data, bazarr_backup_dir, card_key=Non
         check = _version_gate(app_name, filename, app_cfg)
         log.info("restore: fetching %s backup...", app_name)
         tmp_dir, local_zip, filename = ra.fetch_backup(root, app_name, filename)
-        checksum_matched = rv.verify_checksum(app_name, filename, local_zip)
-        if checksum_matched:
-            log.info("restore: the download matches the backup's checksum")
-        else:
-            log.warning("restore: no checksum is recorded for this backup, so the download couldn't be verified")
+        rv.verify_checksum(app_name, filename, local_zip)
+        log.info("restore: the download matches the backup's checksum")
         if archive_crypto.is_encrypted(local_zip):
             log.info("restore: decrypting the backup...")
         local_zip = ra.decrypted(tmp_dir, local_zip, _key(data))
         postgresql = archive_check.holds_postgresql(local_zip)
-        if postgresql or rv.recorded_only(app_name):
-            rv.require_recorded(app_name, filename, checksum_matched, postgresql=postgresql)
+        if postgresql:
+            rv.require_recorded_dump(app_name, filename)
 
         passwords = data.get("passwords", {})
 
@@ -676,7 +670,7 @@ def api_restore_backups(dest_id, app_name):
         return jsonify({"error": humanize_error(exc)}), 500
     # Each backup's recorded app version: a manual restore's panel names it,
     # as the app's own restore needs that version installed.
-    recorded = manifest.backups()
+    recorded = manifest.known()
     versions = {name: details["app_version"] for name in files
                 if (details := recorded.get(manifest.key(app_name, name))) and details.get("app_version")}
     return jsonify({"files": list(reversed(files)), "versions": versions})

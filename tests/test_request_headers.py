@@ -424,6 +424,8 @@ def test_scheduled_backup_and_web_restore_send_headers_at_every_phase(authed_cli
             # Who started it, as the app records it from the UserAgent header (#302).
             started = [r.headers.get("UserAgent") for r in sent if r.method == "POST" and r.url.endswith("/command")]
             return reply(request, {"status": "completed", "body": {"clientUserAgent": started[-1]}})
+        if path == "/api/v3/system/status":
+            return reply(request, {"appName": "Radarr", "version": "6.4.4.10685"})
         if path == "/api/v3/system/backup":
             # Listed only once a Backup command was sent, as a real app's new backup is (#304's guard).
             commanded = any(r.method == "POST" and r.url.endswith("/command") for r in sent)
@@ -435,12 +437,12 @@ def test_scheduled_backup_and_web_restore_send_headers_at_every_phase(authed_cli
         return reply(request)
 
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
-    uploaded = []
+    uploaded = {}
     def copyto(src, dst):
         if str(src).startswith("/dest"):
-            Path(dst).write_bytes(zip_bytes)
+            Path(dst).write_bytes(uploaded[src])
         else:
-            uploaded.append(dst)
+            uploaded[dst] = Path(src).read_bytes()
     monkeypatch.setattr(rclone_util, "copyto", copyto)
     monkeypatch.setattr(backup, "apply_retention", lambda *a, **kw: None)
     monkeypatch.setattr(backup.destination_util, "remote_root", lambda *a: "/dest")
@@ -449,11 +451,11 @@ def test_scheduled_backup_and_web_restore_send_headers_at_every_phase(authed_cli
     cfg["apps"]["radarr"].update(enabled=True, url="https://app.example", api_key="native-key")
     config_store.save_config(cfg)
     assert backup.run_backup(cfg) == (["radarr"], [])
-    assert len(uploaded) == 1
+    [made] = uploaded  # the backup restored below, with the record of its run
     assert any(r.url.endswith("/backup/manual/config.zip") for r in sent)
     # The headers go to an override on the app's own scheme, host and port;
     # to another one they don't (#225, tests/test_webui_history_restore.py).
-    response = authed_client.post("/api/restore/local/radarr", json={"confirm": True, "file": "backup.zip", "override": {"url": "https://app.example/target", "api_key": "target-key"}})
+    response = authed_client.post("/api/restore/local/radarr", json={"confirm": True, "file": made.rsplit("/", 1)[1], "override": {"url": "https://app.example/target", "api_key": "target-key"}})
     assert response.status_code == 200 and response.json["started"]
     assert isolated_webui.runs.RESTORE_RUN_STATE["ok"]
     assert any(r.url == "https://app.example/target/api/v3/system/backup/restore/upload" for r in sent)

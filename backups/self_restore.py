@@ -6,8 +6,9 @@ the key given (the encryption is authenticated, so a wrong key or a
 damaged file fails here), hold only Backuparr's files, come from this or an older
 Backuparr, and every file must parse. Then the restored key becomes this
 install's key - first, so a restore cut short can simply be run again -
-followed by the config, the login, the manifest, the run logs, the copies
-kept in apps (#304) and the rclone remotes. The caller then replaces the session key, which signs
+followed by the manifest (beside this install's own records, #386), the
+config, the login, the run logs, the copies kept in apps (#304) and the
+rclone remotes. The caller then replaces the session key, which signs
 everyone out."""
 import json
 import logging
@@ -142,7 +143,7 @@ def apply(members, key):
                         "and recreate the container - until then the restored passwords, API keys and cloud logins "
                         "can't be read.")
 
-    manifest.clear()  # also stops a backfill still running from writing over it
+    manifest.restore(members.get("manifest.json"))  # this install's own records stay beside it
     # HTTPS only belongs to this install, like its ports: carried over to a
     # server that hasn't published the HTTPS port, it would lock you out (#177).
     # Read and written as plain JSON: the secrets key already changed above.
@@ -156,7 +157,6 @@ def apply(members, key):
     running = auth_store.has_credentials()
     if not running:
         atomic_file.write_private(auth_store.AUTH_PATH, members["auth.json"])
-    _write_or_remove(manifest.path(), members.get("manifest.json"))
     runlog.clear()  # a run that couldn't be saved too
     _write_or_remove(runlog.path(), members.get("run_logs.json"))
     cards = restored.get("apps") if isinstance(restored.get("apps"), dict) else {}

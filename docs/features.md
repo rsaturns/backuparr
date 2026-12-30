@@ -123,8 +123,8 @@ See [Backups and history](backups.md).
 - **The exact app version:** a backup is only restored onto the version it
   came from. When the versions differ, the message names the version to
   install.
-- **Each download is checked** against the checksum recorded when the backup
-  was made.
+- **Only backups Backuparr made:** each download must match the checksum
+  recorded when the backup was made, and one without a record isn't restored.
 - **Restore to a different target**: a one-off URL and key, for a rebuilt
   server or a trial restore.
 

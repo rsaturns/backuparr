@@ -79,7 +79,7 @@ def _record(apps, enabled):
     {dest_id: {app: [(file, size), ...]}}; and per destination, the size of
     every backup on it."""
     largest, others, used = {}, {}, {}
-    for entry in manifest.backups().values():
+    for entry in manifest.known().values():
         app, name, size = entry.get("app"), entry.get("file"), entry.get("size")
         dests = [d for d in entry.get("destinations") or [] if d in enabled]
         if not isinstance(size, int) or isinstance(size, bool) or size < 0 or not dests or not isinstance(name, str):

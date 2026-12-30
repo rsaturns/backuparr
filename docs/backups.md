@@ -235,13 +235,26 @@ While the bar is busy, the selection can't change.
 - its size and SHA-256 checksum (of the file as stored, so of the encrypted
   file when it's encrypted), and whether it's encrypted
 
-Restores use it to check the app version and the download.
+A restore needs it, to check the app version and the download. A backup without
+a record isn't restored from the web UI: see
+[Backups without a record](restoring.md#backups-without-a-record).
 
 {: .important }
 Backuparr keeps `manifest.json` up to date: don't edit it.
 
-**Backups made before 2.5.0** are added in the background after updating, each
-read once:
+- **It's in [Backuparr's own backup](security.md#backuparrs-own-backup),** made
+  at the end of each full run.
+- **When a backup is missing from its destination,** as when a disk wasn't
+  mounted for a run, its record is kept for as long as the longest retention of
+  your destinations. Once the disk is back, the backup can be restored.
+- **When an app doesn't give its version** during a backup, Backuparr reads it
+  from the backup itself. Those of Bazarr, SABnzbd, Tdarr and Immich, among
+  others, don't hold it: the backup is still uploaded, and the run's log warns
+  that it can't be restored from the web UI.
+
+**Backups Backuparr has no record of,** such as those made before 2.5.0, are
+added in the background at startup, so History and the Restore tab can show
+their version. That doesn't make them restorable. Each is read once:
 
 - Local Storage is read first. A cloud copy of a backup already read there
   isn't downloaded.
@@ -250,5 +263,3 @@ read once:
   that aren't recorded yet.
 - On a slow or metered connection, set
   [`RCLONE_BWLIMIT`](environment-variables.md).
-- Bazarr, SABnzbd and Tdarr backups from before 2.5.0 don't hold a version,
-  so theirs stays unknown.

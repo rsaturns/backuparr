@@ -969,5 +969,5 @@ def test_what_the_restore_tab_says_afterwards(tmp_path, result, attention, text)
 def test_the_card():
     meta = app_meta("jellystat")
     assert always_encrypted("jellystat") and restore_supported("jellystat") and meta["pins_certificate"] and meta["multi_instance"]
-    assert restore_version.recorded_only("jellystat-family") and not restore_version.stopped_for_restore("jellystat", "x.bac")
+    assert not restore_version.stopped_for_restore("jellystat", "x.bac")
     assert config_store.instance_type("jellystat-family") == "jellystat"

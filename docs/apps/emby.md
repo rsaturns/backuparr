@@ -60,7 +60,7 @@ it), then you start Emby.
   it before restoring.
 - **API keys come back too,** so keep the original key in Settings.
 
-**To restore by hand:**
+**To restore by hand,** as for a [backup without a record](../restoring.md#backups-without-a-record):
 
 1. Stop Emby.
 2. Extract the archive into its `/config` folder.

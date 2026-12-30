@@ -120,6 +120,16 @@ included. Anything added since the backup is gone.
   **Restart**, which starts a second copy that keeps failing (`address
   already in use`).
 
+**To restore by hand,** as for a [backup without a record](../restoring.md#backups-without-a-record):
+
+1. Download the backup from History (it comes back decrypted).
+2. In Bookshelf, open **System > Backup** and choose **Restore Backup**.
+3. Pick the file, then **Restore**.
+4. Stop Bookshelf and start it again.
+
+On PostgreSQL, the backup holds Bookshelf's own `.zip` and its database: see
+[Restoring by hand](../postgresql.md#restoring-by-hand).
+
 ### Onto a new install
 
 1. Install the Bookshelf version the backup came from, with the same image

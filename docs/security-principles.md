@@ -116,18 +116,18 @@ this:
   one you pinned. Backuparr connects only with the app's own login, so
   anything the app puts in its database runs with no more rights than the
   app's own, and its queries ignore the database's settings.
-- **PostgreSQL restores** can run code from the dump, so only backups
-  Backuparr made itself, recorded when they were made with the app's
-  version and still matching their checksum, are restored, and only with
-  the app's own login.
+- **PostgreSQL restores** can run code from the dump, so they use only the
+  app's own login.
 - **Keys for one restore are never saved.** A key entered under Restore to a
   different target is used for that restore only. Technitium DNS Server
   always restores with an administrator's token made for it, never the
   card's, as a restore makes the user running it an administrator; Backuparr
   logs that token out afterwards, which deletes it.
-- **Restores are checked first**: against the backup's recorded checksum and
-  the app's version. A backup is unpacked with guards against paths that
-  point outside its folder.
+- **Only backups Backuparr made itself are restored:** ones it recorded when it
+  made them, still matching that checksum, and onto the app version recorded.
+  See [Backups without a record](restoring.md#backups-without-a-record).
+- **A backup is unpacked** with guards against paths that point outside its
+  folder.
 - **Restores never write through a link in an app's folder.** For the apps
   restored into a mounted folder, a symbolic link at a file or folder the
   restore writes stops the restore before anything is written, so the app
