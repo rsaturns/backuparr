@@ -1351,7 +1351,7 @@ def test_what_cant_be_read_still_fails_the_backup(folder, tmp_path):
     assert "can't read secret.key" in refusal(lambda: app.backup(str(tmp_path / "made")))
 
 
-@pytest.mark.parametrize("how", ["renamed", "unmounted"])
+@pytest.mark.parametrize("how", ["renamed", "unmounted", "emptied"])
 def test_the_whole_folder_going_away_fails_the_backup(folder, tmp_path, monkeypatch, how):
     """Not a backup of the files copied so far, which would push older whole ones out."""
     app, real, copied = CustomFolderApp(str(folder)), mounted.zip_steady_file, []
@@ -1359,20 +1359,41 @@ def test_the_whole_folder_going_away_fails_the_backup(folder, tmp_path, monkeypa
     def zip_it(zf, name, *args, **kwargs):
         done = real(zf, name, *args, **kwargs)
         copied.append(name)
-        if len(copied) == 2:
+        if len(copied) == 2 and how == "emptied":  # the server's own disk is gone from behind its share
+            for path in list(folder.iterdir()):
+                path.rename(tmp_path / f"was-{path.name}")
+        elif len(copied) == 2:
             folder.rename(tmp_path / "elsewhere")
-            if how == "unmounted":  # the empty folder it was mounted on, on another disk
+            if how == "unmounted":  # the folder it was mounted on, on another disk
                 folder.mkdir()
-                stat_of = os.stat
+                (folder / "not mounted").write_text("")
+                fstat, under = os.fstat, os.stat(folder).st_ino
 
-                def other_disk(path, *args, **kwargs):
-                    info = stat_of(path, *args, **kwargs)
-                    return os.stat_result((*info[:2], info.st_dev + 1, *info[3:])) if str(path) == str(folder) else info
-                monkeypatch.setattr(os, "stat", other_disk)
+                def other_disk(fd):
+                    info = fstat(fd)
+                    return os.stat_result((*info[:2], info.st_dev + 1, *info[3:])) if info.st_ino == under else info
+                monkeypatch.setattr(os, "fstat", other_disk)
         return done
     monkeypatch.setattr(mounted, "zip_steady_file", zip_it)
     said = refusal(lambda: app.backup(str(tmp_path / "made")))
     assert said == f"customfolder: {folder} went away while it was copied - check that it's still mounted"
+
+
+def test_an_automounted_share_stays_mounted_and_isnt_taken_for_another(folder, tmp_path, monkeypatch):
+    """stat() gives the automounter's own device while nothing has such a share open."""
+    real, held = os.stat, []
+
+    def idle(path, *args, **kwargs):
+        info = real(path, *args, **kwargs)
+        if str(path) != str(folder):
+            return info
+        held.append(str(folder) in [os.path.realpath(f"/proc/self/fd/{fd}") for fd in os.listdir("/proc/self/fd")])
+        return os.stat_result((*info[:2], info.st_dev + len(held), *info[3:]))
+    zip_it = mounted.zip_steady_file
+    monkeypatch.setattr(mounted, "zip_steady_file", lambda *args, **kwargs: (os.stat(str(folder)), zip_it(*args, **kwargs))[1])
+    monkeypatch.setattr(os, "stat", idle)
+    assert "config.yml" in names(CustomFolderApp(str(folder)).backup(str(tmp_path / "made")))
+    assert held[-1] and str(folder) not in [os.path.realpath(f"/proc/self/fd/{fd}") for fd in os.listdir("/proc/self/fd")]
 
 
 def test_a_journals_own_journal_isnt_taken_for_an_encrypted_databases(folder, tmp_path):

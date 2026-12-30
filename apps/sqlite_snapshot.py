@@ -635,6 +635,7 @@ def _listed(root, folder, app, leave_out_folder=None):
         # removed meanwhile is left out.
         if not isinstance(exc, FileNotFoundError) and not mounted.gone(exc.filename):
             raise exc
+        _gone(app, mounted.shown(os.path.relpath(exc.filename, root)))
 
     for here, dirs, files in os.walk(top, onerror=unreadable):
         relative = os.path.relpath(here, root).replace(os.sep, "/")
@@ -681,13 +682,50 @@ def _unreadable(error, app, label, root, relative, exc):
 WENT_AWAY = "went away while it was copied - check that it's still mounted"
 
 
-def _disk(path):
-    """The device path is on, None when it's not there. Not its inode too: a
-    pooled share can give a folder another one."""
-    try:
-        return os.stat(path).st_dev
-    except OSError:
-        return None
+class _Root:
+    """The app's whole folder, held open while it's copied, so a share that's
+    mounted when it's needed stays mounted."""
+
+    def __init__(self, path):
+        self.path = path
+        self.fd = self._open()
+        self.held = self._holds()
+
+    def _open(self):
+        try:
+            return os.open(self.path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        except OSError:
+            return None
+
+    def _holds(self):
+        """Whether there's anything in it: a listing can be an old one."""
+        try:
+            with os.scandir(self.path) as entries:
+                return any(os.path.lexists(entry.path) for entry in entries)
+        except OSError:
+            return False
+
+    def went_away(self):
+        """Whether it's gone, on another disk than it was (the folder a share
+        was mounted on), or empty now, as when the server lost its own disk.
+        Not by its inode: a pooled share can give a folder another one."""
+        if self.fd is None:
+            return False
+        now = self._open()
+        if now is None:
+            return True
+        try:
+            if os.fstat(now).st_dev != os.fstat(self.fd).st_dev:
+                return True
+        except OSError:
+            return True
+        finally:
+            os.close(now)
+        return self.held and not self._holds()
+
+    def close(self):
+        if self.fd is not None:
+            os.close(self.fd)
 
 
 def _unless_gone(error, app, label, root, relative, exc):
@@ -776,10 +814,10 @@ def folder_files(root, folder, work_dir, app, label, error, leave_out=None, leav
     a time."""
     os.makedirs(work_dir, exist_ok=True)
     disks = {}  # by device: whether another computer may write there
-    root_disk = _disk(root)
+    whole = _Root(root)
 
     def check_root():
-        if _disk(root) != root_disk:
+        if whole.went_away():
             raise error(f"{app}: {root} {WENT_AWAY}")
 
     def left_out(relative):
@@ -794,75 +832,78 @@ def folder_files(root, folder, work_dir, app, label, error, leave_out=None, leav
     shared = shared if any_app else None
     copy = os.path.join(work_dir, "sqlite-copy")
     listing = _listed(root, folder, app, leave_out_folder)
-    while True:
-        try:
-            here, names = next(listing)
-        except StopIteration:
-            check_root()
-            return
-        except PermissionError as exc:
-            relative = os.path.relpath(exc.filename, root).replace(os.sep, "/") if exc.filename else folder
-            raise _unreadable(error, app, label, root, relative, exc) from None
-        if on_folder and here:
-            on_folder(here)
-        names = [name for name in names if not (leave_out and leave_out(under(here, name)))]
-        databases = set()
-        for name in names:
-            if as_is and as_is(under(here, name)):
-                continue
+    try:
+        while True:
             try:
-                if _is_database(root, under(here, name), shared):
-                    databases.add(name)
-            except OSError as exc:
-                _unless_gone(error, app, label, root, under(here, name), exc)
-        journals = {base + suffix for base in databases for suffix in JOURNALS}
-        # Each -wal or -journal of what isn't a database by its header: that file.
-        encrypted = {base + suffix: base for base in names if any_app and base not in databases | journals
-                     for suffix in ("-wal", "-journal") if base + suffix in names}
-        states = {}
-        for name in names:
-            relative = under(here, name)
-            if name in journals and name not in databases:
-                continue
-            if name not in databases:
-                if name in encrypted.values():
-                    states[name] = _state(root, relative)
-                src = mode = None
-                try:
-                    src = mounted.open_in_place(root, relative)
-                    mode = src and stat.S_IMODE(os.fstat(src.fileno()).st_mode)
-                except OSError as exc:
-                    if src is not None:
-                        src.close()
-                        src = None
-                    _unless_gone(error, app, label, root, relative, exc)
-                if src is None:
-                    left_out(relative)
-                else:
-                    with src, _reader(src, shared) as reader:
-                        yield relative, reader, mode
-                base = encrypted.get(name)
-                if base and _state(root, under(here, base)) != states[base]:
-                    logger.warning("%s: %s changed before %s was copied, so its copy may not be whole", app,
-                                   under(here, base), relative)
-                continue
-            if on_database:
-                on_database(relative)
-            try:
-                mode = None
-                try:
-                    mode = copy_database(root, relative, copy, app, error, any_app)
-                except OSError as exc:
-                    _unless_gone(error, app, label, root, relative, exc)
-                if mode is None:
-                    left_out(relative)
+                here, names = next(listing)
+            except StopIteration:
+                check_root()
+                return
+            except PermissionError as exc:
+                relative = os.path.relpath(exc.filename, root).replace(os.sep, "/") if exc.filename else folder
+                raise _unreadable(error, app, label, root, relative, exc) from None
+            if on_folder and here:
+                on_folder(here)
+            names = [name for name in names if not (leave_out and leave_out(under(here, name)))]
+            databases = set()
+            for name in names:
+                if as_is and as_is(under(here, name)):
                     continue
-                with open(copy, "rb") as copied:
-                    yield relative, copied, mode
-            finally:
-                for leftover in (copy, *(copy + suffix for suffix in JOURNALS)):
-                    if os.path.exists(leftover):
-                        os.remove(leftover)
+                try:
+                    if _is_database(root, under(here, name), shared):
+                        databases.add(name)
+                except OSError as exc:
+                    _unless_gone(error, app, label, root, under(here, name), exc)
+            journals = {base + suffix for base in databases for suffix in JOURNALS}
+            # Each -wal or -journal of what isn't a database by its header: that file.
+            encrypted = {base + suffix: base for base in names if any_app and base not in databases | journals
+                         for suffix in ("-wal", "-journal") if base + suffix in names}
+            states = {}
+            for name in names:
+                relative = under(here, name)
+                if name in journals and name not in databases:
+                    continue
+                if name not in databases:
+                    if name in encrypted.values():
+                        states[name] = _state(root, relative)
+                    src = mode = None
+                    try:
+                        src = mounted.open_in_place(root, relative)
+                        mode = src and stat.S_IMODE(os.fstat(src.fileno()).st_mode)
+                    except OSError as exc:
+                        if src is not None:
+                            src.close()
+                            src = None
+                        _unless_gone(error, app, label, root, relative, exc)
+                    if src is None:
+                        left_out(relative)
+                    else:
+                        with src, _reader(src, shared) as reader:
+                            yield relative, reader, mode
+                    base = encrypted.get(name)
+                    if base and _state(root, under(here, base)) != states[base]:
+                        logger.warning("%s: %s changed before %s was copied, so its copy may not be whole", app,
+                                       under(here, base), relative)
+                    continue
+                if on_database:
+                    on_database(relative)
+                try:
+                    mode = None
+                    try:
+                        mode = copy_database(root, relative, copy, app, error, any_app)
+                    except OSError as exc:
+                        _unless_gone(error, app, label, root, relative, exc)
+                    if mode is None:
+                        left_out(relative)
+                        continue
+                    with open(copy, "rb") as copied:
+                        yield relative, copied, mode
+                finally:
+                    for leftover in (copy, *(copy + suffix for suffix in JOURNALS)):
+                        if os.path.exists(leftover):
+                            os.remove(leftover)
+    finally:
+        whole.close()
 
 
 def restore_in_place(src, root, relative, error, app):
