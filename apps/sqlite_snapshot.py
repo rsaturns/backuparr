@@ -394,7 +394,7 @@ def _copy_at_rest(name, folder, dest):
             mounted.forget_cached(fd)
             with open(dest + each.removeprefix(name), "wb") as copy:
                 shutil.copyfileobj(src, copy, 1024 * 1024)
-    if now() != before:
+    if now() != before or _of_several(f"{dest}-journal"):
         raise _Changed()
     db = sqlite3.connect(dest, isolation_level=None)
     try:
@@ -403,6 +403,18 @@ def _copy_at_rest(name, folder, dest):
         return _checked(db, True)
     finally:
         db.close()  # which deletes the copy's -wal
+
+
+def _of_several(journal):
+    """Whether the copied -journal is of a change to several databases at once,
+    which ends with the path of another file: only that tells whether the
+    change was finished, and it's a path of the app's, not one of ours."""
+    try:
+        with open(journal, "rb") as f:
+            f.seek(-8, os.SEEK_END)
+            return f.read() == _JOURNAL_HEADERS[-1]
+    except OSError:  # none, or shorter than that
+        return False
 
 
 def _checked(db, any_app):

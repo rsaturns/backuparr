@@ -770,3 +770,24 @@ def test_which_locks_can_be_relied_on(tmp_path, monkeypatch):
             monkeypatch.setattr(sqlite_snapshot, "held_open", lambda path, held=held: held)
             assert sqlite_snapshot._locks_seen("x", True) is (not shared and held is True)
             assert sqlite_snapshot._locks_seen("x", False) is (not shared)
+
+
+def test_on_a_share_a_change_to_two_databases_at_once_isnt_guessed_at(tmp_path, on_a_share):
+    """Its journal ends with the path of another file, which says whether it was finished."""
+    connect, copy = on_a_share
+    root = tmp_path / "data"
+    root.mkdir()
+    db = connect(root / "app.db", isolation_level=None)
+    db.execute("CREATE TABLE t (v TEXT)")
+    db.executemany("INSERT INTO t VALUES (?)", (("old" * 1000,) for _ in range(50)))
+    db.execute("PRAGMA cache_size=1")
+    db.execute("BEGIN")
+    db.execute("UPDATE t SET v = ?", ("new" * 1000,))
+    name = b"/data/app.db-mj0123AB9CD"  # the app's own path, in its container
+    with open(root / "app.db-journal", "ab") as f:
+        f.write(b"\x00\x04\x00\x01" + name + len(name).to_bytes(4) + sum(name).to_bytes(4) + sqlite_snapshot._JOURNAL_HEADERS[-1])
+    with pytest.raises(CopyFailed, match="kept changing"):
+        _copy_any(root, copy)
+    os.truncate(root / "app.db-journal", 5)  # nor does one too short to say
+    assert sqlite_snapshot._of_several(str(root / "app.db-journal")) is False
+    db.close()
