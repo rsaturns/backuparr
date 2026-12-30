@@ -46,6 +46,9 @@ services:
       # Needed to back up Navidrome - the folder Navidrome has at /data.
       # Read-only is enough for backups; read-write to restore.
       # - /share/Container/navidrome/data:/mnt/navidrome:ro
+      # Needed to back up SilverBullet - its data folder (SB_FOLDER, /data in
+      # the official image). Read-only is enough for backups; read-write to restore.
+      # - /share/Container/silverbullet/data:/mnt/silverbullet:ro
       # Needed to back up Bitwarden - the standard install's bwdata folder, or
       # the folder Bitwarden lite has at /backups. Read-only is enough.
       # - /share/Container/bitwarden/bwdata:/mnt/bitwarden:ro

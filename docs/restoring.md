@@ -92,7 +92,7 @@ This is the same for every app. A few have something of their own:
 | Portainer | Only onto a new install: the check asks it for its version without a sign-in. |
 | AdGuard Home | A folder backup's check also refuses while AdGuard Home's DHCP server is on there. |
 | Technitium DNS Server | Technitium leaves off a final `.0`: the message names the Docker tag. |
-| Emby, Plex, Seerr, LazyLibrarian, Navidrome, Vaultwarden, and AdGuard Home's folder backups | They must be stopped to restore. Pick the backup while the app is still running, then stop it and restore within 6 hours, without restarting Backuparr meanwhile. |
+| Emby, Plex, Seerr, LazyLibrarian, Navidrome, SilverBullet, Vaultwarden, and AdGuard Home's folder backups | They must be stopped to restore. Pick the backup while the app is still running, then stop it and restore within 6 hours, without restarting Backuparr meanwhile. |
 | Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf and Bazarr on PostgreSQL | They're stopped too, while their database is restored. See [PostgreSQL databases](postgresql.md#restoring). |
 
 Every restore also checks the file itself:
@@ -171,9 +171,10 @@ their API, which only Backuparr can write back.
 | Pi-hole | Pi-hole restarts, and the backup's passwords come back too. See the [Pi-hole note](apps/pihole.md). |
 | Emby, Plex, Seerr, LazyLibrarian and Vaultwarden | Stop the app, restore, then start it again. Seerr and Vaultwarden on PostgreSQL: their database comes first, with the app's own database login from its card. See the [Emby](apps/emby.md), [Plex](apps/plex.md), [Seerr](apps/seerr.md), [LazyLibrarian](apps/lazylibrarian.md) and [Vaultwarden](apps/vaultwarden.md) notes. |
 | Navidrome | Stop Navidrome, restore, put back its music and any plugin files kept outside its data folder, then start it. See the [Navidrome note](apps/navidrome.md#restoring). |
+| SilverBullet | Stop SilverBullet, restore, then start it again. See the [SilverBullet note](apps/silverbullet.md#restoring). |
 
 **A full disk:** a restore into the folder of Emby, Plex, Seerr on SQLite,
-LazyLibrarian, Vaultwarden, Navidrome or AdGuard Home is refused, with nothing
+LazyLibrarian, Vaultwarden, Navidrome, SilverBullet or AdGuard Home is refused, with nothing
 written, when an ext4 or XFS disk hasn't room for the files. ZFS and Btrfs can
 compress them, and a network share doesn't say, so it's tried there. One that
 stops partway says so: restore again before you start the app.

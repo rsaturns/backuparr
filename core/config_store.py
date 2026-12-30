@@ -1167,7 +1167,7 @@ APP_META = [
         ],
         # User password hashes, API tokens, SSO secrets and git keys.
         "always_encrypted": True,
-        "restore_warning": {"lead": "Stop SilverBullet first", "text": "- the restore is refused while it's running. It writes the backup's whole data folder back, replacing each space's .git wholesale (notes, users, spaces.json and server settings included). Anything added since is lost. Start SilverBullet again afterwards."},
+        "restore_warning": {"lead": "Stop SilverBullet first", "text": "- the restore is refused while it's running. It writes the backup's whole data folder back, replacing each space's .git wholesale. Files that appeared after the backup are kept, except inside a space's .git. Start SilverBullet again afterwards."},
     },
 ]
 # Backuparr's own backup, shown as an app card in Server (#165). Not an

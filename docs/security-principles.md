@@ -82,7 +82,7 @@ this:
   whose backups hold secrets that must never sit readable anywhere: Bookshelf,
   Seerr, Dispatcharr, Audiobookshelf, Navidrome, Jellystat, AdGuard Home, Pi-hole, Technitium DNS Server, Bitwarden, Vaultwarden, OPNsense, pfSense,
   UniFi, Home Assistant, GitLab, Mealie, Reactive Resume, Stirling-PDF,
-  Portainer, Unraid, Synology DSM, QNAP QuTS hero, TrueNAS and Backuparr's own
+  SilverBullet, Portainer, Unraid, Synology DSM, QNAP QuTS hero, TrueNAS and Backuparr's own
   backup.
 - **Checked before upload.** Each backup is checked to be whole before it's
   encrypted, and the encrypted file is checked to decrypt back to it before
