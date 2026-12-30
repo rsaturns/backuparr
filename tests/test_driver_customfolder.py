@@ -1304,8 +1304,9 @@ def test_whats_named_as_a_journal_and_isnt_one_doesnt_lose_the_database(folder, 
     assert "data/app.db" in said and f"app.db{suffix} beside it is a link" in said
 
 
-@pytest.mark.parametrize("error", [errno.EACCES, errno.ESTALE])
-@pytest.mark.parametrize("what", ["a file", "a database", "a folder", "a file being read"])
+@pytest.mark.parametrize("what, error", [
+    *((what, error) for what in ("a file", "a database", "a folder") for error in (errno.EACCES, errno.ESTALE)),
+    ("a file being read", errno.ESTALE), ("a file being read", errno.ENOENT)])
 def test_what_goes_away_during_a_backup_is_left_out(folder, tmp_path, monkeypatch, caplog, what, error):
     """A share can answer with another error than "not found" for it."""
     gone = folder / "zz-temporary"
@@ -1315,9 +1316,6 @@ def test_what_goes_away_during_a_backup_is_left_out(folder, tmp_path, monkeypatc
         database(gone).close()
     else:
         gone.write_bytes(b"t" * 5000)
-    if what == "a file being read" and error == errno.EACCES:
-        pytest.skip("only an open is refused so")
-
     def goes(path):
         if gone.exists():
             gone.rmdir() if gone.is_dir() else gone.unlink()
@@ -1351,4 +1349,36 @@ def test_what_cant_be_read_still_fails_the_backup(folder, tmp_path):
     app._look_to_back_up = lambda: seen
     (folder / "secret.key").chmod(0)
     assert "can't read secret.key" in refusal(lambda: app.backup(str(tmp_path / "made")))
+
+
+@pytest.mark.parametrize("how", ["renamed", "unmounted"])
+def test_the_whole_folder_going_away_fails_the_backup(folder, tmp_path, monkeypatch, how):
+    """Not a backup of the files copied so far, which would push older whole ones out."""
+    app, real, copied = CustomFolderApp(str(folder)), mounted.zip_steady_file, []
+
+    def zip_it(zf, name, *args, **kwargs):
+        done = real(zf, name, *args, **kwargs)
+        copied.append(name)
+        if len(copied) == 2:
+            folder.rename(tmp_path / "elsewhere")
+            if how == "unmounted":  # the empty folder it was mounted on, on another disk
+                folder.mkdir()
+                stat_of = os.stat
+
+                def other_disk(path, *args, **kwargs):
+                    info = stat_of(path, *args, **kwargs)
+                    return os.stat_result((*info[:2], info.st_dev + 1, *info[3:])) if str(path) == str(folder) else info
+                monkeypatch.setattr(os, "stat", other_disk)
+        return done
+    monkeypatch.setattr(mounted, "zip_steady_file", zip_it)
+    said = refusal(lambda: app.backup(str(tmp_path / "made")))
+    assert said == f"customfolder: {folder} went away while it was copied - check that it's still mounted"
+
+
+def test_a_journals_own_journal_isnt_taken_for_an_encrypted_databases(folder, tmp_path):
+    database(folder / "a.db", wal=False).close()
+    for name in ("a.db-journal", "a.db-journal-journal", "a.db-wal-journal"):
+        (folder / name).write_bytes(b"")
+    made = names(make(folder, tmp_path))
+    assert {"a.db", "a.db-journal-journal", "a.db-wal-journal"} <= made
 

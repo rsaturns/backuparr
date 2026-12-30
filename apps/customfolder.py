@@ -79,7 +79,10 @@ class CustomFolderError(AppError):
 
 
 def _optional(message):
-    """An error about one file or folder, which the backup can go without."""
+    """An error about one file or folder, which the backup can go without,
+    unless it's the whole one that went away."""
+    if message.endswith(sqlite_snapshot.WENT_AWAY):
+        return CustomFolderError(message)
     return CustomFolderError(f"{message}. If you don't need it, add it to Leave out")
 
 
@@ -522,7 +525,7 @@ class CustomFolderApp:
                 kind, reader = _compression(src), _Reader(src, lambda there=there: self._check_room(zf, dest_dir, there))
                 copied, steady = mounted.zip_steady_file(zf, relative, reader, mode, kind)
             except OSError as exc:
-                if exc.errno != errno.ESTALE or not mounted.gone(self._path(relative)):
+                if exc.errno not in (errno.ESTALE, errno.ENOENT) or not mounted.gone(self._path(relative)):
                     raise
                 if len(zf.filelist) > held:
                     mounted.take_back(zf, start)

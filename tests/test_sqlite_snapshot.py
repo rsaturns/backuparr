@@ -835,3 +835,22 @@ def test_a_database_that_goes_as_its_copied_isnt_an_empty_one(tmp_path, monkeypa
     monkeypatch.setattr(mounted, "as_it_is", as_it_is)
     monkeypatch.setattr(sqlite_snapshot, "may_be_shared", lambda path: True)
     assert sqlite_snapshot.copy_database(str(tmp_path), "app.db", str(tmp_path / "copy"), "x", ValueError, any_app=True) is None
+
+
+@pytest.mark.parametrize("any_app", [False, True])
+def test_a_folder_copy_fails_when_the_whole_folder_goes_away(tmp_path, any_app):
+    """A share unmounted halfway: Dispatcharr's and Navidrome's too."""
+    root = tmp_path / "data"
+    (root / "plugins").mkdir(parents=True)
+    for name in ("a", "b", "c"):
+        (root / "plugins" / name).write_text(name)
+    files = sqlite_snapshot.folder_files(str(root), "plugins", str(tmp_path / "work"), "app", "App", CopyFailed, any_app=any_app)
+    assert next(files)[0] == "plugins/a"
+    root.rename(tmp_path / "elsewhere")
+    with pytest.raises(CopyFailed, match="data went away while it was copied"):
+        list(files)
+
+
+def test_a_folder_copy_of_nothing_is_nothing(tmp_path):
+    for root, folder in ((tmp_path / "none", "plugins"), (tmp_path, "plugins")):
+        assert not list(sqlite_snapshot.folder_files(str(root), folder, str(tmp_path / "work"), "app", "App", CopyFailed))

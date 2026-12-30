@@ -677,6 +677,19 @@ def _unreadable(error, app, label, root, relative, exc):
                  f"{label}'s PUID:PGID, or give it read access to {label}'s files")
 
 
+# How the error ends when the app's whole folder isn't there any more.
+WENT_AWAY = "went away while it was copied - check that it's still mounted"
+
+
+def _disk(path):
+    """The device path is on, None when it's not there. Not its inode too: a
+    pooled share can give a folder another one."""
+    try:
+        return os.stat(path).st_dev
+    except OSError:
+        return None
+
+
 def _unless_gone(error, app, label, root, relative, exc):
     """Raises exc, or what to do about it when Backuparr has no access, unless
     what's at relative went away: a share can say something else than that."""
@@ -756,11 +769,22 @@ def folder_files(root, folder, work_dir, app, label, error, leave_out=None, leav
     for copy_database(), and a file on a share another computer can write to
     is read as its server has it (mounted.FromServer). A database its app
     encrypts has no header, so it's given as a file, and its journal as
-    another: the log says when it changed between the two. Each file is closed
+    another: the log says when it changed between the two. A file that goes
+    away is left out, but when root itself does (a share that's unmounted, say)
+    that raises error: what's copied by then isn't a backup. Each file is closed
     (and a copy deleted) once the caller asks for the next, so one is open at
     a time."""
     os.makedirs(work_dir, exist_ok=True)
     disks = {}  # by device: whether another computer may write there
+    root_disk = _disk(root)
+
+    def check_root():
+        if _disk(root) != root_disk:
+            raise error(f"{app}: {root} {WENT_AWAY}")
+
+    def left_out(relative):
+        check_root()
+        _gone(app, relative)
 
     def shared(src):
         device = os.fstat(src.fileno()).st_dev
@@ -774,6 +798,7 @@ def folder_files(root, folder, work_dir, app, label, error, leave_out=None, leav
         try:
             here, names = next(listing)
         except StopIteration:
+            check_root()
             return
         except PermissionError as exc:
             relative = os.path.relpath(exc.filename, root).replace(os.sep, "/") if exc.filename else folder
@@ -792,7 +817,7 @@ def folder_files(root, folder, work_dir, app, label, error, leave_out=None, leav
                 _unless_gone(error, app, label, root, under(here, name), exc)
         journals = {base + suffix for base in databases for suffix in JOURNALS}
         # Each -wal or -journal of what isn't a database by its header: that file.
-        encrypted = {base + suffix: base for base in names if any_app and base not in databases
+        encrypted = {base + suffix: base for base in names if any_app and base not in databases | journals
                      for suffix in ("-wal", "-journal") if base + suffix in names}
         states = {}
         for name in names:
@@ -802,16 +827,20 @@ def folder_files(root, folder, work_dir, app, label, error, leave_out=None, leav
             if name not in databases:
                 if name in encrypted.values():
                     states[name] = _state(root, relative)
-                src = None
+                src = mode = None
                 try:
                     src = mounted.open_in_place(root, relative)
+                    mode = src and stat.S_IMODE(os.fstat(src.fileno()).st_mode)
                 except OSError as exc:
+                    if src is not None:
+                        src.close()
+                        src = None
                     _unless_gone(error, app, label, root, relative, exc)
                 if src is None:
-                    _gone(app, relative)
+                    left_out(relative)
                 else:
                     with src, _reader(src, shared) as reader:
-                        yield relative, reader, stat.S_IMODE(os.fstat(src.fileno()).st_mode)
+                        yield relative, reader, mode
                 base = encrypted.get(name)
                 if base and _state(root, under(here, base)) != states[base]:
                     logger.warning("%s: %s changed before %s was copied, so its copy may not be whole", app,
@@ -826,7 +855,7 @@ def folder_files(root, folder, work_dir, app, label, error, leave_out=None, leav
                 except OSError as exc:
                     _unless_gone(error, app, label, root, relative, exc)
                 if mode is None:
-                    _gone(app, relative)
+                    left_out(relative)
                     continue
                 with open(copy, "rb") as copied:
                     yield relative, copied, mode
