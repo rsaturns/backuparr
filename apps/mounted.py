@@ -504,6 +504,23 @@ SETTLE_S = 1
 # show: it's given a moment first.
 _JUST_WRITTEN_S = 1
 _MOMENT_S = 0.1
+# The same on a disk that keeps times in whole seconds, or in FAT's two.
+COARSE_MOMENT_S = 2.1
+
+
+def whole_seconds(state):
+    """Whether the time in as_it_is()'s answer is one of a disk that keeps
+    them in whole seconds: two writes within one have the same."""
+    return state[2] % 1_000_000_000 == 0
+
+
+def _moment(state):
+    """How long to wait before a file is copied, so a write after that has
+    another time than the last one."""
+    age = abs(time.time() - state[2] / 1e9)
+    if whole_seconds(state) and age < _JUST_WRITTEN_S + COARSE_MOMENT_S:
+        return COARSE_MOMENT_S
+    return _MOMENT_S if age < _JUST_WRITTEN_S else 0
 
 
 def zip_steady_file(zf, arcname, src, mode, compress_type=zipfile.ZIP_DEFLATED):
@@ -513,20 +530,20 @@ def zip_steady_file(zf, arcname, src, mode, compress_type=zipfile.ZIP_DEFLATED):
     stays."""
     for left in reversed(range(_COPY_TRIES)):
         before, start = as_it_is(src.fileno()), zf.start_dir
-        if abs(time.time() - before[2] / 1e9) < _JUST_WRITTEN_S:
-            time.sleep(_MOMENT_S)
+        if moment := _moment(before):
+            time.sleep(moment)
             before = as_it_is(src.fileno())
         size = zip_open_file(zf, arcname, src, mode, compress_type)
         if as_it_is(src.fileno()) == before:
             return size, True
         if left:
-            _take_back(zf, start)
+            take_back(zf, start)
             time.sleep(SETTLE_S)
             src.seek(0)
     return size, False
 
 
-def _take_back(zf, start):
+def take_back(zf, start):
     """Drops the last entry written to the open zip, which began at start:
     the next one takes its place."""
     gone = zf.filelist.pop()

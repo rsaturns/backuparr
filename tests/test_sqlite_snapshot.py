@@ -757,7 +757,9 @@ def test_on_a_share_a_journal_thats_a_link_is_never_followed(tmp_path, on_a_shar
     db.close()
     (tmp_path / "secret").write_text("Backuparr's")
     (root / "app.db-wal").symlink_to(tmp_path / "secret")
-    assert _copy_any(root, copy) is None
+    with pytest.raises(CopyFailed, match="app.db-wal beside it is a link"):
+        _copy_any(root, copy)
+    assert not os.path.exists(f"{copy}-wal")
 
 
 def test_which_locks_can_be_relied_on(tmp_path, monkeypatch):

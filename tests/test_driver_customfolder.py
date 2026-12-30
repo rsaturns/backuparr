@@ -1235,3 +1235,120 @@ def test_a_databases_large_wal_doesnt_hold_room_after_its_copied(folder, tmp_pat
     small_disk(work, wal + 1_000_000)
     CustomFolderApp(str(folder), encrypted=False).backup(str(work))
     db.close()
+
+
+# ---- found in the fifth review ----------------------------------------------------
+
+def test_a_change_within_the_same_second_is_seen_on_a_disk_with_such_times(folder, tmp_path, monkeypatch):
+    """ext3 or FAT behind a share: a write in the second of the one before leaves the time as it was."""
+    monkeypatch.setattr(sqlite_snapshot, "may_be_shared", lambda path: True)
+    monkeypatch.setattr(sqlite_snapshot, "BUSY_WAIT_S", 0)
+    real, today, waited = mounted.as_it_is, int(time.time() - 3600) * 1_000_000_000, []
+
+    def as_it_is(path, inside=None):
+        inode, size, _time = real(path, inside)
+        return inode, size, today
+
+    monkeypatch.setattr(mounted, "as_it_is", as_it_is)
+    monkeypatch.setattr(sqlite_snapshot.time, "sleep", waited.append)
+    make(folder, tmp_path)
+    assert max(waited) > 2  # FAT's own steps, the longest
+    waited.clear()
+    today -= 5 * 86_400 * 1_000_000_000  # not written to for days: no write can share its second
+    make(folder, tmp_path, "old")
+    assert max(waited, default=0) < 0.1
+
+
+def test_a_file_just_written_is_given_longer_on_such_a_disk(tmp_path, monkeypatch):
+    path, waits = tmp_path / "f", []
+    path.write_bytes(b"x")
+    monkeypatch.setattr(mounted.time, "sleep", waits.append)
+    for when, longest in ((int(time.time()), 2.1), (int(time.time()) - 60, None), (time.time() - 0.01, 0.1)):
+        os.utime(path, (when, when))
+        waits.clear()
+        with zipfile.ZipFile(tmp_path / "z.zip", "w") as zf, open(path, "rb") as src:
+            mounted.zip_steady_file(zf, "f", src, 0o644)
+        assert waits == ([longest] if longest else []), when
+
+
+@pytest.mark.parametrize("suffix", ["-wal", "-journal"])
+def test_an_encrypted_database_changed_before_its_journal_is_copied_is_named(folder, tmp_path, monkeypatch, caplog, suffix):
+    """SQLCipher's has no header, so it and its journal are copied as two files: one from before the change, one after."""
+    (folder / "secret.db").write_bytes(b"\x8f" * 5000)
+    (folder / f"secret.db{suffix}").write_bytes(WAL if suffix == "-wal" else JOURNAL)
+    make(folder, tmp_path, "still")
+    assert "secret.db" not in caplog.text
+    real = mounted.zip_steady_file
+
+    def zip_it(zf, name, *args, **kwargs):
+        done = real(zf, name, *args, **kwargs)
+        if name == "secret.db":
+            (folder / "secret.db").write_bytes(b"\x9f" * 6000)
+            if suffix == "-journal":
+                (folder / "secret.db-journal").unlink()  # the change is finished
+        return done
+    monkeypatch.setattr(mounted, "zip_steady_file", zip_it)
+    make(folder, tmp_path, "changed")
+    assert f"secret.db changed before secret.db{suffix} was copied, so its copy may not be whole" in caplog.text
+
+
+@pytest.mark.parametrize("suffix", ["-wal", "-journal"])
+def test_whats_named_as_a_journal_and_isnt_one_doesnt_lose_the_database(folder, tmp_path, monkeypatch, suffix):
+    monkeypatch.setattr(sqlite_snapshot, "may_be_shared", lambda path: True)
+    beside = folder / "data" / f"app.db{suffix}"
+    beside.mkdir()
+    assert "data/app.db" in names(make(folder, tmp_path))
+    beside.rmdir()
+    beside.symlink_to("elsewhere")
+    said = refusal(lambda: CustomFolderApp(str(folder)).backup(str(tmp_path / "link")))
+    assert "data/app.db" in said and f"app.db{suffix} beside it is a link" in said
+
+
+@pytest.mark.parametrize("error", [errno.EACCES, errno.ESTALE])
+@pytest.mark.parametrize("what", ["a file", "a database", "a folder", "a file being read"])
+def test_what_goes_away_during_a_backup_is_left_out(folder, tmp_path, monkeypatch, caplog, what, error):
+    """A share can answer with another error than "not found" for it."""
+    gone = folder / "zz-temporary"
+    if what == "a folder":
+        gone.mkdir()
+    elif what == "a database":
+        database(gone).close()
+    else:
+        gone.write_bytes(b"t" * 5000)
+    if what == "a file being read" and error == errno.EACCES:
+        pytest.skip("only an open is refused so")
+
+    def goes(path):
+        if gone.exists():
+            gone.rmdir() if gone.is_dir() else gone.unlink()
+        raise OSError(error, os.strerror(error), str(path))
+    app = CustomFolderApp(str(folder))
+    seen = app._look_to_back_up()
+    monkeypatch.setattr(app, "_look_to_back_up", lambda: seen)
+    if what == "a file":
+        real = mounted.open_in_place
+        monkeypatch.setattr(mounted, "open_in_place", lambda root, name: goes(name) if name == gone.name else real(root, name))
+    elif what == "a database":
+        real = sqlite_snapshot.copy_database
+        monkeypatch.setattr(sqlite_snapshot, "copy_database",
+                            lambda root, name, *args: goes(name) if name == gone.name else real(root, name, *args))
+    elif what == "a folder":
+        real = os.scandir
+        monkeypatch.setattr(os, "scandir", lambda path=".": goes(path) if str(path) == str(gone) else real(path))
+    else:
+        real = mounted.zip_open_file
+        monkeypatch.setattr(mounted, "zip_open_file", lambda zf, name, src, *args: (
+            zf.writestr(name, b"half"), goes(name)) if name == gone.name else real(zf, name, src, *args))
+    made = app.backup(str(tmp_path / "made"))
+    archive_check._check("customfolder", made)
+    assert "config.yml" in names(made) and gone.name not in {name.rstrip("/") for name in names(made)} - {f"{gone.name}/"}
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads everything")
+def test_what_cant_be_read_still_fails_the_backup(folder, tmp_path):
+    app = CustomFolderApp(str(folder))
+    seen = app._look_to_back_up()
+    app._look_to_back_up = lambda: seen
+    (folder / "secret.key").chmod(0)
+    assert "can't read secret.key" in refusal(lambda: app.backup(str(tmp_path / "made")))
+

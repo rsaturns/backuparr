@@ -90,9 +90,9 @@ Good to know:
   names the file.
 - **The folder isn't copied at a single moment.** Each SQLite database is sound
   by itself, but two files can be from a few seconds or minutes apart.
-- **Other databases that keep their files open,** such as InfluxDB's, can be
-  copied half-written. Have the app export its own backup into a folder, and
-  back that folder up instead.
+- **Other databases that keep their files open,** such as InfluxDB's or an
+  encrypted SQLite database, can be copied half-written. Have the app export its
+  own backup into a folder, and back that folder up instead.
 - **A SQLite database on a network share** is only copied while nothing writes
   to it. One that's always being written to fails the backup, which names it.
 - **An app that runs on another computer,** such as your NAS: if it crashes in

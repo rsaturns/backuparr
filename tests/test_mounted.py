@@ -768,7 +768,7 @@ def test_an_entry_taken_back_leaves_no_trace(tmp_path):
         zf.writestr("first", b"1")
         start = zf.start_dir
         zf.writestr("again", os.urandom(50_000))
-        mounted._take_back(zf, start)
+        mounted.take_back(zf, start)
         zf.writestr("again", b"short")
     with _zipped(tmp_path / "b.zip", build) as zf:
         assert zf.testzip() is None and zf.namelist() == ["first", "again"] and zf.read("again") == b"short"

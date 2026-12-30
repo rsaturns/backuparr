@@ -363,6 +363,18 @@ def _as_it_is(name, folder):
 # Between two looks at a file, so a write after the second has another time
 # than one before it: a kernel's clock for these moves on every 10 ms at most.
 _TICK_S = 0.02
+# How far this machine's clock and a server's may be apart. A database last
+# written to longer ago than that isn't given a longer wait, as it needs where
+# times are in whole seconds.
+_CLOCKS_APART_S = 86_400
+
+
+def _tick(states):
+    """How long to wait between two looks at the files of states."""
+    now = time.time()
+    if any(mounted.whole_seconds(state) and abs(now - state[2] / 1e9) < _CLOCKS_APART_S for state in states if state):
+        return mounted.COARSE_MOMENT_S
+    return _TICK_S
 
 
 def _copy_at_rest(name, folder, dest, shared):
@@ -385,7 +397,7 @@ def _copy_at_rest(name, folder, dest, shared):
     def now():
         return [_as_it_is(each, folder) for each in names]
     before = now()
-    time.sleep(_TICK_S)
+    time.sleep(_tick(before))
     if now() != before:
         raise _Changed()
     if before[-1] is None:
@@ -398,12 +410,19 @@ def _copy_at_rest(name, folder, dest, shared):
         except FileNotFoundError:
             raise _Changed() from None
         except OSError as exc:
-            if exc.errno in (errno.ELOOP, errno.ENXIO):
+            if exc.errno not in (errno.ELOOP, errno.ENXIO):
+                raise
+            if each != name and exc.errno == errno.ELOOP:
+                raise sqlite3.DatabaseError(f"{each} beside it is a link, which Backuparr doesn't follow") from None
+            fd = None
+        if fd is not None and not stat.S_ISREG(os.fstat(fd).st_mode):
+            os.close(fd)
+            fd = None
+        if fd is None:
+            if each == name:
                 return None
-            raise
+            continue  # a folder, say, only named as a journal is
         with os.fdopen(fd, "rb") as src:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                return None
             mounted.forget_cached(fd)
             reader = mounted.FromServer(src) if shared else src
             try:
@@ -614,7 +633,7 @@ def _listed(root, folder, app, leave_out_folder=None):
     def unreadable(exc):
         # os.walk skips a folder it can't list unless told; one the app
         # removed meanwhile is left out.
-        if not isinstance(exc, FileNotFoundError):
+        if not isinstance(exc, FileNotFoundError) and not mounted.gone(exc.filename):
             raise exc
 
     for here, dirs, files in os.walk(top, onerror=unreadable):
@@ -656,6 +675,24 @@ def _gone(app, relative):
 def _unreadable(error, app, label, root, relative, exc):
     return error(f"{app}: can't read {relative} in {root} ({exc.strerror or type(exc).__name__}) - run Backuparr with "
                  f"{label}'s PUID:PGID, or give it read access to {label}'s files")
+
+
+def _unless_gone(error, app, label, root, relative, exc):
+    """Raises exc, or what to do about it when Backuparr has no access, unless
+    what's at relative went away: a share can say something else than that."""
+    if mounted.gone(os.path.join(root, *relative.split("/"))):
+        return
+    if isinstance(exc, PermissionError):
+        raise _unreadable(error, app, label, root, relative, exc) from None
+    raise exc
+
+
+def _state(root, relative):
+    """mounted.as_it_is() of the file at relative, None when it can't be told."""
+    try:
+        return mounted.as_it_is(os.path.join(root, *relative.split("/")))
+    except OSError:
+        return None
 
 
 def copy_database(root, relative, dest, app, error, any_app=False):
@@ -717,8 +754,11 @@ def folder_files(root, folder, work_dir, app, label, error, leave_out=None, leav
     called for each folder before its files, but not for root, and
     on_database(relative) for each database before it's copied. any_app: as
     for copy_database(), and a file on a share another computer can write to
-    is read as its server has it (mounted.FromServer). Each file is closed (and a copy deleted) once the
-    caller asks for the next, so one is open at a time."""
+    is read as its server has it (mounted.FromServer). A database its app
+    encrypts has no header, so it's given as a file, and its journal as
+    another: the log says when it changed between the two. Each file is closed
+    (and a copy deleted) once the caller asks for the next, so one is open at
+    a time."""
     os.makedirs(work_dir, exist_ok=True)
     disks = {}  # by device: whether another computer may write there
 
@@ -748,28 +788,43 @@ def folder_files(root, folder, work_dir, app, label, error, leave_out=None, leav
             try:
                 if _is_database(root, under(here, name), shared):
                     databases.add(name)
-            except PermissionError as exc:
-                raise _unreadable(error, app, label, root, under(here, name), exc) from None
+            except OSError as exc:
+                _unless_gone(error, app, label, root, under(here, name), exc)
         journals = {base + suffix for base in databases for suffix in JOURNALS}
+        # Each -wal or -journal of what isn't a database by its header: that file.
+        encrypted = {base + suffix: base for base in names if any_app and base not in databases
+                     for suffix in ("-wal", "-journal") if base + suffix in names}
+        states = {}
         for name in names:
             relative = under(here, name)
             if name in journals and name not in databases:
                 continue
             if name not in databases:
+                if name in encrypted.values():
+                    states[name] = _state(root, relative)
+                src = None
                 try:
                     src = mounted.open_in_place(root, relative)
-                except PermissionError as exc:
-                    raise _unreadable(error, app, label, root, relative, exc) from None
+                except OSError as exc:
+                    _unless_gone(error, app, label, root, relative, exc)
                 if src is None:
                     _gone(app, relative)
-                    continue
-                with src, _reader(src, shared) as reader:
-                    yield relative, reader, stat.S_IMODE(os.fstat(src.fileno()).st_mode)
+                else:
+                    with src, _reader(src, shared) as reader:
+                        yield relative, reader, stat.S_IMODE(os.fstat(src.fileno()).st_mode)
+                base = encrypted.get(name)
+                if base and _state(root, under(here, base)) != states[base]:
+                    logger.warning("%s: %s changed before %s was copied, so its copy may not be whole", app,
+                                   under(here, base), relative)
                 continue
             if on_database:
                 on_database(relative)
             try:
-                mode = copy_database(root, relative, copy, app, error, any_app)
+                mode = None
+                try:
+                    mode = copy_database(root, relative, copy, app, error, any_app)
+                except OSError as exc:
+                    _unless_gone(error, app, label, root, relative, exc)
                 if mode is None:
                     _gone(app, relative)
                     continue

@@ -517,8 +517,17 @@ class CustomFolderApp:
             src = getattr(src, "raw", src)
             there = os.fstat(src.fileno()).st_size if relative == database else 0
             self._largest = max(self._largest, there)
-            kind, reader = _compression(src), _Reader(src, lambda there=there: self._check_room(zf, dest_dir, there))
-            copied, steady = mounted.zip_steady_file(zf, relative, reader, mode, kind)
+            start, held = zf.start_dir, len(zf.filelist)
+            try:
+                kind, reader = _compression(src), _Reader(src, lambda there=there: self._check_room(zf, dest_dir, there))
+                copied, steady = mounted.zip_steady_file(zf, relative, reader, mode, kind)
+            except OSError as exc:
+                if exc.errno != errno.ESTALE or not mounted.gone(self._path(relative)):
+                    raise
+                if len(zf.filelist) > held:
+                    mounted.take_back(zf, start)
+                logger.warning("%s: left out %s - it went away while it was copied", NAME, relative)
+                continue
             if not steady:
                 logger.warning("%s: %s kept changing while it was copied, so its copy may not be whole", NAME, relative)
             files, size = files + 1, size + copied
