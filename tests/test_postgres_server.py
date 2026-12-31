@@ -110,6 +110,54 @@ def test_what_stops_a_restore_changes_nothing(server, tmp_path):
         postgres.check_restore("radarr", owner, contents)
 
 
+def test_a_view_the_backup_lacks_is_named_before_the_restore(server, tmp_path):
+    """LiteLLM makes usage views on a new install that an older one can lack
+    (#385's review): PostgreSQL's own error doesn't name the view."""
+    major, names = server
+    owner, dump = at(major, names["db"], names["app"]), str(tmp_path / "postgresql.dump")
+    postgres.dump("radarr", owner, major, dump)
+    contents = postgres.dump_contents("radarr", None, major, dump)
+
+    def run(sql):
+        postgres.query("test", owner, sql, major=major, read_only=False)
+    run('CREATE VIEW public."Alone" AS SELECT 1 AS one')  # uses no table: no reason to refuse
+    assert postgres.check_restore("radarr", owner, contents) == major
+    run('CREATE VIEW public."Newer" AS SELECT id FROM public."Movies"; '
+        'CREATE MATERIALIZED VIEW public."OnAView" AS SELECT title FROM public."Titles"')
+    with pytest.raises(postgres.PostgresError, match=r"drop them, then restore again \(Newer, OnAView\)"):
+        postgres.check_restore("radarr", owner, contents)
+    with pytest.raises(postgres.PostgresError, match="cannot drop"):  # as PostgreSQL would
+        postgres.restore("radarr", owner, major, dump)
+    run('DROP VIEW public."Newer"; DROP MATERIALIZED VIEW public."OnAView"')
+    assert postgres.check_restore("radarr", owner, contents) == major
+    postgres.restore("radarr", owner, major, dump)
+    assert count(major, names) == 500
+
+
+def test_a_partitioned_table_is_restored_into_an_empty_database_only(server, tmp_path):
+    """LiteLLM can split its request logs into partitions (#385's review)."""
+    major, names = server
+    owner, dump = at(major, names["db"], names["app"]), str(tmp_path / "postgresql.dump")
+
+    def run(sql):
+        postgres.query("test", owner, sql, major=major, read_only=False)
+    run('CREATE TABLE public."Logs" (id int, day date, PRIMARY KEY (id, day)) PARTITION BY RANGE (day); '
+        """CREATE TABLE public."Logs_p1" PARTITION OF public."Logs" FOR VALUES FROM ('2026-01-01') TO ('2026-01-02')""")
+    postgres.dump("radarr", owner, major, dump)
+    contents = postgres.dump_contents("radarr", None, major, dump)
+    # A newer one, as LiteLLM makes daily, isn't another database's table.
+    run("""CREATE TABLE public."Logs_p2" PARTITION OF public."Logs" FOR VALUES FROM ('2026-01-02') TO ('2026-01-03')""")
+    with pytest.raises(postgres.PostgresError, match="the database's Logs table is split into partitions"):
+        postgres.check_restore("radarr", owner, contents)
+    with pytest.raises(postgres.PostgresError, match="cannot drop inherited constraint"):  # as PostgreSQL would
+        postgres.restore("radarr", owner, major, dump)
+    run("DROP SCHEMA public CASCADE; CREATE SCHEMA public")  # the docs' way to empty it
+    assert postgres.check_restore("radarr", owner, contents) == major
+    postgres.restore("radarr", owner, major, dump)
+    assert count(major, names) == 500
+    assert {"Logs", "Logs_p1"} <= postgres.table_names("radarr", owner, major)
+
+
 def test_another_apps_database_is_never_replaced(server, tmp_path):
     """A Radarr backup aimed at Sonarr's database on the same server, owned by
     the same login, as the Servarr wiki sets them up (#326's review)."""

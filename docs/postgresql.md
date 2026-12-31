@@ -175,12 +175,17 @@ again once the restore is done. See [Seerr](apps/seerr.md#restoring) and
 LiteLLM is restored while it's stopped too, and only its database: see
 [LiteLLM](apps/litellm.md#restoring).
 
-Before changing anything, Backuparr refuses another PostgreSQL version than
-the backup's, any other session on the database, another login than the
-app's own, and a database with a table the backup doesn't have, such as
-another app's. It says why. It then replaces the database in one
-transaction, so a failure changes nothing, and so does a session that holds
-a lock on it for 30 seconds during the restore.
+Before changing anything, Backuparr refuses, saying why:
+
+- another PostgreSQL version than the backup's
+- any other session on the database
+- another login than the app's own
+- a database with a table the backup doesn't have, such as another app's
+- a view the backup doesn't have that uses the app's tables, and tables split
+  into partitions, as PostgreSQL can't replace those
+
+It then replaces the database in one transaction, so a failure changes nothing,
+and so does a session that holds a lock on it for 30 seconds during the restore.
 
 A restore runs code from the backup, so it takes the app's own login, the
 one on its card: another, a superuser's say, would run that code with its

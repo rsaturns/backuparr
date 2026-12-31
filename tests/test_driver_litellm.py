@@ -105,7 +105,7 @@ class FakePostgres:
         if "WHERE token" in sql:
             found = re.search(r"token = '([0-9a-f]{64})'", sql).group(1)
             return [[self.keys[found]]] if found in self.keys else []
-        assert "litellm_params" in sql
+        self.credentials_sql = sql
         return [[text] for text in self.credentials]
 
     def dump(self, label, settings, major, path):
@@ -307,11 +307,13 @@ def test_the_key_of_litellms_fips_build_is_derived_as_it_does():
     [], ["{}"], ["null"], ["not json"], [json.dumps([BOX["model"]])],
     [json.dumps({"model": "openai/gpt-5", "api_base": "https://a-provider.example/v1/with/a/long/path/to/its/models",
                  "rpm": 5, "nested": {"api_key": BOX["api_key"]}, "none": None})]])
-def test_with_nothing_stored_the_salt_key_cant_be_checked(server, pg, tmp_path, credentials):
+def test_with_nothing_stored_the_salt_key_cant_be_checked(server, pg, tmp_path, caplog, credentials):
     pg.credentials = credentials
     assert app(salt_key="sk-any").test_connection().endswith(
-        "; the salt key couldn't be checked, as LiteLLM has no stored credentials yet")
+        "; the salt key couldn't be checked, as LiteLLM has no stored credentials to check it with")
+    caplog.clear()
     app(salt_key="sk-any").backup(str(tmp_path / "work"))
+    assert "the salt key couldn't be checked" in caplog.text
 
 
 def test_values_stored_as_a_json_string_are_read_too(server, pg):
@@ -324,6 +326,32 @@ def test_values_from_an_older_key_are_counted_and_dont_stop_the_backup(server, p
     assert app(salt_key=SALT).test_connection().endswith("; the salt key opens only 2 of LiteLLM's 3 stored values")
     app(salt_key=SALT).backup(str(tmp_path / "work"))
     assert "the salt key opens 2 of LiteLLM's 3 stored values" in caplog.text
+
+
+def test_a_key_litellm_had_before_is_refused(server, pg, tmp_path):
+    """#385's review: it still opens the older rows, and every backup would
+    hold a key that doesn't open the credentials in use."""
+    pg.credentials = [json.dumps(BOX), json.dumps(BOX_MASTER)]  # newest first, as the query orders them
+    for attempt in both(tmp_path):
+        assert refused(attempt, salt_key=MASTER) == (
+            "this salt key is an older one, as LiteLLM's newest credentials are encrypted with another: enter the one "
+            "LiteLLM has now.")
+    assert "ORDER BY at DESC NULLS LAST" in pg.credentials_sql
+    assert not any(call[0] == "dump" for call in pg.calls)
+
+
+def test_the_newest_row_without_a_secret_doesnt_decide(server, pg):
+    pg.credentials = [json.dumps({"rpm": 5}), json.dumps(BOX)]
+    assert app(salt_key=SALT).test_connection().endswith(", the salt key is right")
+
+
+def test_only_the_tables_this_litellm_has_are_read(server, pg):
+    """Those of MCP servers and saved environment variables too, where they are."""
+    app(salt_key=SALT).test_connection()
+    assert "LiteLLM_MCPServerTable" not in pg.credentials_sql and pg.credentials_sql.count("UNION ALL") == 1
+    pg.tables |= {"LiteLLM_MCPServerTable", "LiteLLM_Config"}
+    app(salt_key=SALT).test_connection()
+    assert pg.credentials_sql.count("UNION ALL") == 3 and "param_name = 'environment_variables'" in pg.credentials_sql
 
 
 def test_without_a_salt_key_backups_run_and_say_to_keep_it(server, pg, tmp_path, caplog):
@@ -468,13 +496,30 @@ def test_a_proxys_404_means_its_stopped(archive, server, pg, tmp_path):
 
 
 def test_keys_that_dont_fit_the_restored_data_are_said_and_dont_fail_it(archive, pg, tmp_path):
-    pg.keys, pg.credentials = {}, [json.dumps(BOX_MASTER)]
+    pg.keys, pg.credentials = {}, [json.dumps(BOX_MASTER), json.dumps(BOX)]  # its own key opens only the older
     result, message = restore(archive, tmp_path)
     assert result["attention"] and ("restore", 18) in pg.calls
     assert message == (
         "litellm-2 restore complete: start LiteLLM again to load it; the salt key in Settings doesn't open the restored "
         "credentials, so LiteLLM needs the one it had when this backup was made; the virtual key in Settings isn't in "
         "the backup, so make a new one and enter it there")
+
+
+@pytest.mark.parametrize("change", [{"keys": {}}, {"credentials": [json.dumps(BOX_MASTER)]}])
+def test_either_key_that_doesnt_fit_makes_the_message_a_warning(archive, pg, tmp_path, change):
+    for name, value in change.items():
+        setattr(pg, name, value)
+    assert restore(archive, tmp_path)[0]["attention"]
+
+
+def test_a_litellm_starting_again_meanwhile_is_not_restored_over(archive, server, pg, tmp_path, monkeypatch):
+    """Asked again just before the database is replaced, and no clear answer
+    then counts as running too."""
+    answers = iter([True, None])
+    monkeypatch.setattr(litellm, "stopped", lambda *args: next(answers))
+    with pytest.raises(LiteLLMError, match="stop LiteLLM before restoring its database: it's still answering"):
+        restore(archive, tmp_path)
+    assert pg.calls == []
 
 
 def test_a_restore_elsewhere_checks_neither_key(archive, pg, tmp_path):

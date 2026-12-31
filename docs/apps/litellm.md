@@ -87,8 +87,13 @@ card, or keep it somewhere safe yourself.
 
 With it on the card, each backup holds it, and Test connection and every backup
 check it: Backuparr opens LiteLLM's stored credentials with it and throws the
-result away. A wrong key is refused. Until LiteLLM has a stored credential,
-there's nothing to check it with, and Test connection says so.
+result away. A wrong key is refused, and so is one LiteLLM had before: its newest
+credentials decide. Until LiteLLM has a stored credential, there's nothing to
+check it with, and Test connection and the backup's log say so.
+
+{: .note }
+Without a `LITELLM_SALT_KEY`, that's the master key, which gives full access to
+LiteLLM: keep a downloaded backup as safe as the key itself.
 
 ### config.yaml
 
@@ -115,7 +120,8 @@ A zip with the database's dump and `litellm.zip`, which holds the rest:
 | The salt key | If it's on the card: `salt-key.txt` in `litellm.zip` |
 | `config.yaml` | If it's on the card, in `litellm.zip` |
 | Files that `config.yaml` includes, or a config in a storage bucket | No |
-| Other environment variables, the master key included | No |
+| The master key | Only if it's the salt key on the card, as LiteLLM has no `LITELLM_SALT_KEY` |
+| Other environment variables | No |
 | Redis, and request logs kept outside the database | No |
 
 It's always encrypted: it holds password and key hashes, the providers' and SSO
@@ -158,6 +164,37 @@ Good to know:
 - **Anything else on the database,** such as pgAdmin or a connection pooler,
   stops the restore until it's closed. LiteLLM's built-in PgBouncer stops with
   LiteLLM.
+- **Views the backup doesn't have** stop it too, and Backuparr names them. A
+  LiteLLM first installed long ago can lack some of the usage views a new install
+  makes. Drop the ones it names, then restore again: see
+  [Emptying the database](#emptying-the-database).
+- **Partitioned request logs** (LiteLLM's `use_spend_logs_partitioning`) can't be
+  replaced in place, a limit of PostgreSQL: empty the database first.
+
+### Emptying the database
+
+Only when Backuparr says a restore needs it. The names are from LiteLLM's Compose
+file.
+
+{: .warning }
+Emptying it deletes everything LiteLLM has now, before the restore: make a backup
+first.
+
+1. Pick the backup on the **Restore** tab while LiteLLM is running, so its version
+   is checked, then stop LiteLLM.
+2. To drop only a view Backuparr named:
+
+   ```sh
+   docker compose exec db psql -U llmproxy -d litellm -c 'DROP VIEW "Last30dTopEndUsersSpend"'
+   ```
+
+3. Or to empty the whole database:
+
+   ```sh
+   docker compose exec db psql -U llmproxy -d litellm -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public'
+   ```
+
+4. Click **Restore**, then start LiteLLM again.
 
 ### Onto a new install
 
@@ -195,4 +232,5 @@ without Backuparr:
 | This database doesn't hold this virtual key | The host or name is another database's, or the key is the master key |
 | PostgreSQL asked for the password in plain text | Cloud logins that use a token instead of a password (AWS IAM, Azure) aren't supported: give LiteLLM a login with a SCRAM password |
 | LiteLLM's tables are in another schema | Only PostgreSQL's `public` schema is read, LiteLLM's default |
+| This salt key is an older one | LiteLLM's key was changed since: enter the one it has now |
 | This isn't the key LiteLLM's credentials are encrypted with | Enter `LITELLM_SALT_KEY`, or the master key if LiteLLM has no salt key |

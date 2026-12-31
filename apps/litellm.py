@@ -24,8 +24,9 @@ THE SALT KEY: LiteLLM encrypts the credentials it stores with
 LITELLM_SALT_KEY, or its master key without one. It's in LiteLLM's environment
 only, and a restored database is of little use without it, so the card takes
 it. It's checked by opening stored values, which are thrown away (_opens()).
-Every text value of a model's litellm_params and of a credential is stored
-encrypted, so when none of them opens, the key is wrong.
+_STORED lists where every secret is stored encrypted. The newest row decides:
+LiteLLM wrote it with the key it has now, while an older key can still open
+rows from before it was changed.
 
 A restore replaces the database while LiteLLM is stopped, all or nothing
 (postgres.restore_database()). The salt key and config.yaml aren't put back:
@@ -76,12 +77,17 @@ _CLOUD_LOGIN = (re.compile(r"server requested a cleartext password"),
                 "PostgreSQL asked for the password in plain text, as cloud logins with a token do (AWS IAM or Azure): "
                 "LiteLLM needs a database login with a SCRAM password")
 
-# Where the salt key's check looks: the newest rows of the two tables whose
-# text values LiteLLM always encrypts.
-_CREDENTIALS = """(SELECT litellm_params::text FROM ONLY public."LiteLLM_ProxyModelTable"
- ORDER BY updated_at DESC NULLS LAST LIMIT 500) UNION ALL
-(SELECT credential_values::text FROM ONLY public."LiteLLM_CredentialsTable"
- ORDER BY updated_at DESC NULLS LAST LIMIT 500)"""
+# Where the salt key's check looks, by table: when each row was written and its
+# JSON, in the columns whose secrets both 1.84.0 and 1.116.0 always encrypt
+# (1.116.0's own list, with others: proxy/db/master_key_migration.py).
+_STORED = {
+    "LiteLLM_ProxyModelTable": 'SELECT updated_at, litellm_params::text FROM ONLY public."LiteLLM_ProxyModelTable"',
+    "LiteLLM_CredentialsTable": 'SELECT updated_at, credential_values::text FROM ONLY public."LiteLLM_CredentialsTable"',
+    "LiteLLM_MCPServerTable": 'SELECT updated_at, credentials::text FROM ONLY public."LiteLLM_MCPServerTable"',
+    # Settings saved in its web UI, without a time: they decide only alone.
+    "LiteLLM_Config": "SELECT NULL::timestamp, param_value::text FROM ONLY public.\"LiteLLM_Config\" "
+                      "WHERE param_name = 'environment_variables'"}
+_MAX_ROWS = 1000
 # How LiteLLM stores them (common_utils/encrypt_decrypt_utils.py): AES-256-GCM
 # behind this mark, or XSalsa20-Poly1305 in base64 without one: a 24-byte
 # nonce and a 16-byte tag at least, so 56 characters.
@@ -307,25 +313,36 @@ class LiteLLMApp(postgres.AppDatabase):
         return super()._check_database(settings)
 
     def _salt_key_opens(self, settings, major):
-        """(how many of the newest stored values the card's salt key opens,
-        how many there are)."""
-        rows = postgres.query(self.name, settings, _CREDENTIALS, major=major)
-        values = [value for row in rows for value in _stored_values(row[0])]
-        return sum(_opens(value, self.salt_key) for value in values), len(values)
+        """(whether the card's salt key opens the newest row with encrypted
+        values, or None without one, how many values it opens, how many
+        there are)."""
+        present = postgres.table_names(self.name, settings, major)
+        selects = [select for table, select in _STORED.items() if table in present]
+        rows = postgres.query(self.name, settings, f"SELECT stored.value FROM ({' UNION ALL '.join(selects)}) "
+                              f"AS stored(at, value) ORDER BY at DESC NULLS LAST LIMIT {_MAX_ROWS}",
+                              major=major) if selects else []
+        opened = [[_opens(value, self.salt_key) for value in values]
+                  for values in (_stored_values(row[0]) for row in rows) if values]
+        return (any(opened[0]) if opened else None), sum(map(sum, opened)), sum(map(len, opened))
 
     def _check_salt_key(self, settings, major):
         """Test connection's and each backup's check of the card's salt key.
         Returns what Test connection says of it."""
         if not self.salt_key:
             return "; keep its salt key somewhere safe, as the backups don't hold it"
-        opened, stored = self._salt_key_opens(settings, major)
-        if not stored:
-            return "; the salt key couldn't be checked, as LiteLLM has no stored credentials yet"
+        right, opened, stored = self._salt_key_opens(settings, major)
+        if right is None:
+            logger.warning("litellm: the salt key couldn't be checked, as LiteLLM has no stored credentials to check it "
+                           "with")
+            return "; the salt key couldn't be checked, as LiteLLM has no stored credentials to check it with"
         if not opened:
             raise LiteLLMError("litellm: this isn't the key LiteLLM's credentials are encrypted with: check the salt "
                                "key.")
+        if not right:
+            raise LiteLLMError("litellm: this salt key is an older one, as LiteLLM's newest credentials are encrypted "
+                               "with another: enter the one LiteLLM has now.")
         if opened < stored:
-            # Stored with a key LiteLLM had before: it can't read them either.
+            # Stored with a key LiteLLM had before: with this one, it can't read them.
             logger.warning("litellm: the salt key opens %d of LiteLLM's %d stored values: the others were encrypted "
                            "with another key, so LiteLLM can't read them either", opened, stored)
             return f"; the salt key opens only {opened} of LiteLLM's {stored} stored values"
@@ -346,14 +363,12 @@ class LiteLLMApp(postgres.AppDatabase):
         if not all(name.lower().endswith(_CONFIG_SUFFIXES) for name in (path, os.path.realpath(path))):
             raise LiteLLMError("litellm: the config file must be a .yaml or .yml file")
         try:
-            # Not blocking: a pipe in its place would never answer.
-            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
-            with os.fdopen(fd, "rb") as f:
-                mode = os.fstat(fd).st_mode
-                if stat.S_ISDIR(mode):
-                    raise IsADirectoryError
-                if not stat.S_ISREG(mode):
-                    raise LiteLLMError(f"litellm: the config file {path} isn't a file")
+            mode = os.stat(path).st_mode
+            if stat.S_ISDIR(mode):
+                raise IsADirectoryError
+            if not stat.S_ISREG(mode):  # a pipe, say, which would never answer
+                raise LiteLLMError(f"litellm: the config file {path} isn't a file")
+            with open(path, "rb") as f:
                 content = f.read(_MAX_CONFIG + 1)
         except FileNotFoundError:
             raise LiteLLMError(f"litellm: the config file {path} doesn't exist in this container - mount it there") \
@@ -442,13 +457,12 @@ class LiteLLMApp(postgres.AppDatabase):
 
     def _fits(self, settings, card_key):
         """What doesn't fit the restored database: (whether the card's virtual
-        key isn't in it, whether its salt key opens none of the credentials).
+        key isn't in it, whether its salt key doesn't open the credentials).
         The restore is done, so this never fails it."""
         try:
             major = postgres.server_major(self.name, settings)
             key_missing = bool(card_key) and self._limited(settings, major, card_key) is None
-            opened, stored = self._salt_key_opens(settings, major) if self.salt_key else (0, 0)
-            return key_missing, bool(stored and not opened)
+            return key_missing, bool(self.salt_key) and self._salt_key_opens(settings, major)[0] is False
         except Exception as exc:  # noqa: BLE001 - whatever it is, the restore worked
             logger.warning("litellm: the database is restored, but Backuparr couldn't check the keys in Settings "
                            "against it (%s): start LiteLLM, then run Test connection", type(exc).__name__)
