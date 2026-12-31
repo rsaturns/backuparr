@@ -18,6 +18,10 @@ Seerr has no backup API, so Backuparr reads **Seerr's config folder**: its
          - /share/Container/seerr/config:/mnt/seerr:ro   # drop :ro to restore from the web UI
    ```
 
+   If Seerr runs on another computer, such as your NAS, keep `:ro` except while
+   restoring: reading its database over a writable network share can crash
+   Seerr.
+
 2. On Seerr's card, enter the URL and the API key from **Settings > General**.
    Seerr only accepts its API key once its setup is finished.
 3. Set **Data folder** to `/mnt/seerr`.
