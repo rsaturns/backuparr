@@ -67,10 +67,16 @@ ARG TARGETARCH
 # The PostgreSQL clients (#301), one per supported server version: a dump and
 # its restore always use the server's own major version
 # (apps/postgres.py SUPPORTED_MAJORS). From Alpine, so they update with it.
+# Versions with a security fix the pinned python image doesn't have yet: a
+# mirror that lags then fails the build, instead of an image going out
+# without the fix. Drop a line once the python image has it.
+# sqlite-libs 3.54.1-r2: CVE-2026-154739, CVE-2026-154740.
+# musl 1.2.6-r9: OVE-20261229-0001 and more fixes for CVE-2026-107891.
 ARG ALPINE_UPDATES=
 RUN apk upgrade --no-cache \
     && apk add --no-cache bash tzdata su-exec \
         postgresql17-client postgresql18-client postgresql19-client \
+        "sqlite-libs>=3.54.1-r2" "musl>=1.2.6-r9" \
     && cd /tmp \
     && wget -q "https://downloads.rclone.org/v${RCLONE_VERSION}/rclone-v${RCLONE_VERSION}-linux-${TARGETARCH}.zip" \
     && case "$TARGETARCH" in amd64) sum="$RCLONE_SHA256_AMD64" ;; arm64) sum="$RCLONE_SHA256_ARM64" ;; *) sum=none ;; esac \
