@@ -13,7 +13,7 @@ Jellyfin's and LazyLibrarian's APIs can't download the backup they create,
 so it's picked up from the mounted folder; Emby, Seerr, Vaultwarden,
 Navidrome and Bitwarden have no backup API, so their files are read from their mounted
 folders, as is Custom folder's, for an app Backuparr doesn't know, as are the backups GitLab makes itself; and Plex's settings and server identity come from its mounted data
-folder. Settings come from config_store, not environment variables.
+folder. LiteLLM has only its PostgreSQL database, which is dumped. Settings come from config_store, not environment variables.
 """
 import json
 import logging
@@ -50,6 +50,7 @@ from apps.jellyfin import JellyfinApp
 from apps.jellystat import JellystatApp
 from apps.lazylibrarian import LazyLibrarianApp
 from apps.lidarr import LidarrApp
+from apps.litellm import LiteLLMApp
 from apps.nzbget import NzbgetApp
 from apps.opnsense import OpnsenseApp
 from apps.pfsense import PfsenseApp
@@ -305,6 +306,7 @@ DRIVERS = {
     "audiobookshelf": AudiobookshelfApp,
     "navidrome": NavidromeApp,
     "jellystat": JellystatApp,
+    "litellm": LiteLLMApp,
     "customfolder": CustomFolderApp,
 }
 

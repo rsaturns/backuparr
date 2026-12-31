@@ -637,6 +637,25 @@ def _jellystat_done(result):
     return "{name} restore complete" + (f": {'; '.join(notes)}" if notes else ", Jellystat has the backup's data")
 
 
+def _litellm(app, tmp_dir, local_zip, options):
+    """LiteLLM's restore, while it's stopped: its database (#385). Its salt
+    key and config.yaml stay in the backup, for the user to put back."""
+    if not archive_check.holds_postgresql(local_zip):
+        raise AppError(f"{app.name}: this file isn't a LiteLLM backup made by Backuparr")
+    result = _with_database(app, tmp_dir, local_zip, options)
+    return {**result, "attention": result["attention"] or result["salt_changed"]}
+
+
+def _litellm_done(result):
+    notes = ["start LiteLLM again to load it"]
+    if result.get("salt_changed"):
+        notes.append("the salt key in Settings doesn't open the restored credentials, so LiteLLM needs the one it had "
+                     "when this backup was made")
+    if result.get("key_changed"):
+        notes.append("the virtual key in Settings isn't in the backup, so make a new one and enter it there")
+    return "{name} restore complete: " + "; ".join(notes)
+
+
 def _truenas(app, tmp_dir, local_file, options):
     # card_key: the card's own key, None when the restore goes to another URL
     # (webui.backups._card_key); card_username: the account it belongs to;
@@ -813,6 +832,7 @@ RESTORES = {
     "audiobookshelf": Restore("restoring {name}: Audiobookshelf replaces its database and images with the backup's",
                               _audiobookshelf, _audiobookshelf_done),
     "jellystat": Restore("restoring {name}: Jellystat adds the backup's data to its own", _jellystat, _jellystat_done),
+    "litellm": Restore("restoring {name}'s database", _litellm, _litellm_done),
     "navidrome": Restore("writing the backup into {name}'s data folder", _navidrome, _navidrome_done),
     "customfolder": Restore("writing the backup into {name}'s folder", _customfolder, _customfolder_done),
 }
@@ -828,7 +848,7 @@ def _restore_for(app_name):
 def restore_step(app_name, postgresql=False):
     """What the log says while app_name's restore runs. postgresql: the
     backup holds a PostgreSQL dump, restored first (#301)."""
-    if postgresql:
+    if postgresql and instance_type(app_name) != "litellm":  # whose database is all that's restored
         # Vaultwarden's own backup is its files: RSA key, attachments, Sends and settings.
         then = "files" if instance_type(app_name) == "vaultwarden" else "settings"
         return f"restoring {app_name}'s database first, then its {then}"
