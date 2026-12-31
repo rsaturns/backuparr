@@ -20,7 +20,7 @@ from backups import storage_estimate
 from apps import cert_pin
 from apps.http_headers import app_connection_config, same_origin
 from backups.backup import branded, humanize_error, log_failure
-from core.config_store import (DEST_NAMES, SECRET_EXTRA_FIELDS, app_meta, field_shown, instance_ids, instance_type, key_required, load_config,
+from core.config_store import (DEST_NAMES, SECRET_EXTRA_FIELDS, app_meta, field_shown, instance_ids, instance_type, has_version, key_required, load_config, needs_url,
                                recorded_metadata, restore_supported)
 from webui import cookies
 from webui.body import json_object
@@ -548,7 +548,7 @@ def _version_gate(app_name, file, app_cfg):
     """The restore's first step: the backup must come from the installed
     version. An app restored while stopped can't be asked, so it needs the
     check the Restore tab ran while it was still running."""
-    log.info("restore: checking %s's version...", app_name)
+    log.info("restore: checking %s's %s...", app_name, "version" if has_version(app_name) else "folder")
     try:
         result = rv.check(app_name, file, app_cfg)
     except rv.BackupRefused:
@@ -823,6 +823,9 @@ def _restore_fields(app_name, data):
     if not isinstance(given, dict) or not set(given) <= set(fields):
         return None, (jsonify({"error": f"{app_name}: restore_fields holds something this restore doesn't ask for"}),
                       400)
+    needed = next((field for field in fields.values() if field.get("required") and not given.get(field["name"])), None)
+    if needed:
+        return None, (jsonify({"error": branded(f"{app_name}: tick \"{needed['label']}\" first", load_config()["apps"].get(app_name))}), 400)
     for name, value in given.items():
         if fields[name].get("type") == "switch":
             problem = None if isinstance(value, bool) else f"{name} must be true or false"
@@ -897,7 +900,7 @@ def _restore_target(dest_id, app_name, data):
     if override:
         allowed = _restore_override_fields(app_name)
         app_cfg = dict(app_cfg)
-        if override.get("url") and override["url"] != app_cfg.get("url"):
+        if needs_url(app_name) and override.get("url") and override["url"] != app_cfg.get("url"):
             # The saved key, login and passwords belong to the configured app:
             # never take them to another address. The override gives its own.
             elsewhere = True
@@ -965,7 +968,7 @@ def _restore_target(dest_id, app_name, data):
     if missing:
         return None, None, None, (jsonify({"error": f"{app_name}: enter the {missing['label']} for that URL - "
                                                     "the saved one only goes to the app's own URL"}), 400)
-    if not app_cfg.get("url") or (needs_key and not app_cfg.get("api_key")):
+    if (needs_url(app_name) and not app_cfg.get("url")) or (needs_key and not app_cfg.get("api_key")):
         return None, None, None, (jsonify({"error": f"{app_name} is not configured"}), 400)
     error = _restore_certificate(app_name, data, cfg["apps"][app_name], app_cfg)
     if error:

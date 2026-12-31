@@ -31,7 +31,7 @@ class ConfigError(RuntimeError):
     truncated by a full disk, ...). The message says what to do about it."""
 
 
-APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf", "dispatcharr", "gitlab", "reactiveresume", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome", "technitium", "audiobookshelf", "navidrome", "jellystat"]
+APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf", "dispatcharr", "gitlab", "reactiveresume", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome", "technitium", "audiobookshelf", "navidrome", "jellystat", "customfolder"]
 
 # encrypt: whether its backups are encrypted (#147) - on unless turned off,
 # and ignored for an app whose APP_META sets always_encrypted.
@@ -42,7 +42,7 @@ DEFAULT_APP = {"enabled": False, "url": "", "api_key": "", "username": "", "pass
 # archive names never change; each extra one is "<app>-<suffix>" (radarr-4k),
 # an id fixed when it's added because it names the instance's backup folder.
 # Only its display name can change later.
-MULTI_INSTANCE_APPS = ("radarr", "sonarr", "lidarr", "whisparr", "bookshelf", "pihole", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "synology", "qnap", "dispatcharr", "reactiveresume", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome", "technitium", "audiobookshelf", "jellystat")
+MULTI_INSTANCE_APPS = ("radarr", "sonarr", "lidarr", "whisparr", "bookshelf", "pihole", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "synology", "qnap", "dispatcharr", "reactiveresume", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome", "technitium", "audiobookshelf", "jellystat", "customfolder")
 MAX_EXTRA_INSTANCES = 10
 _EXTRA_INSTANCE_ID = re.compile(rf"({'|'.join(MULTI_INSTANCE_APPS)})-([a-z0-9]+(?:-[a-z0-9]+)*)")
 _MAX_INSTANCE_ID_LENGTH = 40
@@ -130,6 +130,7 @@ _APP_CATEGORY = {
     "gitlab": "productivity", "mealie": "productivity", "reactiveresume": "productivity",
     "stirlingpdf": "productivity",
     "portainer": "server", "qnap": "server", "synology": "server", "truenas": "server", "unraid": "server",
+    "customfolder": "server",
 }
 
 # An app's "icon_dark", if any, replaces its "icon" in the dark theme: the
@@ -147,7 +148,7 @@ _APP_CATEGORY = {
 # for, for that restore only and never saved (Portainer's setup token); a
 # "switch" one is a tick, and an "asked" one is shown only when the restore
 # check names it (the driver's restore_asks(): Technitium's cluster tick,
-# #288). restore_trusts_certificate: its backup brings back its own
+# #288), and a "required" one has to be ticked or filled in. restore_trusts_certificate: its backup brings back its own
 # certificate, or the restore can go to a server with another, so a new
 # install's is trusted on the Restore tab for that restore only.
 # restore_without_key: its restore goes onto a new install, which has no key
@@ -161,6 +162,10 @@ _APP_CATEGORY = {
 # on the card and is then pinned (trusted_cert, apps/cert_pin.py, #153).
 # https_only: its card takes only an https:// URL, as the app revokes a key
 # sent over plain HTTP (TrueNAS, #293); the driver refuses one too.
+# no_url: there's no app to reach, only a folder (Custom folder, #338): no URL
+# is asked for or needed. named: its first card has a name too, as extra ones
+# do. no_version: it can't say its version, so its backups record none and its
+# restores don't compare one.
 # postgres: it can keep its data in PostgreSQL (#301): its extra_fields hold
 # postgres_fields(), and its database's certificate can be pinned the same
 # way (db_trusted_cert).
@@ -1029,6 +1034,31 @@ APP_META = [
         },
     },
     {
+        "id": "customfolder",
+        "label": "Custom folder",
+        "icon": "custom-folder.svg",
+        # Any one mounted folder, of an app Backuparr doesn't know (#338) - see
+        # apps/customfolder.py. It isn't counted as an app in the docs.
+        "key_required": False,
+        "no_api_key": True,
+        "no_url": True,
+        "named": True,
+        "no_version": True,
+        "extra_fields": [
+            {"name": "data_dir", "label": "Folder", "type": "text", "required": True, "placeholder": "/mnt/myapp",
+             "help": "the app's folder as mounted here; read-write to restore"},
+            {"name": "leave_out", "label": "Leave out", "type": "text", "option": True, "placeholder": "cache, logs",
+             "help": "optional: files or folders in it to skip, separated by commas"},
+        ],
+        "multi_instance": True,
+        "max_extra_instances": MAX_EXTRA_INSTANCES,
+        "restore_fields": [
+            {"name": "app_stopped", "type": "switch", "required": True, "label": "The app is stopped",
+             "help": "nothing is using this folder"},
+        ],
+        "restore_warning": {"lead": "Stop the app first", "text": "- Backuparr can't always tell that it's running. The backup's files replace the ones in the folder, and files that aren't in the backup are left alone. Start the app again afterwards."},
+    },
+    {
         "id": "gitlab",
         "label": "GitLab",
         "icon": "gitlab.svg",
@@ -1162,7 +1192,7 @@ SELF_APP = {"id": "backuparr", "label": "Backuparr", "icon": "logo.png", "catego
 DOCS_URL = "https://docs.backuparr.com/"
 SETUP_SECTION = "setting-it-up"
 _DOCS_PAGE = {"radarr": "servarr", "sonarr": "servarr", "lidarr": "servarr", "prowlarr": "servarr",
-              "reactiveresume": "reactive-resume", "stirlingpdf": "stirling-pdf"}
+              "reactiveresume": "reactive-resume", "stirlingpdf": "stirling-pdf", "customfolder": "custom-folder"}
 
 
 def docs_page(app_type):
@@ -1817,19 +1847,31 @@ def recorded_metadata(name, entry):
 def app_label(app_id, app_cfg=None):
     """An app or instance id's name as its card shows it: "Pi-hole",
     "Radarr (4K)" - an instance's own name from its settings, or the end of
-    its id."""
+    its id. A "named" app's first card has a name too (#338)."""
     if app_id == SELF_APP["id"]:
         return SELF_APP["label"]
     meta = app_meta(app_id)
     if not meta:
         return app_id
-    if instance_type(app_id) == app_id:
-        return meta["label"]
-    return f"{meta['label']} ({(app_cfg or {}).get('name') or app_id[len(meta['id']) + 1:]})"
+    first = instance_type(app_id) == app_id
+    own = (app_cfg or {}).get("name") if meta.get("named") or not first else None
+    name = own or app_id[len(meta["id"]) + 1:]
+    return f"{meta['label']} ({name})" if name else meta["label"]
 
 
 def key_required(name):
     return (app_meta(name) or {}).get("key_required", True)
+
+
+def needs_url(name):
+    """Whether an app is reached at a URL: all but Custom folder (#338)."""
+    return not (app_meta(name) or {}).get("no_url")
+
+
+def has_version(name):
+    """Whether an app can say its version, which its restores compare: all but
+    Custom folder (#338)."""
+    return not (app_meta(name) or {}).get("no_version")
 
 
 def restore_supported(name):

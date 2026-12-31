@@ -8,7 +8,7 @@ has_toc: false
 # Apps
 
 How each app is backed up and restored. Each app's page has its setup and
-the details.
+the details. For an app that isn't here, see [Any other app](#any-other-app).
 
 ## Media Management
 
@@ -91,6 +91,15 @@ in, it needs its login on the card or **Disabled for Local Addresses** - see
 | [Synology DSM](synology.md) (7 and 6.2) | Its settings, not your data, from its web UI | By hand |
 | [QNAP QuTS hero](qnap.md) (h5.2+) | Its settings, not your data, from its web UI | By hand |
 | [TrueNAS](truenas.md) (25.10+) | Its configuration, not your data, over its API | From the web UI, or by hand |
+
+## Any other app
+
+| | Backed up | Restored |
+|---|---|---|
+| [Custom folder](custom-folder.md) | Any folder you mount, with its SQLite databases copied safely | From the web UI, while the app is stopped, or by hand |
+
+It's under **Server** on the Settings tab. Database servers' folders, such as
+PostgreSQL's, can't be backed up this way.
 
 ## Good to know
 

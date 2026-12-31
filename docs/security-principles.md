@@ -83,7 +83,8 @@ this:
   Seerr, Dispatcharr, Audiobookshelf, Navidrome, Jellystat, AdGuard Home, Pi-hole, Technitium DNS Server, Bitwarden, Vaultwarden, OPNsense, pfSense,
   UniFi, Home Assistant, GitLab, Mealie, Reactive Resume, Stirling-PDF,
   Portainer, Unraid, Synology DSM, QNAP QuTS hero, TrueNAS and Backuparr's own
-  backup.
+  backup. For a [Custom folder](apps/custom-folder.md), Backuparr can't know what
+  it holds: leave the switch on if that's secrets.
 - **Checked before upload.** Each backup is checked to be whole before it's
   encrypted, and the encrypted file is checked to decrypt back to it before
   it's uploaded. See [The check before upload](backups.md#the-check-before-upload).

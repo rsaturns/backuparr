@@ -10,8 +10,8 @@ offers a backup, and sends the result to the destinations you enable, through
 [rclone](https://rclone.org/) or, for Proton Drive, Proton's own command-line
 app.
 
-![Apps grouped by category feed Backuparr, which uploads backups to Local Storage, Google Drive, Microsoft OneDrive, Dropbox, Proton Drive and Cloud Storage. Cloud Storage supports AWS S3, Backblaze B2, Cloudflare R2, Wasabi, MinIO and other S3-compatible buckets.]({{ '/architecture-diagram.png' | relative_url }}){: .light-only loading="lazy" width="1200" height="1110" }
-![Apps grouped by category feed Backuparr, which uploads backups to Local Storage, Google Drive, Microsoft OneDrive, Dropbox, Proton Drive and Cloud Storage. Cloud Storage supports AWS S3, Backblaze B2, Cloudflare R2, Wasabi, MinIO and other S3-compatible buckets.]({{ '/architecture-diagram-dark.png' | relative_url }}){: .dark-only loading="lazy" width="1200" height="1110" }
+![Apps grouped by category feed Backuparr, which uploads backups to Local Storage, Google Drive, Microsoft OneDrive, Dropbox, Proton Drive and Cloud Storage. Cloud Storage supports AWS S3, Backblaze B2, Cloudflare R2, Wasabi, MinIO and other S3-compatible buckets.]({{ '/architecture-diagram.png' | relative_url }}){: .light-only loading="lazy" width="1200" height="1160" }
+![Apps grouped by category feed Backuparr, which uploads backups to Local Storage, Google Drive, Microsoft OneDrive, Dropbox, Proton Drive and Cloud Storage. Cloud Storage supports AWS S3, Backblaze B2, Cloudflare R2, Wasabi, MinIO and other S3-compatible buckets.]({{ '/architecture-diagram-dark.png' | relative_url }}){: .dark-only loading="lazy" width="1200" height="1160" }
 
 ## How a backup runs
 

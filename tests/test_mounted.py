@@ -684,3 +684,147 @@ def test_an_error_among_a_restores_writes_says_what_to_do(error, reason):
         with mounted.writing(Boom, "app", "App"):
             raise error
     assert str(caught.value) == f"app: the restore stopped partway ({reason}) - restore again before starting App"
+
+
+# ---- a folder whole: times, empty folders, read-only files (#338) -------------
+
+def _zipped(path, build):
+    with zipfile.ZipFile(path, "w") as zf:
+        build(zf)
+    return zipfile.ZipFile(path)
+
+
+@pytest.mark.parametrize("when", [1_600_000_001, 0, -86_400, 2**31 - 1])
+def test_a_files_time_is_kept_to_the_second_and_put_back(tmp_path, when):
+    """Zip's own time is local, in steps of 2 s, and starts in 1980."""
+    source = tmp_path / "file"
+    source.write_text("x")
+    os.utime(source, (when, when))
+    with open(source, "rb") as src, _zipped(tmp_path / "b.zip", lambda zf: mounted.zip_open_file(zf, "f", src, 0o644)) as zf:
+        info = zf.getinfo("f")
+    assert mounted.zipped_time(info) == when
+    (tmp_path / "app").mkdir()
+    assert mounted.write_in_place(io.BytesIO(b"y" * 100), str(tmp_path / "app"), "f", Boom, "app",
+                                  mtime=mounted.zipped_time(info)) is True
+    assert os.stat(tmp_path / "app/f").st_mtime == when
+
+
+def test_a_time_the_zip_cant_hold_is_left_to_zips_own(tmp_path):
+    source = tmp_path / "file"
+    source.write_text("x")
+    os.utime(source, (2**31, 2**31))
+    with open(source, "rb") as src, _zipped(tmp_path / "b.zip", lambda zf: mounted.zip_open_file(zf, "f", src, 0o644)) as zf:
+        assert mounted.zipped_time(zf.getinfo("f")) is None
+
+
+@pytest.mark.parametrize("extra", [b"", b"UT", b"UT\x05\x00", b"UT\x05\x00\x01\x00", b"UT\x01\x00\x02", b"\xff\xff\xff\xff"])
+def test_a_damaged_time_field_is_no_time(extra):
+    info = zipfile.ZipInfo("f")
+    info.extra = extra
+    assert mounted.zipped_time(info) is None
+
+
+def test_the_time_is_found_after_another_programs_field():
+    info = zipfile.ZipInfo("f")
+    info.extra = b"\x75\x70\x02\x00ab" + mounted._time_field(1_600_000_001)
+    assert mounted.zipped_time(info) == 1_600_000_001
+
+
+def test_a_read_only_file_is_only_written_over_when_asked(tmp_path):
+    if os.geteuid() == 0:
+        pytest.skip("root writes everywhere")
+    existing = tmp_path / "object"
+    existing.write_text("old")
+    existing.chmod(0o444)
+    with pytest.raises(PermissionError):
+        mounted.write_in_place(io.BytesIO(b"new"), str(tmp_path), "object", Boom, "app")
+    assert existing.read_text() == "old"
+    assert mounted.write_in_place(io.BytesIO(b"new"), str(tmp_path), "object", Boom, "app", mode=0o444, read_only=True) is True
+    assert existing.read_text() == "new" and stat.S_IMODE(existing.stat().st_mode) == 0o444
+
+
+def test_a_folder_is_made_opened_up_and_finished(tmp_path):
+    (tmp_path / "closed").mkdir()
+    (tmp_path / "closed").chmod(0o500)
+    for name in ("new", "new/inner", "closed"):
+        mounted.make_folder(str(tmp_path), name, Boom, "app")
+        assert os.access(tmp_path / name, os.W_OK)
+    assert mounted.finish_folder(str(tmp_path), "new/inner", 0o750, 1_600_000_001, "app") is True
+    info = os.stat(tmp_path / "new/inner")
+    assert stat.S_IMODE(info.st_mode) == 0o750 and info.st_mtime == 1_600_000_001
+    (tmp_path / "link").symlink_to(tmp_path / "new")
+    with pytest.raises(Boom, match="is a link"):
+        mounted.make_folder(str(tmp_path), "link", Boom, "app")
+    with pytest.raises(OSError):
+        mounted.finish_folder(str(tmp_path), "link", 0o777, None, "app")
+    assert stat.S_IMODE(os.stat(tmp_path / "new").st_mode) == 0o700  # private until it's finished
+    (tmp_path / "file").write_text("x")
+    with pytest.raises(Boom, match="isn't a folder"):
+        mounted.make_folder(str(tmp_path), "file", Boom, "app")
+
+
+def test_an_entry_taken_back_leaves_no_trace(tmp_path):
+    def build(zf):
+        zf.writestr("first", b"1")
+        start = zf.start_dir
+        zf.writestr("again", os.urandom(50_000))
+        mounted.take_back(zf, start)
+        zf.writestr("again", b"short")
+    with _zipped(tmp_path / "b.zip", build) as zf:
+        assert zf.testzip() is None and zf.namelist() == ["first", "again"] and zf.read("again") == b"short"
+    assert os.path.getsize(tmp_path / "b.zip") < 400
+
+
+def test_a_socket_is_not_a_file_to_open(tmp_path, monkeypatch):
+    import socket
+    monkeypatch.chdir(tmp_path)  # a socket's path has to be short
+    with socket.socket(socket.AF_UNIX) as listening:
+        listening.bind("s")
+        assert mounted.open_in_place(str(tmp_path), "s") is None
+
+
+def test_a_files_state_is_asked_of_its_server(tmp_path, monkeypatch):
+    """#338: over SMB, os.stat() answers from this machine's memory for a second or more."""
+    (tmp_path / "f").write_text("x")
+    info = os.stat(tmp_path / "f")
+    want = (info.st_ino, info.st_size, info.st_mtime_ns)
+    folder = os.open(tmp_path, os.O_RDONLY)
+    try:
+        with open(tmp_path / "f") as f:
+            asked = []
+            if hasattr(os, "statx"):
+                real = os.statx
+                monkeypatch.setattr(os, "statx", lambda *a, **k: asked.append(k["flags"]) or real(*a, **k))
+            assert mounted.as_it_is(f.fileno()) == mounted.as_it_is("f", folder) == want
+            # Without the second flag, SMB's client says for a second that a new file isn't there (#338).
+            assert asked == ([os.AT_STATX_FORCE_SYNC | os.AT_NO_AUTOMOUNT] * 2 if hasattr(os, "statx") else [])
+
+            def refused(*args, **kwargs):  # an old kernel, or Docker's filter
+                raise OSError(38, "Function not implemented")
+            for name in ("AT_STATX_FORCE_SYNC", "AT_NO_AUTOMOUNT", "STATX_BASIC_STATS"):
+                monkeypatch.setattr(os, name, 0, raising=False)
+            monkeypatch.setattr(os, "statx", refused, raising=False)
+            assert mounted.as_it_is(f.fileno()) == mounted.as_it_is("f", folder) == want
+        (tmp_path / "link").symlink_to("f")
+        assert mounted.as_it_is("link", folder) != want
+        with pytest.raises(FileNotFoundError):
+            mounted.as_it_is("gone", folder)
+    finally:
+        os.close(folder)
+
+
+def test_a_file_just_written_is_given_a_moment_first(tmp_path, monkeypatch):
+    """Two writes within a tick of the kernel's clock have one time, so the first look waits for the second."""
+    path, waits = tmp_path / "f", []
+    path.write_bytes(b"")  # emptied, and about to be filled
+
+    def wait(seconds):
+        waits.append(seconds)
+        path.write_bytes(b"filled")
+    monkeypatch.setattr(mounted.time, "sleep", wait)
+    with _zipped(tmp_path / "b.zip", lambda zf: mounted.zip_steady_file(zf, "f", open(path, "rb"), 0o644)) as zf:
+        assert zf.read("f") == b"filled"
+    assert waits == [mounted._MOMENT_S]
+    os.utime(path, (0, 0))
+    with _zipped(tmp_path / "c.zip", lambda zf: mounted.zip_steady_file(zf, "f", open(path, "rb"), 0o644)):
+        assert len(waits) == 1

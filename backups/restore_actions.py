@@ -384,6 +384,21 @@ def _navidrome_done(result):
     return "{name} restore complete, check its music is there, then start Navidrome again to load it"
 
 
+def _customfolder(app, tmp_dir, local_zip, options):
+    result = app.restore_from_file(local_zip)
+    return {**result, "attention": bool(result["kept"] or result["new_owner"] is not None)}
+
+
+def _customfolder_done(result):
+    notes = []
+    if result.get("new_owner") is not None:
+        notes.append(f"the new files belong to user {result['new_owner']}, so if the app runs as another user, change their "
+                     "owner before starting it")
+    if result.get("kept"):
+        notes.append(f"{result['kept']} file(s) kept their own permissions or time, as Backuparr's user doesn't own them")
+    return "{name} restore complete" + (f", but {'; '.join(notes)}" if notes else ", start the app again")
+
+
 def _nzbget(app, tmp_dir, local_zip, options):
     return {"reloaded": app.restore_from_file(local_zip)}
 
@@ -799,6 +814,7 @@ RESTORES = {
                               _audiobookshelf, _audiobookshelf_done),
     "jellystat": Restore("restoring {name}: Jellystat adds the backup's data to its own", _jellystat, _jellystat_done),
     "navidrome": Restore("writing the backup into {name}'s data folder", _navidrome, _navidrome_done),
+    "customfolder": Restore("writing the backup into {name}'s folder", _customfolder, _customfolder_done),
 }
 
 

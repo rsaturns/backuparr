@@ -26,7 +26,7 @@ import tarfile
 import tempfile
 import zipfile
 
-from apps import (adguardhome, bitwarden, dispatcharr, gitlab, homeassistant, immich, jellystat, mealie, navidrome, opnsense, pfsense, portainer, postgres,
+from apps import (adguardhome, bitwarden, customfolder, dispatcharr, gitlab, homeassistant, immich, jellystat, mealie, navidrome, opnsense, pfsense, portainer, postgres,
                   qnap, reactiveresume, stirlingpdf, synology, technitium, truenas, unifi, unraid)
 from apps.base import AppError, DISK_ERRORS, UNREADABLE_ARCHIVE
 from apps.sqlite_snapshot import quick_check
@@ -128,7 +128,8 @@ def _open(path):
 
 
 _MISSING_COLLATION = re.compile(r"no such collation sequence: (\S+)")
-_MISSING_MODULE = re.compile(r"unknown tokenizer|no such module|no such tokenizer")
+# "SQL logic error": all SQLite says of an FTS5 table whose tokenizer is the app's own (#338).
+_MISSING_MODULE = re.compile(r"unknown tokenizer|no such module|no such tokenizer|SQL logic error")
 
 
 def _binary(a, b):
@@ -224,6 +225,16 @@ def _check_truenas(path):
         shutil.rmtree(work_dir, ignore_errors=True)
 
 
+def _check_customfolder(path):
+    """Backuparr's zip of a Custom folder: see apps/customfolder.py. Each
+    database in it, found by its header, gets SQLite's quick check."""
+    work_dir = tempfile.mkdtemp(prefix="backuparr-check-", dir=os.path.dirname(path) or None)
+    try:
+        customfolder.check_backup(path, lambda fileobj: _quick_check_file(fileobj, work_dir))
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
 def _check_synology(path):
     """DSM's configuration backup (an xz tar): see apps/synology.py. Its
     settings database gets SQLite's quick check like any other app's."""
@@ -268,7 +279,9 @@ _SINGLE_FILE = {"opnsense": opnsense.check_config, "pfsense": pfsense.check_conf
                 # in use, so they aren't checked as SQLite.
                 "navidrome": navidrome.check_backup,
                 # Jellystat's own backup, a SQLite file, unchanged (#291).
-                "jellystat": jellystat.check_backup}
+                "jellystat": jellystat.check_backup,
+                # Backuparr's zip of a whole mounted folder (#338).
+                "customfolder": _check_customfolder}
 
 
 def holds_postgresql(path):

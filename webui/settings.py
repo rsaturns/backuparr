@@ -10,7 +10,7 @@ from destinations import destination_util, proton_cli, s3_storage
 from apps import cert_pin, postgres
 from apps.http_headers import headers_for_app, refusal_hint, RequestHeadersError, validate_request_headers
 from backups.backup import branded, build_app, humanize_error, notify
-from core.config_store import acknowledge_encryption_notice, app_label, app_meta, APP_NAMES, CONFIG_LOCK, DEFAULT_APP, DEFAULT_INSTANCE, DEST_EDITABLE_FIELDS, DEST_NAMES, field_shown, folder_in_use, instance_ids, instance_type, key_required, load_config, MAX_EXTRA_INSTANCES, MULTI_INSTANCE_APPS, next_run, save_config, valid_schedule
+from core.config_store import acknowledge_encryption_notice, app_label, app_meta, APP_NAMES, CONFIG_LOCK, DEFAULT_APP, DEFAULT_INSTANCE, DEST_EDITABLE_FIELDS, DEST_NAMES, field_shown, folder_in_use, instance_ids, instance_type, key_required, load_config, MAX_EXTRA_INSTANCES, MULTI_INSTANCE_APPS, needs_url, next_run, save_config, valid_schedule
 from webui import runs
 from webui.body import json_object
 
@@ -29,7 +29,7 @@ def _restore_override_fields(app_name):
     given for another database, as the saved one only goes to the saved
     database (backups._restore_target)."""
     meta = app_meta(app_name) or {}
-    return {"url", "api_key"} | {f["name"] for f in meta.get("extra_fields", [])
+    return ({"url", "api_key"} if needs_url(app_name) else set()) | {f["name"] for f in meta.get("extra_fields", [])
                                  if not f.get("login_only") and not f.get("option")}
 
 
@@ -120,6 +120,14 @@ def _instances_after(data, cfg, unsaved=()):
     return ids + [i for i in dict.fromkeys(unsaved) if instance_type(i) and i not in ids]
 
 
+def _name_error(name, app_data, cfg):
+    """Why a card's name, as it'd be saved, can't be used, or None."""
+    display = app_data.get("name", cfg["apps"].get(name, {}).get("name", ""))
+    if not isinstance(display, str) or not display.strip() or len(display) > 64:
+        return f"{name}: a name of 1-64 characters is required"
+    return None
+
+
 def _validate_instances(data, cfg):
     for name, app_data in data.get("apps", {}).items():
         # instance_type() only accepts extra ids for MULTI_INSTANCE_APPS, so
@@ -131,6 +139,10 @@ def _validate_instances(data, cfg):
                 return f"{name} can't be removed - disable it instead"
             if not isinstance(app_data, dict):
                 return "apps must be an object of objects"
+            if app_meta(name).get("named") and app_data.get("enabled"):
+                error = _name_error(name, app_data, cfg)
+                if error:
+                    return error
             continue
         if app_data is None:
             if name not in cfg["apps"]:
@@ -140,9 +152,9 @@ def _validate_instances(data, cfg):
             return "apps must be an object of objects"
         if name not in cfg["apps"] and name in cfg["removed_instances"]:
             return f"{name} belonged to a removed instance whose backups are kept - add this one under another name"
-        display = app_data.get("name", cfg["apps"].get(name, {}).get("name", ""))
-        if not isinstance(display, str) or not display.strip() or len(display) > 64:
-            return f"{name}: a name of 1-64 characters is required"
+        error = _name_error(name, app_data, cfg)
+        if error:
+            return error
     ids = _instances_after(data, cfg)
     for kind in MULTI_INSTANCE_APPS:
         if sum(1 for i in ids if instance_type(i) == kind and i != kind) > MAX_EXTRA_INSTANCES:
@@ -152,7 +164,7 @@ def _validate_instances(data, cfg):
 
 # Plain text fields: of Settings itself, and of every app's card.
 _TEXT_SETTINGS = ("notify_url", "bazarr_backup_dir")
-_TEXT_APP_FIELDS = ("url", "api_key", "username", "password")
+_TEXT_APP_FIELDS = ("name", "url", "api_key", "username", "password")
 
 
 def _url_error(value):
@@ -243,7 +255,7 @@ def _validate_config(data, cfg):
         # and is checked when it changes, as the Notify URL.
         saved = cfg["apps"].get(name) or {}
         changed = app_data.get("url") != saved.get("url") or not saved.get("enabled")
-        if app_data.get("enabled") and app_data.get("url") and changed and _url_error(app_data["url"]):
+        if needs_url(name) and app_data.get("enabled") and app_data.get("url") and changed and _url_error(app_data["url"]):
             return f"{name}: the URL {_url_error(app_data['url'])}"
         # TrueNAS revokes a key sent over plain HTTP (#293); its driver refuses one too.
         if (meta.get("https_only") and app_data.get("enabled") and app_data.get("url")
@@ -256,7 +268,7 @@ def _validate_config(data, cfg):
             return f"{name}: trusted_cert isn't a certificate Backuparr can trust here"
         if "db_trusted_cert" in app_data and not (meta.get("postgres") and cert_pin.valid_trusted_cert(app_data["db_trusted_cert"])):
             return f"{name}: db_trusted_cert isn't a certificate Backuparr can trust here"
-        if app_data.get("enabled") and not app_data.get("url"):
+        if needs_url(name) and app_data.get("enabled") and not app_data.get("url"):
             return f"{name}: a URL is required to enable it"
         if app_data.get("enabled") and key_required(name) and not app_data.get("api_key"):
             return f"{name}: {meta.get('key_label', 'an API key')} is required to enable it"
@@ -355,7 +367,7 @@ def _apply_config(data, cfg):
         extra = name not in APP_NAMES
         if extra and name not in cfg["apps"]:
             cfg["apps"][name] = dict(DEFAULT_INSTANCE)
-        fields = set(DEFAULT_INSTANCE if extra else DEFAULT_APP) | {
+        fields = set(DEFAULT_INSTANCE if extra or app_meta(name).get("named") else DEFAULT_APP) | {
             f["name"] for f in app_meta(name).get("extra_fields", []) if not f.get("locked") and not f.get("not_saved")}
         if app_meta(name).get("pins_certificate"):
             fields.add("trusted_cert")
@@ -405,7 +417,7 @@ def api_test(app_name):
     if not instance_type(app_name):
         return jsonify({"ok": False, "message": "unknown app"}), 404
     data = json_object()
-    if not data.get("url"):
+    if needs_url(app_name) and not data.get("url"):
         return jsonify({"ok": False, "message": "URL is required"}), 400
     if key_required(app_name) and not data.get("api_key"):
         return jsonify({"ok": False, "message": f"{app_meta(app_name).get('key_label', 'API key')} is required"}), 400
