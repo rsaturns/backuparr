@@ -7,8 +7,8 @@
              findings only go to the Security tab (while a beta is the
              newest release, :latest is the last full release).
   freshness  What Dependabot can't keep current, on each release branch:
-             rclone (an ARG in the Dockerfile) and the Trivy version the
-             workflows pin. Also fails when .github/dependabot.yml points at
+             rclone and Proton's Drive CLI (ARGs in the Dockerfile) and the
+             Trivy version the workflows pin. Also fails when .github/dependabot.yml points at
              a branch that no longer exists, and warns about a release branch
              nothing points at.
 
@@ -62,7 +62,14 @@ def image_plan(newest_tag):
     ]
 
 
-def freshness(branches, all_branches, dependabot_yml, files, latest_rclone, latest_trivy):
+def latest_proton_cli(refs):
+    """The newest version among the SDK repository's cli/v1.2.3 tags (it has
+    no GitHub releases), from the API's list of refs."""
+    versions = [m.group(1) for m in (re.fullmatch(r"refs/tags/cli/v(\d+\.\d+\.\d+)", ref["ref"]) for ref in refs) if m]
+    return max(versions, key=version_key)
+
+
+def freshness(branches, all_branches, dependabot_yml, files, latest_rclone, latest_trivy, latest_proton):
     """(errors, warnings) for the freshness check.
 
     branches: the release branches; all_branches: every branch name;
@@ -86,7 +93,13 @@ def freshness(branches, all_branches, dependabot_yml, files, latest_rclone, late
         if rclone and version_key(rclone) < version_key(latest_rclone):
             errors.append(
                 f"{branch}: the Dockerfile has rclone {rclone}; {latest_rclone} is out "
-                "(bump RCLONE_VERSION)."
+                "(bump RCLONE_VERSION and its two SHA-256s, as the comment there says)."
+            )
+        proton = dockerfile_arg(texts.get("Dockerfile", ""), "PROTON_CLI_VERSION")
+        if proton and version_key(proton) < version_key(latest_proton):
+            errors.append(
+                f"{branch}: the Dockerfile has Proton's Drive CLI {proton}; {latest_proton} is out (bump "
+                "PROTON_CLI_VERSION, PROTON_CLI_COMMIT and PROTON_SDK_VERSION, as the comment there says)."
             )
         for path, text in sorted(texts.items()):
             for version in sorted(trivy_versions(text)):
@@ -179,14 +192,15 @@ def check_freshness():
         files[branch] = texts
     latest_rclone = _latest_release("rclone/rclone")
     latest_trivy = _latest_release("aquasecurity/trivy")
-    errors, warnings = freshness(branches, all_names, dependabot_yml, files, latest_rclone, latest_trivy)
+    latest_proton = latest_proton_cli(_api("/repos/ProtonDriveApps/sdk/git/matching-refs/tags/cli/v"))
+    errors, warnings = freshness(branches, all_names, dependabot_yml, files, latest_rclone, latest_trivy, latest_proton)
     for message in warnings:
         print(f"::warning::{message}")
     for message in errors:
         print(f"::error::{message}")
     summary = [
         "## Freshness",
-        f"Latest rclone {latest_rclone}, Trivy {latest_trivy}; Dependabot watches "
+        f"Latest rclone {latest_rclone}, Trivy {latest_trivy}, Proton's Drive CLI {latest_proton}; Dependabot watches "
         f"{', '.join(sorted(target_branches(dependabot_yml))) or 'the default branch'}.",
         "",
     ]

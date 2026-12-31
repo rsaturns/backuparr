@@ -6,8 +6,8 @@ import threading
 import pytest
 import requests
 
-import backup
-import destination_util
+from backups import backup
+from destinations import destination_util
 from apps.tautulli import TautulliApp
 
 KEY = "SECRET-TAUTULLI-KEY"

@@ -50,6 +50,7 @@ from contextlib import contextmanager
 import requests
 
 from apps.base import AppError, poll_until, save_stream
+from apps.multipart import MultipartFile
 from apps.servarr import SameHostSession
 
 logger = logging.getLogger(f"backuparr.{__name__}")
@@ -238,9 +239,12 @@ class PiholeApp:
         self._login()
         imported = False
         try:
-            with open(local_zip, "rb") as f:
-                res = self.session.post(self._api("/teleporter"), timeout=self.timeout,
-                                        files={"file": ("backuparr-teleporter.zip", f, "application/zip")})
+            body = MultipartFile(local_zip, "file", "backuparr-teleporter.zip", "application/zip")
+            try:
+                res = self.session.post(self._api("/teleporter"), timeout=self.timeout, data=body,
+                                        headers={"Content-Type": body.content_type})
+            finally:
+                body.close()
             if res.status_code >= 400:
                 text = (self._error_text(res) or (None, None))[1]
                 if res.status_code == 403:

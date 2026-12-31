@@ -7,11 +7,10 @@ import zipfile
 import pytest
 import requests
 
-import backup
-import restore_actions
+from backups import backup, restore_actions
 from apps import base, pihole
 from apps.pihole import PiholeApp, PiholeError
-from config_store import always_encrypted, app_meta, MULTI_INSTANCE_APPS, restore_supported
+from core.config_store import always_encrypted, app_meta, MULTI_INSTANCE_APPS, restore_supported
 
 APP_PASSWORD = "app-password-fixture"
 
@@ -100,7 +99,8 @@ def ph(monkeypatch):
                 if state.export_status != 200:
                     return reply(request, state.export_status, {"error": {"key": "x", "message": "boom"}})
                 return reply(request, 200, content=state.export, headers={"Content-Type": "application/zip"})
-            state.imported = request
+            assert not isinstance(request.body, bytes)  # read from disk while it's sent
+            state.imported, state.imported_body = request, request.body.read()
             status, body = state.import_reply
             if status == 200:
                 # The import ends every session (FLAG_INVALIDATE_SESSIONS), the
@@ -245,11 +245,13 @@ def ends_sessions(state):
 
 def test_restore_imports_waits_for_the_restart_and_checks_the_password_again(ph, app, tmp_path):
     ph.after_import = ends_sessions
-    result = app.restore_from_file(make_archive(tmp_path))
+    archive = make_archive(tmp_path)
+    with open(archive, "rb") as f:
+        archived = f.read()  # not built again: a zip holds the time it was made
+    result = app.restore_from_file(archive)
     assert result == {"back": True, "password_ok": True, "sudo_ok": True}
-    upload = ph.imported
-    assert b'name="file"; filename="backuparr-teleporter.zip"' in upload.body
-    assert teleporter_zip() in upload.body
+    assert b'name="file"; filename="backuparr-teleporter.zip"' in ph.imported_body
+    assert archived in ph.imported_body
     assert calls(ph).count(("POST", "/api/auth")) == 2 and logged_out(ph)
     assert restore_actions.restore_message("pihole", result) == "pihole restore complete, Pi-hole restarted to apply it"
 

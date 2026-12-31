@@ -29,13 +29,3 @@ async function restoreBackuparr(url, file, key, extra) {
   if (!res.ok) throw new Error((body && body.error) || `HTTP ${res.status}`);
   return body.warnings || [];
 }
-
-function renderRestoreWarnings(container, warnings) {
-  container.innerHTML = "";
-  warnings.forEach((text) => {
-    const p = document.createElement("p");
-    p.className = "key-warning";
-    p.textContent = sentence(text);
-    container.appendChild(p);
-  });
-}

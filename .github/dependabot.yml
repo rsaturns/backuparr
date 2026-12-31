@@ -14,9 +14,11 @@ version: 2
 # carries the Alpine and Python fixes we want sooner. GitHub's security
 # updates don't wait, but they only ever target main.
 #
-# Not covered: rclone (the Dockerfile's RCLONE_VERSION is an ARG Dependabot
-# can't see) and the Trivy version the workflows pin - the weekly scan
-# flags a newer one of either.
+# Not covered: rclone and Proton's Drive CLI (the Dockerfile's RCLONE_VERSION
+# and PROTON_CLI_VERSION are ARGs Dependabot can't see) and the Trivy version
+# the workflows pin - the weekly scan flags a newer one of any - and the
+# PostgreSQL servers
+# scripts/test_postgres.sh tests against, bumped by hand.
 updates:
   - package-ecosystem: "pip"
     directory: "/"
@@ -36,6 +38,10 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Proton's CLI only builds with the Bun its own package.json names, so Bun
+    # moves with PROTON_CLI_VERSION.
+    ignore:
+      - dependency-name: "oven/bun"
     groups:
       docker:
         patterns: ["*"]

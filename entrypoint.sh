@@ -16,6 +16,7 @@ PGID="${PGID:-1000}"
 
 # Password for rclone's own config-file encryption. Auto-generated on
 # first boot; override with RCLONE_CONFIG_PASS to keep it off the volume.
+# Reset makes a new one in the file it's from (BACKUPARR_RCLONE_PASS_FILE).
 if [ -z "${RCLONE_CONFIG_PASS:-}" ]; then
     if [ ! -f "$RCLONE_CONFIG_PASS_FILE" ]; then
         mkdir -p "$(dirname "$RCLONE_CONFIG_PASS_FILE")"
@@ -23,6 +24,7 @@ if [ -z "${RCLONE_CONFIG_PASS:-}" ]; then
         chmod 600 "$RCLONE_CONFIG_PASS_FILE"
     fi
     RCLONE_CONFIG_PASS="$(cat "$RCLONE_CONFIG_PASS_FILE")"
+    export BACKUPARR_RCLONE_PASS_FILE="$RCLONE_CONFIG_PASS_FILE"
 fi
 export RCLONE_CONFIG_PASS
 

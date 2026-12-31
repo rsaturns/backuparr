@@ -9,5 +9,9 @@ flask>=3.1.3
 hypercorn>=0.18.0
 argon2-cffi>=25.1.0
 cryptography>=51.0.1
+pynacl>=1.6.2
 websocket-client>=1.9.2
-croniter>=8.0.0
+croniter>=8.0.1
+# h2 4.4.1 fails on the new frames in hyperframe 6.2 (python-hyper/h2#1396,
+# fixed after 4.4.1). Remove this line with the next h2 release.
+hyperframe<6.2

@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-import auth_store
+from core import auth_store
 
 OLD = "test-password"  # conftest's authed_client signs in with it
 NEW = "a-brand-new-password"

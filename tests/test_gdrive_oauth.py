@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-import gdrive_oauth
+from destinations import gdrive_oauth
 
 CFG = {"client_id": "cid", "client_secret": "csecret", "refresh_token": "rt", "folder_id": "folder"}
 

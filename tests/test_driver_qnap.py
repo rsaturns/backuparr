@@ -12,11 +12,10 @@ import pytest
 import requests
 from qnap_backup import make_bin
 
-import backup
-import manifest_backfill
+from backups import backup, manifest_backfill
 from apps import cert_pin
 from apps.qnap import NEW_CODE, CodeRequiredError, QnapApp, QnapError, check_backup, parse_version
-from config_store import always_encrypted, restore_supported
+from core.config_store import always_encrypted, restore_supported
 
 USER, PASSWORD = "backuparr", "qnap-secret"
 SID = "sidneverinaurlmessage"
@@ -319,7 +318,7 @@ def test_a_file_without_qnaps_footer_fails_its_check(tmp_path, data, fragment):
 
 
 def test_the_pre_upload_check_takes_qnaps_file(tmp_path):
-    import archive_check
+    from backups import archive_check
     path = tmp_path / "qnap-settings.bin"
     path.write_bytes(make_bin(size=2 * 1024 * 1024, encrypted=1024 * 1024))
     archive_check._check("qnap", str(path))

@@ -1,24 +1,24 @@
-"""Destinations: their test, Google Drive's OAuth flow, and connecting or
-disconnecting OneDrive and Dropbox."""
+"""Destinations: their test, Google Drive's OAuth flow, connecting or
+disconnecting OneDrive and Dropbox, and signing in to Proton Drive."""
 import hmac
 import logging
 import os
 import re
 import secrets
+import tempfile
 import threading
 import time
 import urllib.parse
+from datetime import datetime, timezone
 
 from flask import Blueprint, jsonify, redirect, request, session
 
-import destination_util
-import dropbox_oauth
-import gdrive_oauth
-import onedrive_oauth
-import rclone_token
-import rclone_util
-from backup import humanize_error, log_failure
-from config_store import DEFAULT_DEST, DEST_EDITABLE_FIELDS, DEST_NAMES, editing_config, load_config
+from destinations import (
+    destination_util, dropbox_oauth, gdrive_oauth, onedrive_oauth, proton_cli, proton_drive, proton_sign_in,
+    rclone_token, rclone_util, s3_storage, storage,
+)
+from backups.backup import humanize_error, log_failure
+from core.config_store import DEFAULT_DEST, DEST_EDITABLE_FIELDS, DEST_NAMES, editing_config, load_config
 from webui.body import json_object
 from webui.settings import destination_field_error, text_error
 
@@ -62,30 +62,52 @@ def api_test_destination(dest_id):
     error = destination_field_error(dest_id, edits)
     if error:
         return jsonify({"ok": False, "message": error}), 400
-    dest_cfg.update(edits)
+    if dest_id == "s3":
+        dest_cfg = s3_storage.merge_settings(dest_cfg, edits)
+    else:
+        dest_cfg.update(edits)
 
     try:
         if dest_id == "local":
             path = destination_util.local_root(dest_cfg)
-            probe = os.path.join(path, ".backuparr-write-test")
-            with open(probe, "w") as f:
-                f.write("ok")
-            os.remove(probe)
+            # A new file under a name of its own: never one that's there, or a link.
+            fd, probe = tempfile.mkstemp(prefix=".backuparr-write-test-", dir=path)
+            try:
+                with os.fdopen(fd, "w") as f:
+                    f.write("ok")
+            finally:
+                os.remove(probe)
             return jsonify({"ok": True, "message": f"{path} is writable"})
 
-        remote = destination_util.REMOTES[dest_id]
+        if dest_id == "s3":
+            s3_storage.test_connection(dest_cfg)
+            return jsonify({"ok": True, "message": f"can list {s3_storage.backup_target(dest_cfg)}"})
+
+        if dest_id == "proton":
+            if not proton_cli.connected():
+                return jsonify({"ok": False, "message": "Not connected yet - click Connect Proton Drive first"})
+            proton_drive.check()
+            return jsonify({"ok": True, "message": f"connected, backing up to {proton_drive.backup_target()}"})
+
+        remote = destination_util.OAUTH_REMOTES[dest_id]
         if not dest_cfg.get(remote.TOKEN_FIELD):
             return jsonify({"ok": False, "message": _not_connected_message(dest_id, data)})
         cfg["destinations"][dest_id] = dest_cfg
         destination_util.sync(cfg)
         rclone_util.check_remote(destination_util.remote_root(dest_id, dest_cfg))
         return jsonify({"ok": True, "message": f"connected, backing up to {remote.backup_target(dest_cfg)}"})
-    except (rclone_util.RcloneError, destination_util.DestinationError, OSError) as exc:
+    except s3_storage.S3StorageError as exc:
+        return jsonify({"ok": False, "message": str(exc)}), 400
+    except (storage.StorageError, destination_util.DestinationError, OSError) as exc:
         return jsonify({"ok": False, "message": humanize_error(exc)})
 
 
 # ------------------------------------------------------- gdrive oauth ----
-def _gdrive_redirect_uri():
+def gdrive_redirect_uri():
+    """The redirect URI Connect sends Google, from the address this request
+    reached Backuparr at. The page's Setup guide shows this one (#330): behind
+    an HTTPS proxy without BACKUPARR_FORCE_HTTPS it's http://, unlike the
+    browser's address, and Google refuses it."""
     return request.host_url.rstrip("/") + "/api/destinations/gdrive/oauth/callback"
 
 
@@ -124,7 +146,7 @@ def api_gdrive_oauth_start():
     if not gdrive_cfg.get("client_id") or not gdrive_cfg.get("client_secret"):
         return _redirect_with_error("Save a Client ID and Client Secret first")
     state = _oauth_state_new()
-    url = gdrive_oauth.build_auth_url(gdrive_cfg["client_id"], _gdrive_redirect_uri(), state)
+    url = gdrive_oauth.build_auth_url(gdrive_cfg["client_id"], gdrive_redirect_uri(), state)
     return redirect(url)
 
 
@@ -143,7 +165,7 @@ def api_gdrive_oauth_callback():
     gdrive_cfg = cfg["destinations"]["gdrive"]
     try:
         tokens = gdrive_oauth.exchange_code(
-            gdrive_cfg["client_id"], gdrive_cfg["client_secret"], _gdrive_redirect_uri(), code
+            gdrive_cfg["client_id"], gdrive_cfg["client_secret"], gdrive_redirect_uri(), code
         )
     except Exception as exc:
         # Broad on purpose: a network failure here raises a raw requests
@@ -199,7 +221,7 @@ def api_gdrive_folder():
 def api_destination_disconnect(dest_id):
     """Forgets a connected destination's account; what the user entered
     themselves (Google Drive's OAuth client) stays."""
-    if dest_id not in destination_util.REMOTES:
+    if dest_id not in destination_util.OAUTH_REMOTES:
         return jsonify({"error": "unknown destination"}), 404
     kept = DEST_EDITABLE_FIELDS[dest_id] - {"enabled"}
     with editing_config() as cfg:
@@ -251,4 +273,46 @@ def api_dropbox_connect():
         dropbox_cfg["enabled"] = True
     # force=True: fresh token should win over whatever's already stored.
     dropbox_oauth.sync_rclone_remote(dropbox_cfg, force=True)
+    return jsonify({"ok": True})
+
+
+# ----------------------------------------------------- proton drive ----
+def _proton_connected():
+    with editing_config() as cfg:
+        cfg["destinations"]["proton"].update(
+            enabled=True, signed_in_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+
+
+@bp.post("/api/destinations/proton/connect")
+def api_proton_connect():
+    """Starts a sign-in: {"state": "waiting", "url"} with Proton's page to
+    sign in on, or "failed" with why. The page then asks for its state."""
+    if proton_cli.connected():
+        return jsonify({"error": "Proton Drive is already connected"}), 409
+    return jsonify(proton_sign_in.start(_proton_connected))
+
+
+@bp.get("/api/destinations/proton/connect")
+def api_proton_connect_status():
+    return jsonify(proton_sign_in.status())
+
+
+@bp.post("/api/destinations/proton/connect/cancel")
+def api_proton_connect_cancel():
+    proton_sign_in.cancel()
+    return jsonify({"ok": True})
+
+
+@bp.post("/api/destinations/proton/disconnect")
+def api_proton_disconnect():
+    """Forgets the session. Only the user can end it at Proton: the CLI
+    doesn't, and Settings says how."""
+    try:
+        with proton_cli.locked(proton_cli.PAGE_WAIT):
+            proton_cli.forget()
+    except proton_cli.ProtonBusyError as exc:
+        return jsonify({"error": exc.detail}), 409
+    proton_drive.forget_listing()
+    with editing_config() as cfg:
+        cfg["destinations"]["proton"].update(enabled=False, signed_in_at="")
     return jsonify({"ok": True})

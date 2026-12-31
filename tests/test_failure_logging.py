@@ -3,19 +3,21 @@ are configuration problems, not crashes: the log gets one readable line and
 the UI a matching message. Real bugs keep their traceback."""
 import errno
 import logging
+import os
 import pathlib
 import socket
+import subprocess
+import sys
 import zipfile
 
 import pytest
 import requests
 
-import backup
-import config_store
-import destination_util
-import rclone_util
+from backups import backup
+from core import config_store
+from destinations import destination_util, rclone_util
 from apps.plex import PlexError
-from apps.servarr import ServarrError, UnsafeRedirectError
+from apps.servarr import ServarrError, UnsafeRedirectError, UnsendableError
 
 KEY = "SECRET-APP-KEY"
 URL = f"http://sonarr-gone:8989/api/v3/command?apikey={KEY}"
@@ -75,6 +77,7 @@ def test_request_failures_get_a_readable_line_without_the_url_or_key(error, expe
     (config_store.ConfigError("config.json isn't valid JSON"), "config.json isn't valid JSON"),
     (ServarrError("sonarr: unauthorized - check the API key"), "sonarr: unauthorized - check the API key"),
     (UnsafeRedirectError("refusing to follow a redirect"), "refusing to follow a redirect"),
+    (UnsendableError("the key has a character that can't be sent"), "the key has a character that can't be sent"),
     (destination_util.DestinationError("Dropbox is not connected"), "Dropbox is not connected"),
     (rclone_util.RcloneError("rclone copyto failed: boom"), "rclone copyto failed: boom"),
 ])
@@ -112,13 +115,15 @@ def test_log_failure_writes_one_line_or_the_full_stack(caplog):
 
 @pytest.fixture
 def one_app_run(tmp_path, monkeypatch):
-    def run(app_url, key=KEY, app_name="sonarr"):
-        monkeypatch.setattr(backup, "enabled_apps", lambda cfg: [app_name])
+    def run(app_url, key=KEY, app_name="sonarr", others=None):
+        """others: apps backed up before it, as {id: its settings}."""
+        others = others or {}
+        monkeypatch.setattr(backup, "enabled_apps", lambda cfg: [*others, app_name])
         monkeypatch.setattr(backup, "enabled_destinations", lambda cfg: ["local"])
         monkeypatch.setattr(destination_util, "sync", lambda cfg: None)
         monkeypatch.setattr(destination_util, "remote_root", lambda dest_id, cfg: str(tmp_path))
         monkeypatch.setattr(backup, "apply_retention", lambda *args, **kwargs: None)
-        cfg = {"retention_days": 7, "apps": {app_name: {"url": app_url, "api_key": key}}, "destinations": {"local": {}}}
+        cfg = {"retention_days": 7, "apps": {**others, app_name: {"url": app_url, "api_key": key}}, "destinations": {"local": {}}}
         return backup.run_backup(cfg)
 
     return run
@@ -171,6 +176,17 @@ def test_a_work_folder_that_cannot_be_created_fails_that_app_only(one_app_run, m
     assert failure_records(caplog)[0].exc_info is None
 
 
+@pytest.mark.parametrize("url", ["http://[fd00::10:7878", "http://radarr\uff1a7878"])
+def test_an_app_url_that_cant_be_read_fails_that_app_only(one_app_run, monkeypatch, url):
+    # An IPv6 address without its "]", and a full-width colon.
+    monkeypatch.setattr(backup.SonarrApp, "backup", lambda self, work_dir: write_archive(work_dir))
+    monkeypatch.setattr(backup.SonarrApp, "app_version", lambda self: "4.0.15.2941")
+    monkeypatch.setattr(rclone_util, "copyto", lambda src, dst: None)
+    ok, failed = one_app_run("http://sonarr:8989", others={"radarr": {"url": url, "api_key": KEY}})
+    assert ok == ["sonarr"]
+    assert failed == ["radarr: that doesn't look like a valid URL - it should start with http:// or https://"]
+
+
 @pytest.mark.parametrize("app_name, driver, error", [
     ("sonarr", backup.SonarrApp, ServarrError("sonarr: unauthorized - check the API key")),
     ("plex", backup.PlexApp, PlexError("plex: access denied; use the server owner's Plex token")),
@@ -217,7 +233,7 @@ def test_an_upload_failure_shows_the_cause_not_the_whole_rclone_command(one_app_
     monkeypatch.setattr(backup.SonarrApp, "backup", lambda self, work_dir: write_archive(work_dir))
     # No real request to sonarr:8989 (it waited 10 s for the name to fail).
     monkeypatch.setattr(backup.SonarrApp, "app_version", lambda self: "4.0.15.2941")
-    monkeypatch.setattr(backup.rclone_util, "copyto", refuse)
+    monkeypatch.setattr(rclone_util, "copyto", refuse)
     with caplog.at_level(logging.INFO):
         ok, failed = one_app_run("http://sonarr:8989")
     assert failed == ["sonarr: failed on local: Failed to copyto: mkdir /ro/sonarr: read-only file system (the destination is read-only)"]
@@ -275,6 +291,46 @@ def test_every_driver_error_is_a_clean_message():
               and obj.__module__ == f"apps.{info.name}"]
     assert len(errors) > 10
     for error in errors:
-        if error.__name__ not in ("RequestHeadersError", "UnsafeRedirectError", "AppError"):
+        if error.__name__ not in ("RequestHeadersError", "UnsafeRedirectError", "UnsendableError", "AppError"):
             assert issubclass(error, AppError), error
         assert backup.describe_failure(error("app: says what to do")) == "app: says what to do"
+
+
+def test_a_notify_url_that_cant_be_read_is_one_log_line(caplog):
+    backup.notify("http://[fd00::10:8080/topic", "the run's results")
+    assert [r.getMessage() for r in caplog.records] == ["notify: failed to reach NOTIFY_URL"]
+
+
+# --- how much is logged -----------------------------------------------------
+
+_LOG_SCRIPT = """
+import http.server, logging, threading, requests
+from backups import backup
+
+class App(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+    def log_message(self, *args):
+        pass
+
+backup.configure_logging()
+log = logging.getLogger("backuparr.apps.tautulli")
+for level in ("debug", "info", "warning"):
+    getattr(log, level)("Backuparr's own %s line", level)
+app = http.server.HTTPServer(("127.0.0.1", 0), App)
+threading.Thread(target=app.handle_request, daemon=True).start()
+requests.get(f"http://127.0.0.1:{app.server_port}/api/v2", params={"apikey": "THE-APP-KEY"}, timeout=5)
+"""
+
+
+@pytest.mark.parametrize("level, shown", [("DEBUG", {"debug", "info", "warning"}), ("", {"info", "warning"}),
+                                          ("nonsense", {"info", "warning"}), ("warning", {"warning"})])
+def test_log_level_is_for_backuparrs_own_lines(tmp_path, level, shown):
+    """Other libraries never log below INFO: at DEBUG, urllib3 writes each
+    request's address, and some apps take their API key in it."""
+    done = subprocess.run([sys.executable, "-c", _LOG_SCRIPT], capture_output=True, text=True, timeout=30, check=True,
+                          env={**os.environ, "LOG_LEVEL": level, "BACKUPARR_LOG_DIR": str(tmp_path), "PYTHONPATH": os.getcwd()})
+    output = done.stdout + done.stderr
+    assert {name for name in ("debug", "info", "warning") if f"Backuparr's own {name} line" in output} == shown
+    assert "THE-APP-KEY" not in output

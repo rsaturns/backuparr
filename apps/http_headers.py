@@ -123,12 +123,22 @@ class _HeadersAdapter(requests.adapters.BaseAdapter):
         self.adapter.close()
 
 
+def with_headers(session, url, headers):
+    """Mounts the request headers on every adapter of session, for url's
+    origin only. configure_app_headers does it for a driver's session; a
+    driver that makes another session later (Portainer's and TrueNAS's after
+    a restore's restart, #293) does it for that one too."""
+    if headers:
+        origin = _origin(requests.Request("GET", url).prepare().url)
+        for prefix, adapter in list(session.adapters.items()):
+            session.mount(prefix, _HeadersAdapter(adapter, origin, headers))
+    return session
+
+
 def configure_app_headers(app, rows):
     headers = validate_request_headers(rows)
     if headers:
-        origin = _origin(requests.Request("GET", app.url).prepare().url)
-        for prefix, adapter in list(app.session.adapters.items()):
-            app.session.mount(prefix, _HeadersAdapter(adapter, origin, headers))
+        with_headers(app.session, app.url, headers)
         # A driver that also talks over something other than its session
         # (Home Assistant's WebSocket) sends them there too.
         if hasattr(app, "set_request_headers"):

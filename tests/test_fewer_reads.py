@@ -7,11 +7,8 @@ from datetime import datetime
 
 import pytest
 
-import archive_crypto
-import backup
-import manifest
-import rclone_util
-import runlog
+from backups import archive_crypto, backup, manifest, runlog
+from destinations import rclone_util
 
 
 @pytest.fixture
@@ -40,7 +37,7 @@ def test_the_record_is_parsed_once_and_again_only_when_it_changes(loads, manifes
         assert manifest.get("radarr", "radarr_20261101_030000.zip")["app_version"] == "6.4"
     record("radarr_20261102_030000.zip")
     manifest.remove("radarr", "radarr_20261101_030000.zip", "local")
-    assert len(manifest.backups()) == 1 and loads["manifest"] == 1
+    assert not manifest.held("radarr", "radarr_20261101_030000.zip") and loads["manifest"] == 1
     # Changed by something else (Backuparr's own restore, say): read again.
     with open(manifest_in_tmp, "w") as f:
         f.write('{"schema": 1, "backups": {}}')

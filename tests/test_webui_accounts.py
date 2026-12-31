@@ -1,13 +1,17 @@
 """Account routes: first-run setup, login, lockout, logout, the public reset
 route and the auth gate in front of every other route."""
+import errno
 import os
+import subprocess
 import time
 
 import pytest
 
-import auth_store
+from core import auth_store
+from destinations import rclone_util
 
 PASSWORD = "test-password"
+REAL_RUN = rclone_util._run  # isolated_webui stubs it out
 
 
 def creds(username="admin", password=PASSWORD):
@@ -163,6 +167,8 @@ PROTECTED = [
     ("POST", "/api/destinations/onedrive/disconnect"),
     ("POST", "/api/destinations/dropbox/connect"), ("POST", "/api/destinations/dropbox/disconnect"),
     ("POST", "/api/destinations/local/disconnect"),
+    ("POST", "/api/destinations/proton/connect"), ("GET", "/api/destinations/proton/connect"),
+    ("POST", "/api/destinations/proton/connect/cancel"), ("POST", "/api/destinations/proton/disconnect"),
     ("POST", "/api/ha/token"), ("POST", "/api/ha/disable"),
     ("GET", "/api/https"), ("POST", "/api/https/only"),
 ]
@@ -217,11 +223,23 @@ def test_reset_needs_the_exact_phrase_and_deletes_nothing_without_it(isolated_we
     assert os.path.exists(auth_store.AUTH_PATH) and os.path.exists(backups) and os.path.exists(isolated_webui.auth.CONFIG_PATH)
 
 
+def test_reset_forgets_the_old_installs_last_run(isolated_webui, authed_client):
+    # Home Assistant's status would go on naming its problem.
+    seed_state(isolated_webui, authed_client)
+    isolated_webui.runs.RUN_STATE["problems"] = ["destination gdrive: isn't connected"]
+    authed_client.post("/api/reset", json={"confirm": isolated_webui.auth.RESET_CONFIRM_PHRASE})
+    assert isolated_webui.runs.RUN_STATE["problems"] == []
+
+
 def test_reset_wipes_all_local_state_and_returns_to_setup(isolated_webui, authed_client):
     backups = seed_state(isolated_webui, authed_client)
     anonymous = isolated_webui.app.test_client()  # reset is the forgot-password path: no login needed
+    warning = anonymous.get("/login").get_data(as_text=True)
+    assert "Your cloud destination connections, including Cloud Storage keys" in warning
+    assert "Backups already uploaded to a cloud destination stay there after reset." in warning
+
     response = anonymous.post("/api/reset", json={"confirm": isolated_webui.auth.RESET_CONFIRM_PHRASE})
-    assert response.status_code == 200
+    assert response.status_code == 200 and response.get_json() == {"ok": True, "warnings": []}
 
     assert os.listdir(backups) == []  # Backuparr's archives and their app folder are gone
     for path in (isolated_webui.auth.CONFIG_PATH, auth_store.AUTH_PATH, os.environ["RCLONE_CONFIG"],
@@ -229,6 +247,213 @@ def test_reset_wipes_all_local_state_and_returns_to_setup(isolated_webui, authed
                  isolated_webui.auth.secrets_crypto.KEY_PATH):
         assert not os.path.exists(path), path
     assert anonymous.get("/").headers["Location"] == "/setup"
+
+
+@pytest.fixture
+def rclone(monkeypatch):
+    """The commands run on rclone.conf: (arguments, what was typed in, the
+    password in the environment, whether rclone.conf was gone by then)."""
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append((command[1:], kwargs.get("input"), os.environ["RCLONE_CONFIG_PASS"], not os.path.exists(os.environ["RCLONE_CONFIG"])))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(rclone_util, "_run", REAL_RUN)
+    monkeypatch.setattr(rclone_util.subprocess, "run", run)
+    return calls
+
+
+def password_from_file(monkeypatch, path, password="generated-at-the-first-start"):
+    """As the entrypoint leaves it when the password is from a file."""
+    monkeypatch.setenv("RCLONE_CONFIG_PASS", password)
+    for name in ("RCLONE_CONFIG_PASS_FILE", "BACKUPARR_RCLONE_PASS_FILE"):
+        monkeypatch.setenv(name, str(path))
+
+
+@pytest.mark.parametrize("file", ["there", "deleted meanwhile"])
+def test_reset_starts_rclone_conf_over_encrypted_with_a_new_password(isolated_webui, authed_client, monkeypatch, rclone, file):
+    # rclone keeps a file as it finds it: without one, the next destination
+    # connected would be stored in plain text until a restart.
+    seed_state(isolated_webui, authed_client)
+    password_file = os.environ["RCLONE_CONFIG_PASS_FILE"]
+    if file != "there":
+        os.remove(password_file)
+    password_from_file(monkeypatch, password_file)
+    authed_client.post("/api/reset", json={"confirm": isolated_webui.auth.RESET_CONFIRM_PHRASE})
+    password = open(password_file).read().strip()
+    assert len(password) == 44 and password != "generated-at-the-first-start"  # the next start reads this one
+    assert rclone == [(["config", "encryption", "set"], f"{password}\n{password}\n", password, True)]
+    assert os.stat(password_file).st_mode & 0o777 == 0o600
+
+
+def test_reset_keeps_a_password_of_the_users_own_for_rclone_conf(isolated_webui, authed_client, monkeypatch, rclone):
+    seed_state(isolated_webui, authed_client)  # with an old rclone.pass that isn't used
+    monkeypatch.setenv("RCLONE_CONFIG_PASS", "from-a-docker-secret")
+    authed_client.post("/api/reset", json={"confirm": isolated_webui.auth.RESET_CONFIRM_PHRASE})
+    assert [call[1:3] for call in rclone] == [("from-a-docker-secret\nfrom-a-docker-secret\n", "from-a-docker-secret")]
+    assert not os.path.exists(os.environ["RCLONE_CONFIG_PASS_FILE"])
+
+
+def test_a_setup_in_another_tab_during_the_reset_gets_the_new_key(isolated_webui, authed_client, monkeypatch):
+    # rclone can take minutes, and the setup doesn't wait for it: the old key
+    # is the one the user would save, and it opens nothing any more.
+    seed_state(isolated_webui, authed_client)
+    monkeypatch.setenv("RCLONE_CONFIG_PASS", "from-a-docker-secret")
+    old_key = isolated_webui.auth.secrets_crypto.current_key()
+    other_tab, shown = isolated_webui.app.test_client(), []
+
+    def run(command, **kwargs):
+        assert other_tab.post("/api/setup", json={"username": "new", "password": "a-new-password"}).status_code == 200
+        shown.append(other_tab.get("/api/secrets-key").get_json().get("key"))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(rclone_util, "_run", REAL_RUN)
+    monkeypatch.setattr(rclone_util.subprocess, "run", run)
+    assert authed_client.post("/api/reset", json={"confirm": isolated_webui.auth.RESET_CONFIRM_PHRASE}).status_code == 200
+    assert shown == [isolated_webui.auth.secrets_crypto.current_key()] and shown != [old_key]
+
+
+def forgotten(webui):
+    """Whether a reset dropped what's in memory too."""
+    return webui.auth.secrets_crypto._fernet is None and not os.path.exists(auth_store.AUTH_PATH)
+
+
+def test_reset_keeps_a_password_file_that_cant_be_changed(isolated_webui, authed_client, monkeypatch, rclone, tmp_path, caplog):
+    # Such as a Docker secret: the next start reads the same password again.
+    seed_state(isolated_webui, authed_client)
+    secrets = tmp_path / "secrets"
+    secrets.mkdir()
+    (secrets / "rclone").write_text("the-users-own\n")
+    password_from_file(monkeypatch, secrets / "rclone", "the-users-own")
+    secrets.chmod(0o500)
+    try:
+        response = authed_client.post("/api/reset", json={"confirm": isolated_webui.auth.RESET_CONFIRM_PHRASE})
+    finally:
+        secrets.chmod(0o700)
+    assert response.status_code == 200 and forgotten(isolated_webui)
+    assert [call[1:3] for call in rclone] == [("the-users-own\nthe-users-own\n", "the-users-own")]
+    assert (secrets / "rclone").read_text() == "the-users-own\n"
+    assert f"rclone.conf keeps the password in {secrets / 'rclone'}, which can't be changed (Permission denied)" in caplog.text
+
+
+def test_reset_locks_rclone_conf_with_the_password_the_next_start_reads(isolated_webui, authed_client, monkeypatch, rclone):
+    # A disk that fails once the new password is in place.
+    seed_state(isolated_webui, authed_client)
+    password_file = os.environ["RCLONE_CONFIG_PASS_FILE"]
+    password_from_file(monkeypatch, password_file)
+    write = rclone_util.atomic_file.write_private
+
+    def fails_late(path, data):
+        write(path, data)
+        if path == password_file:
+            raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(rclone_util.atomic_file, "write_private", fails_late)
+    authed_client.post("/api/reset", json={"confirm": isolated_webui.auth.RESET_CONFIRM_PHRASE})
+    assert [call[2] for call in rclone] == [open(password_file).read().strip()]
+
+
+def test_reset_never_locks_rclone_conf_with_a_password_thats_gone(isolated_webui, authed_client, monkeypatch, rclone, tmp_path, caplog):
+    # The next start couldn't read rclone.conf, so it wouldn't start.
+    seed_state(isolated_webui, authed_client)
+    secrets = tmp_path / "secrets"
+    secrets.mkdir(mode=0o500)  # its password file is gone, and a new one can't be made
+    password_from_file(monkeypatch, secrets / "rclone")
+    response = authed_client.post("/api/reset", json={"confirm": isolated_webui.auth.RESET_CONFIRM_PHRASE})
+    assert response.status_code == 200 and forgotten(isolated_webui)
+    assert rclone == [] and not os.path.exists(os.environ["RCLONE_CONFIG"])
+    left = (f"couldn't make a new rclone.conf (no password could be saved in {secrets / 'rclone'}: Permission denied): "
+            "restart Backuparr before connecting a cloud destination")
+    assert left in caplog.text and response.get_json()["warnings"] == [left]
+
+
+def test_reset_goes_on_when_rclone_conf_cant_be_deleted(isolated_webui, authed_client, monkeypatch, rclone, tmp_path, caplog):
+    seed_state(isolated_webui, authed_client)
+    password_file = os.environ["RCLONE_CONFIG_PASS_FILE"]
+    open(password_file, "w").write("generated-at-the-first-start\n")
+    password_from_file(monkeypatch, password_file)
+    folder = tmp_path / "rclone"
+    folder.mkdir()
+    (folder / "rclone.conf").write_text("RCLONE_ENCRYPT_V0:")
+    monkeypatch.setenv("RCLONE_CONFIG", str(folder / "rclone.conf"))
+    folder.chmod(0o500)
+    try:
+        response = authed_client.post("/api/reset", json={"confirm": isolated_webui.auth.RESET_CONFIRM_PHRASE})
+    finally:
+        folder.chmod(0o700)
+    assert response.status_code == 200 and forgotten(isolated_webui)
+    # It still needs its password.
+    assert rclone == [] and open(password_file).read() == "generated-at-the-first-start\n"
+    left = (f"couldn't delete {folder / 'rclone.conf'} (Permission denied), which can hold your cloud destinations' logins - "
+            "delete it by hand")
+    assert left in caplog.text and response.get_json()["warnings"] == [left]
+
+
+def test_reset_works_when_rclone_conf_cant_be_started_over(isolated_webui, authed_client, monkeypatch, rclone, caplog):
+    seed_state(isolated_webui, authed_client)
+    monkeypatch.setenv("RCLONE_CONFIG_PASS", "from-a-docker-secret")
+    monkeypatch.setattr(rclone_util.subprocess, "run", lambda command, **kwargs: subprocess.CompletedProcess(command, 1, "", "no room"))
+    response = authed_client.post("/api/reset", json={"confirm": isolated_webui.auth.RESET_CONFIRM_PHRASE})
+    assert response.status_code == 200
+    left = "couldn't make a new rclone.conf (no room): restart Backuparr before connecting a cloud destination"
+    assert left in caplog.text and "from-a-docker-secret" not in caplog.text and response.get_json()["warnings"] == [left]
+
+
+# The files a reset deletes: the first two, or it hasn't worked; the others.
+OWN_FILES = {
+    "settings": lambda webui: webui.auth.CONFIG_PATH, "login": lambda webui: auth_store.AUTH_PATH,
+    "session key": lambda webui: webui.auth.SECRET_KEY_PATH, "encryption key": lambda webui: webui.auth.secrets_crypto.KEY_PATH,
+    "signed in": lambda webui: webui.auth.session_store.SESSIONS_PATH, "backup record": lambda webui: webui.auth.manifest.path(),
+    "run logs": lambda webui: webui.auth.runlog.path(), "app copies": lambda webui: webui.auth.app_copies.path()}
+
+
+@pytest.fixture
+def undeletable(isolated_webui, authed_client, monkeypatch, rclone):
+    """undeletable(what): a reset while that file can't be deleted, as one
+    mounted on its own. Its path, and the reset's answer."""
+    seed_state(isolated_webui, authed_client)
+    monkeypatch.setenv("RCLONE_CONFIG_PASS", "from-a-docker-secret")
+    for path in OWN_FILES.values():
+        if not os.path.exists(path(isolated_webui)):
+            open(path(isolated_webui), "w").write("{}")
+
+    def reset(what):
+        kept, remove = OWN_FILES[what](isolated_webui), os.remove
+
+        def busy(path, *args, **kwargs):
+            if path == kept:
+                raise OSError(errno.EBUSY, "Device or resource busy", path)
+            return remove(path, *args, **kwargs)
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "remove", busy)
+            return kept, authed_client.post("/api/reset", json={"confirm": isolated_webui.auth.RESET_CONFIRM_PHRASE})
+    return reset
+
+
+@pytest.mark.parametrize("what", list(OWN_FILES)[2:])
+def test_reset_goes_on_past_a_file_it_cant_delete(isolated_webui, undeletable, rclone, what):
+    """Once the login is gone, so is the login page with the reset on it: the
+    cloud destinations' logins, deleted last, would stay for good."""
+    kept, response = undeletable(what)
+    then = ", so the encryption key stays the same" if what == "encryption key" else " - delete it by hand"
+    assert response.status_code == 200 and response.get_json()["warnings"] == [f"couldn't delete {kept} (Device or resource busy){then}"]
+    assert [path(isolated_webui) for path in OWN_FILES.values() if os.path.exists(path(isolated_webui))] == [kept]
+    assert [call[3] for call in rclone] == [True] and not os.path.exists(os.environ["RCLONE_CONFIG"])
+    if what == "encryption key":
+        assert isolated_webui.auth.secrets_crypto.current_key() == open(kept).read().strip()  # not one that's only in memory
+
+
+@pytest.mark.parametrize("what", list(OWN_FILES)[:2])
+def test_a_reset_that_cant_delete_the_settings_or_the_login_fails_and_can_be_tried_again(isolated_webui, authed_client, undeletable, rclone, what):
+    kept, response = undeletable(what)
+    assert response.status_code == 500 and kept in response.get_json()["error"]
+    for other in ("login", "encryption key", "session key"):  # the login page is still there, and what's left can be read
+        assert os.path.exists(OWN_FILES[other](isolated_webui)), other
+    assert rclone == [] and isolated_webui.app.test_client().get("/login").status_code == 200
+    again = authed_client.post("/api/reset", json={"confirm": isolated_webui.auth.RESET_CONFIRM_PHRASE})
+    assert again.get_json() == {"ok": True, "warnings": []}
+    assert not any(os.path.exists(path(isolated_webui)) for path in OWN_FILES.values())
 
 
 @pytest.mark.parametrize("state", ["RUN_STATE", "RESTORE_RUN_STATE"])
@@ -286,7 +511,8 @@ def test_reset_still_resets_when_the_backup_folder_cant_be_cleared(isolated_webu
     response = authed_client.post("/api/reset", json={"confirm": isolated_webui.auth.RESET_CONFIRM_PHRASE})
     assert response.status_code == 200
     assert not os.path.exists(auth_store.AUTH_PATH) and not os.path.exists(isolated_webui.auth.CONFIG_PATH)
-    assert "couldn't remove the local backups" in caplog.text
+    [left] = response.get_json()["warnings"]
+    assert left.startswith("couldn't remove the local backups in ") and left in caplog.text
 
 
 def test_failed_logins_from_concurrent_requests_all_count(isolated_webui):

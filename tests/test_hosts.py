@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-import auth_store
+from core import auth_store
 from webui import hosts
 from webui.forwarded import ForwardedHeaders
 

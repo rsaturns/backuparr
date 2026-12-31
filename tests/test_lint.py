@@ -11,7 +11,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Named folders, not the whole checkout: a virtualenv inside it (.venv, as
 # CONTRIBUTING.md suggests) must not be linted.
-FOLDERS = ("apps", "webui", "scripts", "tests")
+FOLDERS = ("apps", "backups", "core", "destinations", "webui", "scripts", "tests")
 
 
 def python_files():
@@ -23,7 +23,7 @@ def python_files():
 
 def test_the_files_are_found():
     names = {os.path.relpath(path, ROOT) for path in python_files()}
-    assert {"backup.py", "apps/servarr.py", "webui/app.py", "scripts/security_scan.py", "tests/test_lint.py"} <= names
+    assert {"backups/backup.py", "apps/servarr.py", "webui/app.py", "scripts/security_scan.py", "tests/test_lint.py"} <= names
 
 
 def test_ruff_finds_nothing():

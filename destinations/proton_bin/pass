@@ -1,0 +1,4 @@
+#!/bin/sh
+# What Proton's CLI runs as `pass` (destinations/proton_pass.py). This folder
+# is only on the PATH of the CLI itself (proton_cli._env).
+cd "$(dirname "$0")/../.." && exec python3 -m destinations.proton_pass "$@"

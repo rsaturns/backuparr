@@ -53,7 +53,7 @@ from urllib.parse import urljoin, urlsplit
 import requests
 
 from apps import mounted, sqlite_snapshot
-from apps.base import AppError
+from apps.base import AppError, where
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
@@ -80,17 +80,22 @@ class PlexError(AppError):
     pass
 
 
-def schema_version(path):
-    """Newest migration Plex applied to a library database. Plex migrates
-    an older database forward on startup, but can't open a newer one."""
+def _newest_migration(path):
     db = sqlite_snapshot.open_ro(path)
     try:
-        row = db.execute("SELECT max(CAST(version AS INTEGER)) FROM schema_migrations").fetchone()
-    except sqlite3.Error as exc:
-        raise PlexError(f"plex: {os.path.basename(path)} isn't a readable Plex library database ({exc})") from None
+        return db.execute("SELECT max(CAST(version AS INTEGER)) FROM schema_migrations").fetchone()[0] or 0
     finally:
         db.close()
-    return row[0] or 0
+
+
+def schema_version(path, replacing=False):
+    """Newest migration Plex applied to a library database. Plex migrates
+    an older database forward on startup, but can't open a newer one.
+    replacing: None for a damaged one (sqlite_snapshot.unless_damaged())."""
+    try:
+        return sqlite_snapshot.unless_damaged(_newest_migration, path) if replacing else _newest_migration(path)
+    except sqlite3.Error as exc:
+        raise PlexError(f"plex: {os.path.basename(path)} isn't a readable Plex library database ({exc})") from None
 
 
 def is_plex_backup(path):
@@ -196,7 +201,9 @@ class PlexApp:
                 raise PlexError("plex: access denied; use the server owner's Plex token")
             if 300 <= status < 400:
                 raise PlexError(f"plex: redirect refused at {endpoint}; check the server URL and proxy")
-            raise PlexError(f"plex: HTTP {status} at {endpoint}")
+            error = PlexError(f"plex: HTTP {status} at {endpoint}")
+            error.status = status
+            raise error
         return response
 
     def _xml(self, path):
@@ -346,7 +353,7 @@ class PlexApp:
         except requests.RequestException:
             running = False
         if running:
-            raise PlexError("plex: stop Plex before restoring - it's still answering at " + self.url)
+            raise PlexError("plex: stop Plex before restoring - it's still answering at " + where(self.url))
 
     def restore_from_file(self, local_zip_path):
         """Writes the backup's library database and Preferences.xml over
@@ -370,21 +377,27 @@ class PlexApp:
             restored = zf.extract(LIBRARY_DB, work)
             restored_prefs = zf.extract(PREFERENCES, work)
             server_id = self._preferences(restored_prefs).get("ProcessedMachineIdentifier")
-            backup_schema, installed = schema_version(restored), schema_version(target)
-            if backup_schema > installed:
+            backup_schema, installed = schema_version(restored), schema_version(target, replacing=True)
+            if installed is None:
+                logger.warning("plex: %s is damaged - replacing it with the backup's", LIBRARY_DB)
+            elif backup_schema > installed:
                 raise PlexError(
                     "plex: this backup comes from a newer Plex than the one installed (database schema "
                     f"{backup_schema}, installed {installed}) - update Plex first"
                 )
             metadata = self._metadata_members(zf)
             mounted.check_writable(metadata, self.data_dir, PlexError, "plex", "Plex")
-            # The metadata goes first: a disk filling up stops the restore
-            # before the database and settings are touched.
-            mounted.write_files(zf, metadata, self.data_dir, PlexError, "plex")
-            mounted.copy_in_place(restored, self.data_dir, _DATABASE_NAME, PlexError, "plex")
-            mounted.copy_in_place(restored_prefs, self.data_dir, PREFERENCES, PlexError, "plex")
-        # No -wal exists (checked above), so a -shm index is stale.
-        mounted.remove_journal_files(target)
+            mounted.require_room([(self.data_dir, {
+                **{i.filename: i.file_size for i in metadata}, _DATABASE_NAME: os.path.getsize(restored),
+                PREFERENCES: os.path.getsize(restored_prefs)})], PlexError, "plex")
+            # The metadata goes first: an error among its many files stops the
+            # restore before the database and settings are touched.
+            with mounted.writing(PlexError, "plex", "Plex"):
+                mounted.write_files(zf, metadata, self.data_dir, PlexError, "plex")
+                mounted.copy_in_place(restored, self.data_dir, _DATABASE_NAME, PlexError, "plex")
+                mounted.copy_in_place(restored_prefs, self.data_dir, PREFERENCES, PlexError, "plex")
+                # No -wal exists (checked above), so a -shm index is stale.
+                mounted.remove_journal_files(self.data_dir, _DATABASE_NAME)
         logger.info("plex: restored the library database and server settings%s (server %s) into %s - start Plex to load them",
                     f", and {len(metadata)} metadata file(s)" if metadata else "", server_id or "?", self.data_dir)
 

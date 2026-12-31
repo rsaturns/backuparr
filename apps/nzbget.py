@@ -35,7 +35,7 @@ import zipfile
 
 import requests
 
-from apps.base import AppError
+from apps.base import AppError, where
 
 logger = logging.getLogger(f"backuparr.{__name__}")
 
@@ -98,7 +98,7 @@ class NzbgetApp:
         try:
             data = res.json()
         except ValueError:
-            raise NzbgetError(f"nzbget: {self.url} didn't answer like NZBGet's API - check the URL") from None
+            raise NzbgetError(f"nzbget: {where(self.url)} didn't answer like NZBGet's API - check the URL") from None
         error = data.get("error") if isinstance(data, dict) else None
         if error:
             message = error.get("message") if isinstance(error, dict) else error
@@ -109,7 +109,7 @@ class NzbgetApp:
                 )
             raise NzbgetError(f"nzbget: {method} failed ({message})")
         if not isinstance(data, dict) or "result" not in data:
-            raise NzbgetError(f"nzbget: {self.url} didn't answer like NZBGet's API - check the URL")
+            raise NzbgetError(f"nzbget: {where(self.url)} didn't answer like NZBGet's API - check the URL")
         return data["result"]
 
     def version(self):

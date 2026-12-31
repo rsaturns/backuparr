@@ -44,6 +44,28 @@ jobs:
       - name: Run test suite
         run: scripts/test_in_image.sh -n auto
 
+  # The PostgreSQL driver (#301) against real PostgreSQL 17, 18 and 19, with
+  # the clients the image ships: dumps, restores and the checks before one.
+  postgres:
+    name: postgres (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run the PostgreSQL tests
+        run: scripts/test_postgres.sh
+
   image:
     name: image (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}

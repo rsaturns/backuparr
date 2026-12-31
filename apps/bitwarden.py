@@ -47,7 +47,7 @@ import time
 import zipfile
 
 from apps import cert_pin
-from apps.base import AppError
+from apps.base import AppError, where
 from apps.servarr import SameHostSession
 
 logger = logging.getLogger(f"backuparr.{__name__}")
@@ -210,17 +210,17 @@ class BitwardenApp:
         login)."""
         res = self.session.get(f"{self.url}/api/config", timeout=10)
         if res.status_code == 404:
-            raise BitwardenError(f"bitwarden: {self.url} doesn't look like Bitwarden (no /api/config) - check the URL")
+            raise BitwardenError(f"bitwarden: {where(self.url)} doesn't look like Bitwarden (no /api/config) - check the URL")
         res.raise_for_status()
         try:
             config = res.json()
         except ValueError:
             config = None
         if not isinstance(config, dict) or not isinstance(config.get("version"), str):
-            raise BitwardenError(f"bitwarden: {self.url} doesn't look like Bitwarden - check the URL")
+            raise BitwardenError(f"bitwarden: {where(self.url)} doesn't look like Bitwarden - check the URL")
         server = config.get("server")
         if isinstance(server, dict) and str(server.get("name", "")).lower() == "vaultwarden":
-            raise BitwardenError(f"bitwarden: {self.url} is Vaultwarden - back it up as Vaultwarden instead")
+            raise BitwardenError(f"bitwarden: {where(self.url)} is Vaultwarden - back it up as Vaultwarden instead")
         return config["version"] or None
 
     # ------------------------------------------------------------ folder ----

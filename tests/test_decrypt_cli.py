@@ -2,9 +2,9 @@
 import pytest
 from cryptography.fernet import Fernet
 
-import archive_crypto
+from backups import archive_crypto
 import decrypt
-import secrets_crypto
+from core import secrets_crypto
 
 KEY = Fernet.generate_key().decode("ascii")
 

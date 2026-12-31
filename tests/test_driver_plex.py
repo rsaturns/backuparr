@@ -9,11 +9,11 @@ import zipfile
 import pytest
 import requests
 
-import backup
+from backups import backup
 from apps import plex
 from apps.plex import LIBRARY_DB, MANIFEST, PREFERENCES, PlexApp, PlexError
-from backup import build_app
-from config_store import restore_supported
+from backups.backup import build_app
+from core.config_store import restore_supported
 
 
 EXPORT_NAME = 'databaseBackup.db3fa58294-9e85-4bd7-ac6d-8da54a567d7e'
@@ -332,7 +332,7 @@ def test_restore_is_refused_while_plex_has_its_databases_open(folder, source, tm
 
 def test_restore_is_refused_while_plex_answers(folder, source, tmp_path):
     archive_path = make_backup(driver(str(source)), tmp_path)
-    with pytest.raises(PlexError, match="it's still answering at http://plex:32400/base"):
+    with pytest.raises(PlexError, match="it's still answering at plex:32400"):
         driver(str(folder)).restore_from_file(archive_path)
 
 
@@ -600,3 +600,37 @@ def test_restore_never_writes_through_a_link_in_plexs_folder(folder, source, tmp
     with pytest.raises(PlexError, match=f"^plex: {linked} in .* is a link - Backuparr won't write through it$"):
         stopped(folder).restore_from_file(archive_path)
     assert tree() == before
+
+
+def test_a_restore_that_stopped_partway_can_be_done_again(folder, source, tmp_path, restored_again):
+    archive_path = make_backup(driver(str(with_metadata(source)), metadata=True), tmp_path)
+    written = restored_again(lambda: stopped(folder).restore_from_file(archive_path), folder)
+    assert written[-2:] == [f'Plug-in Support/Databases/{LIBRARY_DB}', PREFERENCES] and len(written) > 2
+
+
+def test_another_apps_database_is_never_replaced(folder, source, tmp_path, another_apps_database):
+    archive_path = make_backup(driver(str(source)), tmp_path)
+    database = folder / 'Plug-in Support/Databases' / LIBRARY_DB
+    theirs = another_apps_database(database)
+    with pytest.raises(PlexError, match="isn't a readable Plex library database"):
+        stopped(folder).restore_from_file(archive_path)
+    assert database.read_bytes() == theirs
+
+
+def test_a_restore_the_disk_fills_up_under_says_to_restore_again(folder, source, tmp_path, disk_fills_up):
+    archive_path = make_backup(driver(str(source)), tmp_path)
+    disk_fills_up()
+    with pytest.raises(PlexError) as caught:
+        stopped(folder).restore_from_file(archive_path)
+    assert str(caught.value) == ("plex: the restore stopped partway (No space left on device) - restore again before starting "
+                                 "Plex")
+
+
+def test_a_restore_without_room_changes_nothing(folder, source, tmp_path, no_room):
+    archive_path = make_backup(driver(str(source)), tmp_path)
+    shorter = '<Preferences ProcessedMachineIdentifier="fixture-server"/>'
+    (folder / PREFERENCES).write_text(shorter)
+    no_room()
+    with pytest.raises(PlexError, match='so nothing was restored - free some space first'):
+        stopped(folder).restore_from_file(archive_path)
+    assert (folder / PREFERENCES).read_text() == shorter

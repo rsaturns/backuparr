@@ -3,6 +3,8 @@ from pathlib import Path
 
 import pytest
 
+from destinations import rclone_util
+
 WEBUI = Path(__file__).resolve().parent.parent / "webui"
 
 
@@ -35,7 +37,7 @@ def test_pages_carry_a_policy_that_blocks_inline_and_foreign_scripts(webui):
 
 @pytest.mark.parametrize("path", ["/api/config", "/api/history/local", "/api/restore/status"])
 def test_api_responses_are_never_cached(webui, monkeypatch, path):
-    monkeypatch.setattr(webui.backups.rclone_util, "lsjson", lambda root, recursive=False, include=(): [])
+    monkeypatch.setattr(rclone_util, "lsjson", lambda root, recursive=False, include=(): [])
     assert authed(webui).get(path).headers["Cache-Control"] == "no-store"
 
 
@@ -92,7 +94,7 @@ def test_state_changes_need_json_even_with_a_session(authed_client, path):
 
 
 def test_reads_and_deletes_need_no_body(authed_client, monkeypatch):
-    import rclone_util
+    from destinations import rclone_util
     monkeypatch.setattr(rclone_util, "delete_file", lambda path: None)
     assert authed_client.get("/api/config").status_code == 200
     # DELETE isn't a simple method: another site needs a CORS preflight to send one.
