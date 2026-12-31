@@ -157,10 +157,19 @@
                 </div>
                 <div class="app-card-body hidden">
                   {% if m.discoverable %}<div class="app-discovery hidden"></div>{% endif %}
+                  {% if m.named %}
+                  {# The first card has a name too (#338): the extra ones' is added by app.js. #}
+                  <label class="field">
+                    <span class="field-label">Name <span class="muted f-name-folder">(backups go in its {{ m.id }} folder)</span></span>
+                    <input type="text" class="f-name" maxlength="64" autocomplete="off">
+                  </label>
+                  {% endif %}
+                  {% if not m.no_url %}
                   <label class="field">
                     <span class="field-label">URL</span>
                     <input type="text" class="f-url" placeholder="{{ m.url_placeholder }}" autocomplete="off">
                   </label>
+                  {% endif %}
                   {% if not m.no_api_key %}
                   <label class="field">
                     <span class="field-label">
@@ -189,7 +198,7 @@
                   {% set database_cls = ' database-field hidden' if f.database else '' %}
                   {# show_if (#161, #294): shown while any one of its conditions holds. #}
                   {% set show_cls = ' show-if hidden' if f.show_if else '' %}
-                  {% if f.name == 'db_host' %}<p class="field-group-label database-field hidden">PostgreSQL database</p>{% endif %}
+                  {% if f.name == 'db_host' %}<p class="field-group-label{{ database_cls }}">PostgreSQL database</p>{% endif %}
                   {% if f.type == 'switch' %}
                   {# A backup option (#155); a locked one is always on and saves nothing. #}
                   <label class="field toggle-field{{ install_cls }}{{ database_cls }}{{ show_cls }}"{% if f.only_install %} data-only-install="{{ f.only_install }}"{% endif %}{% if f.show_if %} data-show-if='{{ f.show_if | tojson }}'{% endif %}>
@@ -254,7 +263,7 @@
                 <button type="button" class="btn btn-ghost btn-sm instance-add-btn">Add another {{ m.label }}</button>
                 <form class="instance-add-form hidden">
                   <label class="field">
-                    <span class="field-label">Name <span class="muted">(e.g. 4K or Anime - also names its backup folder)</span></span>
+                    <span class="field-label">Name <span class="muted">({{ "the app's name" if m.named else "e.g. 4K or Anime" }} - also names its backup folder)</span></span>
                     <input type="text" class="instance-add-name" maxlength="64" autocomplete="off">
                   </label>
                   <div class="app-card-actions">
@@ -619,7 +628,7 @@
       <div id="r-auto">
         <label class="field checkbox-field">
           <input type="checkbox" id="r-override-toggle">
-          <span>Restore to a different target (override the URL / API key configured in Settings, for this restore only)</span>
+          <span>Restore to a different target (override the <span id="r-override-what">URL / API key</span> configured in Settings, for this restore only)</span>
         </label>
         <div id="r-override" class="hidden"></div>
         <label class="field hidden" id="r-key-field">

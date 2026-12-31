@@ -19,6 +19,9 @@ const APP_DISCOVERY_UPDATES = new Map();
 // Saved extra instances (radarr-4k -> "4K"), ones removed in Settings but
 // not saved yet, and the ids of saved removals, never given out again.
 const INSTANCE_NAMES = new Map();
+// The first card's own name, for an app whose first card has one too (named:
+// Custom folder, #338).
+const FIRST_NAMES = new Map();
 const REMOVED_INSTANCES = new Set();
 const RETIRED_INSTANCES = new Set();
 // Enabled apps and instances as last saved: the Run tab can back up any one.
@@ -1124,7 +1127,7 @@ function fillAppCard(appId, cfg) {
   if (!card) return;
   card.querySelector(".f-enabled").checked = !!cfg.enabled;
   const urlInput = card.querySelector(".f-url");
-  urlInput.value = cfg.url || "";
+  if (urlInput) urlInput.value = cfg.url || ""; // absent for Custom folder (#338)
   const keyInput = card.querySelector(".f-api_key");
   if (keyInput) keyInput.value = cfg.api_key || ""; // absent for apps without an API key
   card.querySelectorAll(".f-extra").forEach((input) => {
@@ -1293,7 +1296,7 @@ function readAppCard(appId) {
   const keyInput = card.querySelector(".f-api_key");
   const out = {
     enabled: card.querySelector(".f-enabled").checked,
-    url: urlInput.value.trim(),
+    url: urlInput ? urlInput.value.trim() : "",
     api_key: keyInput ? keyInput.value.trim() : "",
   };
   card.querySelectorAll(".f-extra").forEach((input) => {
@@ -1339,7 +1342,8 @@ function newInstanceId(type, name) {
 function updateInstanceCardLabel(card) {
   const meta = appMeta(card.dataset.app);
   const name = card.querySelector(".f-name").value.trim();
-  const label = `${meta ? meta.label : card.dataset.app} (${name || "unnamed"})`;
+  const first = !isExtraInstance(card.dataset.app);
+  const label = first && !name ? meta.label : `${meta ? meta.label : card.dataset.app} (${name || "unnamed"})`;
   card.querySelector("h3").textContent = label;
   card.querySelector(".f-enabled").setAttribute("aria-label", `Back up ${label}`);
 }
@@ -1360,21 +1364,24 @@ function addInstanceCard(appId, values = {}) {
   card.querySelector(".app-discovery")?.replaceChildren();
   card.querySelectorAll(".app-discovery, .discovery-origin, .discovery-key-status").forEach((el) => el.classList.add("hidden"));
 
-  const nameField = document.createElement("label");
-  nameField.className = "field";
-  const nameLabel = document.createElement("span");
-  nameLabel.className = "field-label";
-  const folder = document.createElement("span");
-  folder.className = "muted";
-  folder.textContent = `(backups go in its ${appId} folder)`;
-  nameLabel.append("Name ", folder);
-  const nameInput = document.createElement("input");
-  nameInput.type = "text";
-  nameInput.className = "f-name";
-  nameInput.maxLength = 64;
-  nameInput.autocomplete = "off";
-  nameField.append(nameLabel, nameInput);
-  card.querySelector(".f-url").closest(".field").before(nameField);
+  // A copy of a named app's card has the field already (#338).
+  if (!card.querySelector(".f-name")) {
+    const nameField = document.createElement("label");
+    nameField.className = "field";
+    const nameLabel = document.createElement("span");
+    nameLabel.className = "field-label";
+    const folder = document.createElement("span");
+    folder.className = "muted f-name-folder";
+    nameLabel.append("Name ", folder);
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.className = "f-name";
+    nameInput.maxLength = 64;
+    nameInput.autocomplete = "off";
+    nameField.append(nameLabel, nameInput);
+    card.querySelector(".f-url").closest(".field").before(nameField);
+  }
+  card.querySelector(".f-name-folder").textContent = `(backups go in its ${appId} folder)`;
 
   const remove = document.createElement("button");
   remove.type = "button";
@@ -1396,7 +1403,7 @@ function removeInstanceCard(card) {
   const scoped = Array.from(document.querySelectorAll(".request-header-row")).find((row) =>
     (row.querySelector(".header-name").value.trim() || row.querySelector(".header-value").value)
     && !row.querySelector(".header-scope-all").checked
-    && row.querySelector(`.header-scope-app[value="${appId}"]`).checked);
+    && row.querySelector(`.header-scope-app[value="${appId}"]`)?.checked); // Custom folder has none (#338)
   if (scoped) {
     const name = scoped.querySelector(".header-name").value.trim() || "unnamed";
     toast(`The ${name} request header is limited to ${label} - change the apps it goes to first.`, "fail");
@@ -1447,7 +1454,7 @@ function initInstanceAddRows() {
       close();
       const card = addInstanceCard(newInstanceId(type, name), { name, enabled: true });
       scheduleStorageHints();
-      card.querySelector(".f-url").focus();
+      card.querySelector(".f-url, .f-extra").focus();
     });
   });
 }
@@ -2147,7 +2154,7 @@ function buildHeaderScope(apps) {
   };
   option("header-scope-all", "", "All apps", !apps);
   // Each app's extra instances (from the Settings cards) follow it.
-  APP_META.forEach((m) => {
+  APP_META.filter((m) => !m.no_url).forEach((m) => {
     option("header-scope-app", m.id, m.label, !apps || apps.includes(m.id));
     instanceCards(m.id).filter((card) => card.dataset.app !== m.id).forEach((card) => {
       option("header-scope-app", card.dataset.app, card.querySelector("h3").textContent, !apps || apps.includes(card.dataset.app));
@@ -2292,8 +2299,10 @@ async function loadConfig() {
 
 function rememberSavedInstances(apps) {
   INSTANCE_NAMES.clear();
+  FIRST_NAMES.clear();
   Object.keys(apps).sort().forEach((appId) => {
     if (apps[appId] && isExtraInstance(appId)) INSTANCE_NAMES.set(appId, apps[appId].name || "");
+    else if (apps[appId]?.name && appMeta(appId)?.named) FIRST_NAMES.set(appId, apps[appId].name);
   });
 }
 
@@ -3624,7 +3633,8 @@ function appLabel(appId) {
   if (appId === "backuparr") return "Backuparr";
   const m = appMeta(appId);
   if (!m) return appId;
-  return isExtraInstance(appId) ? `${m.label} (${INSTANCE_NAMES.get(appId) || appId.slice(m.id.length + 1)})` : m.label;
+  const name = isExtraInstance(appId) ? INSTANCE_NAMES.get(appId) || appId.slice(m.id.length + 1) : FIRST_NAMES.get(appId);
+  return name ? `${m.label} (${name})` : m.label;
 }
 
 // A run that left no file on this destination: greyed, "Backup failed" in
@@ -3886,7 +3896,8 @@ function historyAppSection(destId, appId, entries) {
     const versionTd = document.createElement("td");
     versionTd.textContent = e.app_version || "-";
     if (!e.app_version) {
-      versionTd.title = e.recorded ? "This backup doesn't record the app's version" : "Not checked yet";
+      versionTd.title = appMeta(appId)?.no_version ? "Backuparr can't ask this app for its version"
+        : e.recorded ? "This backup doesn't record the app's version" : "Not checked yet";
     }
     const sizeTd = document.createElement("td");
     sizeTd.textContent = fmtBytes(e.size);
@@ -4222,9 +4233,11 @@ function renderRestoreOverride() {
 
   // Blank keeps the app's own URL (#286): a new install's key at the same
   // address. Its placeholder is that URL, as on the app's card.
-  const ownUrl = appCard(appId)?.querySelector(".f-url")?.value.trim();
-  block.appendChild(overrideField("URL", "blank keeps the app's own; the saved key, passwords, headers and folders only go there",
-    { type: "text", id: "r-ovr-url", placeholder: ownUrl || meta.url_placeholder || "" }));
+  if (!meta.no_url) {
+    const ownUrl = appCard(appId)?.querySelector(".f-url")?.value.trim();
+    block.appendChild(overrideField("URL", "blank keeps the app's own; the saved key, passwords, headers and folders only go there",
+      { type: "text", id: "r-ovr-url", placeholder: ownUrl || meta.url_placeholder || "" }));
+  }
   if (!meta.no_api_key) {
     // Portainer's restore goes onto a new install, which has no key yet
     // (#283): one given here is checked once the restored app is back.
@@ -4258,6 +4271,8 @@ function applyRestoreKeyRule() {
   if (forced) toggle.checked = true;
   else if (toggle.disabled) toggle.checked = false;
   toggle.disabled = forced;
+  const folderOnly = !!appMeta(document.getElementById("r-app").value)?.no_url;
+  document.getElementById("r-override-what").textContent = folderOnly ? "folder" : "URL / API key";
   return toggle.checked !== was;
 }
 
@@ -4270,7 +4285,7 @@ function updateRestoreOverrideVisibility() {
 function readRestoreOverride() {
   if (!document.getElementById("r-override-toggle").checked) return null;
   const override = {
-    url: document.getElementById("r-ovr-url").value.trim(),
+    url: document.getElementById("r-ovr-url")?.value.trim() || "",
     api_key: document.getElementById("r-ovr-api_key")?.value.trim() || "",
   };
   // Passwords as typed, as the app's card saves them.
@@ -4367,8 +4382,8 @@ async function loadRestoreFiles() {
 
 // Restore stays disabled until the backup's version has been checked
 // against the installed app - first, while the app is still running, so
-// Emby, Plex, Seerr, LazyLibrarian, Vaultwarden, Navidrome and SilverBullet
-// are only asked to stop after it.
+// Emby, Plex, Seerr, LazyLibrarian, Vaultwarden, Navidrome, LiteLLM and
+// SilverBullet are only asked to stop after it.
 let restoreCheckSeq = 0;
 
 function setRestoreReady(ready) {
@@ -4489,7 +4504,8 @@ async function renderRestoreExtra() {
     extraRoot.appendChild(block);
     return;
   }
-  block.textContent = "Checking the backup's version against the installed one...";
+  block.textContent = appMeta(appId)?.no_version ? "Checking the backup and the folder..."
+    : "Checking the backup's version against the installed one...";
   extraRoot.appendChild(block);
   const seq = ++restoreCheckSeq;
   const body = { file };
@@ -4535,7 +4551,7 @@ async function renderRestoreExtra() {
 
 // A backup with a PostgreSQL database (#301): restored with the app stopped,
 // with the app's own database login from Settings, or for another database
-// the one Restore to a different target gives. Not for Seerr and Vaultwarden:
+// the one Restore to a different target gives. Not for Seerr, Vaultwarden and LiteLLM:
 // they stay stopped until it's done, as their own warning says.
 function restoreDatabaseBlock(appId) {
   const block = document.createElement("div");
@@ -4770,7 +4786,7 @@ async function doRestore() {
     // Something typed, or a switch moved from its saved value, where it starts.
     const moved = [...document.querySelectorAll("#r-override .r-ovr-extra")].some((i) => i.type === "checkbox" && i.checked !== i.defaultChecked);
     if (!moved && !Object.values(override).some((value) => value && value !== true)) {
-      resultEl.textContent = "Enter a URL or key for the different target.";
+      resultEl.textContent = appMeta(appId)?.no_url ? "Enter the folder to restore to." : "Enter a URL or key for the different target.";
       resultEl.className = "save-result fail";
       return;
     }

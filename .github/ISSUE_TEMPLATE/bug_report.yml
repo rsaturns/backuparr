@@ -52,11 +52,13 @@ body:
         - Reactive Resume
         - Stirling-PDF
         - SilverBullet
+        - LiteLLM
         - Portainer
         - Unraid
         - Synology DSM
         - QNAP QuTS hero
         - TrueNAS
+        - Custom folder
         - Web UI / general
         - Not app-specific
     validations:

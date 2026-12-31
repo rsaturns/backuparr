@@ -11,7 +11,8 @@ Bazarr's backups without a dump always hold their SQLite database: Bazarr
 writes its zip without one when its own SQLite backup fails (#301).
 
 A backup of an app on PostgreSQL (#301) is a zip of the app's own backup
-(Seerr's: Backuparr's zip of its settings; Vaultwarden's: of its files),
+(Seerr's: Backuparr's zip of its settings; Vaultwarden's: of its files;
+LiteLLM's: of its version, salt key and config.yaml),
 the database's dump and
 backuparr-postgresql.json, and nothing else. The
 app's backup is checked as above, but without its database, and the dump
@@ -26,7 +27,7 @@ import tarfile
 import tempfile
 import zipfile
 
-from apps import (adguardhome, bitwarden, dispatcharr, gitlab, homeassistant, immich, jellystat, mealie, navidrome, opnsense, pfsense, portainer, postgres,
+from apps import (adguardhome, bitwarden, customfolder, dispatcharr, gitlab, homeassistant, immich, jellystat, mealie, navidrome, opnsense, pfsense, portainer, postgres,
                   qnap, reactiveresume, silverbullet, stirlingpdf, synology, technitium, truenas, unifi, unraid)
 from apps.base import AppError, DISK_ERRORS, UNREADABLE_ARCHIVE
 from apps.sqlite_snapshot import quick_check
@@ -57,6 +58,8 @@ _REQUIRED = {
     "bookshelf": [["config.xml"], ["readarr.db"]],
     # Audiobookshelf's own backup zip, unchanged (#284).
     "audiobookshelf": [["absdatabase.sqlite"], ["details"]],
+    # Always with a dump, so always checked through _POSTGRES_REQUIRED (#385).
+    "litellm": [[postgres.INFO_NAME]],
 }
 # Apps whose backup can carry a PostgreSQL dump (#301), and what their own
 # backup needs beside it: its settings, as the database is in the dump.
@@ -65,7 +68,9 @@ _POSTGRES_REQUIRED = {**{app: [["config.xml"]] for app in (*_SERVARR, "bookshelf
                       # Seerr has no backup of its own: Backuparr's zip of its settings.
                       "seerr": [["backuparr-seerr.json"], ["settings.json"]],
                       # Nor Vaultwarden: Backuparr's zip of its files, its RSA key optional.
-                      "vaultwarden": [["backuparr-vaultwarden.json"]]}
+                      "vaultwarden": [["backuparr-vaultwarden.json"]],
+                      # Nor LiteLLM, always on PostgreSQL: Backuparr's zip of its version, salt key and config.yaml.
+                      "litellm": [["backuparr-litellm.json"]]}
 _SQLITE_SUFFIXES = (".db", ".sqlite", ".sqlite3")
 _CHUNK = 1024 * 1024
 
@@ -128,7 +133,8 @@ def _open(path):
 
 
 _MISSING_COLLATION = re.compile(r"no such collation sequence: (\S+)")
-_MISSING_MODULE = re.compile(r"unknown tokenizer|no such module|no such tokenizer")
+# "SQL logic error": all SQLite says of an FTS5 table whose tokenizer is the app's own (#338).
+_MISSING_MODULE = re.compile(r"unknown tokenizer|no such module|no such tokenizer|SQL logic error")
 
 
 def _binary(a, b):
@@ -224,6 +230,16 @@ def _check_truenas(path):
         shutil.rmtree(work_dir, ignore_errors=True)
 
 
+def _check_customfolder(path):
+    """Backuparr's zip of a Custom folder: see apps/customfolder.py. Each
+    database in it, found by its header, gets SQLite's quick check."""
+    work_dir = tempfile.mkdtemp(prefix="backuparr-check-", dir=os.path.dirname(path) or None)
+    try:
+        customfolder.check_backup(path, lambda fileobj: _quick_check_file(fileobj, work_dir))
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
 def _check_synology(path):
     """DSM's configuration backup (an xz tar): see apps/synology.py. Its
     settings database gets SQLite's quick check like any other app's."""
@@ -270,7 +286,9 @@ _SINGLE_FILE = {"opnsense": opnsense.check_config, "pfsense": pfsense.check_conf
                 # Backuparr's zip of SilverBullet's data folder (#383).
                 "silverbullet": silverbullet.check_backup,
                 # Jellystat's own backup, a SQLite file, unchanged (#291).
-                "jellystat": jellystat.check_backup}
+                "jellystat": jellystat.check_backup,
+                # Backuparr's zip of a whole mounted folder (#338).
+                "customfolder": _check_customfolder}
 
 
 def holds_postgresql(path):

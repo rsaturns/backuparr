@@ -1,7 +1,7 @@
 ---
 title: SilverBullet
 parent: Apps
-nav_order: 28
+nav_order: 30
 ---
 
 # SilverBullet

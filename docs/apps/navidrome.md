@@ -1,7 +1,7 @@
 ---
 title: Navidrome
 parent: Apps
-nav_order: 15
+nav_order: 17
 ---
 
 # Navidrome
@@ -22,6 +22,10 @@ Navidrome, and Backuparr needs no login for it.
        volumes:
          - /share/Container/navidrome/data:/mnt/navidrome:ro   # drop :ro to restore from the web UI
    ```
+
+   If Navidrome runs on another computer, such as your NAS, keep `:ro` except
+   while restoring: reading its database over a writable network share can
+   crash Navidrome.
 
 3. If you use plugins, or want to restore from the web UI, run Navidrome as
    the user Backuparr runs as (its `PUID` and `PGID`), with a `user:` line as

@@ -1,7 +1,7 @@
 ---
 title: Vaultwarden
 parent: Apps
-nav_order: 37
+nav_order: 39
 ---
 
 # Vaultwarden
@@ -17,6 +17,10 @@ folder**: its `/data`.
        volumes:
          - /share/Container/vaultwarden/data:/mnt/vaultwarden:ro   # drop :ro to restore from the web UI
    ```
+
+   If Vaultwarden runs on another computer, such as your NAS, keep `:ro` except
+   while restoring: reading its database over a writable network share can
+   crash Vaultwarden.
 
 2. On Vaultwarden's card, enter the URL: the address Backuparr reaches it on,
    for example `http://vaultwarden`. No login is needed. The URL is only used

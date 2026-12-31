@@ -7,7 +7,7 @@ nav_order: 2
 
 ## Apps
 
-Backuparr backs up 41 apps:
+Backuparr backs up 42 apps:
 
 - Radarr
 - Sonarr
@@ -45,6 +45,7 @@ Backuparr backs up 41 apps:
 - Reactive Resume (self-hosted)
 - Stirling-PDF
 - SilverBullet
+- LiteLLM
 - Portainer (its settings)
 - Unraid (its boot device)
 - Synology DSM (its settings)
@@ -54,6 +55,8 @@ Backuparr backs up 41 apps:
 
 See [Apps](apps/index.md) for how each one is backed up and restored.
 
+- **Any other app's folder,** with [Custom folder](apps/custom-folder.md): mount
+  it, and it's backed up, checked, encrypted, kept and restored like the rest.
 - **Through each app's own API,** for most apps. Jellyfin, Emby, Plex, Seerr,
   LazyLibrarian, Navidrome, SilverBullet, Bitwarden, Vaultwarden and GitLab
   also need a folder mounted into Backuparr, and Dispatcharr can take one for
@@ -61,14 +64,14 @@ See [Apps](apps/index.md) for how each one is backed up and restored.
   backed up from its two mounted folders, or only its settings over its API.
 - **PostgreSQL databases** of Radarr, Sonarr, Lidarr, Whisparr, Prowlarr,
   Bookshelf, Bazarr, Seerr and Vaultwarden are backed up and restored with
-  the app's settings. Mealie's own backups hold its database, and its
+  the app's settings, and LiteLLM's with its salt key and `config.yaml`. Mealie's own backups hold its database, and its
   restores on PostgreSQL check the database login first. See
   [PostgreSQL databases](postgresql.md).
 - **Include metadata** on Jellyfin, Emby and Plex adds their posters, artwork
   and saved metadata, custom artwork too. History shows which backups have it.
 - **Up to 10 extra instances** each of Radarr, Sonarr, Lidarr, Whisparr,
   Bookshelf, AdGuard Home, Pi-hole, Technitium DNS Server, OPNsense, pfSense, UniFi, Immich, Dispatcharr, Audiobookshelf, Jellystat, Home Assistant,
-  Mealie, Reactive Resume, Stirling-PDF, Portainer, Unraid, Synology DSM, QNAP QuTS hero and TrueNAS, such as a 4K Radarr or a second firewall. See
+  Mealie, Reactive Resume, Stirling-PDF, LiteLLM, Portainer, Unraid, Synology DSM, QNAP QuTS hero and TrueNAS, such as a 4K Radarr or a second firewall. See
   [More than one instance](settings.md#more-than-one-instance).
 - **Prowlarr discovery** fills in the apps Prowlarr already knows, API keys
   included. See [Prowlarr discovery](settings.md#prowlarr-discovery).
@@ -125,10 +128,12 @@ See [Backups and history](backups.md).
 - **The exact app version:** a backup is only restored onto the version it
   came from. When the versions differ, the message names the version to
   install.
+  [Custom folder](apps/custom-folder.md) can't say its app's version, so it
+  isn't checked.
 - **Only backups Backuparr made:** each download must match the checksum
   recorded when the backup was made, and one without a record isn't restored.
-- **Restore to a different target**: a one-off URL and key, for a rebuilt
-  server or a trial restore.
+- **Restore to a different target**: a one-off URL and key (for a Custom folder,
+  another folder), for a rebuilt server or a trial restore.
 
 See [Restoring](restoring.md).
 

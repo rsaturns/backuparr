@@ -5,7 +5,9 @@ app, asked as a backup asks it. They must match exactly, so a restore never
 leaves an app half-migrated, and a mismatch names the version to install.
 
 The rule is the same for every app Backuparr restores, so a new one follows
-it without being added here. A record counts only with the mark of a backup
+it without being added here. The one exception is Custom folder (#338), which
+has no app to ask: its record and checksum are checked the same way, and the
+Restore tab says to use the version the backup came from. A record counts only with the mark of a backup
 Backuparr made itself, the app's version and a checksum the download matches
 (recorded, verify_checksum): one the startup backfill made for a file it
 found on a destination was read from that file, so it proves nothing.
@@ -16,7 +18,7 @@ says which database the app uses: a PostgreSQL backup is refused onto an
 app now on SQLite. As a restore can run code from the dump, the record must
 also say the backup holds one (require_recorded_dump).
 
-An app whose driver has check_restore_target() (Seerr, Vaultwarden, Navidrome,
+An app whose driver has check_restore_target() (Seerr, Vaultwarden, Navidrome, LiteLLM,
 SilverBullet) also has the folder and database a restore will replace checked
 here, while it still runs: a restore then refuses while that app answers. A driver with
 check_restore_backup(file, details) is asked whether it can restore this
@@ -35,11 +37,11 @@ from apps import adguardhome, cert_pin
 from apps.base import AppError, reached_app
 from apps.servarr import UNCLEAR_STATUSES
 from backups.backup import build_app, humanize_error
-from core.config_store import DOCS_URL, app_meta, instance_type, recorded_metadata
+from core.config_store import DOCS_URL, app_meta, has_version, instance_type, recorded_metadata
 
 # Restored while stopped: they can't be asked their version at restore time,
 # so the check runs on the Restore tab first, while they're still running.
-STOPPED_FOR_RESTORE = {"emby", "plex", "seerr", "lazylibrarian", "vaultwarden", "navidrome", "silverbullet"}
+STOPPED_FOR_RESTORE = {"emby", "plex", "seerr", "lazylibrarian", "vaultwarden", "navidrome", "litellm", "silverbullet"}
 # The same for only some of an app's backups: app type -> a compiled pattern
 # of those backups' names. AdGuard Home's folder backups (zips); its API
 # backups are restored while it runs (#294).
@@ -204,11 +206,11 @@ def _not_recorded(app):
 
 def recorded(app, file):
     """The backup's record, made when Backuparr made the backup and with the
-    app's version. Raises BackupRefused without one."""
+    app's version, if it has one to say. Raises BackupRefused without one."""
     entry = manifest.get(app, file)
     if not (entry and entry.get("backuparr_version")):
         raise _not_recorded(app)
-    if not entry.get("app_version"):
+    if not entry.get("app_version") and has_version(app):
         raise BackupRefused(f"{app}: this backup's record doesn't say which {app_label(app)} version made it, so it "
                             f"isn't restored. To restore by hand, see {DOCS}")
     return entry
@@ -217,7 +219,8 @@ def recorded(app, file):
 def check(app, file, app_cfg):
     """Compares a backup with the installed app. Returns
     {"status": "match", "backup_version", "installed_version", "message",
-    "metadata", "postgresql", "database"}; raises RestoreVersionError for a
+    "metadata", "postgresql", "database"} ("recorded" without versions, for one
+    that can't say its version); raises RestoreVersionError for a
     backup without its record, on a mismatch or when the app can't be asked.
     "metadata" is whether a Jellyfin, Emby or Plex backup holds the app's
     metadata (#196), None for any other app. "postgresql": the backup
@@ -230,6 +233,12 @@ def check(app, file, app_cfg):
     #288)."""
     label, app_type = app_label(app), instance_type(app)
     entry = recorded(app, file)  # refused before the app is asked anything
+    if not has_version(app):
+        _check_target(app, app_cfg, file, entry)
+        return {"status": "recorded", "backup_version": None, "installed_version": None,
+                "message": f"Backuparr can't ask {app_cfg.get('name') or 'the app'} for its version: use the version this "
+                           "backup came from.", "metadata": None, "postgresql": False, "stays_stopped": True,
+                "database": None, "notices": [], "asks": []}
     backup_version, postgresql = entry["app_version"], bool(entry.get("postgresql"))
     installed = installed_version(app, app_cfg)
     if not _same(app_type, backup_version, installed):

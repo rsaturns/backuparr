@@ -156,18 +156,6 @@ def _plugins(db):
     return [str(row[0]) for row in db.execute("SELECT id FROM plugin ORDER BY id")]
 
 
-def _gone(path):
-    """Whether nothing is at path; False when it can't be told, as in a folder
-    Backuparr can list but not enter (os.path.lexists() says it's gone)."""
-    try:
-        os.lstat(path)
-    except (FileNotFoundError, NotADirectoryError):
-        return True
-    except OSError:
-        pass
-    return False
-
-
 def _is_database_member(archive, name):
     with archive.open(name) as src:
         return src.read(len(sqlite_snapshot.HEADER)) == sqlite_snapshot.HEADER
@@ -379,7 +367,7 @@ class NavidromeApp:
                 path = os.path.join(here, name)
                 # One deleted since it was listed isn't unreadable (#290's review).
                 if not os.path.islink(path) and _is_member(f"{relative}/{name}") and not os.access(path, os.R_OK) \
-                        and not _gone(path):
+                        and not mounted.gone(path):
                     return f"{relative}/{name}"
         unlisted = next((exc for exc in failed if not isinstance(exc, FileNotFoundError)), None)
         return os.path.relpath(unlisted.filename, self.data_dir).replace(os.sep, "/") if unlisted else None
@@ -583,7 +571,7 @@ class NavidromeApp:
         name, us = info.filename, os.geteuid()
         mode = mounted.restored_mode(info) | 0o200
         apart = us not in (0, owner.st_uid) and owner.st_uid != 0
-        if apart and not mode & 0o004 and _gone(self._path(*name.split("/"))):
+        if apart and not mode & 0o004 and mounted.gone(self._path(*name.split("/"))):
             logger.warning("navidrome: %s is private, and Backuparr's user made it - give it to Navidrome's user before "
                            "starting Navidrome", name)
         with archive.open(info) as src:

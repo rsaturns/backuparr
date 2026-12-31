@@ -23,6 +23,8 @@ App, destination and schedule changes apply when you click **Save settings**.
   **Test connection**. The **?** next to the app's name opens its page in
   these docs, at **Setting it up**: where its key comes from and what else it
   needs.
+- **[Custom folder](apps/custom-folder.md)** has a name and a folder instead of a
+  URL and key, for an app that has no card.
 - **Encrypt backup** is on unless you turn it off (see
   [Encrypted backups](security.md#encrypted-backups)).
 - **Categories:** click one to open or close it. Its header counts the enabled
@@ -58,7 +60,8 @@ These apps can each run more than once: Radarr, Sonarr, Lidarr, Whisparr,
 Bookshelf, Pi-hole, OPNsense, pfSense, UniFi, Immich, Dispatcharr, Home
 Assistant, Unraid, Synology DSM, QNAP QuTS hero, Reactive Resume, Mealie,
 Stirling-PDF, Portainer, TrueNAS, AdGuard Home, Technitium DNS Server,
-Audiobookshelf and Jellystat. Each Dispatcharr instance has its own Data folder, each AdGuard Home
+Audiobookshelf, Jellystat and LiteLLM. So can [Custom
+folder](apps/custom-folder.md). Each Dispatcharr instance has its own Data folder, each AdGuard Home
 instance its own Backup method and folders, and each Reactive Resume
 instance backs up one account.
 
@@ -80,8 +83,8 @@ Firewalls, NAS and other appliances often serve HTTPS with a self-signed
 certificate, which Backuparr refuses until you trust it on the app's card.
 OPNsense, pfSense, UniFi, Unraid, Synology DSM, QNAP QuTS hero, Home
 Assistant, Bitwarden, GitLab, Reactive Resume, Mealie, Stirling-PDF,
-Portainer, TrueNAS, AdGuard Home, Technitium DNS Server, Audiobookshelf and
-Jellystat can be trusted this way.
+Portainer, TrueNAS, AdGuard Home, Technitium DNS Server, Audiobookshelf,
+Jellystat and LiteLLM can be trusted this way.
 
 1. Click **Test connection**. It says the certificate isn't trusted and shows
    it: its name and expiry, and its SHA-256 fingerprint when you point at the

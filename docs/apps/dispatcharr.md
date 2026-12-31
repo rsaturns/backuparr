@@ -1,7 +1,7 @@
 ---
 title: Dispatcharr
 parent: Apps
-nav_order: 6
+nav_order: 7
 ---
 
 # Dispatcharr
@@ -30,6 +30,10 @@ uploaded and watched M3U and EPG files, plugins and scripts.
        volumes:
          - /share/Container/dispatcharr/data:/mnt/dispatcharr:ro   # drop :ro to restore from the web UI
    ```
+
+   If Dispatcharr runs on another computer, such as your NAS, keep `:ro` except
+   while restoring: reading its plugins' databases over a writable network
+   share can crash Dispatcharr.
 
 With a Data folder, **Test connection** and each backup also check the files
 Dispatcharr lists (its logos, and its M3U and EPG sources' files) in the

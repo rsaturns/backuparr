@@ -1,6 +1,6 @@
 """Helpers for the drivers that work on an app's folder mounted into this
 container (Jellyfin, Emby, Plex, Seerr, LazyLibrarian, Vaultwarden,
-Navidrome, SilverBullet, and Bazarr's backup folder).
+Navidrome, SilverBullet, Custom folder, and Bazarr's backup folder).
 
 A restore writes into that folder, which the app controls: it never writes
 through a symbolic link there, or into a linked folder. Such a link could
@@ -15,10 +15,12 @@ import contextlib
 import errno
 import fcntl
 import logging
+import mmap
 import os
 import shutil
 import sqlite3
 import stat
+import struct
 import time
 import zipfile
 
@@ -149,19 +151,40 @@ def _open_folder(root, parts, error, app, new_folder_mode=0o755, new_owner=None)
         raise
 
 
-def _open_file(folder, name):
+def _open_file(folder, name, read_only=False):
     """(descriptor, whether it was made) for writing the file name in the
     open folder, never through a link (ELOOP). O_NONBLOCK: a FIFO there
-    can't hold the restore up; it's refused as not a file."""
+    can't hold the restore up; it's refused as not a file. read_only: a
+    read-only file of Backuparr's own user is made writable first."""
     flags = os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
     try:
         return os.open(name, flags, dir_fd=folder), False
     except FileNotFoundError:
         return os.open(name, flags | os.O_CREAT | os.O_EXCL, 0o644, dir_fd=folder), True
+    except PermissionError:
+        if not read_only:
+            raise
+    _open_up(name, folder, stat.S_ISREG, stat.S_IWUSR)
+    return os.open(name, flags, dir_fd=folder), False
+
+
+def _open_up(name, folder, kind, needed):
+    """Gives name in the open folder the permissions needed, if it lacks them
+    and is Backuparr's own user's. Never through a link, and without having to
+    read it (O_PATH), as its mode can keep even its owner out. Returns whether
+    it's what kind (stat.S_ISREG or stat.S_ISDIR) says."""
+    fd = os.open(name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=folder)
+    try:
+        info = os.fstat(fd)
+        if kind(info.st_mode) and info.st_uid == os.geteuid() and info.st_mode & needed != needed:
+            os.chmod(f"/proc/self/fd/{fd}", stat.S_IMODE(info.st_mode) | needed)
+        return kind(info.st_mode)
+    finally:
+        os.close(fd)
 
 
 def write_in_place(src, root, name, error, app, mode=None, new_mode=0o644, new_folder_mode=0o755,
-                   new_owner=None):
+                   new_owner=None, mtime=None, read_only=False):
     """Copies the file object src to name ("/"-separated) in the app's
     folder at root, never through a link (see the module docstring). An
     existing file is truncated in place, so it keeps the app's owner and
@@ -173,13 +196,15 @@ def write_in_place(src, root, name, error, app, mode=None, new_mode=0o644, new_f
     are still replaced, logged, rather than left empty. new_mode and
     new_folder_mode, without mode, are for a file and folders that aren't
     there yet (Navidrome's, #290), as is new_owner, the (uid, gid) they're
-    given to when Backuparr runs as root. Returns whether the file has the
-    mode asked for (True when none was)."""
+    given to when Backuparr runs as root. mtime, if given, is the file's time
+    once it's written, which only its owner may set. read_only: write over a
+    read-only file of Backuparr's own user too. Returns whether the file has
+    the mode and time asked for (True when none was)."""
     parts = name.split("/")
     folder = _open_folder(root, parts[:-1], error, app, new_folder_mode, new_owner)
     try:
         try:
-            fd, made = _open_file(folder, parts[-1])
+            fd, made = _open_file(folder, parts[-1], read_only)
         except OSError as exc:
             if exc.errno in (errno.ELOOP, errno.EISDIR, errno.ENXIO):
                 raise refusal(error, app, root, parts, "file") from None
@@ -196,7 +221,50 @@ def write_in_place(src, root, name, error, app, mode=None, new_mode=0o644, new_f
             _give(fd, new_owner, name, app)
         os.ftruncate(fd, 0)
         shutil.copyfileobj(src, dst, _MIB)
-    return moded
+        dst.flush()  # or the last of it, written as the file closes, would set the time again
+        timed = _set_time(fd, mtime)
+    return moded and timed
+
+
+def _set_time(fd, mtime):
+    """Sets the open file or folder's time, if one is given; whether it has
+    it. Only its owner (or root) may: refused, it keeps the time it has."""
+    if mtime is None:
+        return True
+    try:
+        os.utime(fd, (mtime, mtime))
+    except PermissionError:
+        return False
+    return True
+
+
+def make_folder(root, name, error, app):
+    """Makes the folder name ("/"-separated) in the app's folder at root if
+    it isn't there, never through a link, and one of Backuparr's own user's
+    that it couldn't write in is opened up for the restore. A new one is
+    private until finish_folder() gives it its mode, once what's in it is
+    written. Its parents have to be there already."""
+    parts = name.split("/")
+    parent = _open_folder(root, parts[:-1], error, app)
+    try:
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(parts[-1], 0o700, dir_fd=parent)
+        if not _open_up(parts[-1], parent, stat.S_ISDIR, stat.S_IRWXU):
+            raise refusal(error, app, root, parts, "folder")
+    finally:
+        os.close(parent)
+
+
+def finish_folder(root, name, mode, mtime, app):
+    """Gives the folder name in the app's folder at root its mode and time,
+    once what a restore writes in it is written. Returns whether it has
+    both."""
+    folder = _existing_folder(root, name.split("/"))
+    try:
+        moded = _set_mode(folder, mode, name, app)
+        return _set_time(folder, mtime) and moded
+    finally:
+        os.close(folder)
 
 
 def _set_mode(fd, mode, name, app):
@@ -221,9 +289,10 @@ def _set_mode(fd, mode, name, app):
 def open_in_place(root, name):
     """The file name ("/"-separated) in the app's folder at root, open for
     reading, each folder on its way and the file opened without following a
-    link; None when one of them is a link, the file isn't a regular one, or
-    it's gone. A file listed for a backup and swapped for a link before it's
-    read can't take Backuparr's own files into the backup (#301's review)."""
+    link; None when one of them is a link, the file isn't a regular one (ENXIO:
+    a socket), or it's gone, or can't be there (ENAMETOOLONG). A file listed
+    for a backup and swapped for a link before it's read can't take
+    Backuparr's own files into the backup (#301's review)."""
     parts = name.split("/")
     folder = os.open(os.path.realpath(root), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     try:
@@ -234,7 +303,7 @@ def open_in_place(root, name):
         # O_NONBLOCK: a FIFO there can't hold the backup up; it isn't a regular file.
         fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=folder)
     except OSError as exc:
-        if exc.errno in (errno.ELOOP, errno.ENOTDIR, errno.ENOENT):
+        if exc.errno in (errno.ELOOP, errno.ENOTDIR, errno.ENOENT, errno.ENXIO, errno.ENAMETOOLONG):
             return None
         raise
     finally:
@@ -244,6 +313,94 @@ def open_in_place(root, name):
         return None
     os.set_blocking(fd, True)
     return os.fdopen(fd, "rb")
+
+
+def gone(path):
+    """Whether nothing is at path. False when it can't be told, as in a folder
+    Backuparr can list but not enter (os.path.lexists() says it's gone). Asked
+    again after another error: a share can give one for a file deleted since
+    it was listed."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        pass
+    return False
+
+
+def as_it_is(path, folder=None):
+    """(inode, size, time in nanoseconds) of a file as it is now, to tell
+    whether something wrote to it. A network share answers for its server:
+    what this machine remembers of the file can be seconds old, and hide a
+    write (#338). AT_NO_AUTOMOUNT, or an SMB share says for a second that a
+    file made on the server isn't there. path: an open file, or a name in the
+    open folder, not followed if it's a link."""
+    where = {} if folder is None else {"dir_fd": folder, "follow_symlinks": False}
+    if hasattr(os, "statx"):  # Python 3.15
+        try:
+            info = os.statx(path, os.STATX_BASIC_STATS, flags=os.AT_STATX_FORCE_SYNC | os.AT_NO_AUTOMOUNT, **where)
+            return info.stx_ino, info.stx_size, info.stx_mtime_ns
+        except FileNotFoundError:
+            raise
+        except OSError:
+            pass  # an old kernel, or Docker's filter, doesn't have it
+    info = os.stat(path, **where)
+    return info.st_ino, info.st_size, info.st_mtime_ns
+
+
+class FromServer:
+    """An open file on a share another computer can write to, read as its
+    server has it now. Linux keeps what it read of one, and where the file
+    grew on the server since, an ordinary read can give zeros without asking
+    (its SMB client, kernel 7.4: every time in #338's tests). So it's read past
+    that (O_DIRECT), or where a share doesn't take that, as usual once what's
+    kept is dropped."""
+
+    def __init__(self, src):
+        self._src, self._at, self._direct = src, 0, None
+        with contextlib.suppress(OSError):
+            self._direct = os.open(f"/proc/self/fd/{src.fileno()}", os.O_RDONLY | os.O_DIRECT | os.O_CLOEXEC)
+        # Memory at the start of a page, as some shares ask for.
+        self._buffer = mmap.mmap(-1, _MIB) if self._direct is not None else None
+
+    def fileno(self):
+        return self._src.fileno()
+
+    def seek(self, position):
+        self._at = position
+        return position
+
+    def read(self, size):
+        data = None
+        if self._direct is not None:
+            try:
+                data = self._buffer[:min(os.preadv(self._direct, [self._buffer], self._at), size)]
+            except OSError as exc:
+                if exc.errno != errno.EINVAL:
+                    raise
+                self.close()
+        if data is None:
+            forget_cached(self._src.fileno())
+            data = os.pread(self._src.fileno(), size, self._at)
+        self._at += len(data)
+        return data
+
+    def close(self):
+        """Closes what this opened, not the file it was given."""
+        if self._direct is not None:
+            os.close(self._direct)
+            self._buffer.close()
+            self._direct = self._buffer = None
+
+
+def forget_cached(fd):
+    """Has what's read next from an open file on a network share come from its
+    server, not from what this machine kept of it."""
+    try:
+        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+    except OSError:
+        pass  # it's advice
 
 
 def lock_held(root, name):
@@ -289,22 +446,31 @@ def safe_parts(parts):
     return bool(parts) and not any(part in ("", ".", "..") or "\x00" in part or "\\" in part for part in parts)
 
 
-def cant_keep(relative, app):
-    """Whether a file of the app's folder has a name a backup can't hold (not
-    UTF-8) or a restore wouldn't write back (safe_parts(): a backslash,
-    say): it's left out, and named in the log, as it would otherwise fail
-    every backup (#292's review)."""
+def shown(name):
+    """A file's name as a log line or a message can hold it: one that isn't
+    UTF-8 has its other bytes escaped."""
+    return name.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+def name_problem(relative):
+    """Why a backup can't keep a file of this name, or None: it isn't UTF-8,
+    which a zip can't hold, or a restore wouldn't write it back
+    (safe_parts(): a backslash, say)."""
     try:
         relative.encode("utf-8")
     except UnicodeEncodeError:
-        logger.warning("%s: left out %s - its name isn't UTF-8, which a backup can't hold: rename it to back it up",
-                       app, relative.encode("utf-8", "backslashreplace").decode("ascii", "backslashreplace"))
-        return True
-    if not safe_parts(relative.split("/")):
-        logger.warning("%s: left out %s - a restore couldn't write that name back: rename it to back it up", app,
-                       relative)
-        return True
-    return False
+        return "its name isn't UTF-8, which a backup can't hold"
+    return None if safe_parts(relative.split("/")) else "a restore couldn't write that name back"
+
+
+def cant_keep(relative, app):
+    """Whether a file of the app's folder has a name a backup can't keep
+    (name_problem()): it's left out, and named in the log, as it would
+    otherwise fail every backup (#292's review)."""
+    problem = name_problem(relative)
+    if problem:
+        logger.warning("%s: left out %s - %s: rename it to back it up", app, shown(relative), problem)
+    return problem is not None
 
 
 def restored_mode(info):
@@ -320,6 +486,7 @@ def zip_open_file(zf, arcname, src, mode, compress_type=zipfile.ZIP_DEFLATED):
     zip zf as arcname, with its time and mode. Returns its size."""
     info = os.fstat(src.fileno())
     entry = zipfile.ZipInfo(arcname, zip_time(info.st_mtime))
+    entry.extra = _time_field(info.st_mtime)
     entry.external_attr = (stat.S_IFREG | mode) << 16
     entry.compress_type = compress_type
     # Its size up front: zip64 for a file over 2 GiB.
@@ -327,6 +494,97 @@ def zip_open_file(zf, arcname, src, mode, compress_type=zipfile.ZIP_DEFLATED):
     with zf.open(entry, "w") as dst:
         shutil.copyfileobj(src, dst, _MIB)
     return info.st_size
+
+
+# Times a file is copied again when it changes meanwhile, and the wait before.
+_COPY_TRIES = 3
+SETTLE_S = 1
+# A file written to less than this long ago may be half-written, or written to
+# again within the same tick of the kernel's clock, which its time wouldn't
+# show: it's given a moment first.
+_JUST_WRITTEN_S = 1
+_MOMENT_S = 0.1
+# The same on a disk that keeps times in whole seconds, or in FAT's two.
+COARSE_MOMENT_S = 2.1
+
+
+def whole_seconds(state):
+    """Whether the time in as_it_is()'s answer is one of a disk that keeps
+    them in whole seconds: two writes within one have the same."""
+    return state[2] % 1_000_000_000 == 0
+
+
+def _moment(state):
+    """How long to wait before a file is copied, so a write after that has
+    another time than the last one."""
+    age = abs(time.time() - state[2] / 1e9)
+    if whole_seconds(state) and age < _JUST_WRITTEN_S + COARSE_MOMENT_S:
+        return COARSE_MOMENT_S
+    return _MOMENT_S if age < _JUST_WRITTEN_S else 0
+
+
+def zip_steady_file(zf, arcname, src, mode, compress_type=zipfile.ZIP_DEFLATED):
+    """zip_open_file(), again when the file changed while it was copied, so
+    the zip doesn't hold half of a change (#338). Returns (its size, whether
+    the copy is of a file that kept still): after _COPY_TRIES the last copy
+    stays."""
+    for left in reversed(range(_COPY_TRIES)):
+        before, start = as_it_is(src.fileno()), zf.start_dir
+        if moment := _moment(before):
+            time.sleep(moment)
+            before = as_it_is(src.fileno())
+        size = zip_open_file(zf, arcname, src, mode, compress_type)
+        if as_it_is(src.fileno()) == before:
+            return size, True
+        if left:
+            take_back(zf, start)
+            time.sleep(SETTLE_S)
+            src.seek(0)
+    return size, False
+
+
+def take_back(zf, start):
+    """Drops the last entry written to the open zip, which began at start:
+    the next one takes its place."""
+    gone = zf.filelist.pop()
+    del zf.NameToInfo[gone.filename]
+    zf.start_dir = start
+    zf.fp.seek(start)
+    zf.fp.truncate()
+
+
+def zip_folder(zf, arcname, info):
+    """Adds the folder arcname to the open zip, with the time and mode in
+    info (its os.stat_result), so an empty one is kept too."""
+    entry = zipfile.ZipInfo(f"{arcname}/", zip_time(info.st_mtime))
+    entry.extra = _time_field(info.st_mtime)
+    entry.external_attr = (stat.S_IFDIR | stat.S_IMODE(info.st_mode)) << 16 | 0x10  # MS-DOS's folder flag
+    zf.writestr(entry, b"")
+
+
+# The extended timestamp (Info-ZIP's extra field 0x5455): the file's time in
+# UTC, to the second. Zip's own is local time, without its zone, in steps of 2 s.
+_TIME_FIELD = struct.Struct("<HHBi")
+_TIME_ID = 0x5455
+
+
+def _time_field(seconds):
+    try:
+        return _TIME_FIELD.pack(_TIME_ID, 5, 1, int(seconds))
+    except (struct.error, OverflowError, ValueError):  # past 2038
+        return b""
+
+
+def zipped_time(info):
+    """The time a zip member's file had when it was backed up, or None when
+    the member doesn't hold it (_time_field())."""
+    extra = info.extra
+    while len(extra) >= 4:
+        kind, size = struct.unpack_from("<HH", extra)
+        if kind == _TIME_ID and size >= 5 and len(extra) >= 9 and extra[4] & 1:
+            return struct.unpack_from("<i", extra, 5)[0]
+        extra = extra[4 + size:]
+    return None
 
 
 def zip_time(seconds):

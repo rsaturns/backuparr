@@ -64,6 +64,14 @@ def make_tar(path, members):
     return str(path)
 
 
+def litellm_backup(path, tmp_path):
+    """A dump beside Backuparr's zip of LiteLLM's version, as every LiteLLM
+    backup is (#385)."""
+    make_zip(tmp_path / "litellm-own.zip", {"backuparr-litellm.json": '{"litellm_version": "1.116.0"}'})
+    return make_zip(path, {"litellm.zip": (tmp_path / "litellm-own.zip").read_bytes(), "postgresql.dump": b"PGDMP",
+                           "backuparr-postgresql.json": '{"server_version": "18.7", "client_version": "18.7"}'})
+
+
 def sound_archives(tmp_path):
     """One minimal sound backup per app type, laid out as the real ones are."""
     db = sqlite_bytes(tmp_path)
@@ -89,6 +97,7 @@ def sound_archives(tmp_path):
                                                   "data/users.db": db, "config/system.xml": "<x/>"}),
         "plex": make_zip(tmp_path / "plex.zip", {"backuparr-plex.json": j({"plex_version": "1.43"}),
                                                   "com.plexapp.plugins.library.db": db, "Preferences.xml": "<Preferences/>"}),
+        "litellm-2": litellm_backup(tmp_path / "litellm.zip", tmp_path),
         "seerr": make_zip(tmp_path / "seerr.zip", {"backuparr-seerr.json": j({"seerr_version": "3.5.1"}), "db/db.sqlite3": db,
                                                     "settings.json": j({"main": {}})}),
         "lazylibrarian": make_tar(tmp_path / "ll.tgz", {"lazylibrarian.db": db, "config.ini": b"[General]\n"}),
@@ -140,6 +149,10 @@ def sound_archives(tmp_path):
         "silverbullet": silverbullet_backup(tmp_path / "silverbullet.zip"),
         # Jellystat's own SQLite file, as it makes it (#291).
         "jellystat-family": jellystat_backup(tmp_path / "jellystat.bac"),
+        # Backuparr's zip of a whole mounted folder (#338): what's a database
+        # goes by its header, not its name.
+        "customfolder-paperless": customfolder_backup(tmp_path / "customfolder.zip", {
+            "config.yml": b"port: 80\n", "data/": None, "data/state": db, "data/Thumbs.db": b"not SQLite"}),
     }
 
 
@@ -151,6 +164,16 @@ def dispatcharr_backup(tmp_path, db, name="dispatcharr-backup-2026.12.10.03.00.1
         name: open(inner, "rb").read(), "data/logos/a.png": b"png", "data/plugins/_data/x/kv.db": db,
         "backuparr-dispatcharr.json": json.dumps({"dispatcharr_version": "0.34.1", "backup": name,
                                                   "data_folder": True, "files": 2})})
+
+
+def customfolder_backup(path, members):
+    """A Custom folder's zip: each folder and file with its kind and mode."""
+    with zipfile.ZipFile(path, "w") as zf:
+        for name, data in members.items():
+            info = zipfile.ZipInfo(name)
+            info.external_attr = (0o040755 if data is None else 0o100644) << 16
+            zf.writestr(info, data or b"")
+    return str(path)
 
 
 def synology_backup(path, **kwargs):
@@ -213,7 +236,8 @@ def test_an_opnsense_backup_must_be_its_config_xml(tmp_path, content, fragment):
         archive_check.check("opnsense-site2", str(path))
 
 
-def test_a_sound_backup_of_every_app_passes(tmp_path):
+def test_a_sound_backup_of_every_app_passes(tmp_path, monkeypatch):
+    monkeypatch.setattr(archive_check.postgres, "check_dump", lambda *args: None)  # needs PostgreSQL's client
     archives = sound_archives(tmp_path)
     assert set(map(archive_check.instance_type, archives)) == set(backup.DRIVERS)
     for app, path in archives.items():
@@ -229,6 +253,7 @@ def test_a_sound_backup_of_every_app_passes(tmp_path):
     ("plex", {"backuparr-plex.json": b"{}", "Preferences.xml": b""}, "com.plexapp.plugins.library.db is missing"),
     ("seerr", {"backuparr-seerr.json": b"{}", "settings.json": b"{}"}, "db/db.sqlite3 is missing"),
     ("nzbget", {"nzbget.conf": b""}, "backuparr-nzbget.json is missing"),
+    ("litellm", {"litellm.zip": b"", "postgresql.dump": b""}, "backuparr-postgresql.json is missing"),
 ])
 def test_a_backup_missing_what_its_restore_needs_fails(tmp_path, app, members, missing):
     with pytest.raises(archive_check.ArchiveCheckError) as raised:
