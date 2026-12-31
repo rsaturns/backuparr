@@ -630,6 +630,7 @@ _TOC_HEADER = re.compile(r"^;\s+Dumped (from database|by pg_dump) version:\s*(\S
 # (_tables_owned_by()). One without an owner ends with a space.
 _TOC_ENTRY = re.compile(r"^\d+; \d+ \d+ (.*)$")
 _TOC_TABLE = re.compile(r"^TABLE (?!DATA )(\S+) (.+)$")
+_TOC_VIEW = re.compile(r"^(?:MATERIALIZED )?VIEW (?!DATA )(\S+) (.+)$")
 _TOC_EXTENSION = re.compile(r"^EXTENSION - (\S+) *$")
 # Entries whose owner isn't one of the app's objects': a permission's and
 # a comment's (a public schema granted to the app lists pg_database_owner).
@@ -840,6 +841,42 @@ def _tables_owned_by(label, contents, role, roles):
     return tables
 
 
+def _values(names):
+    return "VALUES " + ", ".join(f"({literal(schema)}, {literal(name)})" for schema, name in sorted(names))
+
+
+def _check_partitions(label, settings, major):
+    """Refuses a database with a partitioned table: the restore starts by
+    dropping each partition's primary key, and PostgreSQL refuses that for one
+    inherited from the partitioned table (#385's review, LiteLLM's logs)."""
+    rows = query(label, settings, """
+        SELECT DISTINCT parent.relname FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid
+          JOIN pg_inherits i ON i.inhrelid = c.oid JOIN pg_class parent ON parent.oid = i.inhparent
+        WHERE c.relispartition AND k.contype IN ('p', 'u') AND k.conparentid <> 0 ORDER BY 1 LIMIT 1""", major=major)
+    if rows:
+        raise PostgresError(f"{label}: the database's {rows[0][0]} table is split into partitions, which PostgreSQL "
+                            "can't replace in place: restore into an empty database.")
+
+
+def _check_views(label, settings, major, tables, views):
+    """Refuses a view the backup doesn't have that uses one of the backup's
+    tables or views: PostgreSQL then won't drop those, and its error doesn't
+    name the view (#385's review)."""
+    if not tables:
+        return
+    known = f"AND (vn.nspname, v.relname) NOT IN ({_values(views)})" if views else ""
+    rows = query(label, settings, f"""
+        SELECT DISTINCT v.relname FROM pg_depend d JOIN pg_rewrite r ON r.oid = d.objid
+          JOIN pg_class v ON v.oid = r.ev_class JOIN pg_namespace vn ON vn.oid = v.relnamespace
+          JOIN pg_class used ON used.oid = d.refobjid JOIN pg_namespace un ON un.oid = used.relnamespace
+        WHERE d.classid = 'pg_rewrite'::regclass AND d.refclassid = 'pg_class'::regclass AND used.oid <> v.oid
+          AND v.relkind IN ('v', 'm') AND (un.nspname, used.relname) IN ({_values(tables | views)}) {known}
+        ORDER BY 1""", major=major)
+    if rows:
+        raise PostgresError(f"{label}: the database has views the backup doesn't, which stop its tables from being "
+                            f"replaced: drop them, then restore again ({', '.join(row[0] for row in rows)}).")
+
+
 def check_restore(label, settings, contents):
     """The checks before a restore, which change nothing: the server runs
     the dump's major version, no other session is on the database, the
@@ -848,10 +885,11 @@ def check_restore(label, settings, contents):
     with the login's rights, so another login, a superuser's say, would run
     it with more (#326's fifth to seventh reviews) - every object of the
     dump belongs to that role, the login can
-    replace every object the restore would drop and its extensions, and the
+    replace every object the restore would drop and its extensions, the
     database has no table the dump doesn't: it's the one the backup came
-    from, or an empty one. Raises PostgresError saying why, else returns
-    the server's major version."""
+    from, or an empty one - and nothing in it that PostgreSQL would refuse
+    the restore for (_check_partitions(), _check_views()). Raises PostgresError saying why,
+    else returns the server's major version."""
     major = server_major(label, settings)
     check_supported(label, major)
     if contents.major != major:
@@ -888,10 +926,12 @@ def check_restore(label, settings, contents):
     # the same server, which a restore would leave half replaced (#326's
     # review). It also catches a newer table with a foreign key into a
     # restored one, which would make the restore fail. The version check
-    # already ensures the app's own tables are the backup's.
-    outside = (f"AND (n.nspname, c.relname) NOT IN (VALUES "
-               f"{', '.join(f'({literal(schema)}, {literal(name)})' for schema, name in sorted(tables))})"
-               if tables else "")
+    # already ensures the app's own tables are the backup's, all but the
+    # partitions made since of one the backup has (_check_partitions()).
+    outside = f"""AND (n.nspname, c.relname) NOT IN ({_values(tables)}) AND NOT (c.relispartition AND EXISTS (
+            SELECT 1 FROM pg_inherits i JOIN pg_class parent ON parent.oid = i.inhparent
+              JOIN pg_namespace pn ON pn.oid = parent.relnamespace
+            WHERE i.inhrelid = c.oid AND (pn.nspname, parent.relname) IN ({_values(tables)})))""" if tables else ""
     rows = query(label, settings, f"""
         SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE c.relkind IN ('r', 'p') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
@@ -901,6 +941,11 @@ def check_restore(label, settings, contents):
     if rows:
         raise PostgresError(f"{label}: the database has a table the backup doesn't ({rows[0][0]}), so it isn't the one "
                             "the backup came from: check its name, or restore into an empty database.")
+    # Only now is it the database the backup came from: what these two say to
+    # empty or drop must never be another app's.
+    _check_partitions(label, settings, major)
+    _check_views(label, settings, major, tables, {(view.group(1), view.group(2)[:-len(role[0]) - 1])
+                                                  for view in map(_TOC_VIEW.match, contents.entries) if view})
     return major
 
 

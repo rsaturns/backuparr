@@ -6,7 +6,7 @@ it stopped.
 
 Where each app's archive keeps its version (checked against real backups):
 the *arrs' INFO file (in the app's own zip, for a backup with a PostgreSQL
-dump, #301, as are Seerr's and Vaultwarden's backuparr-<app>.json); Profilarr's data/INFO.json; Jellyfin's manifest.json;
+dump, #301, as are Seerr's, Vaultwarden's and LiteLLM's backuparr-<app>.json); Profilarr's data/INFO.json; Jellyfin's manifest.json;
 Tautulli's version_info table; LazyLibrarian's config.ini (a commit);
 Pi-hole's pihole.toml header (FTL's version, as apps/pihole.py records it); and
 for Plex, Emby, Seerr, NZBGet, Vaultwarden, Navidrome, Dispatcharr, GitLab and
@@ -47,7 +47,7 @@ log = logging.getLogger("backuparr.manifest")
 
 _SERVARR = {"radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "bookshelf"}
 _OWN_MANIFEST = {"plex", "emby", "seerr", "nzbget", "vaultwarden", "dispatcharr", "gitlab", "reactiveresume",
-                 "navidrome"}
+                 "navidrome", "litellm"}
 _MAX_MEMBER = 1024 * 1024  # A version file larger than this isn't one.
 
 _running = threading.Lock()

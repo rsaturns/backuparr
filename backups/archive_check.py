@@ -11,7 +11,8 @@ Bazarr's backups without a dump always hold their SQLite database: Bazarr
 writes its zip without one when its own SQLite backup fails (#301).
 
 A backup of an app on PostgreSQL (#301) is a zip of the app's own backup
-(Seerr's: Backuparr's zip of its settings; Vaultwarden's: of its files),
+(Seerr's: Backuparr's zip of its settings; Vaultwarden's: of its files;
+LiteLLM's: of its version, salt key and config.yaml),
 the database's dump and
 backuparr-postgresql.json, and nothing else. The
 app's backup is checked as above, but without its database, and the dump
@@ -57,6 +58,8 @@ _REQUIRED = {
     "bookshelf": [["config.xml"], ["readarr.db"]],
     # Audiobookshelf's own backup zip, unchanged (#284).
     "audiobookshelf": [["absdatabase.sqlite"], ["details"]],
+    # Always with a dump, so always checked through _POSTGRES_REQUIRED (#385).
+    "litellm": [[postgres.INFO_NAME]],
 }
 # Apps whose backup can carry a PostgreSQL dump (#301), and what their own
 # backup needs beside it: its settings, as the database is in the dump.
@@ -65,7 +68,9 @@ _POSTGRES_REQUIRED = {**{app: [["config.xml"]] for app in (*_SERVARR, "bookshelf
                       # Seerr has no backup of its own: Backuparr's zip of its settings.
                       "seerr": [["backuparr-seerr.json"], ["settings.json"]],
                       # Nor Vaultwarden: Backuparr's zip of its files, its RSA key optional.
-                      "vaultwarden": [["backuparr-vaultwarden.json"]]}
+                      "vaultwarden": [["backuparr-vaultwarden.json"]],
+                      # Nor LiteLLM, always on PostgreSQL: Backuparr's zip of its version, salt key and config.yaml.
+                      "litellm": [["backuparr-litellm.json"]]}
 _SQLITE_SUFFIXES = (".db", ".sqlite", ".sqlite3")
 _CHUNK = 1024 * 1024
 

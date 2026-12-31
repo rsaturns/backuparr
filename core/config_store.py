@@ -31,7 +31,7 @@ class ConfigError(RuntimeError):
     truncated by a full disk, ...). The message says what to do about it."""
 
 
-APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf", "dispatcharr", "gitlab", "reactiveresume", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome", "technitium", "audiobookshelf", "navidrome", "jellystat", "customfolder"]
+APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf", "dispatcharr", "gitlab", "reactiveresume", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome", "technitium", "audiobookshelf", "navidrome", "jellystat", "litellm", "customfolder"]
 
 # encrypt: whether its backups are encrypted (#147) - on unless turned off,
 # and ignored for an app whose APP_META sets always_encrypted.
@@ -42,7 +42,7 @@ DEFAULT_APP = {"enabled": False, "url": "", "api_key": "", "username": "", "pass
 # archive names never change; each extra one is "<app>-<suffix>" (radarr-4k),
 # an id fixed when it's added because it names the instance's backup folder.
 # Only its display name can change later.
-MULTI_INSTANCE_APPS = ("radarr", "sonarr", "lidarr", "whisparr", "bookshelf", "pihole", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "synology", "qnap", "dispatcharr", "reactiveresume", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome", "technitium", "audiobookshelf", "jellystat", "customfolder")
+MULTI_INSTANCE_APPS = ("radarr", "sonarr", "lidarr", "whisparr", "bookshelf", "pihole", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "synology", "qnap", "dispatcharr", "reactiveresume", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome", "technitium", "audiobookshelf", "jellystat", "litellm", "customfolder")
 MAX_EXTRA_INSTANCES = 10
 _EXTRA_INSTANCE_ID = re.compile(rf"({'|'.join(MULTI_INSTANCE_APPS)})-([a-z0-9]+(?:-[a-z0-9]+)*)")
 _MAX_INSTANCE_ID_LENGTH = 40
@@ -85,18 +85,29 @@ def postgres_fields(main_database, name_help="the app's main database, not its l
     ]
 
 
+def only_postgres_fields(main_database, name_help):
+    """postgres_fields() of an app that keeps its data nowhere else (LiteLLM,
+    #385): always shown, and required, all but the port and Require TLS."""
+    optional = ("db_port", "db_tls")
+    return [{**{key: value for key, value in field.items() if key != "database"},
+             **({} if field["name"] in optional else {"required": True})}
+            for field in postgres_fields(main_database, name_help)]
+
+
 # Apps that can keep their data in PostgreSQL, by app type, and the main
 # database's name in their guides (#301).
 POSTGRES_APPS = {"radarr": "radarr-main", "sonarr": "sonarr-main", "lidarr": "lidarr-main",
                  "whisparr": "whisparr-main", "prowlarr": "prowlarr-main", "bookshelf": "readarr-main",
-                 "bazarr": "bazarr", "seerr": "seerr", "vaultwarden": "vaultwarden", "mealie": "mealie"}
+                 "bazarr": "bazarr", "seerr": "seerr", "vaultwarden": "vaultwarden", "mealie": "mealie",
+                 "litellm": "litellm"}
 
 # Apps whose "password" extra field is encrypted at rest.
 PASSWORD_APPS = ("bazarr", "nzbget", "radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "bookshelf", "pfsense", "unifi", "unraid", "synology", "qnap", "adguardhome")
 # Other extra fields encrypted at rest, by app type.
 SECRET_EXTRA_FIELDS = {"opnsense": ("api_secret",), "synology": ("device_token",), "qnap": ("device_token",),
                        "portainer": ("backup_password",),
-                       **{app: ("db_password",) for app in POSTGRES_APPS}}
+                       **{app: ("db_password",) for app in POSTGRES_APPS},
+                       "litellm": ("db_password", "salt_key")}
 
 # Settings, History and the Restore and Run & Status pickers group the apps
 # under these, in this order (#148). A category with no apps isn't shown, so
@@ -130,7 +141,7 @@ _APP_CATEGORY = {
     "gitlab": "productivity", "mealie": "productivity", "reactiveresume": "productivity",
     "stirlingpdf": "productivity",
     "portainer": "server", "qnap": "server", "synology": "server", "truenas": "server", "unraid": "server",
-    "customfolder": "server",
+    "litellm": "server", "customfolder": "server",
 }
 
 # An app's "icon_dark", if any, replaces its "icon" in the dark theme: the
@@ -792,6 +803,35 @@ APP_META = [
         "always_encrypted": True,
         "pins_certificate": True,
         "restore_warning": {"lead": "Adds to Jellystat's data", "text": "- the backup's accounts (with their passwords), media servers, users, libraries and watch history are added, and matching ones replaced. Nothing added since is removed, and this can't be undone."},
+    },
+    {
+        "id": "litellm",
+        "label": "LiteLLM",
+        "icon": "litellm.svg",
+        "icon_dark": "litellm-light.svg",
+        # LiteLLM's proxy server (1.84.0 and newer, #385) has no backup of its
+        # own: its PostgreSQL database is dumped, with its salt key and
+        # config.yaml beside it - see apps/litellm.py. The key only reads its
+        # version, and proves the database is this LiteLLM's.
+        "key_required": True,
+        "key_label": "Virtual key",
+        "key_help": "a key that only reads LiteLLM's version - see the docs",
+        "url_placeholder": "http://litellm:4000",
+        "extra_fields": [
+            {"name": "salt_key", "label": "Salt key", "type": "password", "option": True,
+             "help": "LITELLM_SALT_KEY, or your master key"},
+            {"name": "config_file", "label": "Config file", "type": "text", "option": True,
+             "placeholder": "/mnt/litellm/config.yaml", "help": "optional: config.yaml as mounted here"},
+            *only_postgres_fields("litellm", "the database in LiteLLM's DATABASE_URL"),
+        ],
+        "postgres": True,
+        "multi_instance": True,
+        "max_extra_instances": MAX_EXTRA_INSTANCES,
+        # Password and key hashes, the providers' and SSO credentials with the
+        # salt key that opens them, and any prompts in the request logs.
+        "always_encrypted": True,
+        "pins_certificate": True,
+        "restore_warning": {"lead": "Stop LiteLLM first", "text": "- the restore is refused while it's running. It replaces everything in LiteLLM's database with the backup's - models, virtual keys, users, teams, budgets, spend and request logs. Anything added since is lost. LiteLLM needs the same salt key to read the restored credentials. Start LiteLLM again afterwards."},
     },
     {
         "id": "homeassistant",

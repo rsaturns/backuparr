@@ -4382,8 +4382,8 @@ async function loadRestoreFiles() {
 
 // Restore stays disabled until the backup's version has been checked
 // against the installed app - first, while the app is still running, so
-// Emby, Plex, Seerr, LazyLibrarian, Vaultwarden and Navidrome are only asked
-// to stop after it.
+// Emby, Plex, Seerr, LazyLibrarian, Vaultwarden, Navidrome and LiteLLM are
+// only asked to stop after it.
 let restoreCheckSeq = 0;
 
 function setRestoreReady(ready) {
@@ -4551,7 +4551,7 @@ async function renderRestoreExtra() {
 
 // A backup with a PostgreSQL database (#301): restored with the app stopped,
 // with the app's own database login from Settings, or for another database
-// the one Restore to a different target gives. Not for Seerr and Vaultwarden:
+// the one Restore to a different target gives. Not for Seerr, Vaultwarden and LiteLLM:
 // they stay stopped until it's done, as their own warning says.
 function restoreDatabaseBlock(appId) {
   const block = document.createElement("div");

@@ -96,7 +96,7 @@ have something of their own:
 | Portainer | Only onto a new install: the check asks it for its version without a sign-in. |
 | AdGuard Home | A folder backup's check also refuses while AdGuard Home's DHCP server is on there. |
 | Technitium DNS Server | Technitium leaves off a final `.0`: the message names the Docker tag. |
-| Emby, Plex, Seerr, LazyLibrarian, Navidrome, Vaultwarden, and AdGuard Home's folder backups | They must be stopped to restore. Pick the backup while the app is still running, then stop it and restore within 6 hours, without restarting Backuparr meanwhile. |
+| Emby, Plex, Seerr, LazyLibrarian, Navidrome, Vaultwarden, LiteLLM, and AdGuard Home's folder backups | They must be stopped to restore. Pick the backup while the app is still running, then stop it and restore within 6 hours, without restarting Backuparr meanwhile. |
 | Custom folder | The one exception: Backuparr can't ask the app for its version, so install the one the backup came from yourself. |
 | Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bookshelf and Bazarr on PostgreSQL | They're stopped too, while their database is restored. See [PostgreSQL databases](postgresql.md#restoring). |
 
@@ -175,6 +175,7 @@ their API, which only Backuparr can write back.
 | Home Assistant | Home Assistant restarts, and a token made after the backup stops working. See the [Home Assistant note](apps/homeassistant.md). |
 | Pi-hole | Pi-hole restarts, and the backup's passwords come back too. See the [Pi-hole note](apps/pihole.md). |
 | Emby, Plex, Seerr, LazyLibrarian and Vaultwarden | Stop the app, restore, then start it again. Seerr and Vaultwarden on PostgreSQL: their database comes first, with the app's own database login from its card. See the [Emby](apps/emby.md), [Plex](apps/plex.md), [Seerr](apps/seerr.md), [LazyLibrarian](apps/lazylibrarian.md) and [Vaultwarden](apps/vaultwarden.md) notes. |
+| LiteLLM | Stop LiteLLM, restore, then start it again with the salt key it had. Its whole database is replaced; its salt key and `config.yaml` stay in the backup, for you to put back. See the [LiteLLM note](apps/litellm.md#restoring). |
 | Navidrome | Stop Navidrome, restore, put back its music and any plugin files kept outside its data folder, then start it. See the [Navidrome note](apps/navidrome.md#restoring). |
 | Custom folder | Stop the app, turn on **The app is stopped**, restore, then start it. Files that aren't in the backup are left alone. See the [Custom folder note](apps/custom-folder.md#restoring). |
 

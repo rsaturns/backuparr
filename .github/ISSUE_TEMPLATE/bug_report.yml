@@ -51,6 +51,7 @@ body:
         - Mealie
         - Reactive Resume
         - Stirling-PDF
+        - LiteLLM
         - Portainer
         - Unraid
         - Synology DSM

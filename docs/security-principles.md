@@ -82,7 +82,7 @@ this:
   whose backups hold secrets that must never sit readable anywhere: Bookshelf,
   Seerr, Dispatcharr, Audiobookshelf, Navidrome, Jellystat, AdGuard Home, Pi-hole, Technitium DNS Server, Bitwarden, Vaultwarden, OPNsense, pfSense,
   UniFi, Home Assistant, GitLab, Mealie, Reactive Resume, Stirling-PDF,
-  Portainer, Unraid, Synology DSM, QNAP QuTS hero, TrueNAS and Backuparr's own
+  LiteLLM, Portainer, Unraid, Synology DSM, QNAP QuTS hero, TrueNAS and Backuparr's own
   backup. For a [Custom folder](apps/custom-folder.md), Backuparr can't know what
   it holds: leave the switch on if that's secrets.
 - **Checked before upload.** Each backup is checked to be whole before it's

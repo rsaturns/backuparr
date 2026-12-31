@@ -11,6 +11,9 @@ backups, and Seerr's and Vaultwarden's folders, then hold everything but the
 database, so Backuparr also dumps the app's database and keeps both in one
 backup.
 
+LiteLLM keeps its data nowhere else, so its card always shows the database's
+fields: see [LiteLLM](apps/litellm.md).
+
 Mealie's own backups hold its database, on SQLite or PostgreSQL alike. Its
 card takes the database login only for restores, which check it first: see
 [Restoring on PostgreSQL](apps/mealie.md#restoring-on-postgresql).
@@ -32,7 +35,7 @@ card takes the database login only for restores, which check it first: see
 |---|---|
 | Database host | PostgreSQL's host name or address, such as `postgres` |
 | Database port | Its port: `5432` unless you changed it |
-| Database name | The app's main database, such as `radarr-main` (not its log database), Bazarr's `bazarr`, Seerr's `seerr` or the one in Vaultwarden's `DATABASE_URL` |
+| Database name | The app's main database, such as `radarr-main` (not its log database), Bazarr's `bazarr`, Seerr's `seerr` or the one in Vaultwarden's or LiteLLM's `DATABASE_URL` |
 | Database username and password | The app's own database login. The password is encrypted at rest |
 | Require TLS | Off, unless PostgreSQL has TLS set up: see [TLS](#tls) |
 
@@ -77,7 +80,7 @@ PostgreSQL's `pg_hba.conf`, and turn on TLS.
 Backups and restores use the app's own database login, the role that owns
 its tables: the one in the app's `config.xml` or Bazarr's `config.yaml`, or
 in its environment variables, such as `RADARR__POSTGRES__USER`, Bazarr's
-`POSTGRES_USERNAME`, Seerr's `DB_USER` or the user in Vaultwarden's
+`POSTGRES_USERNAME`, Seerr's `DB_USER` or the user in Vaultwarden's or LiteLLM's
 `DATABASE_URL`. Test connection refuses another, naming the one to use.
 
 The app's login can put code in its own database, such as a function an
@@ -93,7 +96,8 @@ Good to know:
   Test connection refuses it. None of these apps uses it.
 - **The `public` schema:** Backuparr reads the app's tables in PostgreSQL's
   `public` schema, where they are by default. A Vaultwarden set up with
-  another schema (`search_path` in its `DATABASE_URL`) is refused.
+  another schema (`search_path` in its `DATABASE_URL`) is refused, and so is a
+  LiteLLM (`DATABASE_SCHEMA`, or `schema=` in its `DATABASE_URL`).
 - **SCRAM only:** Backuparr signs in only with SCRAM, PostgreSQL's default
   since version 14. A login with an MD5 password is refused: set
   `password_encryption` to `scram-sha-256` and set its password again.
@@ -135,6 +139,7 @@ Alpine, which Backuparr's image is built on, no longer has its client.
 | The app's own backup, `config.xml` or Bazarr's `config.yaml` included | Yes, unchanged |
 | Seerr's `settings.json` | Yes, in `seerr.zip` |
 | Vaultwarden's RSA key, `config.json`, attachments and Sends | Yes, in `vaultwarden.zip` |
+| LiteLLM's version, and its salt key and `config.yaml` when they're on its card | Yes, in `litellm.zip` |
 | The app's main database | Yes: `postgresql.dump`, made by `pg_dump` |
 | The log database, and Bookshelf's cache database | No |
 | PostgreSQL's logins and its other databases | No |
@@ -149,7 +154,7 @@ Seerr keeps no such record either: its owner account and its counts of
 media, requests by status, users and issues must match what Seerr's API
 says. Vaultwarden's card has no login: Backuparr asks its `/alive`, which
 makes it check one of its database connections, and that connection must
-show on the database.
+show on the database. LiteLLM's database must hold the virtual key on its card.
 
 ## Restoring
 
@@ -167,13 +172,20 @@ Seerr and Vaultwarden are restored while they're stopped, the database
 first, then Seerr's `settings.json` or Vaultwarden's files: start the app
 again once the restore is done. See [Seerr](apps/seerr.md#restoring) and
 [Vaultwarden](apps/vaultwarden.md#restoring).
+LiteLLM is restored while it's stopped too, and only its database: see
+[LiteLLM](apps/litellm.md#restoring).
 
-Before changing anything, Backuparr refuses another PostgreSQL version than
-the backup's, any other session on the database, another login than the
-app's own, and a database with a table the backup doesn't have, such as
-another app's. It says why. It then replaces the database in one
-transaction, so a failure changes nothing, and so does a session that holds
-a lock on it for 30 seconds during the restore.
+Before changing anything, Backuparr refuses, saying why:
+
+- another PostgreSQL version than the backup's
+- any other session on the database
+- another login than the app's own
+- a database with a table the backup doesn't have, such as another app's
+- a view the backup doesn't have that uses the app's tables, and tables split
+  into partitions, as PostgreSQL can't replace those
+
+It then replaces the database in one transaction, so a failure changes nothing,
+and so does a session that holds a lock on it for 30 seconds during the restore.
 
 A restore runs code from the backup, so it takes the app's own login, the
 one on its card: another, a superuser's say, would run that code with its
@@ -212,8 +224,8 @@ Good to know:
 ### Restoring by hand
 
 As for a [backup without a record](restoring.md#backups-without-a-record).
-[Seerr](apps/seerr.md#restoring) and [Vaultwarden](apps/vaultwarden.md#restoring)
-have their own steps. For the others:
+[Seerr](apps/seerr.md#restoring), [Vaultwarden](apps/vaultwarden.md#restoring)
+and [LiteLLM](apps/litellm.md#by-hand) have their own steps. For the others:
 
 1. Download the backup from History (it comes back decrypted) and unzip it. It
    holds the app's own backup, a `.zip`, and `postgresql.dump`.

@@ -86,6 +86,7 @@ in, it needs its login on the card or **Disabled for Local Addresses** - see
 
 | App | Backed up | Restored |
 |---|---|---|
+| [LiteLLM](litellm.md) (1.84.0+) | Its PostgreSQL database, with its salt key and `config.yaml` | From the web UI, while it's stopped |
 | [Portainer](portainer.md) (Community Edition, 2.21.0+) | Its own backup, over its API | From the web UI onto a new install, or by hand |
 | [Unraid](unraid.md) | Its boot device, from its web UI | By hand |
 | [Synology DSM](synology.md) (7 and 6.2) | Its settings, not your data, from its web UI | By hand |
@@ -105,7 +106,7 @@ PostgreSQL's, can't be backed up this way.
 
 - Backups of Bookshelf, Audiobookshelf, Navidrome, Jellystat, AdGuard Home, Pi-hole, Technitium DNS Server, Bitwarden, Vaultwarden, OPNsense, pfSense,
   UniFi, Home Assistant, GitLab, Mealie, Reactive Resume, Stirling-PDF,
-  Portainer, Unraid, Synology
+  LiteLLM, Portainer, Unraid, Synology
   DSM, QNAP QuTS hero and TrueNAS are always encrypted -
   see [Encrypted backups](../security.md#encrypted-backups).
 - [What each restore does](../restoring.md#what-each-restore-does) lists what

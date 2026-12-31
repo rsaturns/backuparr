@@ -198,7 +198,7 @@
                   {% set database_cls = ' database-field hidden' if f.database else '' %}
                   {# show_if (#161, #294): shown while any one of its conditions holds. #}
                   {% set show_cls = ' show-if hidden' if f.show_if else '' %}
-                  {% if f.name == 'db_host' %}<p class="field-group-label database-field hidden">PostgreSQL database</p>{% endif %}
+                  {% if f.name == 'db_host' %}<p class="field-group-label{{ database_cls }}">PostgreSQL database</p>{% endif %}
                   {% if f.type == 'switch' %}
                   {# A backup option (#155); a locked one is always on and saves nothing. #}
                   <label class="field toggle-field{{ install_cls }}{{ database_cls }}{{ show_cls }}"{% if f.only_install %} data-only-install="{{ f.only_install }}"{% endif %}{% if f.show_if %} data-show-if='{{ f.show_if | tojson }}'{% endif %}>
