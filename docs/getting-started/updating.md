@@ -25,9 +25,9 @@ version, so don't downgrade and then restore one.
 
 {: .important }
 **3.5.0 is in beta.** It isn't on `latest`, which stays on 3.0.6. To try it,
-set the tag to `rsaturns/backuparr:3.5.0-beta.1`; set it back to `latest` or
-`3.0.6` to leave the beta. A beta's tag doesn't move, and your settings, login
-and backups stay either way.
+set the tag to `rsaturns/backuparr:3.5.0-beta.2`; set it back to `latest` or
+`3.0.6` to leave the beta. A beta's tag doesn't move, so change it yourself if
+you're on 3.5.0-beta.1. Your settings, login and backups stay either way.
 
 {: .important }
 Radarr, Sonarr, Lidarr, Whisparr, Prowlarr or Bazarr on PostgreSQL: after the
