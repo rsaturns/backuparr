@@ -18,9 +18,9 @@ says which database the app uses: a PostgreSQL backup is refused onto an
 app now on SQLite. As a restore can run code from the dump, the record must
 also say the backup holds one (require_recorded_dump).
 
-An app whose driver has check_restore_target() (Seerr, Vaultwarden, Navidrome, LiteLLM) also
-has the folder and database a restore will replace checked here, while it
-still runs: a restore then refuses while that app answers. A driver with
+An app whose driver has check_restore_target() (Seerr, Vaultwarden, Navidrome, LiteLLM,
+SilverBullet) also has the folder and database a restore will replace checked
+here, while it still runs: a restore then refuses while that app answers. A driver with
 check_restore_backup(file, details) is asked whether it can restore this
 backup there, from its name and what was recorded when it was made
 (AdGuard Home's two kinds of backup, #294).
@@ -41,7 +41,7 @@ from core.config_store import DOCS_URL, app_meta, has_version, instance_type, re
 
 # Restored while stopped: they can't be asked their version at restore time,
 # so the check runs on the Restore tab first, while they're still running.
-STOPPED_FOR_RESTORE = {"emby", "plex", "seerr", "lazylibrarian", "vaultwarden", "navidrome", "litellm"}
+STOPPED_FOR_RESTORE = {"emby", "plex", "seerr", "lazylibrarian", "vaultwarden", "navidrome", "litellm", "silverbullet"}
 # The same for only some of an app's backups: app type -> a compiled pattern
 # of those backups' names. AdGuard Home's folder backups (zips); its API
 # backups are restored while it runs (#294).

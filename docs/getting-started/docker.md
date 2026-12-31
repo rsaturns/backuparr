@@ -50,6 +50,9 @@ services:
       #- /share/Container/lazylibrarian/config:/mnt/lazylibrarian
       # Needed to back up Navidrome - its /data folder (see the Navidrome note).
       #- /share/Container/navidrome/data:/mnt/navidrome:ro
+      # Needed to back up SilverBullet - its data folder (SB_FOLDER, /data in the
+      # official image; see the SilverBullet note).
+      #- /share/Container/silverbullet/data:/mnt/silverbullet:ro
       # Needed to back up Bitwarden - its bwdata folder, or lite's backups folder (see the Bitwarden note).
       #- /share/Container/bitwarden/bwdata:/mnt/bitwarden:ro
       # Needed to back up Vaultwarden - its /data folder (see the Vaultwarden note).
@@ -97,7 +100,7 @@ Good to know:
   [Bazarr](../apps/bazarr.md), [Jellyfin](../apps/jellyfin.md),
   [Emby](../apps/emby.md), [Plex](../apps/plex.md), [Seerr](../apps/seerr.md),
   [LazyLibrarian](../apps/lazylibrarian.md), [Navidrome](../apps/navidrome.md),
-  [Bitwarden](../apps/bitwarden.md),
+  [SilverBullet](../apps/silverbullet.md), [Bitwarden](../apps/bitwarden.md),
   [Vaultwarden](../apps/vaultwarden.md), [GitLab](../apps/gitlab.md),
   [AdGuard Home](../apps/adguardhome.md) and
   [Custom folder](../apps/custom-folder.md).

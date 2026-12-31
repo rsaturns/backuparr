@@ -1,7 +1,7 @@
 ---
 title: Whisparr
 parent: Apps
-nav_order: 39
+nav_order: 40
 ---
 
 # Whisparr

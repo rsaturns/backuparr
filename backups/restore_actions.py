@@ -384,6 +384,15 @@ def _navidrome_done(result):
     return "{name} restore complete, check its music is there, then start Navidrome again to load it"
 
 
+def _silverbullet(app, tmp_dir, local_zip, options):
+    result = app.restore_from_file(local_zip)
+    return {**result, "attention": False}
+
+
+def _silverbullet_done(result):
+    return "{name} restore complete, start SilverBullet again to load it"
+
+
 def _customfolder(app, tmp_dir, local_zip, options):
     result = app.restore_from_file(local_zip)
     return {**result, "attention": bool(result["kept"] or result["new_owner"] is not None)}
@@ -834,6 +843,7 @@ RESTORES = {
     "jellystat": Restore("restoring {name}: Jellystat adds the backup's data to its own", _jellystat, _jellystat_done),
     "litellm": Restore("restoring {name}'s database", _litellm, _litellm_done),
     "navidrome": Restore("writing the backup into {name}'s data folder", _navidrome, _navidrome_done),
+    "silverbullet": Restore("writing the backup into {name}'s data folder", _silverbullet, _silverbullet_done),
     "customfolder": Restore("writing the backup into {name}'s folder", _customfolder, _customfolder_done),
 }
 

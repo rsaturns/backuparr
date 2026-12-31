@@ -58,6 +58,7 @@ Backuparr needs none of them changed.
 | **Seerr config folder** | Optional | Needed to back up [Seerr](../apps/seerr.md): Seerr's `/app/config` folder. Read only; set **Read/Write** to restore from the web UI. |
 | **LazyLibrarian config folder** | Optional | Needed to back up [LazyLibrarian](../apps/lazylibrarian.md): its `/config` folder. Read/write, so each backup's file is removed from it and restores work. |
 | **Navidrome data folder** | Optional | Needed to back up [Navidrome](../apps/navidrome.md): its `/data` folder, by the same path its container uses. Read only; set **Read/Write** to restore from the web UI. |
+| **SilverBullet data folder** | Optional | Needed to back up [SilverBullet](../apps/silverbullet.md): its data folder (`SB_FOLDER`, `/data` in the official image), by the same path its container uses. Read only; set **Read/Write** to restore from the web UI. |
 | **Bitwarden folder** | Optional | Needed to back up [Bitwarden](../apps/bitwarden.md): a standard install's `bwdata` folder, or Bitwarden lite's `/backups` folder. Read only is enough. |
 | **Vaultwarden data folder** | Optional | Needed to back up [Vaultwarden](../apps/vaultwarden.md): its `/data` folder. Read only; set **Read/Write** to restore from the web UI. |
 | **GitLab backups folder** | Optional | Needed to back up [GitLab](../apps/gitlab.md): its backups folder, `backups` in its data folder (`/var/opt/gitlab/backups` in GitLab). Read only is enough. |

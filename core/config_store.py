@@ -31,7 +31,7 @@ class ConfigError(RuntimeError):
     truncated by a full disk, ...). The message says what to do about it."""
 
 
-APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf", "dispatcharr", "gitlab", "reactiveresume", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome", "technitium", "audiobookshelf", "navidrome", "jellystat", "litellm", "customfolder"]
+APP_NAMES = ["radarr", "sonarr", "lidarr", "whisparr", "prowlarr", "profilarr", "bazarr", "tdarr", "sabnzbd", "nzbget", "tautulli", "jellyfin", "emby", "plex", "seerr", "lazylibrarian", "pihole", "vaultwarden", "opnsense", "pfsense", "immich", "homeassistant", "unifi", "unraid", "bitwarden", "synology", "qnap", "bookshelf", "dispatcharr", "gitlab", "reactiveresume", "mealie", "stirlingpdf", "portainer", "truenas", "adguardhome", "technitium", "audiobookshelf", "navidrome", "jellystat", "litellm", "silverbullet", "customfolder"]
 
 # encrypt: whether its backups are encrypted (#147) - on unless turned off,
 # and ignored for an app whose APP_META sets always_encrypted.
@@ -139,7 +139,7 @@ _APP_CATEGORY = {
     "bitwarden": "security", "vaultwarden": "security",
     "homeassistant": "home-automation",
     "gitlab": "productivity", "mealie": "productivity", "reactiveresume": "productivity",
-    "stirlingpdf": "productivity",
+    "stirlingpdf": "productivity", "silverbullet": "productivity",
     "portainer": "server", "qnap": "server", "synology": "server", "truenas": "server", "unraid": "server",
     "litellm": "server", "customfolder": "server",
 }
@@ -1219,6 +1219,25 @@ APP_META = [
         "always_encrypted": True,
         "pins_certificate": True,
         "restore_warning": {"lead": "Replaces Stirling-PDF's whole database", "text": "with the backup's: users, teams, API keys, shares, signing requests and settings; Stirling-PDF makes a backup of its data first."},
+    },
+    {
+        "id": "silverbullet",
+        "label": "SilverBullet",
+        "icon": "silverbullet.svg",
+        # SilverBullet has no backup API, so its data folder is mounted into
+        # this container; the URL only gives its version and whether it's
+        # running (3.0.0 and newer, #383) - see apps/silverbullet.py.
+        "key_required": False,
+        "no_api_key": True,
+        "url_placeholder": "http://silverbullet:3000",
+        "extra_fields": [
+            {"name": "data_dir", "label": "Data folder", "type": "text", "required": True,
+             "placeholder": "/mnt/silverbullet",
+             "help": "SilverBullet's data folder (SB_FOLDER) as mounted here; read-write to restore"},
+        ],
+        # User password hashes, API tokens, SSO secrets and git keys.
+        "always_encrypted": True,
+        "restore_warning": {"lead": "Stop SilverBullet first", "text": "- the restore is refused while it's running. It writes the backup's whole data folder back, replacing each space's .git wholesale. Files that appeared after the backup are kept, except inside a space's .git. Start SilverBullet again afterwards."},
     },
 ]
 # Backuparr's own backup, shown as an app card in Server (#165). Not an

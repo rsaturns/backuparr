@@ -81,6 +81,7 @@ in, it needs its login on the card or **Disabled for Local Addresses** - see
 | [Mealie](mealie.md) (3.25.0+) | Its own backup, over the API | From the web UI |
 | [Reactive Resume](reactive-resume.md) (self-hosted, 6.1.0+) | One account's Export everything zip, over its API | By hand |
 | [Stirling-PDF](stirling-pdf.md) (2.4.0+) | Its own database backup, over the API | From the web UI |
+| [SilverBullet](silverbullet.md) (3.0.0+) | Its whole data folder: spaces, notes, each space's `.git`, settings and keys, from its mounted folder | From the web UI, while it's stopped |
 
 ## Server
 
@@ -106,7 +107,7 @@ PostgreSQL's, can't be backed up this way.
 
 - Backups of Bookshelf, Audiobookshelf, Navidrome, Jellystat, AdGuard Home, Pi-hole, Technitium DNS Server, Bitwarden, Vaultwarden, OPNsense, pfSense,
   UniFi, Home Assistant, GitLab, Mealie, Reactive Resume, Stirling-PDF,
-  LiteLLM, Portainer, Unraid, Synology
+  SilverBullet, LiteLLM, Portainer, Unraid, Synology
   DSM, QNAP QuTS hero and TrueNAS are always encrypted -
   see [Encrypted backups](../security.md#encrypted-backups).
 - [What each restore does](../restoring.md#what-each-restore-does) lists what

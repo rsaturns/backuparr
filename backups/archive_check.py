@@ -28,7 +28,7 @@ import tempfile
 import zipfile
 
 from apps import (adguardhome, bitwarden, customfolder, dispatcharr, gitlab, homeassistant, immich, jellystat, mealie, navidrome, opnsense, pfsense, portainer, postgres,
-                  qnap, reactiveresume, stirlingpdf, synology, technitium, truenas, unifi, unraid)
+                  qnap, reactiveresume, silverbullet, stirlingpdf, synology, technitium, truenas, unifi, unraid)
 from apps.base import AppError, DISK_ERRORS, UNREADABLE_ARCHIVE
 from apps.sqlite_snapshot import quick_check
 from apps.tdarr import COLLECTIONS as TDARR_COLLECTIONS
@@ -283,6 +283,8 @@ _SINGLE_FILE = {"opnsense": opnsense.check_config, "pfsense": pfsense.check_conf
                 # in a plugin's storage/ are copied as they are, maybe while
                 # in use, so they aren't checked as SQLite.
                 "navidrome": navidrome.check_backup,
+                # Backuparr's zip of SilverBullet's data folder (#383).
+                "silverbullet": silverbullet.check_backup,
                 # Jellystat's own backup, a SQLite file, unchanged (#291).
                 "jellystat": jellystat.check_backup,
                 # Backuparr's zip of a whole mounted folder (#338).

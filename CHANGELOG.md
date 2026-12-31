@@ -5,6 +5,8 @@ format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Back up and restore SilverBullet 3.0.0 or newer from its mounted data folder, with no login needed (#383). Each backup holds its whole data folder: every space's notes and `.git`, spaces.json, users.json, server.json, git keys and auth files, less top-level search/, .chrome-data/, update-check.json and *.tmp. Its backups are always encrypted, and only backups Backuparr recorded when it made them are restored, with SilverBullet stopped and each space's `.git` replaced wholesale. See https://docs.backuparr.com/apps/silverbullet/
+
 ## [3.5.0-beta.2] - 2026-12-30
 
 **Action needed if you update from 3.0.6 and one of these apps keeps its data in PostgreSQL:** after the update, backups of Radarr, Sonarr, Lidarr, Whisparr, Prowlarr, Bazarr and Seerr fail until you add the database's login on the app's card in Settings, as Backuparr now backs up the database too. Until now they held only the app's settings, or Seerr's old SQLite database. Seerr and Vaultwarden also have a PostgreSQL switch to turn on: until then, Vaultwarden's backups only warn and still hold its old SQLite database. PostgreSQL 16 or older has to be upgraded first (#301). What to enter for each app: https://docs.backuparr.com/getting-started/updating/#updating-to-350

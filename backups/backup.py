@@ -11,7 +11,7 @@ Most apps are backed up over their HTTP API (Home Assistant over its
 WebSocket API). A few need their folder mounted into this container:
 Jellyfin's and LazyLibrarian's APIs can't download the backup they create,
 so it's picked up from the mounted folder; Emby, Seerr, Vaultwarden,
-Navidrome and Bitwarden have no backup API, so their files are read from their mounted
+Navidrome, SilverBullet and Bitwarden have no backup API, so their files are read from their mounted
 folders, as is Custom folder's, for an app Backuparr doesn't know, as are the backups GitLab makes itself; and Plex's settings and server identity come from its mounted data
 folder. LiteLLM has only its PostgreSQL database, which is dumped. Settings come from config_store, not environment variables.
 """
@@ -66,6 +66,7 @@ from apps.stirlingpdf import StirlingPdfApp
 from apps.sabnzbd import SabnzbdApp
 from apps.seerr import SeerrApp
 from apps.servarr import UnsafeRedirectError, UnsendableError
+from apps.silverbullet import SilverbulletApp
 from apps.sonarr import SonarrApp
 from apps.tautulli import TautulliApp
 from apps.tdarr import TdarrApp
@@ -307,6 +308,7 @@ DRIVERS = {
     "navidrome": NavidromeApp,
     "jellystat": JellystatApp,
     "litellm": LiteLLMApp,
+    "silverbullet": SilverbulletApp,
     "customfolder": CustomFolderApp,
 }
 

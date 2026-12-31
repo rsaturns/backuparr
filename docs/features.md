@@ -7,7 +7,7 @@ nav_order: 2
 
 ## Apps
 
-Backuparr backs up 41 apps:
+Backuparr backs up 42 apps:
 
 - Radarr
 - Sonarr
@@ -44,6 +44,7 @@ Backuparr backs up 41 apps:
 - Mealie
 - Reactive Resume (self-hosted)
 - Stirling-PDF
+- SilverBullet
 - LiteLLM
 - Portainer (its settings)
 - Unraid (its boot device)
@@ -57,8 +58,9 @@ See [Apps](apps/index.md) for how each one is backed up and restored.
 - **Any other app's folder,** with [Custom folder](apps/custom-folder.md): mount
   it, and it's backed up, checked, encrypted, kept and restored like the rest.
 - **Through each app's own API,** for most apps. Jellyfin, Emby, Plex, Seerr,
-  LazyLibrarian, Navidrome, Bitwarden, Vaultwarden and GitLab also need a folder
-  mounted into Backuparr, and Dispatcharr can take one for its files. AdGuard Home is
+  LazyLibrarian, Navidrome, SilverBullet, Bitwarden, Vaultwarden and GitLab
+  also need a folder mounted into Backuparr, and Dispatcharr can take one for
+  its files. AdGuard Home is
   backed up from its two mounted folders, or only its settings over its API.
 - **PostgreSQL databases** of Radarr, Sonarr, Lidarr, Whisparr, Prowlarr,
   Bookshelf, Bazarr, Seerr and Vaultwarden are backed up and restored with

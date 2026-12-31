@@ -1,7 +1,7 @@
 ---
 title: Technitium DNS Server
 parent: Apps
-nav_order: 34
+nav_order: 35
 ---
 
 # Technitium DNS Server
