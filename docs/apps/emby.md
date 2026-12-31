@@ -18,6 +18,10 @@ Emby has no backup API, so Backuparr reads **Emby's data folder**: its
          - /share/Container/emby/config:/mnt/emby:ro   # drop :ro to restore from the web UI
    ```
 
+   If Emby runs on another computer, such as your NAS, keep `:ro` except while
+   restoring: reading its database over a writable network share can crash
+   Emby.
+
 2. On Emby's card, enter the URL and an API key from **Settings > Advanced >
    API Keys**.
 3. Set **Data folder** to `/mnt/emby`, then click **Test connection**. It also
