@@ -26,7 +26,8 @@ only, and a restored database is of little use without it, so the card takes
 it. It's checked by opening stored values, which are thrown away (_opens()).
 _STORED lists where every secret is stored encrypted. The newest row decides:
 LiteLLM wrote it with the key it has now, while an older key can still open
-rows from before it was changed.
+rows from before it was changed. One that opens only in part decides nothing:
+LiteLLM keeps a row's other values as they are when one is edited.
 
 A restore replaces the database while LiteLLM is stopped, all or nothing
 (postgres.restore_database()). The salt key and config.yaml aren't put back:
@@ -313,34 +314,37 @@ class LiteLLMApp(postgres.AppDatabase):
         return super()._check_database(settings)
 
     def _salt_key_opens(self, settings, major):
-        """(whether the card's salt key opens the newest row with encrypted
-        values, or None without one, how many values it opens, how many
-        there are)."""
+        """For each row with encrypted values, the newest first: whether the
+        card's salt key opens each of them."""
         present = postgres.table_names(self.name, settings, major)
         selects = [select for table, select in _STORED.items() if table in present]
         rows = postgres.query(self.name, settings, f"SELECT stored.value FROM ({' UNION ALL '.join(selects)}) "
                               f"AS stored(at, value) ORDER BY at DESC NULLS LAST LIMIT {_MAX_ROWS}",
                               major=major) if selects else []
-        opened = [[_opens(value, self.salt_key) for value in values]
-                  for values in (_stored_values(row[0]) for row in rows) if values]
-        return (any(opened[0]) if opened else None), sum(map(sum, opened)), sum(map(len, opened))
+        return [[_opens(value, self.salt_key) for value in values]
+                for values in (_stored_values(row[0]) for row in rows) if values]
 
     def _check_salt_key(self, settings, major):
         """Test connection's and each backup's check of the card's salt key.
         Returns what Test connection says of it."""
         if not self.salt_key:
             return "; keep its salt key somewhere safe, as the backups don't hold it"
-        right, opened, stored = self._salt_key_opens(settings, major)
-        if right is None:
+        rows = self._salt_key_opens(settings, major)
+        if not rows:
             logger.warning("litellm: the salt key couldn't be checked, as LiteLLM has no stored credentials to check it "
                            "with")
             return "; the salt key couldn't be checked, as LiteLLM has no stored credentials to check it with"
+        opened, stored = sum(map(sum, rows)), sum(map(len, rows))
         if not opened:
             raise LiteLLMError("litellm: this isn't the key LiteLLM's credentials are encrypted with: check the salt "
                                "key.")
-        if not right:
+        if not any(rows[0]):
             raise LiteLLMError("litellm: this salt key is an older one, as LiteLLM's newest credentials are encrypted "
                                "with another: enter the one LiteLLM has now.")
+        if not all(rows[0]):
+            logger.warning("litellm: the salt key opens only part of LiteLLM's newest stored credentials, so it may be "
+                           "one LiteLLM had before: check it's the one LiteLLM has now")
+            return "; the salt key opens only part of LiteLLM's newest credentials: check it's the one LiteLLM has now"
         if opened < stored:
             # Stored with a key LiteLLM had before: with this one, it can't read them.
             logger.warning("litellm: the salt key opens %d of LiteLLM's %d stored values: the others were encrypted "
@@ -462,7 +466,8 @@ class LiteLLMApp(postgres.AppDatabase):
         try:
             major = postgres.server_major(self.name, settings)
             key_missing = bool(card_key) and self._limited(settings, major, card_key) is None
-            return key_missing, bool(self.salt_key) and self._salt_key_opens(settings, major)[0] is False
+            rows = self._salt_key_opens(settings, major) if self.salt_key else []
+            return key_missing, bool(rows) and not any(rows[0])
         except Exception as exc:  # noqa: BLE001 - whatever it is, the restore worked
             logger.warning("litellm: the database is restored, but Backuparr couldn't check the keys in Settings "
                            "against it (%s): start LiteLLM, then run Test connection", type(exc).__name__)

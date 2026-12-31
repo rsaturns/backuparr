@@ -340,6 +340,18 @@ def test_a_key_litellm_had_before_is_refused(server, pg, tmp_path):
     assert not any(call[0] == "dump" for call in pg.calls)
 
 
+def test_a_newest_row_with_values_of_both_keys_warns(server, pg, tmp_path, caplog):
+    """#385's second review: LiteLLM keeps a row's other values as they are
+    when one is edited, so such a row says neither key is the wrong one."""
+    pg.credentials = [json.dumps({**BOX, "api_key": BOX_MASTER["api_key"]}), json.dumps(BOX)]
+    for key in (SALT, MASTER):
+        assert app(salt_key=key).test_connection().endswith(
+            "; the salt key opens only part of LiteLLM's newest credentials: check it's the one LiteLLM has now")
+    caplog.clear()
+    app(salt_key=SALT).backup(str(tmp_path / "work"))
+    assert "it may be one LiteLLM had before" in caplog.text and "can't read them" not in caplog.text
+
+
 def test_the_newest_row_without_a_secret_doesnt_decide(server, pg):
     pg.credentials = [json.dumps({"rpm": 5}), json.dumps(BOX)]
     assert app(salt_key=SALT).test_connection().endswith(", the salt key is right")

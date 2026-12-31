@@ -173,6 +173,13 @@ def test_another_apps_database_is_never_replaced(server, tmp_path):
                        read_only=False)
         with pytest.raises(postgres.PostgresError, match=r"has a table the backup doesn't \(Series\)"):
             postgres.check_restore("radarr", owner, contents)
+        # Said first, whatever else is in it: never to drop or empty what's another app's (#385's review).
+        postgres.query("test", owner, 'CREATE VIEW public."Mine" AS SELECT id FROM public."Movies"; DROP TABLE public."Series"; '
+                       'CREATE TABLE public."Logs" (id int PRIMARY KEY) PARTITION BY RANGE (id); '
+                       'CREATE TABLE public."Logs_1" PARTITION OF public."Logs" FOR VALUES FROM (1) TO (2)', major=major,
+                       read_only=False)
+        with pytest.raises(postgres.PostgresError, match=r"has a table the backup doesn't \(Logs\)"):
+            postgres.check_restore("radarr", owner, contents)
         # An empty database is fine: a new install's, before the app started.
         su(major, f"DROP DATABASE {other} WITH (FORCE)")
         su(major, f"CREATE DATABASE {other} OWNER {names['app']}")

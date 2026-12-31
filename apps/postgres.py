@@ -921,15 +921,17 @@ def check_restore(label, settings, contents):
             if rows and rows[0][0] != "t":
                 raise PostgresError(f"{label}: the extension {extension} belongs to another role, so the restore "
                                     "can't replace it: restore into an empty database.")
-    # First: a partition made since the backup is a table it doesn't have.
-    _check_partitions(label, settings, major)
     # Only the database the backup came from, or an empty one: any table the
     # backup doesn't have means another database, such as another app's on
     # the same server, which a restore would leave half replaced (#326's
     # review). It also catches a newer table with a foreign key into a
     # restored one, which would make the restore fail. The version check
-    # already ensures the app's own tables are the backup's.
-    outside = f"AND (n.nspname, c.relname) NOT IN ({_values(tables)})" if tables else ""
+    # already ensures the app's own tables are the backup's, all but the
+    # partitions made since of one the backup has (_check_partitions()).
+    outside = f"""AND (n.nspname, c.relname) NOT IN ({_values(tables)}) AND NOT (c.relispartition AND EXISTS (
+            SELECT 1 FROM pg_inherits i JOIN pg_class parent ON parent.oid = i.inhparent
+              JOIN pg_namespace pn ON pn.oid = parent.relnamespace
+            WHERE i.inhrelid = c.oid AND (pn.nspname, parent.relname) IN ({_values(tables)})))""" if tables else ""
     rows = query(label, settings, f"""
         SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE c.relkind IN ('r', 'p') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
@@ -939,7 +941,9 @@ def check_restore(label, settings, contents):
     if rows:
         raise PostgresError(f"{label}: the database has a table the backup doesn't ({rows[0][0]}), so it isn't the one "
                             "the backup came from: check its name, or restore into an empty database.")
-    # Last: only in the database the backup came from is a view one to drop.
+    # Only now is it the database the backup came from: what these two say to
+    # empty or drop must never be another app's.
+    _check_partitions(label, settings, major)
     _check_views(label, settings, major, tables, {(view.group(1), view.group(2)[:-len(role[0]) - 1])
                                                   for view in map(_TOC_VIEW.match, contents.entries) if view})
     return major

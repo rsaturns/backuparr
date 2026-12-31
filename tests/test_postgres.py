@@ -567,7 +567,7 @@ def test_a_restore_that_can_go_ahead(monkeypatch):
     # an extension's tables too (#326's seventh review).
     assert "relowner" in sql[2] and "pg_depend" not in sql[2] and "FROM pg_roles" in sql[3] and "session_user" in sql[4]
     assert "pg_has_role(current_user, o.owner, 'USAGE')" in sql[5]
-    assert "relispartition" in sql[6] and "('public', 'Movies')" in sql[7] and "pg_rewrite" in sql[8]
+    assert "('public', 'Movies')" in sql[6] and "k.conparentid" in sql[7] and "pg_rewrite" in sql[8]
     assert all(call["conninfo"]["options"] == READ_ONLY for call in run.calls)
 
 
@@ -592,11 +592,11 @@ def test_another_major_version_is_refused_first(monkeypatch):
     ((*START, "12\0"), "12 of the database's objects belong to other roles, so the restore can't replace them: restore "
                        "into the database the backup came from, or an empty one."),
     # Another app's database, or a newer table with a foreign key into a restored one (#326's review).
-    ((*START, "0\0", "", "Series\0"),
+    ((*START, "0\0", "Series\0"),
      "the database has a table the backup doesn't (Series), so it isn't the one the backup came from: check its "
      "name, or restore into an empty database."),
     # What PostgreSQL's own error wouldn't explain (#385's review).
-    ((*START, "0\0", "LiteLLM_SpendLogs\0"),
+    ((*START, "0\0", "", "LiteLLM_SpendLogs\0"),
      "the database's LiteLLM_SpendLogs table is split into partitions, which PostgreSQL can't replace in place: "
      "restore into an empty database."),
     ((*START, "0\0", "", "", "Extra\0Usage\0"),
@@ -690,7 +690,7 @@ def test_names_in_the_checks_are_quoted(monkeypatch):
     _major, run = restore_check(monkeypatch, "170012\0", "0\0", "o'wner\x1ff\0", "o'wner\x1ff\0", "o'wner\x1ff\0", "0\0", "", "", "",
                                 dumped=contents(owner="o'wner", tables=(("public", "it's"),)))
     sql = [call["command"][call["command"].index("--command") + 1] for call in run.calls]
-    assert "('public', 'it''s')" in sql[7] and "('public', 'it''s')" in sql[8]
+    assert "('public', 'it''s')" in sql[6] and "('public', 'it''s')" in sql[8]
 
 
 def test_the_restore_is_all_or_nothing_under_a_name_of_its_own(fake, monkeypatch):
